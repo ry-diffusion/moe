@@ -248,6 +248,10 @@ pub struct Host {
     pub chat_asks: Vec<crate::chat_ask::ChatAsk>,
     /// How many items of a chat a project's orchestrator was told about, by (chat, participant id).
     pub chat_seen: std::collections::HashMap<(u64, String), usize>,
+    /// The key of the Hub's session and how much of it the person saw (ADR 0198); empty until [`Host::ensure_hub`].
+    pub hub_key: String,
+    pub hub_seen: usize,
+    pub hub_joined: std::collections::BTreeSet<i64>,
     /// Hand-overs between bots since the user's last message, by conversation (`bot_reply::MAX_HOPS`).
     pub bot_hops: std::collections::HashMap<u64, u8>,
     /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
@@ -416,6 +420,9 @@ impl Host {
             bot_helpers: Vec::new(),
             chat_asks: Vec::new(),
             chat_seen: std::collections::HashMap::new(),
+            hub_key: String::new(),
+            hub_seen: 0,
+            hub_joined: std::collections::BTreeSet::new(),
             bot_hops: std::collections::HashMap::new(),
             profile_limits: HashMap::new(),
             limits_fetched: None,

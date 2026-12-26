@@ -69,3 +69,10 @@ queue = "other"
 on = "local"
 needs = "mac-build"
 cmd = "./bundle.sh ${args}"
+
+# The browser engine's two programs, in engine/dist (ADR 0194). Args: the pinned CEF archive of the machine it runs on.
+[[task]]
+name = "engine"
+queue = "build"
+cmd = "sh engine/build.sh ${args}"
+outputs = ["engine/dist"]

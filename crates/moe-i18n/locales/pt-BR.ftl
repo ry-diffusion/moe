@@ -800,6 +800,27 @@ design-preview = Pré-visualizar protótipo
 design-send = Enviar ao agente
 design-comments = Comentários
 design-loading = Carregando…
+design-files = Arquivos de design
+design-no-files = Este projeto não tem arquivo .figcraft.
+design-file-open = Abrir
+design-save = Salvar no projeto
+design-save-copy = Salvar uma cópia
+design-download = Baixar o editor ({ $mb } MB)
+design-no-server = O FigCraft não tem servidor para Mac com Intel nem para este sistema.
+design-no-door = Ligue o acesso remoto neste computador, ou abra o Moe no navegador.
+write-design-install-done = Editor baixado
+write-design-install-failed = O editor não foi baixado
+write-design-install-doing = Baixar o editor.
+write-design-open-done = Design aberto
+write-design-open-failed = O design não abriu
+write-design-open-doing = Abrir o design.
+write-design-save-done = Salvo no projeto
+write-design-save-failed = Não foi salvo
+write-design-save-doing = Salvar o design.
+why-design-changed = O arquivo mudou no disco depois que o editor abriu. Nada foi gravado.
+why-design-app-newer = O FigCraft instalado aqui é mais novo que o editor. Salve uma cópia.
+why-design-editor = O editor de design não está completo neste computador.
+why-design-through = Design ainda não abre por outro computador.
 design-empty-page = Esta página não tem camadas no topo.
 design-no-figcraft = O FigCraft não está aberto e este projeto não tem arquivo .figcraft. Instale o FigCraft (github.com/storytold/figcraft) e ative "Iniciar o FigCraft com o Moe" nos Ajustes.
 design-no-cli = O FigCraft não está aberto e o figcraft-cli não foi encontrado no PATH nem em ~/.local/bin.
@@ -1642,8 +1663,6 @@ act-filter-waiting = Esperando você
 act-filter-waiting-help = Mostra só as sessões que precisam de uma resposta sua.
 act-filter-archived = Sessões arquivadas
 act-filter-archived-help = Mostra o que foi arquivado; dá para abrir e ler.
-act-tabs-switch = Trocar entre Chat e Code
-act-tabs-switch-help = Conversas soltas de um lado, projetos com suas sessões do outro.
 act-row-fold = Recolher ou abrir a linha
 act-row-fold-help = Fecha ou abre o grupo, o projeto ou os agentes da última linha usada. Na lista, também com ← e →.
 act-row-up = Mover para cima
@@ -3024,12 +3043,12 @@ team-tasks = { $n ->
 }
 
 # The start of the app (MOE-1273).
-hub-hello = Início
-hub-morning = Bom dia, { $name }
-hub-afternoon = Boa tarde, { $name }
-hub-evening = Boa noite, { $name }
-hub-looking = Vendo o que espera você…
-hub-now = { $waits ->
+home-hello = Início
+home-morning = Bom dia, { $name }
+home-afternoon = Boa tarde, { $name }
+home-evening = Boa noite, { $name }
+home-looking = Vendo o que espera você…
+home-now = { $waits ->
     [0] Nada espera você
     [one] 1 coisa espera você
    *[other] { $waits } coisas esperam você
@@ -3038,17 +3057,17 @@ hub-now = { $waits ->
     [one] 1 agente trabalhando
    *[other] { $works } agentes trabalhando
 }
-hub-waits = Esperando você
-hub-works = Trabalhando agora
-hub-ended = Terminou
-hub-chats = Conversas recentes
-hub-projects = Projetos
-hub-open = { $n ->
+home-waits = Esperando você
+home-works = Trabalhando agora
+home-ended = Terminou
+home-chats = Conversas recentes
+home-projects = Projetos
+home-open = { $n ->
     [0] nenhuma issue aberta
     [one] 1 issue aberta
    *[other] { $n } issues abertas
 }
-hub-calls = { $n ->
+home-calls = { $n ->
     [one] 1 espera você
    *[other] { $n } esperam você
 }
@@ -3061,7 +3080,7 @@ nav-up = Voltar
 # The code in the search (MOE-1277).
 rune-symbols = Código
 file-from = A partir da linha { $n } · ver desde o começo
-hub-ask = Pedir trabalho
+home-ask = Pedir trabalho
 
 # The copies of a project (MOE-1264).
 shelf-worktrees = Worktrees
@@ -3107,3 +3126,53 @@ set-less = Diminuir: { $name }
 set-more = Aumentar: { $name }
 gh-set-what = As issues daqui e as do GitHub andam juntas, nos dois sentidos.
 gh-set-private = Specs e notas ficam aqui, a não ser que você marque o spec de uma issue como público.
+set-grp-browser = Navegador dos agentes
+set-browser-engine = Motor de navegação dos agentes
+set-browser-engine-hint = As páginas dos agentes rodam em Chromium, num programa à parte, com cliques e digitação de verdade. Desligado, ou sem o motor baixado, elas usam a web view do sistema.
+set-browser-engine-files = Motor Chromium
+set-browser-engine-absent = Baixa { $download } MB e ocupa cerca de { $disk } MB no disco.
+set-browser-engine-download = Baixar
+set-browser-engine-getting = Baixando: { $done } de { $total } MB. Depois vem a extração.
+set-browser-engine-there = Instalado, CEF { $version }.
+set-browser-engine-remove = Remover
+set-browser-engine-failed = Não foi instalado: { $why }.
+set-browser-engine-again = Tentar de novo
+set-browser-engine-none = Ainda não há motor para este sistema.
+set-browser-engine-bare = Esta cópia do Moe foi feita sem os programas do motor.
+web-gone = O motor de navegação parou. A página se perdeu.
+web-restart = Iniciar de novo
+
+# The Hub (ADR 0198)
+hub-name = Hub
+hub-old-chats = Conversas antigas
+hub-old-none = Não há conversas antigas.
+hub-new = Novas
+hub-waits = Esperando você
+hub-answered = Respondido: { $answer }
+hub-settled = Resolvido
+hub-open-talk = Abrir conversa
+hub-accept = Li as consequências, pode seguir
+hub-empty = Os recados dos seus projetos chegam aqui. Chame um com @ para pedir algo.
+act-hub-open = Abrir o Hub
+act-hub-open-help = A conversa geral com todos os projetos.
+act-hub-old-chats = Conversas antigas
+act-hub-old-chats-help = As conversas soltas de antes do Hub.
+hub-more = { $n ->
+    [one] mais 1 mensagem
+   *[other] mais { $n } mensagens
+}
+hub-placeholder = Conversar no Hub
+hub-many-wait = { $rest ->
+    [0] { $n } issues esperam você: { $codes }.
+   *[other] { $n } issues esperam você: { $codes } e mais { $rest }. Todas estão no Início.
+}
+act-views = Views
+act-views-help = Mostra as páginas que o Moe tem abertas, para ver e tocar.
+view-title = Views
+view-none = Nenhuma página aberta. Quando um agente abrir uma, ela aparece aqui.
+view-untitled = Sem título
+view-agent = o agente está usando
+view-person = você está usando
+view-all = Todas as views
+view-type = Digite na página
+view-erase = Apagar

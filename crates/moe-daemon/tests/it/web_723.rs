@@ -284,12 +284,13 @@ fn route_enumeration_covers_the_static_routes() {
     let rig = Rig::new(Some(&dir));
     let open: Vec<_> = net::ROUTES.iter().filter(|r| r.access != Access::Token).collect();
     for r in &open {
-        assert!(matches!(r.access, Access::PairingCode | Access::PairingPage | Access::Static), "{r:?}");
-        assert!(r.access == Access::Static || r.path == net::PAIR_PATH || r.path == net::BROWSER_PAIR_PATH, "{r:?}");
+        assert!(matches!(r.access, Access::PairingCode | Access::PairingPage | Access::Static | Access::Ticket), "{r:?}");
+        assert!(matches!(r.access, Access::Static | Access::Ticket) || r.path == net::PAIR_PATH || r.path == net::BROWSER_PAIR_PATH, "{r:?}");
     }
     assert!(open.iter().filter(|r| r.access == Access::Static).count() >= 3, "/, /assets/, /icons/");
     for r in net::ROUTES {
         match r.access {
+            Access::Ticket => assert_eq!(rig.get(r.path).status, 403, "{}: nothing without the sandboxed page's upgrade", r.path),
             Access::Static => {
                 assert!(r.path == "/" || r.path.ends_with('/'), "a static row is the page or a prefix: {r:?}");
                 // Not upgradable, with or without a token.

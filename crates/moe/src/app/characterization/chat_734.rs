@@ -314,7 +314,7 @@ fn no_message_draws_an_avatar(cx: &mut gpui::TestAppContext) {
         Item::Tool(tool("execute", "ls", ToolStatus::Done)),
         Item::Tool(tool("execute", "pwd", ToolStatus::Done)),
         agent("Olá, sou a resposta."),
-        Item::BotReply { bot: "custom".into(), name: "Loja".into(), avatar: Some("L".into()), text: "resposta do bot".into(), at: 0, tools: 0 },
+        Item::BotReply { bot: "custom".into(), name: "Loja".into(), avatar: Some("L".into()), text: "resposta do bot".into(), at: 0, tools: 0, post: None },
     ];
     let (_, vcx, _) = chat(cx, "c734-face", items, false, false, WIN, "bot-reply");
     assert!(!drawn(vcx, "answer-face") && !drawn(vcx, "bot-face"), "no face beside an answer, no badge over a bot's reply");
@@ -334,7 +334,7 @@ fn old_kinds_of_item_still_draw(cx: &mut gpui::TestAppContext) {
         Item::Unknown,
         Item::User { text: "[moe] Since the last notice: #1 → done, #2 → ready\nsegunda linha".into(), images: vec![], files: vec![], at: 0, system: Some("note".into()) },
         Item::Error { text: "Connection lost · try again".into() },
-        Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: Some("F".into()), text: "resposta antiga".into(), at: 0, tools: 0 },
+        Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: Some("F".into()), text: "resposta antiga".into(), at: 0, tools: 0, post: None },
         agent("fim"),
     ];
     let (m, vcx, _) = chat(cx, "c734-old", items, false, false, WIN, "answer");

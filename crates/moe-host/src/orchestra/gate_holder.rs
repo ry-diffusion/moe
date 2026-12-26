@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 /// Past this a record is ignored.
 const TOO_OLD_SECS: i64 = 24 * 3600;
 const POLL: Duration = Duration::from_millis(100);
+const UNREAD_TRIES: u32 = 40;
+const UNREAD_WAIT: Duration = Duration::from_millis(25);
 
 /// What a card gate must match to be the one already running.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,13 +88,28 @@ fn alive(pid: u32) -> bool {
     }
 }
 
-/// The record's pid may have been given to another process since: its command line names the run.
+/// The record's pid may have been given to another process since: its command line names the run. On a busy machine that line cannot
+/// be read for a moment, and a living gate taken for a dead one would be started twice.
 fn is_ours(r: &Record) -> bool {
+    for _ in 0..UNREAD_TRIES {
+        if let Some(line) = last_argument(r.pid) {
+            return line.contains(&r.id);
+        }
+        if !alive(r.pid) {
+            return false;
+        }
+        std::thread::sleep(UNREAD_WAIT);
+    }
+    tracing::warn!(pid = r.pid, "the command line of a gate's process cannot be read: taken for another's");
+    false
+}
+
+fn last_argument(pid: u32) -> Option<String> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
     let mut sys = sysinfo::System::new();
-    let pid = Pid::from_u32(r.pid);
+    let pid = Pid::from_u32(pid);
     sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), ProcessRefreshKind::new().with_cmd(UpdateKind::Always));
-    sys.process(pid).and_then(|p| p.cmd().last()).is_some_and(|a| a.to_string_lossy().contains(&r.id))
+    sys.process(pid).and_then(|p| p.cmd().last()).map(|a| a.to_string_lossy().into_owned())
 }
 
 fn state(card: i64, r: &Record) -> State {
@@ -132,6 +149,9 @@ pub fn take_up(keep: &Keep, plan: &str) -> bool {
         && state(keep.card, &r) != State::Gone
     {
         return true;
+    }
+    if let Some(r) = read(keep.card) {
+        tracing::warn!(card = keep.card, pid = r.pid, alive = alive(r.pid), same_commit = r.head == keep.head, same_epoch = r.epoch == keep.epoch, same_plan = r.plan == plan, "the gate on the disk is not taken up");
     }
     if read(keep.card).is_some_and(|r| r.head == keep.head && r.epoch == keep.epoch && r.plan != plan) {
         // `held` let the restart through for this commit; a redo for another plan counts like any other.

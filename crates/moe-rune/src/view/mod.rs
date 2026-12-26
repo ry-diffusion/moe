@@ -32,7 +32,7 @@ mod create;
 mod files;
 pub mod github;
 mod group;
-mod hub;
+mod home;
 mod inbox;
 mod panel;
 pub(crate) mod phone;
@@ -46,6 +46,7 @@ mod sidebar;
 mod slow_io;
 mod talk;
 mod team;
+mod views;
 pub(crate) use talk::ask::meet;
 
 pub(crate) use conversation::{rows_key, talk_key};
@@ -119,8 +120,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if list {
         let page = sidebar::sidebar(s, &k, &mut layer);
         comes(page)
-    } else if s.hub {
-        let page = hub::page(s, &k, &mut layer);
+    } else if s.views.page {
+        let page = views::page(s, &k, &mut layer);
+        comes(page)
+    } else if s.home {
+        let page = home::page(s, &k, &mut layer);
         comes(page)
     } else if s.model.create.shown {
         create::screen(s, &k, &mut layer)
@@ -128,7 +132,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let page = board::board(s, &k, &mut layer);
         comes(page)
     } else if s.model.conversation().is_none() {
-        let page = hub::page(s, &k, &mut layer);
+        let page = home::page(s, &k, &mut layer);
         comes(page)
     } else {
         conversation::conversation(s, &k, &mut layer, float, cx.window_size())
@@ -186,6 +190,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     group::over_narrow(s, &k, &mut layer, cx.window_size());
     team::over(s, &k, &mut layer, cx.window_size());
     group::ask(s, &k, &mut layer, cx.window_size());
+    group::old_chats(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
     let in_pane = crate::panel::is_visible(s, moe_core::tiles::Pane::Browser);
     crate::agent_browser::offstage(s, in_pane, &mut layer);
@@ -386,6 +391,10 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::RuleExists) => s.i18n.t("mem-exists"),
         Some(Reason::CardWithPerson) => s.i18n.t("why-card-with-person"),
         Some(Reason::MessageNotFound) => s.i18n.t("why-message-gone"),
+        Some(Reason::DesignChanged) => s.i18n.t("why-design-changed"),
+        Some(Reason::AppNewer) => s.i18n.t("why-design-app-newer"),
+        Some(Reason::EditorMissing) => s.i18n.t("why-design-editor"),
+        Some(Reason::NotThroughAnother) => s.i18n.t("why-design-through"),
         Some(Reason::TurnRunning) => s.i18n.t("why-turn-running"),
         Some(Reason::CheckpointMissing) => s.i18n.t("why-no-checkpoint"),
         // Which file and why is only in what the Host says.

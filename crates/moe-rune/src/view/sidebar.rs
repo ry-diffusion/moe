@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use moe_core::code;
 use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::containers::on_shell;
-use moe_kit::controls::{Tone, icon_tabs};
+use moe_kit::controls::Tone;
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
 use moe_kit::tree::{
@@ -35,7 +35,7 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{Filter, Mark, Part, Row, Tab, Times, Tool, drop_on, folder, unix_now};
+use crate::tree::{Filter, Mark, Part, Row, Times, Tool, drop_on, folder, unix_now};
 
 const FILTER: &str = "filter";
 const TREE: &str = "sessions";
@@ -52,7 +52,6 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .items_center()
             .child(name.color(k.c.text_base))
             .child(el().grow(1.0))
-            .child(lists(s, k))
     } else {
         controls(s, k, layer)
     };
@@ -117,7 +116,6 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(action_button(s, k, "nav-back", &icons::CARET_LEFT))
         .children(action_button(s, k, "nav-forward", &icons::CARET_RIGHT))
         .children(space)
-        .child(lists(s, k))
 }
 
 /// The column of the projects at the left of the sidebar, under the window's bar: all of them, then each in the order of the list, with a rule
@@ -131,7 +129,8 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
     let projects = s.model.grouped();
     let layout = projects.and_then(|p| p.layout.clone()).unwrap_or_default();
     let listed = projects.map(|p| p.projects.as_slice()).unwrap_or_default();
-    let now = (s.model.tab == Tab::Code).then(|| s.model.focused());
+    let in_hub = crate::hub::is_open(s);
+    let now = (!in_hub).then(|| s.model.focused());
     let home = Tile {
         name: i.t("gcol-all"),
         glyph: Glyph::Icon(&icons::HOUSE),
@@ -141,9 +140,26 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
     let mut tiles = vec![group_tile(k, "rail-home", home, |b| {
         b.on_press(|s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::Focus(None));
-            s.hub = true;
+            s.home = true;
         })
     })];
+    if let Some(mark) = crate::hub::mark(s) {
+        let hub = Tile {
+            name: match mark.waits {
+                0 => i.t("hub-name"),
+                n => i.ta(
+                    "rune-tab-waiting",
+                    &[("name", i.t("hub-name").into()), ("n", n.into())],
+                ),
+            },
+            glyph: Glyph::Icon(&icons::CHAT_CIRCLE),
+            on: in_hub,
+            waits: (mark.waits + mark.new > 0).then_some(mark.waits > 0),
+        };
+        tiles.push(group_tile(k, "rail-hub", hub, |b| {
+            b.on_press(crate::hub::open)
+        }));
+    }
     let rule = || {
         el().w(GCOL_RULE)
             .h(LINE)
@@ -218,28 +234,6 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
     )
 }
 
-/// The two lists. Each says how many of its sessions wait for the person, so the one that is not open is not forgotten.
-fn lists(s: &State, k: &Kit) -> El {
-    let named = |id: &str, waits: usize| {
-        let name = s.i18n.t(id);
-        if waits == 0 {
-            return name;
-        }
-        let said = [("name", name.into()), ("n", waits.into())];
-        s.i18n.ta("rune-tab-waiting", &said)
-    };
-    let [chats, code] = s.model.waiting;
-    let all = [
-        (named("tab-chat", chats), &icons::CHAT_CIRCLE, chats > 0),
-        (named("tab-code", code), &icons::CODE, code > 0),
-    ];
-    let on = usize::from(s.model.tab == Tab::Code);
-    icon_tabs(k, "tabs", &all, on, |s: &mut State, i, tx: &mut Tx| {
-        let to = if i == 0 { Tab::Chats } else { Tab::Code };
-        s.send(tx.clock(), Event::Tab(to));
-    })
-}
-
 /// The search, where the current interface has its field.
 fn find(s: &State, k: &Kit) -> Option<El> {
     let a = actions::find("search")?;
@@ -276,11 +270,10 @@ fn find(s: &State, k: &Kit) -> Option<El> {
 /// The name of the list, which opens the choice of what it shows, and how many are at work.
 fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let i = &s.i18n;
-    let of = s.model.focused().filter(|_| s.model.tab == Tab::Code);
-    let mut words = match (s.model.tab, of) {
-        (Tab::Chats, _) => i.t("chats"),
-        (Tab::Code, None) => i.t("projects"),
-        (Tab::Code, Some(path)) => project::name(s, path),
+    let of = s.model.focused();
+    let mut words = match of {
+        None => i.t("projects"),
+        Some(path) => project::name(s, path),
     };
     let mark = of.map(|p| project_mark(k, folder(p), logo_of(s, p), PROJECT_ICON));
     let only = match s.model.filter {
@@ -417,10 +410,9 @@ fn list(s: &State, k: &Kit) -> El {
 fn rows(s: &State, k: &Kit) -> El {
     let rows = s.model.rows.clone();
     if rows.is_empty() {
-        let id = match (s.model.filter, s.model.tab) {
-            (Filter::All, Tab::Chats) => "rune-chats-none",
-            (Filter::All, Tab::Code) => "set-connect-sessions-none",
-            (Filter::Waiting, _) => "rune-waiting-none",
+        let id = match s.model.filter {
+            Filter::All => "set-connect-sessions-none",
+            Filter::Waiting => "rune-waiting-none",
             _ => "rune-filter-none",
         };
         let words = text(s.i18n.t(id)).font(k.ty.text_small);
@@ -579,7 +571,7 @@ pub(super) fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
             crate::settings::form::close(s);
             s.files.shelf = None;
             s.inbox = !s.inbox;
-            s.hub = false;
+            s.home = false;
         }
         Tool::Shelf(shelf) => crate::files::open(s, tx.clock(), shelf),
         Tool::Board if s.inbox || s.files.shelf.is_some() => {

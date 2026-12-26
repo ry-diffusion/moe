@@ -126,6 +126,9 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
         return el();
     };
     let group = t.is_group() && is_message(first);
+    if group && let Some(fold) = group::folded(t, from) {
+        return fold;
+    }
     let body = match first {
         message if group => group::message(t, from, message),
         Item::Tool(tool) if to - from == 1 => steps::step(t, from, tool),

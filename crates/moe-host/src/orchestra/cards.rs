@@ -17,6 +17,7 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
     let r = match role {
         // Card #669: a group chat is answered by the project's orchestrator and by nobody else (a chat session may do the rest, not this).
         _ if tool == "chat_reply" && role != "coordinator" => Err("only the project's orchestrator answers a group chat with chat_reply".into()),
+        _ if tool == "hub_post" && role != "coordinator" => Err("only a project's orchestrator posts in the Hub".into()),
         // A bot without the board tools (card #616, ADR 0083): conversation only; it cannot touch the board, other sessions or the app.
         // A bot never creates cards or touches sessions itself (ADR 0007: the orchestrator decides which cards exist). The one that may reach
         // the orchestrator (Moe) sends it the request with `send_message`; the others cannot even do that.

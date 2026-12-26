@@ -21,6 +21,7 @@ impl Host {
         if hub.idle() {
             return;
         }
+        self.hub_sync();
         let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
         let mut work = hub.take_deferred();
         work.extend(hub.take_commands().into_iter().map(|(cid, id, cmd)| (cid, id, cmd, 0)));
@@ -150,6 +151,13 @@ fn tail_of(items: &moe_core::Items) -> Vec<moe_proto::Item> {
     items.iter().skip(items.len().saturating_sub(TAIL)).cloned().collect()
 }
 
+fn posts_of(info: &moe_proto::SessionInfo, items: &moe_core::Items) -> Vec<(usize, moe_proto::Item)> {
+    if info.place.as_ref().is_none_or(|p| p.hub.is_none()) {
+        return Vec::new();
+    }
+    items.iter().enumerate().filter(|(_, i)| matches!(i, moe_proto::Item::BotReply { post: Some(_), .. })).map(|(i, it)| (i, it.clone())).collect()
+}
+
 fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenSession>) -> Vec<moe_proto::Event> {
     use moe_proto::Event;
     let mut out = Vec::new();
@@ -174,7 +182,8 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         let (items, key) = (&s.transcript().items, info.session_id.clone());
         let Some(old) = seen.get_mut(&key) else {
             out.push(Event::SessionUpserted { session: info.clone() });
-            seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), tail: tail_of(items), open_permissions: Vec::new(), quick });
+            let posts = posts_of(&info, items);
+            seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), tail: tail_of(items), open_permissions: Vec::new(), posts, quick });
             continue;
         };
         // A transcript that just came in from the store is not an append: followers read it by page.
@@ -224,6 +233,14 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
                 old.open_permissions.push(index);
             }
         }
+        let posts = posts_of(&info, items);
+        for (index, item) in &posts {
+            if *index < old.items && !resent.contains(index) && old.posts.iter().any(|(i, was)| i == index && was != item) {
+                out.push(Event::ItemUpdated { session_id: key.clone(), index: *index, item: item.clone() });
+                resent.push(*index);
+            }
+        }
+        old.posts = posts;
         // An answered request that is no longer the last item still changed: say so once.
         let last = items.len().wrapping_sub(1);
         let answered: Vec<usize> = old.open_permissions.iter().copied().filter(|i| !matches!(items.get(*i), Some(moe_proto::Item::Permission(p)) if p.answer.is_none())).collect();

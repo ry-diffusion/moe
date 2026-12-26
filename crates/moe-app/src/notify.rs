@@ -137,8 +137,19 @@ fn silent_turn(role: &str, turn_started_by: Option<&str>) -> bool {
     matches!(role, "worker" | "reviewer") || (role == "coordinator" && turn_started_by == Some("note"))
 }
 
-/// What is there to tell. `autopilot`: whether the project of this session is on Autopilot.
-pub fn input(all: &dyn SessionsRead, cards: &[moe_db::Card], (enabled, focused): (bool, bool), current: Option<u64>, autopilot: impl Fn(u64) -> bool) -> Input {
+/// The messages of the Hub the person has not seen. The ones Moe posted for what waits are left out: the wait itself is told.
+fn unread<'a>(items: impl Iterator<Item = &'a Item>, seen: usize) -> Vec<String> {
+    items
+        .skip(seen)
+        .filter_map(|it| match it {
+            Item::BotReply { name, text, post, .. } if post.as_ref().is_none_or(|p| p.wait.is_none() && p.to.is_none()) => Some(format!("{name}: {text}")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What is there to tell. `hub`: the Hub's session and how much of it was seen. `autopilot`: whether the project of this session is on Autopilot.
+pub fn input(all: &dyn SessionsRead, cards: &[moe_db::Card], (enabled, focused): (bool, bool), current: Option<u64>, hub: Option<(u64, usize)>, autopilot: impl Fn(u64) -> bool) -> Input {
     let sessions = all
         .all()
         .filter(|s| listed(s.archived(), s.role()))
@@ -148,15 +159,19 @@ pub fn input(all: &dyn SessionsRead, cards: &[moe_db::Card], (enabled, focused):
                 && autopilot(s.id()),
             title: s.title().to_string(),
             running: s.running(),
-            pending: s
-                .transcript()
-                .items
-                .iter()
-                .filter_map(|it| match it {
-                    Item::Permission(p) if p.answer.is_none() => Some(p.questions.first().map_or_else(|| p.command.clone().unwrap_or_else(|| p.title.clone()), |q| q.question.clone())),
-                    _ => None,
-                })
-                .collect(),
+            pending: match hub {
+                // What is new in the Hub counts as waiting to be read.
+                Some((id, seen)) if id == s.id() => unread(s.transcript().items.iter(), seen),
+                _ => s
+                    .transcript()
+                    .items
+                    .iter()
+                    .filter_map(|it| match it {
+                        Item::Permission(p) if p.answer.is_none() => Some(p.questions.first().map_or_else(|| p.command.clone().unwrap_or_else(|| p.title.clone()), |q| q.question.clone())),
+                        _ => None,
+                    })
+                    .collect(),
+            },
             // Only the start is ever shown (`short`), so a long answer is not cloned in full every tick.
             last: s.transcript().items.iter().rev().find_map(|it| if let Item::Agent { text, .. } = it { Some(text.chars().take(LAST_CHARS).collect()) } else { None }).unwrap_or_default(),
         })
@@ -180,6 +195,13 @@ mod tests {
         let mut st = State::default();
         step(&mut st, i);
         st
+    }
+
+    #[test]
+    fn only_the_unseen_messages_of_the_hub_that_moe_did_not_post_for_a_wait_are_news() {
+        let said = |text: &str, wait| Item::BotReply { bot: "project:/p".into(), name: "p".into(), avatar: None, text: text.into(), at: 0, tools: 0, post: Some(Box::new(moe_core::Post { wait, ..Default::default() })) };
+        let all = [said("old", None), said("new", None), said("waits", Some(moe_core::Wait::Card))];
+        assert_eq!(unread(all.iter(), 1), ["p: new"]);
     }
 
     #[test]

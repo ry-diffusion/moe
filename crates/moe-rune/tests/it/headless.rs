@@ -40,6 +40,11 @@ const EVERY_WAY: &[&str] = &[
     "group-waits",
     "group-failed",
     "group-alone",
+    "hub-empty",
+    "hub",
+    "hub-waits",
+    "hub-old",
+    "hub-talk",
     "group-offline",
     "bot",
     "bot-waits",
@@ -784,6 +789,11 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "migrate-to-codex + pick-migrate-claude-opus-5 + migrate-yes",
         ),
+        ("hub-empty", "3", "Os recados dos seus projetos"),
+        ("hub", "3", "Respondido: Pode"),
+        ("hub-waits", "3", "post-option-5-0 + post-open-5"),
+        ("hub-talk", "3", "hub-more-4"),
+        ("hub-old", "3", "old-chat-s4"),
     ];
     for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
         assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");

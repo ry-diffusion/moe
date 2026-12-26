@@ -17,12 +17,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use moe_engine::wire::VIEW_KIND;
 use moe_proto::wire::StreamFrame;
 use moe_proto::{ErrorCode, Event, ProtoError, StreamOpened};
 
 pub use moe_proto::mux::{DEFAULT_CREDIT_WINDOW, MAX_STREAM_CHUNK, TERM_KIND};
 
 use crate::policy::Scope;
+use crate::views::{Viewing, Views};
 
 /// Open streams per device, across all its connections (ADR 0049 section 6: a cap on concurrent streams per device).
 pub const MAX_STREAMS_PER_DEVICE: usize = 16;
@@ -39,6 +41,11 @@ pub trait Backend: Send {
     fn read(&mut self, max: usize) -> Read;
     /// How many of the bytes written have now been dealt with (the client may send that many more).
     fn consumed(&mut self) -> usize;
+    /// Whether the device may control, as it is before each [`Self::write`]: for a kind that needs only `read` to open and takes
+    /// input that needs more (a view).
+    fn may_control(&mut self, may: bool) {
+        let _ = may;
+    }
     /// Resizes the terminal behind the stream (kinds that are not a terminal refuse).
     fn resize(&mut self, cols: u16, rows: u16) -> Result<(), ProtoError> {
         let _ = (cols, rows);
@@ -207,6 +214,7 @@ pub struct Mux {
     next_id: u32,
     strays: u32,
     roots: Option<Roots>,
+    views: Option<Arc<Views>>,
 }
 
 /// Why a resize was not done.
@@ -218,13 +226,20 @@ pub enum ResizeError {
 
 impl Mux {
     pub fn new(device: &str, cfg: StreamsConfig, registry: Arc<Registry>) -> Self {
-        Self { device: device.to_string(), cfg, registry, streams: BTreeMap::new(), next_id: 1, strays: 0, roots: None }
+        Self { device: device.to_string(), cfg, registry, streams: BTreeMap::new(), next_id: 1, strays: 0, roots: None, views: None }
     }
 
     /// The Host's project folders, for the kinds that start in one.
     #[must_use]
     pub fn with_roots(mut self, roots: Option<Roots>) -> Self {
         self.roots = roots;
+        self
+    }
+
+    /// The views of this Host, for the `view` kind.
+    #[must_use]
+    pub fn with_views(mut self, views: Option<Arc<Views>>) -> Self {
+        self.views = views;
         self
     }
 
@@ -245,6 +260,7 @@ impl Mux {
     /// The refusal is the typed error to answer with.
     pub fn open(&mut self, kind: Option<&str>, port: u16, scope: Scope) -> Result<(StreamOpened, String), ProtoError> {
         let (name, need) = match kind {
+            Some(VIEW_KIND) if self.views.is_some() => (VIEW_KIND, Scope::Read),
             Some(kind) => {
                 let need = self.cfg.kinds.need(kind).ok_or_else(|| ProtoError::new(ErrorCode::NotAvailable, format!("stream kind {kind:?} is not served by this daemon")))?;
                 (kind, need)
@@ -261,7 +277,12 @@ impl Mux {
             .registry
             .acquire(&self.device, self.cfg.max_per_device)
             .ok_or_else(|| ProtoError::new(ErrorCode::Busy, format!("this device already has {} streams open", self.cfg.max_per_device)))?;
-        let backend = match kind {
+        let backend: Box<dyn Backend> = match kind {
+            Some(VIEW_KIND) if self.views.is_some() => {
+                let looking = self.views.as_ref().and_then(|v| v.look(port));
+                let looking = looking.ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "there is no such view"))?;
+                Box::new(Viewing::new(looking))
+            }
             Some(kind) => {
                 let roots = self.roots.as_ref().map_or_else(Vec::new, |r| r());
                 self.cfg.kinds.open_in(kind, port, &roots)?
@@ -335,6 +356,7 @@ impl Mux {
         }
         s.next_in_seq = s.next_in_seq.wrapping_add(1);
         s.in_left -= f.data.len() as u64;
+        s.backend.may_control(scope == Scope::Control);
         s.backend.write(&f.data);
         Ok(())
     }

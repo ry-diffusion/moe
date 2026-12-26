@@ -48,7 +48,7 @@ pub mod worktree;
 pub use adr::*;
 pub use council::{Subject, council_roster, fsd_enabled};
 pub use autopilot::{autopilot_enabled, set_autopilot};
-pub use consequences::{Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations, acknowledge_consequences};
+pub use consequences::{Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations, acknowledge_consequences, needs_acknowledgement};
 pub use gates::*;
 pub use machine_wip::{MachineLoad, machine_limit, machine_of, machine_waiting, set_machine_limit, set_machine_waiting};
 pub use prompts::*;

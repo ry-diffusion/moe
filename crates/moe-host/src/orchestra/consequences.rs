@@ -105,6 +105,11 @@ pub fn acknowledge_consequences(c: &Card) -> Result<String, String> {
     Ok(if wrote { format!("consequences acknowledged on card {}", c.code()) } else { format!("card {} needs no acknowledgement (none pending)", c.code()) })
 }
 
+/// Whether the card waits for the user's go-ahead on its consequences.
+pub fn needs_acknowledgement(c: &Card) -> bool {
+    gate_report(c).is_some_and(|r| (r.irreversible || r.max_axis() >= cq::GATE_AT) && !ack_stored(c))
+}
+
 pub fn spec_report(c: &Card) -> Option<Report> {
     load(c.id, "spec").filter(|(rev, _)| *rev == spec_key(c)).map(|(_, r)| r)
 }

@@ -13,6 +13,7 @@ moe-app.workspace = true
 moe-core.workspace = true
 moe-daemon.workspace = true
 moe-db.workspace = true
+moe-engine.workspace = true
 moe-host.workspace = true
 moe-i18n.workspace = true
 moe-kit.workspace = true

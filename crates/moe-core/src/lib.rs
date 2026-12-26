@@ -1,6 +1,7 @@
 //! Window-free core of Moe: the chat transcript built from ACP updates, and the
 //! orchestrator that reads a finished turn and decides what happens next.
 
+pub mod agent_page;
 pub mod ansi;
 pub mod artifact;
 pub mod attach;

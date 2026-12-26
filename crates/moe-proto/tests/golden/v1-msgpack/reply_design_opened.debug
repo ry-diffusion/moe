@@ -1,0 +1,20 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: DesignOpened(
+            DesignOpened {
+                page: "/view/design/",
+                socket: "/view/s/t1/?file=f1&token=k1",
+                local: None,
+                edit: true,
+            },
+        ),
+    },
+}

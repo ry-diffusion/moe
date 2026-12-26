@@ -114,7 +114,7 @@ pub struct Form {
     /// What is typed for the orchestrator.
     pub ask: TextEdit,
     /// The project what is asked for at the start of the app goes to, when it was picked.
-    pub hub_to: Option<String>,
+    pub home_to: Option<String>,
     /// What is decided about the open card. Until it ends: the card it was sent for, and the write that has it.
     pub decision: TextEdit,
     decided: Option<(i64, u64)>,
@@ -711,12 +711,12 @@ pub(crate) fn asked_projects(s: &State) -> Vec<String> {
 /// The one that what is asked at the start goes to: the one picked, or the first.
 pub(crate) fn asks_of(s: &State) -> Option<String> {
     let all = asked_projects(s);
-    let picked = s.board.hub_to.clone().filter(|p| all.contains(p));
+    let picked = s.board.home_to.clone().filter(|p| all.contains(p));
     picked.or_else(|| all.into_iter().next())
 }
 
 /// Sends it to the orchestrator of that project, and goes to the issues, where what comes of it shows.
-pub(crate) fn ask_from_hub(s: &mut State, tx: &mut Tx) {
+pub(crate) fn ask_from_home(s: &mut State, tx: &mut Tx) {
     if s.board.ask.text.trim().is_empty() {
         return;
     }

@@ -53,7 +53,7 @@ impl Page {
 /// The page on the screen, when it is of the project the list is narrowed to.
 fn page(s: &State) -> Option<(String, Page)> {
     let of = s.model.focused()?;
-    let page = if s.hub || s.list || s.settings.page.is_some() || s.model.create.shown {
+    let page = if s.home || s.list || s.settings.page.is_some() || s.model.create.shown {
         return None;
     } else if s.inbox {
         Page::Inbox

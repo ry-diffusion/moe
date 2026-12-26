@@ -118,6 +118,10 @@ pub struct Remote {
     /// The Moes that are opened through this one, and the one this Moe is opened through (ADR 0192).
     links: Links,
     offer: Mutex<Option<Offer>>,
+    /// The designs open in the web editor (ADR 0196).
+    designs: Arc<crate::design::Designs>,
+    /// The pages of this Host's engine (ADR 0197).
+    views: std::sync::OnceLock<Arc<crate::views::Views>>,
 }
 
 impl Remote {
@@ -127,7 +131,17 @@ impl Remote {
         let data_dir = moe_host::settings::data_dir();
         // A test reaches no machine: it gives a script of its own.
         let ssh = if moe_host::IN_MEMORY_STORE { "/nonexistent/ssh" } else { "ssh" };
-        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None), pairing: Mutex::new(None), data_dir, ssh: Mutex::new(ssh.into()), links: Links::default(), offer: Mutex::new(None) })
+        let designs = crate::design::Designs::new(&data_dir);
+        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None), pairing: Mutex::new(None), data_dir, ssh: Mutex::new(ssh.into()), links: Links::default(), offer: Mutex::new(None), designs, views: std::sync::OnceLock::new() })
+    }
+
+    /// Before a connection is served: what its view commands and streams reach.
+    pub fn set_views(&self, views: Arc<crate::views::Views>) {
+        let _ = self.views.set(views);
+    }
+
+    pub fn views(&self) -> Option<Arc<crate::views::Views>> {
+        self.views.get().cloned()
     }
 
     /// The one of a Moe with no window: the prompt is of the desktop, so only [`Remote::listen`] opens the listener (ADR 0049 section 7.1).
@@ -154,6 +168,11 @@ impl Remote {
         self.hang_up();
         let server = self.slot().take();
         drop(server);
+        self.designs.stop();
+    }
+
+    pub fn designs(&self) -> &Arc<crate::design::Designs> {
+        &self.designs
     }
 
     pub fn links(&self) -> &Links {

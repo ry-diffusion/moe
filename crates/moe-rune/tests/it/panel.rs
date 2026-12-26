@@ -109,13 +109,13 @@ fn drawn_in(of: Scenario, size: (f32, f32), then: impl Fn(&mut State)) -> Runtim
     let mut rt = app(state(of)).headless_runtime(size, Env::new(false, 1.0));
     run(&mut rt);
     if of == Scenario::Group {
-        // It is in the list of chats: the first half of the switch.
-        let [x, y, w, h] = get(&rt, "tabs").expect("the switch").rect;
-        rt.pointer_down(x + w / 4.0, y + h / 2.0);
-        rt.pointer_up(x + w / 4.0, y + h / 2.0);
+        // A conversation about no project is one of the old ones, listed in the Hub.
+        rt.update(|s, _| s.surface = Some(moe_rune::app::Surface::OldChats));
         run(&mut rt);
+        rt.click("old-chat-s0");
+    } else {
+        rt.click("session-s0");
     }
-    rt.click("session-s0");
     run(&mut rt);
     rt.update(|s, _| then(s));
     run(&mut rt);

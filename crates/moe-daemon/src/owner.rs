@@ -14,6 +14,7 @@ use moe_proto::client::Client;
 use crate::ask::Ask as _;
 use crate::pump::Pump;
 use crate::remote::{LocalAuth, Remote};
+use crate::views::{Installed, Views};
 use crate::window::{Waker, WindowClient};
 use crate::{DaemonError, auth, cli, mcp, ports, pump, remote};
 
@@ -57,6 +58,7 @@ pub struct Running {
     #[cfg(unix)]
     local: Result<crate::local::LocalServer, String>,
     remote: Result<Arc<Remote>, String>,
+    views: Arc<Views>,
     pump: Pump,
     sock: PathBuf,
     hub: Hub,
@@ -114,7 +116,8 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
     handle.call("startup", Host::startup).ok_or(DaemonError::Mcp("the Host actor did not start".into()))?;
     // Before a client asks for the projects: their icons are looked for on a thread of their own (MOE-1179).
     handle.post_named("discover_icons", Host::discover_icons);
-    mcp::listen(&sock, handle.clone(), hub.clone(), app)?;
+    let views = Views::new(Box::new(Installed::new(&data_dir, app.is_none())));
+    mcp::listen(&sock, handle.clone(), hub.clone(), app, views.clone())?;
 
     // Without the devices or the local channel the Host still does its work, so a failure is only told.
     // In a test build the rest of the store is in memory, and so is this.
@@ -135,6 +138,9 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
             None => Remote::headless(auth, hub.clone(), roots),
         }
     });
+    if let Ok(remote) = &remote {
+        remote.set_views(views.clone());
+    }
     #[cfg(unix)]
     let local = remote
         .clone()
@@ -144,6 +150,7 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
         #[cfg(unix)]
         local,
         remote,
+        views,
         pump,
         sock,
         hub,
@@ -187,12 +194,18 @@ impl Running {
         None
     }
 
+    /// The pages of this owner's engine.
+    pub fn views(&self) -> Arc<Views> {
+        self.views.clone()
+    }
+
     /// Makes clients for a window of this process. It holds nothing of the owner that would keep it from ending.
     pub fn clients(&self) -> impl Fn(Waker) -> Box<dyn Client + Send> + Send + Sync + 'static {
         let (handle, hub) = (self.handle(), self.hub.clone());
         let remote = self.remote.as_ref().ok().cloned();
         let ports = ports::Ports::announced(ports::of_host(&handle));
-        move |waker| Box::new(WindowClient::open(&handle, &hub, remote.as_ref(), ports.clone(), waker))
+        let views = self.views.clone();
+        move |waker| Box::new(WindowClient::open(&handle, &hub, remote.as_ref(), views.clone(), ports.clone(), waker))
     }
 
     /// Closes the doors, saves and ends. The agents go on under their holders (ADR 0003), and the store is free when this returns.
@@ -203,6 +216,7 @@ impl Running {
         #[cfg(unix)]
         drop(self.local);
         self.pump.stop();
+        self.views.shutdown();
         let saved = moe_host::lifecycle::quit_save(&self.actor.handle());
         tracing::info!(ms = u64::try_from(saved.1.as_millis()).unwrap_or(u64::MAX), stats = ?saved.0, "quit save done");
         let _ = std::fs::remove_file(&self.sock);

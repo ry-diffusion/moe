@@ -17,7 +17,7 @@ fn group(name: &str) -> (Rig, String) {
         h.agent_command = Some(AgentCommand { bin: "/bin/cat".into(), args: vec![] });
         let chat = h.sessions.iter_mut().find(|s| s.key == mine).unwrap();
         chat.cwd = data_dir().join("chats");
-        chat.t.items.push(Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: "Which\none?".into(), tools: 0, at: 2 });
+        chat.t.items.push(Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: "Which\none?".into(), tools: 0, at: 2, post: None });
     });
     (r, key)
 }

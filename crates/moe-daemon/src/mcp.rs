@@ -13,6 +13,7 @@ use moe_host::terminals;
 use crate::DaemonError;
 use crate::ask::Ask as _;
 use crate::owner::App;
+use crate::views::Views;
 
 /// Whether the daemon answers `tool`: the shared handler's tools (card #561 moved the board tools and `start_session` into it).
 pub fn serves(tool: &str) -> bool {
@@ -29,8 +30,13 @@ fn unavailable(tool: &str) -> String {
 }
 
 /// `app`: what serves the tools that need one (the terminals, `restart_app`).
-pub fn listen(sock: &Path, host: HostHandle, hub: moe_host::hub::Hub, app: Option<Arc<dyn App>>) -> Result<(), DaemonError> {
+pub fn listen(sock: &Path, host: HostHandle, hub: moe_host::hub::Hub, app: Option<Arc<dyn App>>, views: Arc<Views>) -> Result<(), DaemonError> {
     moe_mcp::listen(sock, move |req, reply| {
+        // The browser's tools go to the views when there is an engine (ADR 0197); else to what a window has.
+        if req.tool.starts_with("browser_") && views.ready() {
+            let _ = reply.send(views_tool(&host, &views, &req));
+            return;
+        }
         let r = match &app {
             Some(app) if moe_host::mcp_board::window_only(&req.tool).is_some() => app_tool(&host, app, &req),
             _ => handle(&host, &hub, &req),
@@ -66,6 +72,20 @@ pub fn handle(h: &HostHandle, hub: &moe_host::hub::Hub, req: &moe_mcp::Request) 
         }
     }
     served.text
+}
+
+fn views_tool(h: &HostHandle, views: &Views, req: &moe_mcp::Request) -> Result<String, String> {
+    tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
+    let prep = h
+        .call("mcp_prepare", {
+            let (tool, args, from, token) = (req.tool.clone(), req.args.clone(), req.from.clone(), req.token.clone());
+            move |host| host.mcp_prepare(&tool, &args, from.as_deref(), token.as_deref())
+        })
+        .ok_or("moe is closing")?;
+    prep.refused?;
+    let sid = prep.auth.session.ok_or(terminals::NO_SESSION)?;
+    let key = h.read("browser_tool", move |host| host.session(sid).map(|s| s.key.clone())).flatten().ok_or("no such session")?;
+    views.tool(&key, &req.tool, &req.args)
 }
 
 /// The tools a daemon refuses and an app serves, on the connection's own thread: a shell may have to start, or be waited for.

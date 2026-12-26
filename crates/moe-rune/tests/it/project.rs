@@ -573,7 +573,8 @@ fn what_is_only_for_this_computer_is_off_on_a_remote_one_and_says_why() {
         (
             "new",
             &["new-project", "new-folder", "new-group", "new-idea"][..],
-            &["new-chat", "new-bot"][..],
+            // A bot is called beside a project, and none is open here (ADR 0198).
+            &["new-chat"][..],
         ),
         (
             "project-more-/exemplo/proj-a",

@@ -215,6 +215,8 @@ pub struct SeenSession {
     pub tail: Vec<moe_proto::Item>,
     /// Permission requests the followers saw and nobody answered yet (their transcript indices).
     pub open_permissions: Vec<usize>,
+    /// Of the Hub: its posts as the followers saw them, which change in place wherever they are (ADR 0198).
+    pub posts: Vec<(usize, moe_proto::Item)>,
     /// What `info` was built from that is not in `info` itself or is cheaper to compare: the items' revision, the parent, the folder and
     /// whether the transcript was loaded. A turn that finds all of it unchanged (and the same status, title, turns and tokens) skips the
     /// session: building its info scans the transcript, and the host does this for every session on every turn while a client follows.

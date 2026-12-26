@@ -18,7 +18,7 @@ use crate::app::{State, Surface};
 use crate::machines::called;
 use crate::model::Event;
 use crate::settings::{Page, form};
-use crate::tree::{Mark, Tab, Tool, archived, folder, hidden, in_chats, mark, project_of};
+use crate::tree::{Mark, Tool, archived, folder, hidden, in_chats, mark, project_of};
 use crate::writes::orchestrates;
 
 /// How many of the tasks that run on a machine are listed.
@@ -43,7 +43,7 @@ pub(super) fn fits(s: &State, window: (f32, f32)) -> bool {
 fn has(s: &State) -> bool {
     let m = &s.model;
     let setting = s.settings.page.is_some() || s.board.settings.is_some();
-    m.focused().is_some() && !setting && m.tab == Tab::Code && !m.create.shown && !is_open_group(s)
+    m.focused().is_some() && !setting && !m.create.shown && !is_open_group(s)
 }
 
 pub(super) fn shows(s: &State, window: (f32, f32)) -> bool {

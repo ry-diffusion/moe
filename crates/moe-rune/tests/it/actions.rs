@@ -136,6 +136,7 @@ fn ready_for(id: &str) -> Runtime<State> {
     let host = TestHost::new(match id.split('-').next() {
         Some("panel") if id == "panel-artifact" => Scenario::Artifacts,
         _ if id == "group-members" => Scenario::Group,
+        _ if id.starts_with("hub-") => Scenario::Hub,
         _ if id == "card-limit" => Scenario::MachinesFull,
         Some("run" | "watch") => Scenario::Cards,
         Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
@@ -166,17 +167,20 @@ fn ready_for(id: &str) -> Runtime<State> {
         "changes-",
         "tasks-",
     ];
-    if of_open.iter().any(|p| id.starts_with(p)) && id != "session-open" {
+    // A bot is called beside a project (ADR 0198).
+    if (of_open.iter().any(|p| id.starts_with(p)) && id != "session-open") || id == "chat-bot" {
         rt.click("session-s0");
         run(&mut rt, 1.0);
     }
+    if id == "hub-old-chats" {
+        rt.click("rail-hub");
+        run(&mut rt, 1.0);
+    }
     if id == "group-members" {
-        // It is in the list of chats: the first half of the switch.
-        let [x, y, w, h] = get(&rt, "tabs").expect("the switch").rect;
-        rt.pointer_down(x + w / 4.0, y + h / 2.0);
-        rt.pointer_up(x + w / 4.0, y + h / 2.0);
+        // A conversation about no project is one of the old ones, listed in the Hub.
+        rt.update(|s, _| s.surface = Some(Surface::OldChats));
         run(&mut rt, 0.5);
-        rt.click("session-s0");
+        rt.click("old-chat-s0");
         run(&mut rt, 1.0);
     }
     if id.starts_with("group-") && !matches!(id, "group-new" | "group-members") {

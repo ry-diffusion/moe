@@ -34,14 +34,6 @@ pub enum Filter {
     Archived,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tab {
-    /// The conversations about no project.
-    Chats,
-    #[default]
-    Code,
-}
-
 /// What the list of one project is made of, besides its orchestrator and who works for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
@@ -256,7 +248,6 @@ pub struct Look<'a> {
     pub sessions: &'a [SessionInfo],
     pub cards: Option<&'a Cards>,
     pub filter: Filter,
-    pub tab: Tab,
     /// What the person opened or closed in this window, by the key of the row.
     pub folds: &'a HashMap<String, bool>,
     /// The sessions that stopped working and were not opened since.
@@ -336,20 +327,18 @@ fn keeps(filter: Filter, s: &SessionInfo, mark: Mark) -> bool {
     }
 }
 
-/// How many sessions of this tab wait for the person, whatever the filter.
-pub fn waiting(look: &Look, tab: Tab) -> usize {
-    let here = |s: &&SessionInfo| !hidden(s) && !archived(s) && (tab == Tab::Chats) == in_chats(s);
+/// How many sessions of the projects wait for the person, whatever the filter.
+pub fn waiting(look: &Look) -> usize {
+    let here = |s: &&SessionInfo| !hidden(s) && !archived(s) && !in_chats(s);
     let waits = |s: &&SessionInfo| mark(s, look.cards, look.finished) == Mark::Waiting;
     look.sessions.iter().filter(here).filter(waits).count()
 }
 
-/// How many sessions of this tab are at work, whatever the filter.
+/// How many sessions of the projects are at work, whatever the filter.
 pub fn at_work(look: &Look) -> usize {
-    let here =
-        |s: &&SessionInfo| !hidden(s) && !archived(s) && (look.tab == Tab::Chats) == in_chats(s);
+    let here = |s: &&SessionInfo| !hidden(s) && !archived(s) && !in_chats(s);
     let all = look.sessions.iter().filter(here).filter(|s| running(s));
-    let focus = look.focus.filter(|_| look.tab == Tab::Code);
-    all.filter(|s| focus.is_none_or(|p| project_of(s, look.projects) == p))
+    all.filter(|s| look.focus.is_none_or(|p| project_of(s, look.projects) == p))
         .count()
 }
 
@@ -387,17 +376,13 @@ pub fn build(look: &Look) -> Vec<Row> {
         mark,
         archived: archived(s),
     };
-    let mut chats = Vec::new();
     // The Host's order holds inside each project; folders of no project go by name, so they do not move around.
     let mut of: BTreeMap<String, Under> = BTreeMap::new();
     let listed = |path: &String| look.projects.is_some_and(|p| p.projects.contains(path));
     for s in look.sessions.iter().filter(|s| !hidden(s)) {
         let mark = mark(s, look.cards, look.finished);
-        if (look.tab == Tab::Chats) != in_chats(s) || !keeps(look.filter, s, mark) {
-            continue;
-        }
-        if look.tab == Tab::Chats {
-            chats.push(row(s, None, mark));
+        // The conversations about no project are reached from the Hub.
+        if in_chats(s) || !keeps(look.filter, s, mark) {
             continue;
         }
         let project = project_of(s, look.projects);
@@ -417,9 +402,6 @@ pub fn build(look: &Look) -> Vec<Row> {
         } else {
             under.sessions.push(row(s, Some(project), mark));
         }
-    }
-    if look.tab == Tab::Chats {
-        return chats;
     }
     if let Some(path) = look.focus {
         return one_project(look, path, of.remove(path).unwrap_or_default());

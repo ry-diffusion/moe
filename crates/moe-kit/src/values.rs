@@ -238,6 +238,8 @@ pub const QUEUED_INK: f32 = 0.60;
 pub const FILM: (f32, f32) = (0.55, 0.7);
 /// The page an agent drives while its pane is not on screen: laid out as a common window, where nobody sees it.
 pub const AGENT_PAGE: (f32, f32) = (1280.0, 800.0);
+/// The pixels to a point of a page drawn off screen, until a window says its own.
+pub const AGENT_PAGE_SCALE: f32 = 2.0;
 pub const OUT_OF_SIGHT: f32 = -10_000.0;
 /// The seconds an agent waits for a page to load.
 pub const AGENT_PAGE_WAIT: f64 = 15.0;
@@ -472,9 +474,9 @@ pub const LEAD_NAV: f32 = 16.0;
 pub const EMPTY_SHAPE: f32 = z(80.0);
 
 /// The start of the app: its column, the card of a project and the greeting ("headline medium", emphasized).
-pub const HUB_W: f32 = z(760.0);
-pub const HUB_CARD_W: f32 = z(168.0);
-pub const HUB_CARD_H: f32 = z(120.0);
+pub const HOME_W: f32 = z(760.0);
+pub const HOME_CARD_W: f32 = z(168.0);
+pub const HOME_CARD_H: f32 = z(120.0);
 pub const TXT_HELLO: f32 = z(28.0);
 pub const LEAD_HELLO: f32 = z(36.0);
 
@@ -1179,3 +1181,5 @@ mod tests {
         }
     }
 }
+/// A finger that went further than this on a live page is scrolling, not pressing.
+pub const TOUCH_SLOP: f32 = 6.0;

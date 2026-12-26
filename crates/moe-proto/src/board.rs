@@ -44,6 +44,35 @@ pub struct DesignFrames {
     pub frames: Vec<DesignFrame>,
 }
 
+/// `ListDesignFiles`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignFiles {
+    pub files: Vec<DesignFile>,
+    /// The bytes [`crate::Command::InstallDesignEditor`] would download; 0: nothing is missing that it brings.
+    pub download: u64,
+    /// There is no FigCraft server for this Moe's system (an Intel Mac): nothing to download.
+    #[serde(default)]
+    pub unsupported: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignFile {
+    /// From the project's folder, with `/`.
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// `OpenDesignFile`: the page, and the address of its socket on the same listener, which works once and for a few seconds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignOpened {
+    pub page: String,
+    pub socket: String,
+    /// `host:port` of the listener, for a window on this computer, which has no address of its own to go by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<String>,
+    pub edit: bool,
+}
+
 /// A watched pull request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatcherView {

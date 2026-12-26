@@ -7,8 +7,8 @@ use moe_core::tasks::Kind;
 use moe_core::tasks::record::{Progress, State, Why};
 use moe_core::tasks::view::{QueueSum, SessionTasks, TaskItem};
 use moe_core::{
-    Artifact, Cmd, Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId,
-    Step, StepStatus, SubagentStep, Tool, ToolInput, ToolStatus, ViewStep,
+    Artifact, Cmd, Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, Post,
+    PostCard, RpcId, Step, StepStatus, SubagentStep, Tool, ToolInput, ToolStatus, ViewStep, Wait,
 };
 use moe_proto::{BlobData, Composer, Engine, Item, ModelOpt, QueuedMessage};
 use serde_json::json;
@@ -651,6 +651,7 @@ pub(super) fn things() -> Vec<Item> {
             text: "Está **certo**.".into(),
             at: 0,
             tools: 0,
+            post: None,
         },
         Item::Migrated {
             from: "claude".into(),
@@ -745,6 +746,7 @@ pub(super) fn group() -> Vec<Item> {
         text: text.into(),
         at,
         tools,
+        post: None,
     };
     let start = 1_700_000_000;
     vec![
@@ -767,4 +769,139 @@ pub(super) fn group() -> Vec<Item> {
         },
         replied("ana", "Ana", "Gostei também.", start + 960, 0),
     ]
+}
+
+/// The Hub: what the person wrote, what a project posted with its buttons, an answered post and, with `waits`, what calls for them.
+pub(super) fn hub(waits: bool) -> Vec<Item> {
+    let start = 1_700_000_000;
+    let asked = |text: &str, at| Item::User {
+        text: text.into(),
+        images: vec![],
+        files: vec![],
+        at,
+        system: None,
+    };
+    let posted = |project: &str, text: &str, at, post: Option<Post>| Item::BotReply {
+        bot: format!("project:/exemplo/{project}"),
+        name: project.into(),
+        avatar: None,
+        text: text.into(),
+        at,
+        tools: 0,
+        post: post.map(Box::new),
+    };
+    let card = |id: i64| {
+        Some(PostCard {
+            id,
+            code: format!("EXA-{id}"),
+        })
+    };
+    let options = |all: &[&str]| all.iter().map(|o| o.to_string()).collect::<Vec<_>>();
+    let mut out = vec![
+        asked("@proj-a como está a vitrine?", start),
+        posted(
+            "proj-a",
+            "No ar. A cor nova passou nos testes, falta você olhar no celular.",
+            start + 90,
+            None,
+        ),
+        posted(
+            "proj-b",
+            "O relatório que você pediu está pronto. Mando para o time hoje?",
+            start + 600,
+            Some(Post {
+                card: card(12),
+                options: options(&["Mandar agora", "Esperar amanhã"]),
+                ..Post::default()
+            }),
+        ),
+        posted(
+            "proj-a",
+            "Posso trocar o fornecedor de frete?",
+            start + 1200,
+            Some(Post {
+                card: None,
+                options: options(&["Pode", "Não"]),
+                done: Some("Pode".into()),
+                ..Post::default()
+            }),
+        ),
+    ];
+    if waits {
+        out.extend([
+            posted(
+                "proj-c",
+                "Apagar os pedidos antigos\n\nNão dá para desfazer: preciso do seu sim.",
+                start + 2000,
+                Some(Post {
+                    card: card(31),
+                    options: options(&["Li as consequências, pode seguir"]),
+                    wait: Some(Wait::Card),
+                    ..Post::default()
+                }),
+            ),
+            posted(
+                "proj-d",
+                "Rodar um comando\n```\ncargo test\n```",
+                start + 2060,
+                Some(Post {
+                    card: None,
+                    options: options(&["Permitir uma vez", "Recusar"]),
+                    wait: Some(Wait::Ask {
+                        session: "s1".into(),
+                        index: 0,
+                    }),
+                    ..Post::default()
+                }),
+            ),
+        ]);
+    }
+    out
+}
+
+/// Two projects talking in the Hub: a run long enough to fold.
+pub(super) fn hub_talk() -> Vec<Item> {
+    let said = |from: &str, to: &str, text: &str, at| Item::BotReply {
+        bot: format!("project:/exemplo/{from}"),
+        name: from.into(),
+        avatar: None,
+        text: text.into(),
+        at,
+        tools: 0,
+        post: Some(Box::new(Post {
+            to: Some(to.into()),
+            ..Post::default()
+        })),
+    };
+    let at = 1_700_000_000;
+    let mut out = hub(false);
+    out.extend([
+        said(
+            "proj-a",
+            "proj-b",
+            "A API de frete já responde com o prazo?",
+            at + 3000,
+        ),
+        said(
+            "proj-b",
+            "proj-a",
+            "> ↪ proj-a: A API de frete já responde com o prazo?\nAinda não, falta a região Norte.",
+            at + 3060,
+        ),
+        said(
+            "proj-a",
+            "proj-b",
+            "Pode mandar só o Sudeste hoje?",
+            at + 3120,
+        ),
+        said("proj-b", "proj-a", "Mando.", at + 3180),
+        said(
+            "proj-a",
+            "proj-b",
+            "Obrigado, vou ligar na vitrine.",
+            at + 3240,
+        ),
+        said("proj-b", "proj-a", "Está no ar.", at + 3300),
+    ]);
+    out
 }

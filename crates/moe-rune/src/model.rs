@@ -11,11 +11,11 @@ use moe_core::say::TranscriptView;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
     BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
-    Command, Composer, DesignFrames, Draft, Envelope, ErrorCode, Event as Wire, FoundItems,
-    GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp, Markdown, Mentions,
-    Notice as HostNotice, NoticesReply, Peer, Peers, Places, PluginEffect, Preferences,
+    Command, Composer, DesignFrames, DesignOpened, Draft, Envelope, ErrorCode, Event as Wire,
+    FoundItems, GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp, Markdown,
+    Mentions, Notice as HostNotice, NoticesReply, Peer, Peers, Places, PluginEffect, Preferences,
     ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError,
-    PullRequestPage, QueuedAction, QueuedMessage, Reply, RequestId, Response, SearchHit,
+    PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response, SearchHit,
     SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus, SessionsReply,
     StartState, TaskOutput, TasksReply, TermOpened, TranscriptPage, Watch,
 };
@@ -33,7 +33,7 @@ use crate::settings;
 use crate::sheets::{self, Sheets};
 pub use crate::talk::Conversation;
 use crate::talk::{self, Mark, Picture, Put};
-use crate::tree::{self, Filter, Look, Row, Tab};
+use crate::tree::{self, Filter, Look, Row};
 use crate::writes::{self, End, Notice, Pending};
 use crate::{create, group};
 
@@ -457,8 +457,11 @@ pub struct Model {
     /// The rows of the sidebar. The same `Arc` while nothing in them changes.
     pub rows: Arc<Vec<Row>>,
     pub rows_rev: u64,
-    /// How many sessions wait for the person, in the list of chats and in the one of projects.
-    pub waiting: [usize; 2],
+    /// Of the open Hub: where the person had stopped, and how far the Host was told it was read.
+    pub hub_line: Option<usize>,
+    pub(crate) hub_marked: usize,
+    /// How many sessions of the projects wait for the person.
+    pub waiting: usize,
     /// How many sessions of the list shown are at work.
     pub at_work: usize,
     /// What the person opened or closed in this window, by the key of the row.
@@ -568,7 +571,6 @@ pub struct Model {
     pub back: Vec<String>,
     pub forward: Vec<String>,
     pub filter: Filter,
-    pub tab: Tab,
     /// The project the list is narrowed to, while it is one of the list; `None` is all of them.
     pub focus: Option<String>,
     /// The list is of one project from the start, and of the one of whatever is opened. The program of the product says so.
@@ -605,7 +607,9 @@ impl Default for Model {
             unsure: false,
             rows: Arc::default(),
             rows_rev: 0,
-            waiting: [0; 2],
+            hub_line: None,
+            hub_marked: 0,
+            waiting: 0,
             at_work: 0,
             folds: HashMap::new(),
             finished: HashSet::new(),
@@ -670,7 +674,6 @@ impl Default for Model {
             back: Vec::new(),
             forward: Vec::new(),
             filter: Filter::All,
-            tab: Tab::default(),
             focus: None,
             narrow: false,
             narrowed: false,
@@ -701,7 +704,6 @@ pub enum Event {
     Back,
     Forward,
     Filter(Filter),
-    Tab(Tab),
     /// An icon of the group column was pressed.
     /// The list is of this project from now on, or of all of them.
     Focus(Option<String>),
@@ -1004,11 +1006,6 @@ impl Model {
         if self.focus.is_none() && !self.narrow {
             return;
         }
-        self.tab = if project.is_some() {
-            Tab::Code
-        } else {
-            Tab::Chats
-        };
         self.focus = project.or(self.focus.take());
     }
 
@@ -1033,7 +1030,6 @@ impl Model {
             sessions: self.listed(),
             cards: self.cards.shown(),
             filter: self.filter,
-            tab: self.tab,
             folds: &self.folds,
             finished: &self.finished,
             focus: self.focused(),
@@ -1060,7 +1056,7 @@ impl Model {
         self.start_narrow();
         let look = self.look();
         let rows = tree::build(&look);
-        let waiting = [Tab::Chats, Tab::Code].map(|tab| tree::waiting(&look, tab));
+        let waiting = tree::waiting(&look);
         let at_work = tree::at_work(&look);
         let activity = tree::activity(&look);
         (self.waiting, self.at_work, self.activity) = (waiting, at_work, activity);
@@ -1108,6 +1104,7 @@ impl Model {
         let search = self.search.as_ref().and_then(|s| s.at.or(s.hits.due()));
         let one = [
             self.group_due(),
+            self.hub_due(),
             self.create_due(),
             self.sessions.due(),
             self.projects.due(),
@@ -1358,6 +1355,7 @@ impl Model {
         (self.found, self.seek, self.back_to_item) = (None, None, None);
         (self.output, self.output_at) = (None, None);
         self.about = None;
+        (self.hub_line, self.hub_marked) = (None, 0);
         (self.seen, self.near_top, self.at_end) = (0..0, false, true);
     }
 
@@ -2288,6 +2286,10 @@ impl Model {
             return Effects::none();
         };
         let pending = self.pending.remove(at);
+        // A mark of what was read is not news, taken or refused (a device that only reads).
+        if matches!(pending.command, Command::MarkHubSeen { .. }) {
+            return Effects::one(Effect::Redraw);
+        }
         let Pending {
             command,
             what,
@@ -2314,6 +2316,11 @@ impl Model {
         };
         tracing::info!(write, ?error, "a write was not done");
         self.refuse(&command);
+        if let Command::SaveDesignFile { path, .. } = &command
+            && matches!(error.reason, Some(Reason::DesignChanged | Reason::AppNewer))
+        {
+            self.panes.design_copy = Some(path.clone());
+        }
         if !is_offline(seq, &error) {
             if let Command::ActOnQueued {
                 message,
@@ -2507,6 +2514,13 @@ impl Model {
                 return effects;
             }
             Command::TermClose { .. } => self.panes.look_at_tabs(now),
+            Command::OpenDesignFile { .. } => {
+                match decode::<DesignOpened>(reply) {
+                    Ok(opened) => self.panes.design_page = Some(opened),
+                    Err(error) => tracing::warn!(?error, "a design came back unreadable"),
+                }
+                return effects;
+            }
             Command::GetPullRequestPage { .. } => {
                 match decode::<PullRequestPage>(reply) {
                     Ok(page) => self.panes.page = Some(page.url),
@@ -2699,6 +2713,7 @@ impl Model {
             self.follow(of);
         }
         self.open = Some(id.clone());
+        self.hub_opened();
         // Its box is there from now on, empty or as it was left.
         self.draft_mut();
         let mut effects = self.ask(now, Read::Conversation(id));
@@ -3035,7 +3050,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             Effects::one(Effect::Redraw)
         }
         Event::Focus(to) => {
-            (m.focus, m.tab) = (to.clone(), Tab::Code);
+            m.focus.clone_from(&to);
             let mut effects = Effects::one(Effect::Redraw);
             let Some(project) = to else { return effects };
             effects.extend(m.ask(now, Read::Machines));
@@ -3060,19 +3075,14 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             }
             effects
         }
-        Event::Tab(tab) => {
-            m.tab = tab;
-            Effects::one(Effect::Redraw)
-        }
         Event::Fold(key) => m.fold(now, key),
         Event::Reveal(id) => {
             let Some(s) = m.session(&id) else {
                 return Effects::none();
             };
-            let (chat, old) = (tree::in_chats(s), tree::archived(s));
+            let old = tree::archived(s);
             let way = tree::way_to(s, m.grouped());
             m.reveal(way);
-            m.tab = if chat { Tab::Chats } else { Tab::Code };
             if old {
                 m.filter = Filter::Archived;
             }
@@ -3084,7 +3094,6 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 layout.map_or(moe_proto::Slot::Ungrouped, |l| l.slot_of(&path))
             });
             m.reveal(vec![tree::section_key(slot), tree::project_key(&path)]);
-            m.tab = Tab::Code;
             Effects::one(Effect::Redraw)
         }
         Event::Find(words) => {
@@ -3330,6 +3339,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects.extend(m.look_for_names(now));
             effects.extend(m.look_at_attached(now));
             effects.extend(m.ask_group(now));
+            effects.extend(m.see_hub(now));
             effects.extend(m.ask_setup(now));
             effects.extend(m.ask_progress(now));
             effects.extend(m.ask_peers(now));

@@ -26,6 +26,7 @@ moe-bench = { path = "../moe-bench" }
 moe-core = { path = "../moe-core" }
 moe-daemon = { path = "../moe-daemon" }
 moe-db = { path = "../moe-db" }
+moe-engine = { path = "../moe-engine" }
 moe-figcraft = { path = "../moe-figcraft" }
 moe-host = { path = "../moe-host" }
 moe-i18n = { path = "../moe-i18n" }

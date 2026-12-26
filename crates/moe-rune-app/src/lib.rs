@@ -3,9 +3,10 @@
 //! The Moe of this computer is reached by its local channel, with no pairing (ADR 0139). Another machine's is paired
 //! with a one-time code, so the device token stays in this process's memory: never on disk, in the environment or on screen.
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod engine;
 pub mod owner;
 pub mod system;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod web;
 
 use std::net::TcpStream;
@@ -125,8 +126,8 @@ pub fn pages() -> Option<Opens> {
     None
 }
 
-/// The pages agents drive, where this system can have them.
-pub fn agent_pages() -> Option<moe_rune::agent_browser::AgentOpens> {
+/// The pages agents drive with no engine, where this system can have them: the system's web view. With one they are the owner's views.
+fn agent_pages() -> Option<moe_rune::agent_browser::AgentOpens> {
     #[cfg(target_os = "macos")]
     return Some(web::agent_opens());
     #[cfg(not(target_os = "macos"))]

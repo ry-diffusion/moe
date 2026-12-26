@@ -3,8 +3,9 @@
 //! so far (`transcript_context`, cut at the #566 limit) with the bot's instructions, and when the helper's turn ends its words
 //! come back to the conversation as an `Item::BotReply`. One helper lives per conversation and bot; it is reused while it stays idle.
 
+use std::path::PathBuf;
 use moe_acp::AgentKind;
-use moe_core::group_chat::{Kind, named, split_quote};
+use moe_core::group_chat::{Kind, named, split_quote, with_quote};
 use moe_core::{Item, Level};
 
 use crate::bots::{Bot, BotTools};
@@ -159,7 +160,7 @@ impl Host {
         let item = if said.is_empty() {
             Item::Error { text: self.i18n.ta("bot-failed", &[("name", bot.name.clone().into()), ("why", failed.first().cloned().unwrap_or_else(|| self.i18n.t("bot-no-answer")).into())]) }
         } else {
-            Item::BotReply { bot: bot.id.clone(), name: bot.name.clone(), avatar: Some(bot.avatar.clone()).filter(|a| !a.is_empty()), text: said.join("\n\n"), at: u64::try_from(crate::retry_host::now_secs()).unwrap_or(0), tools }
+            Item::BotReply { bot: bot.id.clone(), name: bot.name.clone(), avatar: Some(bot.avatar.clone()).filter(|a| !a.is_empty()), text: said.join("\n\n"), at: u64::try_from(crate::retry_host::now_secs()).unwrap_or(0), tools, post: None }
         };
         // `seen` stays: the next catch-up repeats the helper's own answer, which costs a few lines and loses nothing the agent said meanwhile.
         let reply = match &item {
@@ -248,6 +249,11 @@ impl Host {
     /// Gives a message of group chat `sid` to who it calls: the projects, or the Fujoshi. The quote of a reply (`with_quote`) is shown and not
     /// routed; a reply to a project with no "@" of its own goes to that project.
     pub fn group_send(&mut self, sid: u64, text: &str) -> Result<Delivered, String> {
+        self.group_reply(sid, text, None)
+    }
+
+    /// [`Self::group_send`] of a reply that `also` goes to a project besides who it mentions: the author of what agents told each other.
+    pub(crate) fn group_reply(&mut self, sid: u64, text: &str, also: Option<PathBuf>) -> Result<Delivered, String> {
         self.takes_asks(sid)?;
         let (quote, said) = split_quote(text);
         let projects = self.mentionable();
@@ -257,7 +263,14 @@ impl Host {
             && let Kind::Project(path) = named(&quote.name, "", s.t.items.iter()).kind
             && let Some(m) = projects.into_iter().find(|m| m.path == path)
         {
-            to = Route::Projects(vec![ProjectAsk { path, name: m.name, ask: ask.clone() }]);
+            // The orchestrator reads what is being answered with the answer.
+            to = Route::Projects(vec![ProjectAsk { path, name: m.name, ask: with_quote(&quote, ask) }]);
+        }
+        if let (Route::Projects(asks), Some(path), Some(quote)) = (&mut to, also, split_quote(text).0)
+            && !asks.iter().any(|a| a.path == path)
+            && let Some(m) = self.mentionable().into_iter().find(|m| m.path == path)
+        {
+            asks.push(ProjectAsk { path, name: m.name, ask: with_quote(&quote, said) });
         }
         let shown = text.to_string();
         let (who, note) = match to {

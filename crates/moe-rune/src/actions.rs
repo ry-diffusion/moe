@@ -27,7 +27,7 @@ use crate::settings::{Page, form};
 use crate::sheets;
 use crate::tasks;
 use crate::term;
-use crate::tree::{Filter, Row, Tab, archived, project_of, running, step_to};
+use crate::tree::{Filter, Row, archived, project_of, running, step_to};
 use crate::view::talk_key;
 use crate::writes::{self, End};
 use crate::{create, group};
@@ -95,6 +95,22 @@ const GROUP_CHAT: Need = Need {
     why: "act-no-group-chat",
     shown: false,
 };
+const HUB_THERE: Need = Need {
+    met: |s| crate::hub::mark(s).is_some(),
+    why: "act-no-session",
+    shown: false,
+};
+const HUB: Need = Need {
+    met: crate::hub::is_open,
+    why: "act-no-group-chat",
+    shown: false,
+};
+// A bot is called about the project on screen; a new conversation about none is not started any more (ADR 0198).
+const PROJECT_TALK: Need = Need {
+    met: |s| group::place(s).is_some(),
+    why: "act-no-project",
+    shown: false,
+};
 const CONVERSATION: Need = Need {
     met: |s| s.model.open.is_some(),
     why: "act-no-conversation",
@@ -114,7 +130,8 @@ const BEFORE: Need = Need {
     met: |s| {
         !s.model.back.is_empty()
             || s.inbox
-            || s.hub
+            || s.home
+            || s.views.page
             || s.files.shelf.is_some()
             || panel::page(s).is_some()
             || board::page(s).is_some()
@@ -708,18 +725,20 @@ pub static ACTIONS: &[Action] = &[
     )
     .on(|s| s.model.filter == Filter::Archived),
     act(
-        "tabs-switch",
+        "hub-open",
         Group::Sessions,
         "mod+e",
-        &["tabs"],
-        &[],
-        |s, tx| {
-            let to = match s.model.tab {
-                Tab::Chats => Tab::Code,
-                Tab::Code => Tab::Chats,
-            };
-            s.send(tx.clock(), Event::Tab(to));
-        },
+        &["more", "more-hub"],
+        &[HUB_THERE],
+        crate::hub::open,
+    ),
+    act(
+        "hub-old-chats",
+        Group::Conversation,
+        "",
+        &["talk-more", "old-chats"],
+        &[HUB],
+        |s, _| s.surface = Some(Surface::OldChats),
     ),
     act(
         "row-fold",
@@ -772,7 +791,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Sessions,
         "",
         &["new", "new-bot"],
-        &[],
+        &[PROJECT_TALK],
         group::ask_bot,
     ),
     act(
@@ -1929,10 +1948,26 @@ pub static ACTIONS: &[Action] = &[
         &["back"],
         &[BEFORE],
         |s, tx| {
-            let inbox = std::mem::take(&mut s.inbox) | std::mem::take(&mut s.hub);
+            // From one view back to the list of them, and from the list away.
+            if s.views.page && s.views.open.take().is_some() {
+                return;
+            }
+            let inbox = std::mem::take(&mut s.inbox)
+                | std::mem::take(&mut s.home)
+                | std::mem::take(&mut s.views.page);
             if !board::leave(s) && !inbox && !crate::files::leave(s) && !panel::leave_page(s) {
                 s.send(tx.clock(), Event::Back);
             }
+        },
+    ),
+    act(
+        "views",
+        Group::Connection,
+        "",
+        &["more", "more-views"],
+        &[],
+        |s, _| {
+            (s.views.page, s.views.open) = (true, None);
         },
     ),
     act(

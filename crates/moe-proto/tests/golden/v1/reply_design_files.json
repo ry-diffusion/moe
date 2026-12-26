@@ -1,0 +1,20 @@
+{
+  "data": {
+    "data": {
+      "download": 0,
+      "files": [
+        {
+          "bytes": 58167,
+          "path": "design/app.figcraft"
+        }
+      ],
+      "unsupported": false
+    },
+    "id": "c-1",
+    "kind": "design_files"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

@@ -190,11 +190,17 @@ impl Desk {
             let (focused, key) = face.looks_at();
             let current = key.and_then(|k| snap.by_key(&k)).map(moe_proto::SessionRead::id);
             let on_autopilot = |id| snap.project_of(id).is_some_and(|p| moe_host::orchestra::autopilot_enabled(&p, snap.coordinator(&p).is_some()));
-            let input = notify::input(&*snap, &snap.cards_sorted, (self.notifies.load(Ordering::Relaxed), focused), current, on_autopilot);
+            let input = notify::input(&*snap, &snap.cards_sorted, (self.notifies.load(Ordering::Relaxed), focused), current, snap.hub, on_autopilot);
             let (notes, badge) = notify::step(&mut seen.notify, &input);
             let waiting: Vec<_> = input.needs_you.iter().map(|c| (c.id, format!("{} {}", c.code, c.title))).collect();
             crate::push::tick(&mut seen.push, &waiting);
-            notes.iter().for_each(|n| face.post(n));
+            for n in &notes {
+                face.post(n);
+                // The phone hears of the Hub as it hears of a card.
+                if matches!(n.target, notify::Target::Session(id) if snap.hub.is_some_and(|(hub, _)| hub == id)) {
+                    crate::push::push(&n.title, &n.body);
+                }
+            }
             if badge != seen.badge {
                 face.badge(badge);
                 seen.badge = badge;

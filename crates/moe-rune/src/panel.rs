@@ -81,7 +81,7 @@ pub(crate) fn slug(pane: Pane) -> &'static str {
 /// The board or the settings are in the place of the conversation and its panes.
 pub(crate) fn covered(s: &State) -> bool {
     s.inbox
-        || s.hub
+        || s.home
         || s.files.shelf.is_some()
         || s.model.board.is_some()
         || s.settings.page.is_some()
@@ -316,6 +316,10 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         && let Err(why) = tx.open_url(&page)
     {
         changed |= s.send(now, Event::Failed("write-pr", why.to_string()));
+    }
+    if let Some(opened) = s.model.panes.design_page.take() {
+        crate::design::show_page(s, tx, &opened);
+        changed = true;
     }
     changed |= crate::inside::follow(s, now, tx);
     changed

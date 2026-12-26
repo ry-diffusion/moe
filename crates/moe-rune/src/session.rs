@@ -6,7 +6,7 @@ use rune::{TextEdit, Tx};
 
 use crate::app::{State, Surface};
 use crate::model::Event;
-use crate::tree::{Row, Tab, in_chats, project_of};
+use crate::tree::{Row, in_chats, project_of};
 use crate::writes;
 
 /// The selected sessions that are still in the list.
@@ -51,16 +51,11 @@ pub(crate) fn write_one(s: &mut State, tx: &Tx, command: fn(String) -> Command) 
 
 /// Starts a conversation in this project, or where the open one is.
 pub(crate) fn start(s: &mut State, tx: &Tx, project: Option<String>) {
-    let chats = s.model.tab == Tab::Chats;
+    // Never where a conversation about no project is: those are not started any more (ADR 0198).
     let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
-    let near = open.filter(|o| in_chats(o) == chats);
-    let cwd = if chats {
-        // The chats about no project have a folder of their own.
-        let any = || s.model.listed().iter().find(|i| in_chats(i));
-        near.or_else(any).map(|i| i.cwd.clone())
-    } else {
-        near.map(|i| project_of(i, s.model.grouped()))
-    };
+    let near = open.filter(|o| !in_chats(o));
+    let cwd = near.map(|i| project_of(i, s.model.grouped()));
+    let cwd = cwd.or_else(|| s.model.focused().map(String::from));
     let new = Command::NewSession {
         title: None,
         prompt: None,

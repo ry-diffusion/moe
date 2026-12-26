@@ -73,6 +73,10 @@ impl Host {
     /// Delivery once the Host has decided how (and who it is from). A note from a session wakes an archived target first (`wake`).
     pub fn deliver_planned(&mut self, o: Outbound, wake: bool) -> Result<Delivered, String> {
         let Outbound { from, user, to: id, msg, images, files, priority, how, sender } = o;
+        // Only the person writes there; an agent has `chat_reply` and `hub_post`.
+        if !user && self.session(id).is_some_and(|s| self.is_group_chat(s)) {
+            return Err("that is a chat with the user, not an agent: post in the Hub with hub_post".into());
+        }
         if wake {
             self.auto_unarchive(id);
         }
@@ -83,6 +87,8 @@ impl Host {
         {
             return asked;
         }
+        // What one agent tells another shows in the Hub, once it went through.
+        let between = from.filter(|_| !user).map(|from| (from, msg.clone()));
         let (text, system) = if user {
             (msg, None)
         } else {
@@ -108,6 +114,9 @@ impl Host {
                     self.steer(id, mid, false);
                 }
             }
+        }
+        if let Some((from, msg)) = between {
+            self.hub_relay(from, id, &msg);
         }
         let (kind, text) = crate::write::delivered(how, id);
         Ok(Delivered { kind, text })

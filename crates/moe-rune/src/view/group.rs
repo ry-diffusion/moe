@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use moe_core::group_chat::{hue_of, project_of};
+use moe_kit::board::notice;
 use moe_kit::button::{button, small};
 use moe_kit::containers::failure as failed;
 use moe_kit::controls::field;
@@ -34,7 +35,7 @@ pub(super) fn wide(s: &State, window: (f32, f32)) -> bool {
     window.0 - side - MEMBERS_W >= MEMBERS_LEAVE
 }
 
-fn author(m: &GroupMember) -> Author {
+fn author(s: &State, m: &GroupMember) -> Author {
     let voice = match m.id.as_str() {
         "you" => Voice::You,
         "fujoshi" => Voice::Fujoshi,
@@ -42,7 +43,10 @@ fn author(m: &GroupMember) -> Author {
             Voice::Project(folder(&path))
         }),
     };
+    let logo = project_of(&m.id)
+        .and_then(|path| super::sidebar::logo_of(s, &path.to_string_lossy()).cloned());
     Author {
+        logo,
         name: m.name.clone(),
         voice,
         hue: hue_of(&m.id),
@@ -62,7 +66,7 @@ fn member(s: &State, k: &Kit, at: usize, m: &GroupMember) -> El {
     let line = look::member(
         k,
         format!("who-{at}"),
-        &author(m),
+        &author(s, m),
         m.working,
         s.i18n.t(state),
         m.session_id.is_some(),
@@ -260,6 +264,32 @@ pub(super) fn ask(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             .child(words::said(k, place))
             .children(offline)
             .child(words::line(vec![button(k, "bot-send", send)]));
+        d.body_padded(true)
+            .body_scrollable(true)
+            .child(body)
+            .close_label(s.i18n.t("act-close"))
+            .on_close(|s: &mut State| s.surface = None)
+    });
+}
+
+/// The conversations about no project from before the Hub: they are read and continued, and none is started any more.
+pub(super) fn old_chats(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let open = s.surface == Some(Surface::OldChats);
+    let title = s.i18n.t("hub-old-chats");
+    dialog(k, layer, window, "old-chats", &title, open, |d| {
+        let rows = crate::hub::old_chats(s).into_iter().map(|i| {
+            let id = i.session_id.clone();
+            let last = i.last_message.as_deref().unwrap_or_default();
+            let last = moe_core::text::clean_status_line(last).0;
+            let key = format!("old-chat-{id}");
+            notice(k, &key, i.title.clone(), last, rune::el())
+                .on_press(move |s: &mut State, tx: &mut Tx| crate::hub::open_old(s, tx, id.clone()))
+        });
+        let rows: Vec<El> = rows.collect();
+        let none = rows
+            .is_empty()
+            .then(|| words::said(k, s.i18n.t("hub-old-none")));
+        let body = col().w_full().gap(SP_1).children(rows).children(none);
         d.body_padded(true)
             .body_scrollable(true)
             .child(body)

@@ -223,7 +223,7 @@ pub(crate) fn carry(ws: Ws, way: &Way, session: &Session, scope: Scope, stop: &A
 }
 
 /// Bytes both ways, each direction on a thread, until an end closes or `over`. A side that stops reading stops only its own pair.
-fn join(a: &TcpStream, b: &TcpStream, mut over: impl FnMut() -> bool) {
+pub(crate) fn join(a: &TcpStream, b: &TcpStream, mut over: impl FnMut() -> bool) {
     let ended = AtomicBool::new(false);
     for s in [a, b] {
         let _ = s.set_nodelay(true);

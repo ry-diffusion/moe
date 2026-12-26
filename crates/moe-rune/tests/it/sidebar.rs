@@ -8,7 +8,6 @@ use moe_rune::bare::Bare;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::load::Load;
 use moe_rune::model::{Event as Do, Patience};
-use moe_rune::tree::Tab;
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -294,10 +293,6 @@ fn a_session_can_be_found_and_opened_with_the_mouse_alone_in_every_list() {
     run(&mut rt, 0.5);
     rt.click("filter-all");
     run(&mut rt, 0.5);
-    command(&mut rt, 'e');
-    assert_eq!(rt.state.model.tab, Tab::Chats);
-    assert_eq!(rows(&rt), ["session-s4"]);
-    command(&mut rt, 'e');
     rt.click("session-s6");
     run(&mut rt, 0.2);
     assert_eq!(rt.state.model.open.as_deref(), Some("s6"));
@@ -355,7 +350,6 @@ fn the_smallest_window_keeps_every_row_and_button_inside_and_the_sidebar_can_go(
         "forward",
         "filter",
         "search",
-        "tabs",
         "more",
     ];
     for key in parts.into_iter().map(String::from).chain(rows(&rt)) {
@@ -373,12 +367,12 @@ fn the_smallest_window_keeps_every_row_and_button_inside_and_the_sidebar_can_go(
         let [x, _, w, _] = get(&rt, "filter").unwrap().rect;
         assert!(x + w <= side[0] + side[2], "{f}: {x} {w}");
     }
-    assert!(get(&rt, "hub").unwrap().rect[2] > 300.0);
-    let had = get(&rt, "hub").unwrap().rect[2];
+    assert!(get(&rt, "home").unwrap().rect[2] > 300.0);
+    let had = get(&rt, "home").unwrap().rect[2];
     command(&mut rt, 'b');
     run(&mut rt, 1.0);
     assert!(get(&rt, "sidebar").is_none() && get(&rt, "search").is_some());
-    assert!(get(&rt, "hub").unwrap().rect[2] > had);
+    assert!(get(&rt, "home").unwrap().rect[2] > had);
     // What is said about the connection is still said.
     host.link(down());
     run(&mut rt, 0.2);

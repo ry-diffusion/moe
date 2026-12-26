@@ -77,6 +77,11 @@ cp assets/icons/phosphor/LICENSE "$NEW/Contents/Resources/Phosphor-LICENSE.txt"
 web=target/web-app/bundle
 [ -f "$web/manifest.json" ] || web="$APP/Contents/Resources/web"
 [ ! -f "$web/manifest.json" ] || cp -R "$web" "$NEW/Contents/Resources/web"
+# The browser engine's programs (ADR 0194), when engine/build.sh made them: building them needs CEF, so never here.
+if [ -x engine/dist/moe-engine ] && [ -x engine/dist/moe-engine-helper ]; then
+  cp -R engine/dist "$NEW/Contents/Resources/engine"
+  for p in "$NEW/Contents/Resources/engine/"*; do codesign --force --sign - "$p"; done
+fi
 mkdir -p "$NEW/Contents/Resources/plugins"
 cp assets/plugins/*.wasm assets/plugins/*.json "$NEW/Contents/Resources/plugins/"
 for d in assets/plugins/*.locales; do [ -d "$d" ] && cp -R "$d" "$NEW/Contents/Resources/plugins/"; done

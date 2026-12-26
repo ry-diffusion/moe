@@ -38,5 +38,12 @@ pub fn start(url: String) {
     let mut state = State::new(lang, vec![here]);
     state.goes_through(Box::new(move |id| to(format!("{url}/to/{id}"))));
     state.swipe.history = !is_iphone();
+    if let Some(location) = web_sys::window().map(|w| w.location())
+        && let Ok(origin) = location.origin()
+    {
+        state.opens_pages(origin, Box::new(move |address| {
+            let _ = location.assign(address);
+        }));
+    }
     app(state).run();
 }

@@ -4,10 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use moe_core::group_chat::{Quote, is_message, snippet, split_quote, who_of, with_quote};
+use moe_core::group_chat::{Kind as Voice, Quote, Who, participant_id, project_of, is_message, snippet, split_quote, who_of, with_quote};
 use moe_core::{Item, person};
 use moe_i18n::I18n;
-use moe_proto::{Command, ErrorCode, Group, GroupMember, PlannedCard, ProjectCreated, ProjectPlan, ProjectSetup, ProjectStep, ProtoError, Reason, Reply, RequestId, SessionRead, group_members};
+use moe_proto::{Command, ErrorCode, Group, GroupMember, Member, PlannedCard, ProjectCreated, ProjectPlan, ProjectSetup, ProjectStep, ProtoError, Reason, Reply, RequestId, SessionRead, group_members};
 
 use crate::actor::HostHandle;
 use crate::client_board::{closing, on};
@@ -18,7 +18,7 @@ use crate::starter::{self, CreateError, Kind, SetupAction, SetupId, SetupState};
 
 /// The commands this module answers.
 pub(crate) fn is_group_command(cmd: &Command) -> bool {
-    matches!(cmd, Command::GetGroup { .. } | Command::ReplyInGroup { .. } | Command::StartChat { .. } | Command::PlanProject { .. } | Command::CreateProject { .. } | Command::GetProjectSetup { .. })
+    matches!(cmd, Command::GetGroup { .. } | Command::MarkHubSeen { .. } | Command::ReplyInGroup { .. } | Command::StartChat { .. } | Command::PlanProject { .. } | Command::CreateProject { .. } | Command::GetProjectSetup { .. })
 }
 
 impl Host {
@@ -47,17 +47,35 @@ impl Host {
         let sid = self.group(key)?;
         let all: Vec<&dyn SessionRead> = self.sessions.iter().map(|s| s as &dyn SessionRead).collect();
         let items = self.session(sid).into_iter().flat_map(|s| s.t.items.iter());
-        let members = group_members(sid, &all, items, you, |p| self.project_name(p));
+        let mut members = group_members(sid, &all, items, you, |p| self.project_name(p));
+        // Every project is in the Hub.
+        if self.hub_id() == Some(sid) {
+            for path in &self.projects {
+                let id = participant_id(path);
+                if !members.iter().any(|m| m.who.id == id) {
+                    let session = self.coordinator(path);
+                    members.push(Member { who: Who { id, name: self.project_name(path), kind: Voice::Project(path.clone()) }, working: false, session });
+                }
+            }
+        }
         let session = |id: Option<u64>| id.and_then(|id| self.session(id)).map(|s| s.key.clone());
         Ok(Group { members: members.into_iter().map(|m| GroupMember { id: m.who.id, name: m.who.name, working: m.working, session_id: session(m.session) }).collect() }.into())
     }
 
     fn reply_in_group(&mut self, key: &str, index: usize, message: &str, you: &str) -> Answer {
         let sid = self.group(key)?;
-        let said = self.session(sid).and_then(|s| s.t.items.get(index).filter(|it| is_message(it)));
-        let quote = said.and_then(|it| Some(Quote { name: who_of(it, you)?.0.name, snippet: snippet(words(it)) }));
+        if self.hub_answer(sid, index, message)? {
+            return Ok(Reply::Ack);
+        }
+        let said = self.session(sid).and_then(|s| s.t.items.get(index).filter(|it| is_message(it))).cloned();
+        let quote = said.as_ref().and_then(|it| Some(Quote { name: who_of(it, you)?.0.name, snippet: snippet(words(it)) }));
         let quote = quote.ok_or_else(|| refuse(ErrorCode::NotFound, Reason::MessageNotFound, "there is no message to answer there"))?;
-        self.group_send(sid, &with_quote(&quote, message)).map_err(loading)?;
+        // A reply to what an agent told another goes to its author too.
+        let also = match &said {
+            Some(Item::BotReply { bot, post: Some(p), .. }) if p.to.is_some() => project_of(bot),
+            _ => None,
+        };
+        self.group_reply(sid, &with_quote(&quote, message), also).map_err(loading)?;
         Ok(Reply::Ack)
     }
 
@@ -78,7 +96,7 @@ impl Host {
 fn words(it: &Item) -> &str {
     match it {
         Item::User { text, .. } => split_quote(text).1,
-        Item::BotReply { text, .. } => text,
+        Item::BotReply { text, .. } => split_quote(text).1,
         _ => "",
     }
 }
@@ -107,6 +125,11 @@ pub async fn group_command(h: &HostHandle, cmd: &Command) -> Answer {
             let you = you().await;
             on(h, move |h| h.members(&session_id, &you)).await
         }
+        Command::MarkHubSeen { session_id, upto } => on(h, move |h| {
+            let sid = h.sid(&session_id)?;
+            h.hub_saw(sid, upto)
+        })
+        .await,
         Command::ReplyInGroup { session_id, index, message } => {
             let (you, message) = (you().await, written(&message)?.to_string());
             on(h, move |h| h.reply_in_group(&session_id, index, &message, &you)).await

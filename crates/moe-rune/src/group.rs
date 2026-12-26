@@ -33,8 +33,8 @@ pub struct Form {
 /// chat.
 pub(crate) fn place(s: &State) -> Option<String> {
     let open = s.model.open.as_deref().and_then(|id| s.model.session(id))?;
-    let code = s.model.tab == crate::tree::Tab::Code && !in_chats(open);
-    code.then(|| project_of(open, s.model.grouped()))
+    (!in_chats(open))
+        .then(|| project_of(open, s.model.grouped()))
         .filter(|p| crate::project::listed(s, p))
 }
 

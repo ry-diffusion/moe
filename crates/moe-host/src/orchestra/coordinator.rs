@@ -176,6 +176,7 @@ impl Host {
     /// After a restart: sends what the coordinators had waiting in their queues (restored from `pending_queues`).
     pub fn flush_restored_coordinators(&mut self) {
         self.archive_project_children();
+        self.ensure_hub();
         let coords: Vec<u64> = self.coord_queue.keys().copied().collect();
         for cid in coords {
             self.flush_coordinator(cid);

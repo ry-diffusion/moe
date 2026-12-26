@@ -6,7 +6,7 @@ use moe_core::design::{
 };
 use moe_core::tiles::Pane;
 use moe_kit::{FRAME_FIRST_H, FRAME_H, FRAME_STEP};
-use moe_proto::{Command, Design, DesignComment, DesignPageFrame};
+use moe_proto::{Command, Design, DesignComment, DesignOpened, DesignPageFrame};
 use rune::{TextEdit, Tx};
 
 use crate::app::{State, Surface};
@@ -34,6 +34,8 @@ pub struct Form {
     pub thread: Option<i64>,
     pub(crate) reply: Words,
     pub(crate) new: Words,
+    /// A design was asked to open and this window has no address for its page.
+    pub no_door: bool,
 }
 
 impl Default for Form {
@@ -47,6 +49,7 @@ impl Default for Form {
             thread: None,
             reply: Words::default(),
             new: Words::default(),
+            no_door: false,
         }
     }
 }
@@ -161,6 +164,7 @@ pub fn follow(s: &mut State, asks: &mut Vec<Ask>) -> bool {
         changed = true;
     }
     let form = &s.inside.design;
+    asks.push(Ask::DesignFiles(project.clone()));
     asks.push(Ask::Design(project, form.doc.clone()));
     let Some(d) = design(s) else { return changed };
     if let Some(large) = &form.large
@@ -474,4 +478,54 @@ pub fn new_edit(s: &mut State) -> &mut TextEdit {
 
 pub fn reply_edit(s: &mut State) -> &mut TextEdit {
     &mut s.inside.design.reply.edit
+}
+
+/// The address of a design's page, as a browser at `origin` opens it: the socket goes in the fragment, which no server sees.
+pub fn page_address(origin: &str, o: &DesignOpened) -> String {
+    let socket = format!("{}{}", origin.replacen("http", "ws", 1), o.socket);
+    let mut join = String::new();
+    for b in socket.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            join.push(char::from(b));
+        } else {
+            join.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("{origin}{}#join={join}", o.page)
+}
+
+/// Takes the person to the page: this very tab in a browser, the system's browser from a window on this computer.
+pub(crate) fn show_page(s: &mut State, tx: &mut Tx, o: &DesignOpened) {
+    s.inside.design.no_door = false;
+    if let Some((origin, go)) = &s.web {
+        return go(&page_address(origin, o));
+    }
+    let Some(local) = &o.local else {
+        s.inside.design.no_door = true;
+        return;
+    };
+    let address = page_address(&format!("http://{local}"), o);
+    if let Err(error) = tx.open_url(&address) {
+        tracing::warn!(%error, "the design's page did not open");
+        s.inside.design.no_door = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_address_carries_the_socket_escaped_in_its_fragment() {
+        let o = DesignOpened {
+            page: "/view/design/embed".into(),
+            socket: "/view/s/t1/?file=f&token=k".into(),
+            local: None,
+            edit: false,
+        };
+        assert_eq!(
+            page_address("https://moe.example", &o),
+            "https://moe.example/view/design/embed#join=wss%3A%2F%2Fmoe.example%2Fview%2Fs%2Ft1%2F%3Ffile%3Df%26token%3Dk"
+        );
+    }
 }

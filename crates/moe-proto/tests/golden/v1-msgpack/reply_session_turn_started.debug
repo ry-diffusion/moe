@@ -37,6 +37,7 @@ Envelope {
                     archived: false,
                     waiting: false,
                     in_chats: false,
+                    hub: None,
                     last_activity: None,
                     asleep_until: None,
                     model: None,

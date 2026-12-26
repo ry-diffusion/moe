@@ -1,0 +1,15 @@
+{
+  "data": {
+    "data": {
+      "edit": true,
+      "page": "/view/design/",
+      "socket": "/view/s/t1/?file=f1&token=k1"
+    },
+    "id": "c-1",
+    "kind": "design_opened"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

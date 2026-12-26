@@ -31,7 +31,7 @@ use moe_rune::beside::Ask;
 use moe_rune::cards;
 use moe_rune::load::Load;
 use moe_rune::model::{Event, Read};
-use moe_rune::tree::{Filter, Tab, project_key, running, session_key};
+use moe_rune::tree::{Filter, project_key, running, session_key};
 use moe_rune::writes::End;
 use rune::{Key, Mods};
 
@@ -302,20 +302,41 @@ fn scenario() {
     assert!(missing.is_empty(), "never done over the Host: {missing:?}");
 }
 
-/// A bot that nobody is, so that no agent starts: the Host opens the group chat all the same, and says in it that there is no such name.
+/// The Hub and its old conversations; the dialog of a bot is opened beside a project and left, so that no agent starts.
 fn a_group_and_a_new_app(p: &mut Person, moe: &Moe) {
-    p.w.send(Event::Tab(Tab::Chats));
-    p.starts("chat-bot");
-    p.until("the bots", |w| w.model.chat.bots.shown().is_some());
-    p.w.call("ninguem", "oi");
-    p.w.start_chat();
-    p.taken("chat-bot");
-    p.until("the members of the new chat", |w| {
+    moe.actor
+        .handle()
+        .test_call("hub", |h| h.ensure_hub())
+        .unwrap();
+    p.until("the Hub", |w| {
+        w.model
+            .listed()
+            .iter()
+            .any(|s| s.place.as_ref().is_some_and(|p| p.hub.is_some()))
+    });
+    p.starts("hub-open");
+    p.until("the members of the Hub", |w| {
         let members = w.model.members().and_then(|f| f.shown());
         members.is_some_and(|g| g.members.len() >= 2)
     });
     p.does("group-members");
     p.does("group-members");
+    p.starts("hub-old-chats");
+    p.w.surface = None;
+    // A project's conversation is where a bot is still called.
+    let project =
+        p.w.model
+            .listed()
+            .iter()
+            .find(|s| s.place.as_ref().is_some_and(|p| !p.in_chats));
+    let project = project
+        .expect("a conversation of a project")
+        .session_id
+        .clone();
+    p.w.send(Event::Open(project));
+    p.starts("chat-bot");
+    p.until("the bots", |w| w.model.chat.bots.shown().is_some());
+    p.w.surface = None;
 
     p.starts("create-app");
     p.w.see_plan("um site para a padaria");
@@ -380,6 +401,13 @@ fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
         open.is_some_and(|(_, c)| c.load.shown().is_some())
     };
     p.until("the conversation", read);
+    p.does("views");
+    assert!(p.w.views.page && p.w.views.open.is_none());
+    assert!(moe.times_sent(|c| matches!(c, Command::ListViews)) > 0);
+    p.does("nav-back");
+    assert!(!p.w.views.page);
+    assert_eq!(p.w.model.open.as_deref(), Some(one));
+
     let pages = || moe.times_sent(|c| matches!(c, Command::GetTranscriptPage { .. }));
     let before = pages();
     p.starts("conversation-reload");
@@ -726,9 +754,6 @@ fn lists(p: &mut Person, moe: &Moe, project: &str, one: &str) {
         p.starts(id);
         assert_eq!(p.w.model.filter, filter);
     }
-    p.starts("tabs-switch");
-    assert_eq!(p.w.model.tab, Tab::Chats);
-    p.starts("tabs-switch");
     let asked = || moe.times_sent(|c| matches!(c, Command::ListSessions { .. }));
     let before = asked();
     p.starts("sessions-reload");

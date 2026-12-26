@@ -11,9 +11,10 @@ const OTHERS: &[Part] = &[
     Part::new("card-issues"),
     Part::new("card-state"),
     Part::new("board-pages"),
-    Part::new("nav-hub"),
+    Part::new("nav-home"),
     Part::new("nav-issues"),
     Part::new("nav-talks"),
+    Part::new("nav-hub"),
     Part::new("nav-search"),
     Part::new("nav-up"),
     Part::new("issues-clear"),
@@ -102,6 +103,7 @@ const OTHERS: &[Part] = &[
     Part::new("web-again"),
     Part::new("web-agent"),
     Part::new("web-give"),
+    Part::new("web-restart"),
     Part::new("web-close"),
     // The plugins.
     Part::theirs("agent-band-line"),
@@ -199,15 +201,20 @@ const OTHERS: &[Part] = &[
 /// The same, one for each of many: how the key starts.
 const MANY: &[Part] = &[
     // The start of the app: a conversation, a card or a project, and what can be begun there.
-    Part::theirs("hub-talk-"),
-    Part::theirs("hub-card-"),
-    Part::theirs("hub-chat-"),
-    Part::theirs("hub-project-"),
+    Part::theirs("home-talk-"),
+    Part::theirs("home-card-"),
+    Part::theirs("old-chat-"),
+    // A post of the Hub: its buttons, its card and the conversation that asks.
+    Part::theirs("post-option-"),
+    Part::new("post-card-"),
+    Part::new("post-open-"),
+    Part::new("hub-more-"),
+    Part::theirs("home-project-"),
     Part::theirs("plugin-tool-"),
     Part::theirs("server-"),
     Part::theirs("tree-"),
-    Part::theirs("hub-to-"),
-    Part::new("hub-"),
+    Part::theirs("home-to-"),
+    Part::new("home-"),
     // The settings: the fields of a project, a plugin, a bot or a rule are called by it, and the rest have words of ours.
     Part::theirs("set-of-"),
     Part::theirs("set-page-"),
@@ -261,6 +268,10 @@ const MANY: &[Part] = &[
     Part::theirs("plugin-"),
     Part::theirs("agent-band-"),
     // The names of the frames are of the design.
+    Part::new("design-install"),
+    Part::theirs("design-open-"),
+    Part::theirs("design-save-"),
+    Part::theirs("design-copy-"),
     Part::theirs("design-doc-"),
     Part::theirs("design-page-"),
     Part::theirs("design-frame-"),

@@ -671,7 +671,7 @@ fn a_device_makes_no_app_on_the_host() {
         Command::CreateProject { idea: "SECRET".into(), parent: parent.clone(), name: "evil".into() },
         Command::GetProjectSetup { project: "/work/demo".into() },
     ];
-    let group = vec![Command::GetGroup { session_id: "s".into() }, Command::ReplyInGroup { session_id: "s".into(), index: 0, message: "SECRET".into() }, Command::StartChat { project: Some("/nowhere".into()), message: "SECRET".into() }];
+    let group = vec![Command::GetGroup { session_id: "s".into() }, Command::MarkHubSeen { session_id: "s".into(), upto: 1 }, Command::ReplyInGroup { session_id: "s".into(), index: 0, message: "SECRET".into() }, Command::StartChat { project: Some("/nowhere".into()), message: "SECRET".into() }];
     only_here(&rig, group, local);
     assert!(!std::path::Path::new(&parent).exists(), "nothing was written");
 }

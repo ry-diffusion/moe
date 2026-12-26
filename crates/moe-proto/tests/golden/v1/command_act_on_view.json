@@ -1,0 +1,9 @@
+{
+  "data": {
+    "act": "give",
+    "view": 1
+  },
+  "id": "c-1",
+  "type": "act_on_view",
+  "v": 1
+}

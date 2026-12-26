@@ -16,6 +16,7 @@ Envelope {
             text: "Oi!",
             at: 0,
             tools: 0,
+            post: None,
         },
     },
 }
