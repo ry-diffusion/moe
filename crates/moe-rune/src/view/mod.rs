@@ -69,6 +69,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
     let wide = Width::of(cx.window_size().0);
     k.set_ext(wide);
+    if let Some(tell) = &s.around {
+        tell(k.dark);
+    }
     let window = cx.window_size();
     k.set_ext(team::Fits(team::fits(s, window)));
     let room = crate::panel::area(s, window).0 - group::column_w(s, window);
@@ -78,6 +81,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         k = k.with_touch_controls(true);
     }
     let [above, _, under, _] = cx.safe_area();
+    // What a keyboard of glass covers: all there is stands over it.
+    let typing = cx.keyboard_inset();
+    let under = if typing > 0.0 { 0.0 } else { under };
     let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
     let float = conversation::Float {
         glass: s.glass.pick(cx.system_reduced_transparency()),
@@ -164,9 +170,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .w_full()
             .h_full()
             .pt(above)
-            .fill(k.c.bg_base)
+            .fill(k.c.bg_deep)
             .child(base.grow(1.0).min_h(0.0))
-            .children(phone::places(s, &k, under))
+            .children(
+                (typing <= 0.0)
+                    .then(|| phone::places(s, &k, under))
+                    .flatten(),
+            )
             .on_edge_drag(SwipeEdge::Left, EDGE, crate::swipe::edge)
     } else {
         base
@@ -195,6 +205,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let in_pane = crate::panel::is_visible(s, moe_core::tiles::Pane::Browser);
     crate::agent_browser::offstage(s, in_pane, &mut layer);
     let all = root(base, layer);
+    let all = if typing > 0.0 {
+        let above = col().w_full().h_full().pb(typing).fill(k.c.bg_deep);
+        above.child(all.grow(1.0).min_h(0.0))
+    } else {
+        all
+    };
     // What is pasted over no text field comes to the root.
     if s.term.focused {
         all.on_paste(term::paste)

@@ -1011,6 +1011,14 @@ fn every<T: Copy>(m: T) -> BySize<T> {
     }
 }
 
+/// A finger that went further than this on a live page is scrolling, not pressing.
+pub const TOUCH_SLOP: f32 = 6.0;
+
+/// The window's own colour as a page of the web writes it, for what is around the canvas: the strip of the clock of an iPhone.
+pub fn ground(dark: bool) -> &'static str {
+    if dark { "#1f1f1f" } else { "#f4f4f4" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1180,6 +1188,13 @@ mod tests {
             }
         }
     }
+
+    /// The page of the web paints around the canvas before there is one.
+    #[test]
+    fn the_ground_of_the_page_is_the_windows_own_colour() {
+        for dark in [false, true] {
+            let want = u32::from_str_radix(&ground(dark)[1..], 16).unwrap();
+            assert_eq!(colours(dark).chrome, Color::srgb(want));
+        }
+    }
 }
-/// A finger that went further than this on a live page is scrolling, not pressing.
-pub const TOUCH_SLOP: f32 = 6.0;

@@ -1,11 +1,11 @@
-html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; overscroll-behavior: none; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f4f4; overscroll-behavior: none; }
 .inset { position: fixed; top: 0; height: env(safe-area-inset-top); visibility: hidden; }
 /* See `whole` in boot.js. The last are what Rune draws on, and what it measures the height with. */
 html.short { height: var(--full); overflow: visible; }
 html.short body { height: var(--full); }
 html.short canvas, html.short [style*="100lvh"] { height: var(--full) !important; }
 /* The look of the daemon's page of the code (browser.rs), which comes after this one. */
-#unpaired { box-sizing: border-box; position: fixed; inset: 0; margin: auto; width: calc(100% - 48px); max-width: 400px; height: fit-content; padding: 32px 24px 8px; border-radius: 28px; background: #f4f4f4; color: #161616; font: 16px/24px system-ui, sans-serif; }
+#unpaired { box-sizing: border-box; position: fixed; inset: 0; margin: auto; width: calc(100% - 48px); max-width: 400px; height: fit-content; padding: 32px 24px 8px; border-radius: 28px; background: #fff; color: #161616; font: 16px/24px system-ui, sans-serif; }
 #unpaired h1 { margin: 0 0 8px; font-size: 28px; line-height: 36px; font-weight: 500; }
 #unpaired p { margin: 0 0 24px; color: #525252; }
 [hidden] { display: none !important; }
@@ -13,5 +13,5 @@ html.short canvas, html.short [style*="100lvh"] { height: var(--full) !important
 #wait { position: fixed; inset: 0; display: grid; place-items: center; }
 #wait span { width: 40px; height: 40px; border-radius: 12px; background: #b83a0b; animation: turn 1.6s cubic-bezier(.5, .2, 0, .8) infinite; }
 @keyframes turn { 50% { border-radius: 50%; } 100% { transform: rotate(180deg); } }
-@media (prefers-color-scheme: dark) { html, body { background: #161616; } #wait span { background: #ff7b52; } #unpaired { background: #262626; color: #f4f4f4; } #unpaired p { color: #a8a8a8; } }
+@media (prefers-color-scheme: dark) { html, body { background: #1f1f1f; } #wait span { background: #ff7b52; } #unpaired { background: #161616; color: #f4f4f4; } #unpaired p { color: #a8a8a8; } }
 @media (prefers-reduced-motion: reduce) { #wait span { animation: none; } }

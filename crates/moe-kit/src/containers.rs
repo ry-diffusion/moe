@@ -43,9 +43,10 @@ pub fn on_shell(k: &Kit, part: El) -> El {
 
 /// The page: a sheet with large corners over the window's own colour. `alone`: there is nothing at its left.
 pub fn sheet(k: &Kit, alone: bool, page: El) -> El {
-    // A phone has no room around it.
+    // A phone has no room around it: the window's own colour is only behind the clock, and the corners say where the page starts.
     if crate::nav::width(k) == crate::nav::Width::Compact {
         let sheet = row().key("sheet").w_full().grow(1.0).min_h(0.0);
+        let sheet = sheet.radius(RAD_LG).clip_rounded(RAD_LG);
         return sheet.fill(k.c.bg_base).child(page);
     }
     let page = row()

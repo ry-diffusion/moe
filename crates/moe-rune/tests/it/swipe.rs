@@ -179,3 +179,39 @@ fn with_no_project_a_phone_has_no_way_to_the_issues_of_one() {
     run(&mut rt, 0.8);
     assert!(there(&rt, "nav-bar") && there(&rt, "nav-hub") && !there(&rt, "nav-issues"));
 }
+
+/// An iPhone does not make the page smaller for its keyboard, it says how much it covers: all there is stands over it.
+#[test]
+fn the_keyboard_of_a_phone_or_a_tablet_covers_nothing() {
+    for size in [(390.0, 844.0), (1024.0, 1366.0)] {
+        let mut rt = opened(size);
+        if there(&rt, "home-list") && !there(&rt, "session-s1") {
+            rt.click("home-list");
+            run(&mut rt, 0.8);
+        }
+        rt.click("session-s1");
+        run(&mut rt, 1.0);
+        let foot = |rt: &Runtime<State>| {
+            let all = rt.elements();
+            let it = all
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("composer"));
+            it.map(|e| e.rect[1] + e.rect[3])
+                .expect("the box to write in")
+        };
+        let before = foot(&rt);
+        rt.set_keyboard_inset(336.0);
+        run(&mut rt, 1.0);
+        assert!(
+            foot(&rt) <= size.1 - 336.0,
+            "{size:?}: it ends at {}, under the keyboard",
+            foot(&rt)
+        );
+        rt.set_keyboard_inset(0.0);
+        run(&mut rt, 1.0);
+        assert!(
+            (foot(&rt) - before).abs() < 1.0,
+            "{size:?}: and it is back where it was"
+        );
+    }
+}

@@ -6013,6 +6013,7 @@ version = "0.0.0"
 dependencies = [
  "js-sys",
  "moe-i18n",
+ "moe-kit",
  "moe-proto",
  "moe-rune",
  "rune",

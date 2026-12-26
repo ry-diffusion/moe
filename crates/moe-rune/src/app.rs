@@ -286,6 +286,8 @@ pub struct State {
     through: Option<Through>,
     /// The origin of the page this runs in, and how to leave for another of its pages; `None` in a window.
     pub(crate) web: Option<(String, Box<dyn Fn(&str)>)>,
+    /// Who paints what is around the canvas.
+    pub(crate) around: Option<Box<dyn Fn(bool)>>,
     pub(crate) open_first: Option<String>,
     /// The column of who works on the project was turned away.
     pub team_hidden: bool,
@@ -374,6 +376,11 @@ impl State {
         self.through = Some(through);
     }
 
+    /// `tell` hears before each frame whether the theme is dark, for what is around the canvas.
+    pub fn tells_theme(&mut self, tell: Box<dyn Fn(bool)>) {
+        self.around = Some(tell);
+    }
+
     /// This runs in a page of `origin`, which `go` leaves for another of its addresses.
     pub fn opens_pages(&mut self, origin: String, go: Box<dyn Fn(&str)>) {
         self.web = Some((origin, go));
@@ -433,6 +440,7 @@ impl State {
             connections,
             through: None,
             web: None,
+            around: None,
             open_first: None,
             team_hidden: false,
             inbox: false,
