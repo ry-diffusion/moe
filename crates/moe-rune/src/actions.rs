@@ -1984,9 +1984,15 @@ pub static ACTIONS: &[Action] = &[
         "connection-pick",
         Group::Connection,
         "",
-        &["connections"],
+        &["computers"],
         &[OTHERS],
-        |s, _| s.toggle(Surface::Computers),
+        |s, _| {
+            // They are at the foot of the list.
+            if crate::hub::no_list(s) {
+                crate::hub::turn_list(s);
+            }
+            s.toggle(Surface::Computers);
+        },
     ),
     act(
         "connection-retry",

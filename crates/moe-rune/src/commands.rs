@@ -207,7 +207,7 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 /// The computers this window opens, and the way to set them up, beside the person's name.
 fn computers(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let i = &s.i18n;
-    let name = i.t("computers-pick");
+    let name = i.t("act-connection-pick");
     let look = IconButton::new(&icons::LAPTOP)
         .label(name.clone())
         .on_press(|s: &mut State| s.toggle(Surface::Computers));
@@ -239,6 +239,7 @@ fn computers(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         s.surface == Some(Surface::Computers),
         all,
         move |s: &mut State, n, tx: &mut Tx| {
+            s.surface = None;
             if n < many {
                 s.send(tx.clock(), Event::Connect(n));
             } else {

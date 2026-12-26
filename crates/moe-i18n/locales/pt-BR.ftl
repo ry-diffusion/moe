@@ -1593,7 +1593,7 @@ act-conversation-latest-help = Desce até a mensagem mais recente.
 act-conversation-reload = Recarregar a conversa
 act-conversation-reload-help = Pede as mensagens da conversa aberta outra vez.
 act-connection-pick = Trocar de conexão
-act-connection-pick-help = Leva o teclado à lista de computadores; Enter conecta.
+act-connection-pick-help = Abre a lista de computadores, ao lado do seu nome.
 act-connection-retry = Conectar de novo
 act-connection-retry-help = Tenta outra vez uma conexão que foi recusada.
 act-host-open = Abrir o Moe
@@ -3093,7 +3093,6 @@ projects-now = { $n ->
     [one] 1 projeto com agentes trabalhando.
    *[other] { $n } projetos com agentes trabalhando.
 }
-computers-pick = Computador
 computers-set = Configurar computadores
 projects-new = Nova conversa
 projects-boss = Orquestrador

@@ -841,7 +841,10 @@ pub fn app(state: State) -> App<State> {
         families: icons::FAMILIES,
         scenes: &[
             ("ready", |s| fixture::scene(s, Scenario::Ready, false)),
-            ("computers", fixture::computers),
+            ("computers", |s| {
+                fixture::computers(s);
+                s.surface = Some(Surface::Computers);
+            }),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
             ("view", |s| fixture::scene(s, Scenario::Views, true)),
             ("card", |s| {

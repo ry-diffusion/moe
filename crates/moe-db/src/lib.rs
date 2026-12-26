@@ -545,11 +545,13 @@ const MIGRATIONS: &[Migration] = &[
     github::create,
     // 14 -> 15: the few design matches among the log of every card (card MOE-1308): the board looks for them at each change, and read the
     // whole log to find them.
-    |conn| {
-        conn.execute_batch(&format!("CREATE INDEX IF NOT EXISTS card_events_design ON card_events(card_id) WHERE {};", kind_and_prefix("decision", DESIGN_MATCH)))?;
-        Ok(())
-    },
+    design_index,
 ];
+
+fn design_index(conn: &Connection) -> Result<()> {
+    conn.execute_batch(&format!("CREATE INDEX IF NOT EXISTS card_events_design ON card_events(card_id) WHERE {};", kind_and_prefix("decision", DESIGN_MATCH)))?;
+    Ok(())
+}
 
 /// What a "decision" that compares a card with its design starts with.
 pub const DESIGN_MATCH: &str = "Design match:";
@@ -927,6 +929,7 @@ impl Db {
         conn.execute_batch(WATCHERS_SCHEMA)?;
         conn.execute_batch(CODES_SCHEMA)?;
         github::create(&conn)?;
+        design_index(&conn)?;
         Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
 

@@ -37,6 +37,20 @@ fn to_issues(rt: &mut Runtime<State>) {
     }
 }
 
+/// The first conversation of the project that is open.
+fn talk(rt: &mut Runtime<State>) {
+    let all = rt.elements();
+    let of = |e: &rune::ElementInfo| {
+        let key = e
+            .key
+            .as_deref()
+            .filter(|k| k.starts_with("projects-talk-"))?;
+        (!e.exiting).then(|| key.to_string())
+    };
+    let first = all.iter().find_map(of).expect("it has one");
+    rt.click(&first);
+}
+
 /// Two fingers at the middle of the page: down, `steps` of this much, and up.
 fn fingers(rt: &mut Runtime<State>, steps: usize, (dx, dy): (f32, f32)) {
     let ev = |phase, dx, dy| {
@@ -86,13 +100,19 @@ fn a_phone_goes_from_the_projects_to_one_and_from_it_to_all_it_has() {
     for (way, page) in [
         ("projects-issues", "board"),
         ("projects-docs", "files"),
-        ("projects-settings", "set-side"),
-        ("projects-talk-s1", "conversation"),
+        ("projects-settings", "set-nav"),
+        ("projects-talk", "conversation"),
     ] {
-        rt.click(way);
+        if way == "projects-talk" {
+            talk(&mut rt);
+        } else {
+            rt.click(way);
+        }
         run(&mut rt, 0.8);
         assert!(there(&rt, page) && !there(&rt, "nav-bar"), "{way}");
-        rt.click("nav-up");
+        // The menu of the settings has a way back of its own.
+        let menu = there(&rt, "project-back");
+        rt.click(if menu { "project-back" } else { "nav-up" });
         run(&mut rt, 0.8);
         assert!(there(&rt, "project"), "{way}: and back to the project");
     }
@@ -145,7 +165,7 @@ fn a_page_of_a_phone_is_the_whole_screen_and_a_strip_is_no_keyboard() {
         rt.click(key);
         run(&mut rt, 0.8);
     }
-    rt.click("projects-talk-s1");
+    talk(&mut rt);
     run(&mut rt, 1.0);
     assert!(rect(&rt, "bar-name")[1] >= 62.0, "not under the clock");
     let foot = rect(&rt, "composer");
@@ -198,6 +218,8 @@ fn what_a_finger_goes_back_to_shows_under_the_page_and_takes_its_place_where_it_
     run(&mut rt, 0.4);
     assert!(!there(&rt, "card") && !there(&rt, "beneath") && there(&rt, "board"));
     // One that has nothing of a place under it leaves too.
+    rt.click("nav-up");
+    run(&mut rt, 0.8);
     rt.click("nav-home");
     run(&mut rt, 0.8);
     rt.touch(1, TouchPhase::Started, 5.0, 400.0, 9.0);
@@ -257,7 +279,7 @@ fn the_keyboard_of_a_phone_or_a_tablet_covers_nothing() {
                 rt.click(key);
                 run(&mut rt, 0.8);
             }
-            rt.click("projects-talk-s1");
+            talk(&mut rt);
         } else {
             rt.click("session-s1");
         }
