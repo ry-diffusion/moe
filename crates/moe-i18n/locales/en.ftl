@@ -2125,6 +2125,18 @@ act-card-open-help = Shows what is asked, the notes, the decisions, the conseque
 act-card-session = Open the session
 act-card-session-help = Goes to the conversation of who works on this issue.
 board-title = Issues
+board-full = { $n ->
+    [one] The only slot is in use
+   *[other] All { $n } slots are in use
+} { $you ->
+    [0] {""}
+    [one] · 1 waits for you
+   *[other] · { $you } wait for you
+}
+board-stopped = { $n ->
+    [one] The queue stopped: its only slot holds an issue that waits for you
+   *[other] The queue stopped: its { $n } slots hold issues that wait for you
+}
 board-limits = { $n }/{ $max } working · { $waiting } in line · { $gates } checking
 rune-wait-cards = Still waiting for the issues.
 rune-failed-cards = The issues did not load.

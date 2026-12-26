@@ -177,6 +177,29 @@ fn search(s: &State, k: &Kit) -> El {
     }
 }
 
+/// The queue is on, has cards and starts none: every slot is taken (card MOE-1328). A card that waits for the person keeps its worker.
+fn full(s: &State, k: &Kit) -> Option<El> {
+    let of = s.model.board_settings().filter(|of| of.queue)?;
+    let cards = board::cards(s);
+    let holds: Vec<_> = cards.iter().filter(|c| c.in_wip()).collect();
+    if holds.is_empty()
+        || holds.len() < of.worker_limit as usize
+        || !cards.iter().any(|c| c.lane == Lane::Inbox)
+    {
+        return None;
+    }
+    let you = holds.iter().filter(|c| c.lane == Lane::NeedsYou).count();
+    let (id, tone) = if you == holds.len() {
+        ("board-stopped", Tone::Warning)
+    } else {
+        ("board-full", Tone::Neutral)
+    };
+    let said = s
+        .i18n
+        .ta(id, &[("n", holds.len().into()), ("you", you.into())]);
+    Some(look::chip(k, None, said, tone).key("board-full"))
+}
+
 fn head(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
     let limits = s.model.board_settings().filter(|_| s.board.details);
@@ -203,6 +226,7 @@ fn head(s: &State, k: &Kit) -> El {
         .gap(SP_2)
         // In the smallest window they are wider than it.
         .child(row().shrink().min_w(0.0).scroll_x().child(only(s, k)))
+        .children(full(s, k))
         .children(limits)
         .child(el().grow(1.0))
         .child(search(s, k))

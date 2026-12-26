@@ -23,6 +23,8 @@ pub struct Autopilot {
     /// Last reason a project was skipped, so the log says it once.
     pub last_skip: std::collections::HashMap<String, String>,
     pub disk_low: bool,
+    /// By project, the cards that held every worker slot while they only waited for the user, when the orchestrator was last told (card MOE-1328).
+    pub stuck_told: HashMap<String, Vec<i64>>,
     /// Workers this tick has started so far, by machine: the tick's cards do not show them yet, and the machine's limit counts them (card MOE-1175).
     pub spawned_in_tick: HashMap<String, i64>,
     /// Projects this tick held back because their machine was full, by machine (card MOE-1175).
