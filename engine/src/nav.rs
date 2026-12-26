@@ -38,6 +38,16 @@ impl Nav {
         false
     }
 
+    /// Whether a DevTools event says that a document of the page itself loaded, asked for or not.
+    pub fn whole(&self, method: &str, p: &Value) -> bool {
+        method == "Page.lifecycleEvent" && p["name"] == "load" && self.main(p)
+    }
+
+    /// Before the first answer the frame is not known; that of the main one is told first.
+    fn main(&self, p: &Value) -> bool {
+        self.frame.is_empty() || p["frameId"] == self.frame.as_str()
+    }
+
     /// A DevTools event. `true`: the load asked for ended. Only the lifecycle ones are read: the first load is over before
     /// `Page.enable` holds, and these are told again then.
     pub fn event(&mut self, method: &str, p: &Value) -> bool {
@@ -45,8 +55,7 @@ impl Nav {
             return false;
         }
         let document = p["loaderId"].as_str().unwrap_or_default();
-        // Before the first answer the frame is not known; that of the main one is told first.
-        let main = self.frame.is_empty() || p["frameId"] == self.frame.as_str();
+        let main = self.main(p);
         match p["name"].as_str() {
             Some("commit") if main => {
                 self.committed = document.to_string();

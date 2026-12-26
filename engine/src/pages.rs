@@ -57,6 +57,8 @@ struct Page {
     steps: HashMap<c_int, Step>,
     next: c_int,
     ring: Ring,
+    /// What is asked of the pictures, while somebody looks.
+    cast: Option<Cast>,
     /// When the last picture was, or will be, answered.
     answered: std::time::Instant,
 }
@@ -237,7 +239,10 @@ fn asked(said: ToEngine) {
             }
         }
         ToEngine::Input { page, input } => person(page, &input),
-        ToEngine::Watch { page, cast } => watch(page, cast),
+        ToEngine::Watch { page, cast } => {
+            with(page, |p| p.cast = cast);
+            watch(page, cast);
+        }
         ToEngine::Nav { page, nav } => {
             let Some(browser) = with(page, |p| p.browser.clone()) else {
                 return;
@@ -342,6 +347,7 @@ fn open(id: u64, load: u64, url: &str, size: Size) {
         steps: HashMap::new(),
         next: 0,
         ring: Ring::default(),
+        cast: None,
         answered: std::time::Instant::now(),
     };
     PAGES.with_borrow_mut(|p| p.insert(id, page));
@@ -689,6 +695,10 @@ wrap_dev_tools_message_observer! {
                     post_delayed_task(ThreadId::UI, Some(&mut Ack::new(self.id, shot)), wait.as_millis() as i64);
                 }
                 return;
+            }
+            // Pictures asked for while a page still loads may never start (seen on Linux): they are asked for again once it did.
+            if let Some(cast) = with(self.id, |p| p.cast.filter(|_| p.nav.whole(&method, &params))).flatten() {
+                watch(self.id, Some(cast));
             }
             if with(self.id, |p| p.nav.event(&method, &params)) == Some(true) {
                 loaded(self.id);

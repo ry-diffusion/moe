@@ -718,6 +718,7 @@ mod views {
                 let (more, jpeg) = look.drain(d, Duration::from_millis(16));
                 (pictures, bytes) = (pictures + more, bytes + jpeg.len() * more as usize);
             }
+            assert!(pictures > 0, "{path}: no picture of a page that moves");
             let secs = began.elapsed().as_secs_f64();
             let (engine1, own1) = cpu();
             println!(
