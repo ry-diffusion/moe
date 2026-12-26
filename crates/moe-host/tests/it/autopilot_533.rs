@@ -16,6 +16,7 @@ fn moe_project(tag: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(d.join("crates/moe")).unwrap();
     std::fs::write(d.join("bundle.sh"), "exit 1").unwrap();
     moe_host::store::set_setting("test: autopilot", &format!("autopilot:{}", moe_host::orchestra::project_key(&d)), "1");
+    moe_host::store::set_setting("test: queue", &format!("queue:{}", moe_host::orchestra::project_key(&d)), "1");
     moe_host::store::flush();
     d
 }

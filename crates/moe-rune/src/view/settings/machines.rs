@@ -13,8 +13,8 @@ use rune::{El, col, icon, row, text};
 use rune_kit::{Button, Kit};
 
 use super::{
-    Ask, State, To, copies, doubts, faint, form, input, menu, number, press, projects, sends,
-    shown, stale, warns,
+    Ask, Sheet, State, To, copies, doubts, faint, form, input, menu, number, press, projects,
+    sends, shown, stale, warns,
 };
 use crate::machines::{self, HERE};
 use crate::sheets::PROJECT_MAX;
@@ -404,7 +404,6 @@ pub(super) fn moves(s: &State, command: Option<&Command>) -> Vec<(&'static str, 
 fn others(s: &State, k: &Kit, of: &Machines) -> El {
     let i = &s.i18n;
     let start = form::machine(None);
-    let is_open = s.settings.open.as_ref() == Some(&start);
     let mut lines = Vec::new();
     if let Some(path) = &of.problem {
         // What cannot be read is not written over.
@@ -413,26 +412,40 @@ fn others(s: &State, k: &Kit, of: &Machines) -> El {
     } else if of.machines.is_empty() {
         lines.push(faint(k, i.t("set-machines-none")).key("set-machines-none"));
     }
-    if is_open {
-        lines.push(fields(s, k, None));
-    } else {
-        let off = of.problem.is_some();
-        let add = press(
-            s,
-            k,
-            "set-machines-add",
-            i.t("set-machines-add"),
-            off,
-            move |s, _| s.settings.open = Some(start.clone()),
-        );
-        lines.push(ends([add]));
-    }
+    let off = of.problem.is_some();
+    let add = press(
+        s,
+        k,
+        "set-machines-add",
+        i.t("set-machines-add"),
+        off,
+        move |s, _| s.settings.open = Some(start.clone()),
+    );
+    lines.push(ends([add]));
     let hint = Some(i.t("set-machines-hint"));
     group(k, "set-machines", i.t("set-machines"), hint, lines)
 }
 
+/// The form that is open: a new machine, or one of the list.
+pub(super) fn sheet(s: &State, k: &Kit) -> Option<Sheet> {
+    let open = s.settings.open.as_ref()?;
+    if *open == form::machine(None) {
+        return Some(fields(s, k, None));
+    }
+    let of = s.model.set.machines.shown()?;
+    let m = of.machines.iter();
+    let m = m
+        .filter(|m| *open == form::machine(Some(&m.name)))
+        .next_back()?;
+    let from = MachineAddress {
+        name: m.name.clone(),
+        address: m.address.clone(),
+    };
+    Some(fields(s, k, Some(&from)))
+}
+
 /// The name and the address of a machine: a new one, or `from`.
-fn fields(s: &State, k: &Kit, from: Option<&MachineAddress>) -> El {
+fn fields(s: &State, k: &Kit, from: Option<&MachineAddress>) -> Sheet {
     let i = &s.i18n;
     let start = form::machine(from.map(|m| m.name.as_str()));
     let (name, address) = from.map_or(("", ""), |m| (&m.name, &m.address));
@@ -460,14 +473,23 @@ fn fields(s: &State, k: &Kit, from: Option<&MachineAddress>) -> El {
     );
     let called = i.t("set-machines-name");
     let ssh = i.t("set-machines-address");
-    col()
-        .w_full()
-        .gap(SP_3)
-        .child(input(s, k, &at("name"), &called, name, |t| t))
-        .child(input(s, k, &at("address"), &ssh, address, |t| {
+    let lines = vec![
+        input(s, k, &at("name"), &called, name, |t| t),
+        input(s, k, &at("address"), &ssh, address, |t| {
             t.placeholder("ana@example.com")
-        }))
-        .child(ends([keep, leave]))
+        }),
+    ];
+    let (title, back) = match from {
+        Some(m) => (m.name.clone(), format!("set-edit-machine-{}", m.name)),
+        None => (i.t("set-machines-add"), "set-machines-add".into()),
+    };
+    Sheet {
+        start,
+        title,
+        back,
+        lines,
+        ends: ends([leave, keep]),
+    }
 }
 
 fn machine(
@@ -490,12 +512,7 @@ fn machine(
     lines.extend(agents(s, k, workers, &m.name));
     lines.extend(it.and_then(|m| tasks(s, k, m)));
     lines.extend(it.and_then(|m| rest(s, k, layer, of, m)));
-    let start = form::machine(Some(&m.name));
-    if s.settings.open.as_ref() == Some(&start) {
-        lines.push(fields(s, k, Some(&address)));
-    } else {
-        lines.push(buttons(s, k, &address));
-    }
+    lines.push(buttons(s, k, &address));
     let test = Command::TestMachine {
         machine: m.name.clone(),
     };

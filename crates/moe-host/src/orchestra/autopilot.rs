@@ -672,6 +672,10 @@ impl Host {
         if moe_core::machines::is_full(wip_of(cards), Some(limit)) || !cards.iter().any(|c| c.lane == "inbox") {
             return SpawnGate::Stop;
         }
+        // With the queue off a worker starts only when somebody starts it (card MOE-1261, ADR 0107).
+        if !super::queue::queue_enabled(project) {
+            return SpawnGate::Stop;
+        }
         if base_branch(project).is_none() {
             self.autopilot_skip(project, "no base branch set");
             return SpawnGate::Stop;
@@ -1084,7 +1088,7 @@ impl Host {
         for project in projects {
             // The project may have switched autopilot off while the snapshot was gathered.
             if self.autopilot_on(&project) {
-                if base_branch(&project).is_some() {
+                if base_branch(&project).is_some() && super::queue::queue_enabled(&project) {
                     let key = project_key(&project);
                     let cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
                     let ids = self.startable(&cards, reads, cli);
@@ -1402,6 +1406,9 @@ mod host_tests {
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &[card(1, &p, "ready")], None), SpawnGate::Stop, "nothing in the inbox");
         let full: Vec<Card> = (10..13).map(|i| Card { session_key: Some("k".into()), ..card(i, &p, "building") }).chain(inbox.clone()).collect();
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &full, None), SpawnGate::Stop, "every slot is taken");
+        set(format!("base:{}", project_key(&p)), "develop");
+        assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, None), SpawnGate::Stop, "the queue is off: nobody starts by itself");
+        set(format!("queue:{}", project_key(&p)), "1");
         set(format!("base:{}", project_key(&p)), "");
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, None), SpawnGate::Stop, "no base branch");
         assert_eq!(h.autopilot.last_skip[&project_key(&p)], "no base branch set");

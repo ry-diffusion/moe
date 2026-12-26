@@ -30,6 +30,7 @@ fn project(tag: &str) -> PathBuf {
     git(&d, &["commit", "-qm", "a"]);
     moe_host::orchestra::set_base_branch(&d, "main");
     moe_host::store::set_setting("test: autopilot", &format!("autopilot:{}", project_key(&d)), "1");
+    moe_host::store::set_setting("test: queue", &format!("queue:{}", project_key(&d)), "1");
     moe_host::store::flush();
     d
 }

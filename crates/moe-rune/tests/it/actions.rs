@@ -337,6 +337,12 @@ fn row_menu(rt: &Runtime<State>, menu: &str) -> Option<String> {
     }
 }
 
+/// Where this part ends, from the top of the window.
+fn rect_end(all: &[ElementInfo], key: &str) -> f32 {
+    let part = all.iter().find(|e| e.key.as_deref() == Some(key));
+    part.map_or(0.0, |e| e.rect[1] + e.rect[3])
+}
+
 /// The key itself, or the first one in sight of those each item has (`message-fork-<item>`), scrolling up to it.
 fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
     let of_items = [
@@ -367,7 +373,9 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
             let [_, y, w, h] = e.visible;
             // It is pressed in its middle.
             let middle = e.rect[1] + e.rect[3] / 2.0;
-            let seen = w > 8.0 && h > 8.0 && (y..(y + h).min(free)).contains(&middle);
+            // The bar covers the first of them.
+            let top = y.max(rect_end(&all, "bar"));
+            let seen = w > 8.0 && h > 8.0 && (top..(y + h).min(free)).contains(&middle);
             e.key.as_deref().is_some_and(|k| k.starts_with(&start)) && seen
         };
         if let Some(e) = all.iter().find(is) {

@@ -96,6 +96,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     panel::over(s, &k, &mut layer, cx.window_size());
+    settings::sheet(s, &k, &mut layer, cx.window_size());
     settings::question(s, &k, &mut layer, cx.window_size());
     group::over_narrow(s, &k, &mut layer, cx.window_size());
     group::ask(s, &k, &mut layer, cx.window_size());

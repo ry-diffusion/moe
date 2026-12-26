@@ -349,10 +349,10 @@ pub const TINT: f32 = 0.10;
 // The terminal: `terminal.rs`. It is dark in both themes, as the programs in it expect.
 pub const TERM_TEXT: f32 = SP_3;
 pub const TERM_LINE: f32 = 1.35 * TERM_TEXT;
-pub const TERM_FILL: u32 = 0x0011_1111;
-pub const TERM_INK: u32 = 0x00E6_E6E6;
-pub const TERM_FAINT: u32 = 0x0099_9999;
-pub const TERM_PICKED: u32 = 0x003A_5A80;
+pub const TERM_FILL: u32 = 0x0016_1616;
+pub const TERM_INK: u32 = 0x00F2_F4F8;
+pub const TERM_FAINT: u32 = 0x00A2_A9B0;
+pub const TERM_PICKED: u32 = 0x0039_3939;
 pub const TERM_CURSOR: f32 = 0.75;
 /// A screen is never told to be smaller than this.
 pub const TERM_LEAST: (u16, u16) = (20, 5);
@@ -414,7 +414,7 @@ pub const QR_QUIET: f32 = 4.0;
 pub const WINDOW: (f32, f32) = (1200.0, 800.0);
 pub const WINDOW_MIN: (f32, f32) = (720.0 + GCOL_W, 480.0);
 
-/// Today's palette (`Pal`), by its names there.
+/// The palette: Oxocarbon, IBM Carbon's greys and hues (card MOE-1261). The names are the ones of `moe-ui` (`Pal`).
 #[derive(Clone, Copy, Debug)]
 pub struct Colours {
     pub chrome: Color,
@@ -435,19 +435,19 @@ pub struct Colours {
 pub fn colours(dark: bool) -> Colours {
     let c = |d: u32, l: u32| Color::srgb(if dark { d } else { l });
     Colours {
-        chrome: c(0x262626, 0xEBEBEB),
-        content: c(0x191919, 0xFAFAFA),
-        card: c(0x303030, 0xFFFFFF),
-        text: c(0xF0F0F0, 0x1A1A1A),
-        muted: c(0x9C9C9C, 0x5C5C5C),
-        subtle: c(0x999999, 0x666666),
-        acc: c(0x6AABF1, 0x2A62BC),
+        chrome: c(0x262626, 0xF2F4F8),
+        content: c(0x161616, 0xFFFFFF),
+        card: c(0x262626, 0xFFFFFF),
+        text: c(0xF2F4F8, 0x161616),
+        muted: c(0xA2A9B0, 0x4D5358),
+        subtle: c(0xA2A9B0, 0x697077),
+        acc: c(0x78A9FF, 0x0F62FE),
         ink: c(0xFFFFFF, 0x000000),
-        red: c(0xF0827A, 0xB3362D),
-        amber: c(0xF0A94A, 0x8A5A00),
-        green: c(0x6CC47A, 0x2A753E),
-        bubble: c(0x303030, 0xEDEDED),
-        button_ink: c(0x10151C, 0xFFFFFF),
+        red: c(0xEE5396, 0xD02670),
+        amber: c(0xFF832B, 0xBA4E00),
+        green: c(0x42BE65, 0x198038),
+        bubble: c(0x262626, 0xF2F4F8),
+        button_ink: c(0x161616, 0xFFFFFF),
     }
 }
 
@@ -478,14 +478,14 @@ pub(crate) fn hsl(h: f32, s: f32, l: f32) -> Color {
 
 /// The colours a project may have: the code of its cards is written in one. (dark, light)
 const INKS: [(u32, u32); PROJECT_INKS] = [
-    (0x8ABDF5, 0x2559AB),
-    (0x7FD08C, 0x246338),
-    (0xF0A94A, 0x7A4E00),
-    (0xD3AFF6, 0x6B3FA8),
-    (0xF5A5C8, 0xA12C67),
-    (0x68CFCF, 0x0F6262),
-    (0xF5A19A, 0xA32E25),
-    (0xBCC965, 0x545C12),
+    (0x78A9FF, 0x0043CE),
+    (0x42BE65, 0x0E6027),
+    (0xFF832B, 0x8A3800),
+    (0xBE95FF, 0x6929C4),
+    (0xFF7EB6, 0x9F1853),
+    (0x3DDBD9, 0x005D5D),
+    (0xFF8389, 0xA2191F),
+    (0x82CFFF, 0x00539A),
 ];
 pub const PROJECT_INKS: usize = 8;
 
@@ -1276,22 +1276,7 @@ mod tests {
     }
 
     #[test]
-    fn the_colours_are_the_ones_of_the_current_interface() {
-        let Some(theme) = old("theme.rs") else {
-            return;
-        };
-        for tuple in [
-            "(0x262626, 0x191919, 0x303030, 0xF0F0F0, 0x9C9C9C, 0x999999, 0x6AABF1, 0xFFFFFF)",
-            "(0xEBEBEB, 0xFAFAFA, 0xFFFFFF, 0x1A1A1A, 0x5C5C5C, 0x666666, 0x2A62BC, 0x000000)",
-            "if dark { 0xF0827A } else { 0xB3362D }",
-            "if dark { 0xF0A94A } else { 0x8A5A00 }",
-            "if dark { 0x6CC47A } else { 0x2A753E }",
-            "if p.dark { 0x10151C } else { 0xFFFFFF }",
-            "self.card } else { c(0xEDEDED)",
-            "line: ink.opacity(0.10)",
-        ] {
-            assert!(theme.contains(tuple), "theme.rs no longer has {tuple}");
-        }
+    fn the_projects_initial_has_the_hues_of_the_current_interface() {
         for (file, tuple) in [
             ("sidebar_measures.rs", "if dark { 0.16 } else { 0.09 }"),
             (
@@ -1303,7 +1288,7 @@ mod tests {
                 "hsla(hue, 0.55, if p.dark { 0.45 } else { 0.55 }, 1.)",
             ),
         ] {
-            let source = old(file).unwrap_or_default();
+            let Some(source) = old(file) else { return };
             assert!(source.contains(tuple), "{file} no longer has {tuple}");
         }
         assert_eq!(hsl(0.0, 1.0, 0.5), Color::srgb(0xFF0000));

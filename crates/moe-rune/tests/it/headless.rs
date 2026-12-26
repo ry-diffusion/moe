@@ -519,7 +519,7 @@ fn every_state_is_drawn() {
         (
             "settings-plugins",
             "3",
-            "set-of-plugin-notas + set-plugin-create",
+            "set-of-plugin-notas + set-plugin-add",
         ),
         ("settings-remote", "3", "Tablet da sala + set-revoke-all"),
         (
@@ -594,7 +594,7 @@ fn every_state_is_drawn() {
         (
             "sheet-queue",
             "3",
-            "project-limit + machine-limit-oficina + Começar pela ordem da fila + 2 ",
+            "project-limit + machine-limit-oficina + Começar cards sozinho + 2 ",
         ),
         ("sheet-queue-remote", "3", "only-here + machine-limit-local"),
         (

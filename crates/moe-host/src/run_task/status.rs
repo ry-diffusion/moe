@@ -19,6 +19,8 @@ pub fn status_path() -> std::path::PathBuf {
 static VIEW: Mutex<Option<TasksView>> = Mutex::new(None);
 /// The counts of the queues, read from disk every 2 s (cap, held, waiting by queue name).
 static COUNTS: Mutex<Vec<(String, usize, usize, usize)>> = Mutex::new(Vec::new());
+/// The codes of the cards, asked again with the counts: this is written many times a second (card MOE-1253).
+static CODES: Mutex<std::collections::BTreeMap<i64, String>> = Mutex::new(std::collections::BTreeMap::new());
 static LAST_TEXT: Mutex<String> = Mutex::new(String::new());
 
 /// The last view, from memory only (the UI reads this).
@@ -129,6 +131,11 @@ pub fn build(runs: &[Record], gates: &[heavy::TaskState], counts: &[(String, usi
     TasksView { items, queues, heavy: heavy_counts, remotes }
 }
 
+fn code_of(card: i64) -> String {
+    let mut codes = CODES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    codes.entry(card).or_insert_with(|| crate::store::code_of(card)).clone()
+}
+
 /// The text of `status.txt`.
 pub fn text(v: &TasksView, runs: &[Record], stamp: &str) -> String {
     let mut s = format!("moe queues · {stamp}\n(this file is rewritten on every change; read a run's log or .summary.txt for details)\n\n");
@@ -150,7 +157,7 @@ pub fn text(v: &TasksView, runs: &[Record], stamp: &str) -> String {
             (State::Running, _, Some(p)) => p.line(),
             (st, ..) => st.word().into(),
         };
-        let who = i.card.map_or_else(String::new, |c| format!(" {c_code}", c_code = crate::store::code_of(c)));
+        let who = i.card.map_or_else(String::new, |c| format!(" {}", code_of(c)));
         let log = runs.iter().find(|r| r.id == i.id).map_or_else(String::new, |r| format!("\n    log: {}", r.log));
         let slot = i.slot.map_or_else(String::new, |n| format!(" (slot {n})"));
         s.push_str(&format!("[{}] {} {}{slot}{who} — {what}{log}\n", i.kind.queue(), i.id, i.label));
@@ -163,6 +170,7 @@ pub fn text(v: &TasksView, runs: &[Record], stamp: &str) -> String {
 pub fn refresh(now: i64, read_counts: bool) {
     let (runs, gates) = (super::tracked(), heavy::tasks());
     if read_counts {
+        CODES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         // A file that does not parse keeps the last names; Settings → Machines says what is wrong with it.
         if let Ok(hosts) = super::remote::hosts() {
             super::remote::set_known(hosts.into_keys().collect());

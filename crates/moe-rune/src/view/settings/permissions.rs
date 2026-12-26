@@ -3,20 +3,20 @@
 use moe_core::permrules::{PermRule, Verdict};
 use moe_kit::containers::empty;
 use moe_kit::controls::{Tone, tag};
+use moe_kit::icons;
 use moe_kit::settings::{ends, group, line};
-use moe_kit::{SP_3, icons};
 use moe_proto::Command;
-use rune::{El, col};
+use rune::El;
 use rune_kit::Kit;
 
 use super::{
-    Ask, State, To, choice, faint, input, press, projects, save, scope, sends, shown, stale,
+    Ask, Sheet, State, To, choice, faint, input, press, projects, save, scope, sends, shown, stale,
 };
 
 /// The scope of a rule that is of every project.
 const ALL: &str = "";
 
-pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
     let i = &s.i18n;
     let rules = match shown(s, k, &s.model.set.prefs, Ask::Preferences) {
         Ok(p) => &p.permissions,
@@ -46,7 +46,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     for (n, of) in scopes.into_iter().enumerate() {
         let these = rules.iter().enumerate();
         let these = these.filter(|(_, r)| r.project.as_deref() == of);
-        let lines: Vec<El> = these.map(|(at, r)| rule(s, k, layer, at, r)).collect();
+        let lines: Vec<El> = these.map(|(at, r)| rule(s, k, at, r)).collect();
         if !lines.is_empty() {
             let key = format!("set-permissions-{n}");
             out.push(group(k, &key, scope(s, of), None, lines));
@@ -67,12 +67,9 @@ fn code(v: Verdict) -> &'static str {
     }
 }
 
-fn rule(s: &State, k: &Kit, layer: &mut Vec<El>, at: usize, r: &PermRule) -> El {
+fn rule(s: &State, k: &Kit, at: usize, r: &PermRule) -> El {
     let i = &s.i18n;
     let of = start(at);
-    if s.settings.open.as_ref() == Some(&of) {
-        return edit(s, k, layer, at, r);
-    }
     let words = i.t(&format!("set-permissions-{}", code(r.verdict)));
     let tone = match r.verdict {
         Verdict::Allow => Tone::Success,
@@ -101,7 +98,15 @@ fn rule(s: &State, k: &Kit, layer: &mut Vec<El>, at: usize, r: &PermRule) -> El 
     line(k, r.label(), None, Some(all))
 }
 
-fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, at: usize, r: &PermRule) -> El {
+/// The rule that is being changed.
+pub(super) fn sheet(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<Sheet> {
+    let open = s.settings.open.as_ref()?;
+    let mut rules = s.model.set.prefs.shown()?.permissions.iter().enumerate();
+    let (at, r) = rules.find(|(at, _)| start(*at) == *open)?;
+    Some(edit(s, k, layer, at, r))
+}
+
+fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, at: usize, r: &PermRule) -> Sheet {
     let i = &s.i18n;
     let of = start(at);
     let name = |field: &str| format!("{of}{field}");
@@ -174,12 +179,17 @@ fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, at: usize, r: &PermRule) -> El 
     );
     let tool = i.t("set-permissions-tool");
     let glob = i.t("set-permissions-pattern");
-    col()
-        .w_full()
-        .gap(SP_3)
-        .child(verdict)
-        .child(input(s, k, &name("tool"), &tool, &r.tool, |t| t))
-        .child(input(s, k, &name("pattern"), &glob, &pattern, |t| t))
-        .child(scoped)
-        .child(ends([keep, leave]))
+    let lines = vec![
+        verdict,
+        input(s, k, &name("tool"), &tool, &r.tool, |t| t),
+        input(s, k, &name("pattern"), &glob, &pattern, |t| t),
+        scoped,
+    ];
+    Sheet {
+        title: r.label(),
+        back: format!("set-edit-rule-{at}"),
+        lines,
+        ends: ends([leave, keep]),
+        start: of,
+    }
 }

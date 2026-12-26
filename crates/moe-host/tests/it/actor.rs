@@ -382,6 +382,23 @@ fn a_post_publishes_and_wakes_the_shell() {
     assert_eq!(wakes.load(Ordering::SeqCst), 1, "one wake for the one post (the call is not a post)");
 }
 
+/// A burst of posts is not a copy of every session each (card MOE-1253), and its last one is published with nobody asking.
+#[test]
+fn a_burst_of_posts_is_published_a_few_times_and_ends_with_the_last() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    let v0 = h.version();
+    for n in 0..500 {
+        h.post(move |host| host.sessions[0].title = format!("t{n}"));
+    }
+    let start = std::time::Instant::now();
+    while h.snapshot().sessions[0].title != "t499" {
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "the last post is never published");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(h.version() - v0 < 100, "{} copies for 500 posts", h.version() - v0);
+}
+
 /// The wake-up is only a hint: a shell that lost every one of them (or got them late) re-reads the snapshot by its version and sees the
 /// last state, never an older one.
 #[test]

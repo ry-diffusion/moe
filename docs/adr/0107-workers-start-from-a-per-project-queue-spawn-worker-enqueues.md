@@ -3,6 +3,7 @@
 Status: accepted
 Date: 2026-12-19
 Card: #737
+Amended: 2026-12-25, card MOE-1261. With the queue off, Autopilot starts no worker (it used to start the oldest inbox card, urgent first): it only integrates. A worker then starts only when a person or the orchestrator starts it. This replaces "with it off nothing changes" below; the refusal text of spawn_worker is as before.
 
 ## Context
 

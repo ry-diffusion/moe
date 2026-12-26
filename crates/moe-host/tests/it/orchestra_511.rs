@@ -23,6 +23,7 @@ fn events(card: i64) -> Vec<(String, String)> {
 /// FSD on for `project` (it needs Autopilot).
 fn fsd_on(project: &str) {
     moe_host::store::set_setting("test: autopilot", &format!("autopilot:{project}"), "1");
+    moe_host::store::set_setting("test: queue", &format!("queue:{project}"), "1");
     moe_host::store::set_setting("test: fsd", &format!("fsd:{project}"), "1");
 }
 

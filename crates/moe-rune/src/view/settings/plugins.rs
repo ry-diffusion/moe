@@ -3,12 +3,12 @@
 use moe_kit::containers::empty;
 use moe_kit::controls::{Tone, switch, tag};
 use moe_kit::settings::{ends, group, line};
-use moe_kit::{SP_2, SP_3, icons};
+use moe_kit::{SP_2, icons};
 use moe_proto::{Command, PluginInfo};
 use rune::{El, Tx, col};
 use rune_kit::{Kit, Switch};
 
-use super::{Ask, State, faint, input, press, save, sends, shown, stale, warns, write};
+use super::{Ask, Sheet, State, faint, input, press, save, sends, shown, stale, warns, write};
 use crate::settings::permission_kinds;
 
 const NEW: &str = "plugin/name";
@@ -93,8 +93,10 @@ fn fits(name: &str) -> bool {
     (1..=64).contains(&name.len()) && !name.starts_with('-') && name.chars().all(good)
 }
 
-fn new(s: &State, k: &Kit, folder: &str) -> El {
+/// The name of a new plugin.
+pub(super) fn sheet(s: &State, k: &Kit) -> Option<Sheet> {
     let i = &s.i18n;
+    s.settings.open.as_ref().filter(|open| *open == NEW)?;
     let name = s.settings.now(NEW, "").trim().to_string();
     let bad = (!name.is_empty() && !fits(&name)).then(|| warns(k, i.t("set-plugin-name-bad")));
     let command = Command::CreatePlugin { name: name.clone() };
@@ -107,12 +109,31 @@ fn new(s: &State, k: &Kit, folder: &str) -> El {
         off,
         move |s, tx| save(s, tx.clock(), NEW, command.clone()),
     );
-    let form = col()
-        .w_full()
-        .gap(SP_3)
-        .child(input(s, k, NEW, &i.t("set-plugin-name"), "", |t| t))
-        .children(bad)
-        .child(ends([make]));
+    let words = i.t("set-permissions-cancel");
+    let leave = press(s, k, "set-leave-plugin", words, false, |s, _| {
+        s.settings.give_up(NEW);
+    });
+    let name = input(s, k, NEW, &i.t("set-plugin-name"), "", |t| t);
+    let hint = faint(k, i.t("set-plugin-new-hint"));
+    Some(Sheet {
+        start: NEW.into(),
+        title: i.t("set-plugin-new"),
+        back: "set-plugin-add".into(),
+        lines: [name].into_iter().chain(bad).chain([hint]).collect(),
+        ends: ends([leave, make]),
+    })
+}
+
+fn new(s: &State, k: &Kit, folder: &str) -> El {
+    let i = &s.i18n;
+    let add = press(
+        s,
+        k,
+        "set-plugin-add",
+        i.t("set-plugin-new"),
+        false,
+        |s, _| s.settings.open = Some(NEW.into()),
+    );
     let open = sends(
         s,
         k,
@@ -124,14 +145,13 @@ fn new(s: &State, k: &Kit, folder: &str) -> El {
         k,
         i.t("set-plugins-folder"),
         Some(folder.to_string()),
-        Some(open),
+        Some(ends([open, add])),
     );
-    let hint = Some(i.t("set-plugin-new-hint"));
     group(
         k,
         "set-plugin-new",
         i.t("set-plugin-new"),
-        hint,
-        vec![form, place],
+        None,
+        vec![place],
     )
 }

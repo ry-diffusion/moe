@@ -6,7 +6,7 @@ use moe_kit::button::{button, quiet};
 use moe_kit::chat_kit;
 use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
-use moe_kit::floating::{Glass, floating, floats, on_glass};
+use moe_kit::floating::{Glass, floating, floats, on_glass, surface};
 use moe_kit::motion::still;
 use moe_kit::{BAR_H, BAR_PROJECT_W, LINE, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, icons};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
@@ -144,16 +144,24 @@ pub(super) fn conversation(
     // With no sidebar to say it, the trouble with the connection is said here.
     let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
     let trouble = trouble.flatten().map(|t| t.pt(SP_2));
+    // The words pass under the bar, which blurs them.
+    let glass = floats(k, float.glass);
+    let over = on_glass(&glass);
+    let head = surface(&glass, bar(s, &over, layer));
+    let head = col()
+        .pin(Some(0.0), Some(0.0), Some(0.0), None)
+        .child(head)
+        .children(trouble);
     let area = col()
         .key("conversation")
         .grow(1.0)
         .shrink()
+        .min_w(0.0)
         .h_full()
-        .min_h(0.0)
-        .child(bar(s, k, layer))
-        .children(trouble);
+        .min_h(0.0);
     let Some((key, fetch)) = s.model.conversation() else {
-        return area.child(nothing(k, "conversation-none", s.i18n.t("rune-pick")));
+        let none = nothing(k, "conversation-none", s.i18n.t("rune-pick"));
+        return area.child(none).child(head);
     };
     // The box is there however the words come: what was being written must be in sight.
     let words = col().w_full().grow(1.0).shrink().min_h(0.0);
@@ -182,6 +190,7 @@ pub(super) fn conversation(
     let room = (w - super::group::column_w(s, window), h);
     let beside = super::panel::beside(s, k, layer, key, room, talk);
     area.child(row().w_full().grow(1.0).shrink().min_h(0.0).child(beside))
+        .child(head)
         .children(super::panel::floating(s, k, layer, key, room))
 }
 
@@ -199,7 +208,10 @@ fn over_talk(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, under: f32) -> 
 fn words_of(s: &State, k: &Kit, end: f32, key: &str, fetch: &Fetch<Conversation>, area: El) -> El {
     let read = Read::Conversation(key.to_string());
     // Over the words, or where they will be.
-    let column = |said: El| row().w_full().justify_center().child(said.max_w(TALK_W));
+    let column = |said: El| {
+        let said = said.max_w(TALK_W);
+        row().w_full().pt(BAR_H).justify_center().child(said)
+    };
     let wait = |area: El| {
         area.child(column(waiting(
             s,
@@ -272,7 +284,7 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         let empty = (!s.model.starts()).then(empty);
         let waits = before_the_first(s, k, &known);
         let waits = waits.map(|e| row().w_full().justify_center().child(e.max_w(TALK_W)));
-        let area = col().w_full().grow(1.0).min_h(0.0).pb(end);
+        let area = col().w_full().grow(1.0).min_h(0.0).pt(BAR_H).pb(end);
         return area.children(empty).children(waits);
     }
     let rows = col().w_full();
@@ -331,6 +343,7 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         })
         .children(older(s, k, key, c.has_older()))
         .child(rows)
+        .pt(BAR_H)
         .pb(end)
 }
 
@@ -404,6 +417,7 @@ fn skeleton_talk(k: &Kit) -> El {
         .max_w(TALK_W)
         .self_center()
         .padding(SP_4)
+        .pt(BAR_H + SP_4)
         .gap(SP_4)
         .children((0..5).map(|_| skeleton(k, 3)))
 }

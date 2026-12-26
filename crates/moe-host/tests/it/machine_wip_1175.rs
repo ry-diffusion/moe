@@ -119,6 +119,7 @@ fn on_autopilot(tag: &str, machine: &str) -> (PathBuf, i64) {
     git(&d, &["commit", "-qm", "a"]);
     moe_host::orchestra::set_base_branch(&d, "main");
     store::set_setting("test: autopilot", &format!("autopilot:{}", project_key(&d)), "1");
+    store::set_setting("test: queue", &format!("queue:{}", project_key(&d)), "1");
     let id = add(&d, tag);
     let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card(id)), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
     store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).unwrap();

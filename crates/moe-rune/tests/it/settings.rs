@@ -284,7 +284,7 @@ fn all(page: Page) -> Vec<One> {
             ),
             (
                 &[("plugin/name", "relogio")],
-                &["set-plugin-create"],
+                &["set-plugin-add", "set-plugin-create"],
                 Command::CreatePlugin {
                     name: "relogio".into(),
                 },

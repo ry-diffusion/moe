@@ -17,7 +17,7 @@
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -32,6 +32,9 @@ pub const QUEUE_BUDGET: Duration = Duration::from_secs(5);
 pub static START_BUDGET_MS: AtomicU64 = AtomicU64::new(QUEUE_BUDGET.as_millis() as u64);
 /// A call slower than this is logged (one frame at 60 Hz).
 pub const SLOW_CALL: Duration = Duration::from_millis(16);
+
+/// The most often posted messages publish a snapshot (card MOE-1253): one costs a copy of every session, and a working agent posts hundreds a second.
+const PUBLISH_EVERY: Duration = Duration::from_millis(50);
 
 static BLOCKING_CALLS: AtomicU64 = AtomicU64::new(0);
 static SLOW_CALLS: AtomicU64 = AtomicU64::new(0);
@@ -341,7 +344,21 @@ impl HostActor {
                 let mut host = host;
                 host.mailbox = Some(me);
                 let mut hook: Option<Box<dyn FnMut(&mut Host) + Send>> = None;
-                while let Ok(msg) = rx.recv() {
+                // When posted changes were last published, and whether some wait for their turn.
+                let (mut last, mut dirty) = (None::<Instant>, false);
+                let left = |last: Option<Instant>| last.map_or(Duration::ZERO, |at| PUBLISH_EVERY.saturating_sub(at.elapsed()));
+                loop {
+                    let next = if dirty { rx.recv_timeout(left(last)) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+                    let msg = match next {
+                        Ok(msg) => msg,
+                        Err(RecvTimeoutError::Timeout) => {
+                            snap.store(&host);
+                            snap.notify();
+                            (last, dirty) = (Some(Instant::now()), false);
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    };
                     q.fetch_sub(1, Ordering::Relaxed);
                     match msg {
                         Msg::Stop => break,
@@ -352,19 +369,31 @@ impl HostActor {
                             }
                         }
                         Msg::Run { job, publish, hook: run_hook } => {
+                            // Whoever waits for this one may read the snapshot next: what was posted before it is there.
+                            if dirty && !publish {
+                                snap.store(&host);
+                                snap.notify();
+                                (last, dirty) = (Some(Instant::now()), false);
+                            }
                             // A posted message nobody waits for: a panic in it must not end the actor.
                             if catch_unwind(AssertUnwindSafe(|| job(&mut host))).is_err() {
                                 tracing::error!("a posted host message panicked; the actor goes on");
                             }
-                            if publish {
+                            dirty |= publish;
+                            if dirty && left(last).is_zero() {
                                 snap.store(&host);
                                 snap.notify();
+                                (last, dirty) = (Some(Instant::now()), false);
                             }
                             if run_hook && let Some(h) = hook.as_mut() {
                                 h(&mut host);
                             }
                         }
                     }
+                }
+                if dirty {
+                    snap.store(&host);
+                    snap.notify();
                 }
                 tracing::debug!("host actor stopped");
             })

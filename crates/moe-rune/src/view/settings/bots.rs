@@ -1,14 +1,14 @@
 //! The bots a conversation can call: the two of Moe, and the person's own.
 
 use moe_kit::settings::{ends, group, line};
-use moe_kit::{SET_TEXT_ROWS, SP_2, SP_3};
+use moe_kit::{SET_TEXT_ROWS, SP_2};
 use moe_proto::{BotEdit, BotView, Command};
 use rune::{El, Tx, col};
 use rune_kit::{Kit, TextArea};
 
 use super::{
-    Ask, Option_, State, To, choice, doubts, engines, faint, flag, form, input, press, save, shown,
-    stale,
+    Ask, Option_, Sheet, State, To, choice, doubts, engines, faint, flag, form, input, press, save,
+    shown, stale,
 };
 
 /// The most bots of the person's own (`moe-host`: `bots::MAX_CUSTOM`).
@@ -16,40 +16,39 @@ const MAX: usize = 12;
 const NEW: &str = "";
 const ON: &str = "on";
 
-pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
     let i = &s.i18n;
     let p = match shown(s, k, &s.model.set.prefs, Ask::Preferences) {
         Ok(p) => p,
         Err(until) => return until,
     };
     let own: Vec<&BotView> = p.bots.iter().filter(|b| !b.builtin).collect();
-    let is_new = s.settings.open.as_deref() == Some(&*form::bot(NEW));
     let cap = i.ta(
         "set-bot-cap",
         &[("n", own.len().into()), ("max", MAX.into())],
     );
     let full = own.len() >= MAX;
-    let add = press(
-        s,
-        k,
-        "set-bot-add",
-        i.t("set-bot-add"),
-        full || is_new,
-        |s, _| s.settings.open = Some(form::bot(NEW)),
-    );
+    let add = press(s, k, "set-bot-add", i.t("set-bot-add"), full, |s, _| {
+        s.settings.open = Some(form::bot(NEW))
+    });
     let head = line(k, i.t("set-bots-title"), Some(cap), Some(add));
     let hint = Some(i.t("set-bots-hint"));
     let mut out: Vec<El> = stale(s, k, &s.model.set.prefs, Ask::Preferences)
         .into_iter()
         .collect();
     out.push(group(k, "set-bots", i.t("set-bots-page"), hint, vec![head]));
-    if is_new {
-        let new = BotView::default();
-        let lines = fields(s, k, layer, &new);
-        out.push(group(k, "set-bot-new", i.t("set-bot-add"), None, lines));
-    }
     for b in own {
-        let lines = fields(s, k, layer, b);
+        let of = form::bot(&b.id);
+        let edit = BotEdit::Delete { id: b.id.clone() };
+        let (key, words) = (format!("set-drop-{of}"), i.t("set-bot-delete"));
+        let delete = doubts(s, k, &key, words, Command::EditBots { edit });
+        let key = format!("set-edit-bot-{}", b.id);
+        let words = i.t("set-permissions-edit");
+        let change = press(s, k, &key, words, false, move |s, _| {
+            s.settings.open = Some(of.clone());
+        });
+        let both = Some(ends([change, delete]));
+        let lines = vec![line(k, cost(s, b), None, both)];
         let key = format!("set-bot-{}", b.id);
         out.push(group(k, &key, format!("@{}", b.name), None, lines));
     }
@@ -63,6 +62,27 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         out.push(group(k, &key, format!("@{}", b.name), None, lines));
     }
     out
+}
+
+/// The form that is open: a new bot, or one of the list.
+pub(super) fn sheet(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<Sheet> {
+    let i = &s.i18n;
+    let open = s.settings.open.as_ref()?;
+    let new = BotView::default();
+    let (b, title, back) = if *open == form::bot(NEW) {
+        (&new, i.t("set-bot-add"), "set-bot-add".into())
+    } else {
+        let mut own = s.model.set.prefs.shown()?.bots.iter();
+        let b = own.find(|b| !b.builtin && form::bot(&b.id) == *open)?;
+        (b, format!("@{}", b.name), format!("set-edit-bot-{}", b.id))
+    };
+    Some(Sheet {
+        start: open.clone(),
+        title,
+        back,
+        lines: fields(s, k, layer, b),
+        ends: buttons(s, k, b, &draft(s, b)),
+    })
 }
 
 /// Whose plan an answer of this bot uses.
@@ -169,7 +189,6 @@ fn fields(s: &State, k: &Kit, layer: &mut Vec<El>, b: &BotView) -> Vec<El> {
     lines.push(flag(s, k, &key("board"), words, now.board, move |on| {
         To::Put(switch.clone(), if on { ON } else { "" }.into())
     }));
-    lines.push(buttons(s, k, b, &now));
     lines
 }
 
@@ -197,7 +216,6 @@ fn instructions(s: &State, k: &Kit, name: &str, saved: &str) -> El {
 fn buttons(s: &State, k: &Kit, b: &BotView, now: &BotView) -> El {
     let i = &s.i18n;
     let start = form::bot(&b.id);
-    let is_new = b.id == NEW;
     let command = Command::EditBots {
         edit: BotEdit::Save { bot: now.clone() },
     };
@@ -212,18 +230,9 @@ fn buttons(s: &State, k: &Kit, b: &BotView, now: &BotView) -> El {
         move |s: &mut State, tx: &mut Tx| save(s, tx.clock(), &of, command.clone()),
     );
     let of = start.clone();
-    let leave = (is_new || now != b).then(|| {
-        let words = i.t("set-permissions-cancel");
-        press(s, k, &format!("set-leave-{start}"), words, false, {
-            move |s, _| s.settings.give_up(&of)
-        })
+    let words = i.t("set-permissions-cancel");
+    let leave = press(s, k, &format!("set-leave-{start}"), words, false, {
+        move |s, _| s.settings.give_up(&of)
     });
-    let delete = (!is_new).then(|| {
-        let edit = BotEdit::Delete { id: b.id.clone() };
-        let words = i.t("set-bot-delete");
-        let key = format!("set-drop-{start}");
-        doubts(s, k, &key, words, Command::EditBots { edit })
-    });
-    let all = [keep].into_iter().chain(leave).chain(delete);
-    ends(all).gap(SP_3)
+    ends([leave, keep])
 }

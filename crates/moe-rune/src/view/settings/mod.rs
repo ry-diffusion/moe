@@ -3,11 +3,12 @@
 
 use moe_kit::button::{button, quiet};
 use moe_kit::controls::{field, switch};
+use moe_kit::dialog::dialog;
 use moe_kit::feedback::skeleton;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::motion::still;
 use moe_kit::settings::{self as look, line};
-use moe_kit::{BAR_H, BAR_LEFT, SET_MENU_W, SET_NUMBER_W, SP_2, SP_4, icons};
+use moe_kit::{BAR_H, BAR_LEFT, SET_MENU_W, SET_NUMBER_W, SP_2, SP_3, SP_4, icons};
 use moe_proto::Command;
 use rune::{El, Icon, Tx, col, el, icon, row, text};
 use rune_kit::{Button, Kit, Switch, TextInput};
@@ -50,13 +51,13 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> E
         Page::General => general::page(s, k, layer),
         Page::Work => work::page(s, k, layer),
         Page::Engines => engines::page(s, k, layer),
-        Page::Bots => bots::page(s, k, layer),
+        Page::Bots => bots::page(s, k),
         Page::Rules => rules::page(s, k, layer),
         Page::Plugins => plugins::page(s, k),
         Page::Remote => remote::page(s, k),
         Page::Connections => connections::page(s, k),
         Page::Machines => machines::page(s, k, layer),
-        Page::Permissions => permissions::page(s, k, layer),
+        Page::Permissions => permissions::page(s, k),
         Page::Advanced => advanced::page(s, k),
     };
     // What is off is off for one reason, said once.
@@ -144,6 +145,42 @@ fn drawn(page: Page) -> &'static Icon {
         Page::Permissions => &icons::SHIELD,
         Page::Advanced => &icons::CODE,
     }
+}
+
+/// A form over its page: what is added, or changed.
+struct Sheet {
+    /// How the names of its fields start; it is what [`form`] gives up.
+    start: String,
+    title: String,
+    /// What opened it.
+    back: String,
+    lines: Vec<El>,
+    ends: El,
+}
+
+pub(super) fn sheet(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    // Its menus go over it.
+    let mut over = Vec::new();
+    let sheet = match s.settings.page {
+        Some(Page::Machines) => machines::sheet(s, k),
+        Some(Page::Bots) => bots::sheet(s, k, &mut over),
+        Some(Page::Permissions) => permissions::sheet(s, k, &mut over),
+        Some(Page::Plugins) => plugins::sheet(s, k),
+        _ => None,
+    };
+    let title = sheet.as_ref().map_or("", |f| f.title.as_str()).to_string();
+    dialog(k, layer, window, "set-form", &title, sheet.is_some(), |d| {
+        let Some(f) = sheet else { return d };
+        let body = col().w_full().gap(SP_3).children(f.lines);
+        d.body_padded(true)
+            .body_scrollable(true)
+            .child(body)
+            .footer(f.ends)
+            .focus_return(f.back)
+            .close_label(s.i18n.t("act-close"))
+            .on_close(move |s: &mut State| s.settings.give_up(&f.start))
+    });
+    layer.append(&mut over);
 }
 
 /// The question before what does not come back.
