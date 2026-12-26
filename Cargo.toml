@@ -55,6 +55,7 @@ moe-daemon = { path = "crates/moe-daemon" }
 moe-adapters = { path = "crates/moe-adapters" }
 moe-plugins = { path = "crates/moe-plugins" }
 moe-db = { path = "crates/moe-db" }
+moe-engine = { path = "crates/moe-engine" }
 moe-bench = { path = "crates/moe-bench" }
 moe-term = { path = "crates/moe-term" }
 moe-web = { path = "crates/moe-web" }

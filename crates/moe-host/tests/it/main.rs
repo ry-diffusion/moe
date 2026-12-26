@@ -26,6 +26,8 @@ mod permission_537;
 mod persist_536;
 #[cfg(unix)]
 mod group_1224;
+mod hub_1324;
+mod leaving_1335;
 mod plugins_1224;
 mod pre_card500_db;
 mod present_files_699;

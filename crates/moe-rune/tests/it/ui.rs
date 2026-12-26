@@ -2,8 +2,7 @@
 
 use moe_kit::{
     AVATAR, BAR_H, BAR_LEFT, FOOTER_ROW_H, GCOL_W, GLYPH, GLYPH_LG, GLYPH_MD, PAD_SESSION,
-    ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W, SIDEBAR_W, SP_2,
-    TOAST_BOTTOM, TOAST_W,
+    ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SIDEBAR_W, SP_2, TOAST_BOTTOM, TOAST_W,
 };
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, state};
@@ -46,7 +45,7 @@ fn opened(scenario: Scenario) -> Runtime<State> {
 #[test]
 fn the_first_frame_already_has_the_structure_and_a_skeleton() {
     let rt = window(state(Scenario::NoAnswer));
-    for part in ["sidebar", "sessions-skeleton", "hub", "search"] {
+    for part in ["sidebar", "sessions-skeleton", "home", "search"] {
         assert!(has(&rt, part), "{part} missing:\n{}", dump(&rt));
     }
 }
@@ -330,10 +329,6 @@ fn the_frame_and_the_sidebar_have_the_places_of_the_current_interface() {
     near("button, wide", toggle[2], GLYPH_LG);
     near("button, high", toggle[3], GLYPH_LG);
     near("button, middle", toggle[1] + toggle[3] / 2.0, BAR_H / 2.0);
-    let tabs = rect(&rt, "tabs");
-    near("switch, wide", tabs[2], 2.0 * SEG_ICON_W);
-    near("switch, high", tabs[3], SEG_H);
-    near("switch ends", tabs[0] + tabs[2], GCOL_W + SIDEBAR_W - SP_2);
     let search = rect(&rt, "search");
     near("search, high", search[3], ROW_MAIN);
     near("search, top", search[1], BAR_H + SP_2);

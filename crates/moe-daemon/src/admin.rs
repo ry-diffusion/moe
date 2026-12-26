@@ -37,6 +37,7 @@ pub(crate) fn is_admin_command(cmd: &Command) -> bool {
             | Command::ListPeers
             | Command::OfferThrough { .. }
     ) || crate::machines::is_machine_command(cmd)
+        || crate::design::is_design_command(cmd)
 }
 
 fn refuse(code: ErrorCode, reason: Reason, message: impl Into<String>) -> ProtoError {
@@ -53,6 +54,9 @@ fn secs(ms: u64) -> i64 {
 
 /// Runs one of the commands of [`is_admin_command`] for `by`, and waits for it.
 pub fn answer(remote: &std::sync::Arc<Remote>, by: &Actor, cmd: &Command) -> Result<Reply, ProtoError> {
+    if crate::design::is_design_command(cmd) {
+        return crate::design::answer(remote, by, cmd);
+    }
     match cmd {
         Command::GetRemoteAccess => Ok(access(remote).into()),
         Command::SetRemoteAccess { on: false } => {

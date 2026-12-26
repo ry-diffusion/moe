@@ -7,10 +7,10 @@ use moe_kit::containers::empty;
 use moe_kit::floating::toolbar;
 use moe_kit::icons;
 use moe_kit::nav::tight;
-use rune::{El, Icon, Tx, col, text};
+use rune::{El, Icon, Key, NativeSurface, Phase, SurfaceFit, Tx, col, el, text};
 use rune_kit::{IconButton, Kit, TextInput};
 
-use crate::agent_browser as agents;
+use crate::agent_browser::{self as agents, PageInput};
 use crate::app::State;
 use crate::browser::{self as act, Failed, Go};
 
@@ -71,13 +71,32 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
         ));
         let bar = look::bar("web-bar", bar);
         let taken = a.taken.then(|| look::note(k, i.t("web-taken")));
+        let gone = a.gone.then(|| {
+            let again = small(k, "web-restart", i.t("web-restart"), |b| {
+                b.on_press(|s: &mut State, _: &mut Tx| agents::restart(s))
+            });
+            empty(
+                k,
+                "web-gone",
+                &icons::WARNING_CIRCLE,
+                i.t("web-gone"),
+                Some(again),
+            )
+        });
+        let page = match (gone, a.surface) {
+            (Some(gone), _) => gone,
+            (None, Some(surface)) => {
+                drawn_here(&surface, s.model.open.as_deref().unwrap_or_default())
+            }
+            (None, None) => look::page(a.slot),
+        };
         return col()
             .w_full()
             .h_full()
             .min_h(0.0)
             .child(bar)
             .children(taken)
-            .child(look::page(a.slot));
+            .child(page);
     }
     let ways = vec![
         tool("web-back", &icons::CARET_LEFT, "web-back", none, |s, _| {
@@ -129,7 +148,78 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
     };
     let goes = look::goes(k, i.t("web-opening"), b.goes.filter(|_| b.failed.is_none()));
     let whole = col().w_full().h_full().min_h(0.0).child(bar);
-    whole.child(goes).child(under)
+    whole
+        .child(goes)
+        .children(of_the_session(s, k))
+        .child(under)
+}
+
+/// The way to the view the agent of this conversation has on the Host's engine (ADR 0197).
+fn of_the_session(s: &State, k: &Kit) -> Option<El> {
+    let open = s.model.open.as_deref()?;
+    let view = s
+        .views
+        .list
+        .iter()
+        .rfind(|v| v.session_id.as_deref() == Some(open))?;
+    let no = view.view;
+    let button = small(k, "web-view", s.i18n.t("web-agent"), |b| {
+        b.on_press(move |s: &mut State, _: &mut Tx| {
+            (s.views.page, s.views.open) = (true, Some(no));
+        })
+    });
+    Some(look::bar("web-view-bar", vec![button]))
+}
+
+/// A page that is drawn off screen (ADR 0194): its frames, and what the person does over them.
+fn drawn_here(surface: &NativeSurface, session: &str) -> El {
+    let send = |s: &mut State, input: PageInput| agents::with_page(s, |p| p.input(input));
+    let page = el()
+        // Another session's page in the same place has to be told its size.
+        .key(format!("web-surface-{session}"))
+        .w_full()
+        .h_full()
+        .native_surface(surface, SurfaceFit::Fill)
+        .focusable(true)
+        .on_layout_tx(|s: &mut State, [_, _, width, height], tx| {
+            let scale = tx.scale();
+            agents::with_page(s, |p| p.resize(width, height, scale));
+        })
+        .on_key(move |s: &mut State, e, _| {
+            let input = match &e.key {
+                _ if e.mods.cmd || e.mods.ctrl => return false,
+                Key::Text(words) => PageInput::Text(words.clone()),
+                Key::Enter => PageInput::Key("Enter".into()),
+                Key::Tab => PageInput::Key("Tab".into()),
+                Key::Escape => PageInput::Key("Escape".into()),
+                Key::Backspace => PageInput::Key("Backspace".into()),
+                Key::Up => PageInput::Key("ArrowUp".into()),
+                Key::Down => PageInput::Key("ArrowDown".into()),
+                Key::Left => PageInput::Key("ArrowLeft".into()),
+                Key::Right => PageInput::Key("ArrowRight".into()),
+                _ => return false,
+            };
+            send(s, input);
+            true
+        })
+        .on_wheel(move |s: &mut State, w, _| {
+            // Rune says where the content goes, the page where the view goes.
+            let (x, y, dx, dy) = (w.x, w.y, -w.dx, -w.dy);
+            send(s, PageInput::Wheel { x, y, dx, dy });
+            true
+        })
+        .on_pointer_move_local(move |s: &mut State, p, _| {
+            send(s, PageInput::Move { x: p.x, y: p.y });
+        })
+        .on_drag(move |s: &mut State, d, _| {
+            let (x, y) = (d.x, d.y);
+            match d.phase {
+                Phase::Down => send(s, PageInput::Down { x, y }),
+                Phase::Up => send(s, PageInput::Up { x, y }),
+                Phase::Move => send(s, PageInput::Move { x, y }),
+            }
+        });
+    look::framed_page(page)
 }
 
 /// What there is before a page is open.

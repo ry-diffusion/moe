@@ -8,12 +8,12 @@ use crate::check::LINE_OF_LIST;
 use crate::motion::moves;
 use crate::tree::{project_mark, working_dot};
 use crate::values::{
-    GLYPH_LG, HUB_CARD_H, HUB_CARD_W, HUB_W, LEAD_HELLO, RAD_LG, RAD_MD, SP_1, SP_2, SP_3, SP_4,
+    GLYPH_LG, HOME_CARD_H, HOME_CARD_W, HOME_W, LEAD_HELLO, RAD_LG, RAD_MD, SP_1, SP_2, SP_3, SP_4,
     SP_5, SP_6, TXT_HELLO, roles,
 };
 
 pub fn column() -> El {
-    col().w_full().max_w(HUB_W).pt(SP_5).gap(SP_6)
+    col().w_full().max_w(HOME_W).pt(SP_5).gap(SP_6)
 }
 
 /// `calls`: something waits, and the line under the greeting has its colour.
@@ -66,9 +66,9 @@ pub fn project(k: &Kit, key: &str, p: Project) -> El {
         roles(k).container_low
     };
     let base = col()
-        .w(HUB_CARD_W)
+        .w(HOME_CARD_W)
         .grow(1.0)
-        .h(HUB_CARD_H)
+        .h(HOME_CARD_H)
         .px(SP_4)
         .py(SP_4)
         .gap(SP_3)

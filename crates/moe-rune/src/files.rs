@@ -152,7 +152,7 @@ pub(crate) fn open(s: &mut State, now: f64, shelf: Shelf) {
     crate::board::leave(s);
     crate::settings::form::close(s);
     s.inbox = false;
-    s.hub = false;
+    s.home = false;
     s.list = false;
     s.files = Files {
         shelf: Some(shelf),

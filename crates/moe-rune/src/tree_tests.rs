@@ -27,13 +27,12 @@ fn seen() -> Seen {
 }
 
 impl Seen {
-    fn rows(&self, filter: Filter, tab: Tab) -> Vec<Row> {
+    fn rows(&self, filter: Filter) -> Vec<Row> {
         build(&Look {
             projects: Some(&self.projects),
             sessions: &self.sessions,
             cards: Some(&self.cards),
             filter,
-            tab,
             folds: &self.folds,
             finished: &self.finished,
             focus: self.focus.as_deref(),
@@ -41,7 +40,7 @@ impl Seen {
     }
 
     fn all(&self) -> Vec<Row> {
-        self.rows(Filter::All, Tab::Code)
+        self.rows(Filter::All)
     }
 
     /// Does it and gives the sections and the projects, in order.
@@ -135,7 +134,7 @@ fn of_many_workers_the_ones_at_work_come_first_and_the_others_wait_behind_a_row(
     assert!(!left_out(&rows).1);
     // What a filter found is all there.
     s.folds.clear();
-    let rows = s.rows(Filter::Idle, Tab::Code);
+    let rows = s.rows(Filter::Idle);
     assert!(rows.iter().all(|r| !matches!(r, Row::Workers { .. })));
 }
 
@@ -157,13 +156,16 @@ fn a_worker_has_its_cards_code_and_a_session_of_no_project_is_elsewhere() {
 fn each_filter_shows_what_it_says_open_and_nothing_empty() {
     let mut s = seen();
     s.folds.insert(A.into(), true);
-    assert_eq!(ids(&s.rows(Filter::Archived, Tab::Code)), ["s3"]);
-    let rows = s.rows(Filter::Waiting, Tab::Code);
+    assert_eq!(ids(&s.rows(Filter::Archived)), ["s3"]);
+    let rows = s.rows(Filter::Waiting);
     assert_eq!(ids(&rows), ["s2"]);
     assert_eq!(order(&rows), ["section-pinned", "project-proj-a"]);
-    let running = s.rows(Filter::Running, Tab::Code);
+    let running = s.rows(Filter::Running);
     assert!(ids(&running).contains(&"s0") && !ids(&running).contains(&"s1"));
-    assert_eq!(ids(&s.rows(Filter::All, Tab::Chats)), ["s4"]);
+    assert!(
+        !ids(&s.all()).contains(&"s4"),
+        "a conversation about no project is not in the list"
+    );
     // Closed, it still says that something in it waits.
     let Row::Project { mark, .. } = find(&s.all(), A).clone() else {
         panic!()
@@ -179,7 +181,6 @@ fn without_the_projects_the_sessions_are_under_their_folders() {
         sessions: &s.sessions,
         cards: None,
         filter: Filter::All,
-        tab: Tab::Code,
         folds: &s.folds,
         finished: &s.finished,
         focus: None,
@@ -284,7 +285,7 @@ fn the_orchestrator_of_a_listed_project_is_the_row_of_the_project() {
     // Out of the list, or archived, it is a session as any other.
     s.sessions[1].place.as_mut().unwrap().archived = true;
     assert_eq!(of(&s.all()), None);
-    assert!(ids(&s.rows(Filter::Archived, Tab::Code)).contains(&"s1"));
+    assert!(ids(&s.rows(Filter::Archived)).contains(&"s1"));
     s.sessions[1].place.as_mut().unwrap().archived = false;
     s.projects.projects.retain(|p| p != "/exemplo/proj-a");
     assert!(ids(&s.all()).contains(&"s1"));
@@ -332,7 +333,7 @@ fn one_project_has_its_parts_in_order_and_nothing_of_another() {
     assert!(!keys.contains(&"session-s7".into()), "of another project");
     // A filter that finds nothing says so, instead of names of parts with nothing under them.
     s.focus = Some("/exemplo/proj-d".into());
-    assert!(s.rows(Filter::Waiting, Tab::Code).is_empty());
+    assert!(s.rows(Filter::Waiting).is_empty());
     assert_eq!(s.all()[0].key(), "project-/exemplo/proj-d");
     assert_eq!(s.all()[0].folded(), None);
 }

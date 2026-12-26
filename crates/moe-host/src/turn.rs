@@ -100,6 +100,10 @@ impl Host {
         let stopped = self.take_user_stopped(sid);
         let was_idle_compact = self.is_idle_compacting(sid);
         self.close_turn(sid, r, quota_reported_at, failure.as_ref(), stopped, was_idle_compact);
+        // It goes to another agent: what waits is sent to that one.
+        if self.leaves_on(sid, was_idle_compact) {
+            return;
+        }
         // After the turn is fully recorded: the user's queued message first, then the coordinator's notes (they wait for an idle session).
         if flush_queue {
             self.send_queued(sid);
@@ -118,6 +122,7 @@ impl Host {
         let Some(secs) = self.end_turn_state(sid, cancelled, r.is_err(), was_idle_compact) else { return };
         let now = crate::retry_host::now_secs();
         if was_idle_compact {
+            self.keep_written(sid);
             self.settle_idle_compaction(sid, r.as_ref().err().map(String::as_str));
             self.save(sid);
             return;

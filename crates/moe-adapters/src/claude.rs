@@ -300,7 +300,7 @@ impl Claude {
 
         let weak = Arc::downgrade(&me);
         let turn_end = me.turn.clone();
-        let mut st = Translate { acp, sid, cwd: cwd.to_path_buf(), guard, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
+        let mut st = Translate { acp, sid, cwd: cwd.to_path_buf(), guard, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, compacted: false, cache_ttl_secs: None };
         crate::read_lines(
             stdout,
             move |v| {
@@ -485,6 +485,8 @@ struct Translate {
     subagents: HashMap<String, u32>,
     /// Context tokens of the most recent single API request (not cumulative across tool calls).
     last_ctx_used: u64,
+    /// It compacted, and the summary it goes on with did not come yet.
+    compacted: bool,
     /// Prompt cache TTL observed in `message.usage.cache_creation` (3600 for 1h, 300 for 5m).
     cache_ttl_secs: Option<u64>,
 }
@@ -544,6 +546,13 @@ pub(crate) fn tool_kind(name: &str) -> &'static str {
         "WebFetch" | "WebSearch" => "fetch",
         _ => "other",
     }
+}
+
+/// What Claude goes on with after it compacted: the first of its own words, which are the whole summary.
+fn summary_after(compacted: &mut bool, v: &Value) -> Option<Value> {
+    let text = v["message"]["content"].as_str().filter(|_| *compacted && v["isSynthetic"] == true)?;
+    *compacted = false;
+    Some(json!({"sessionUpdate": "compaction", "status": "summary", "text": text}))
 }
 
 /// The user's `.claude.json`: in `$CLAUDE_CONFIG_DIR` (a profile, ADR 0018) when set, else the home directory.
@@ -810,6 +819,7 @@ impl Translate {
             "system" if v["subtype"] == "compact_boundary" => {
                 let m = &v["compact_metadata"];
                 self.last_ctx_used = 0;
+                self.compacted = true;
                 tracing::info!(trigger = %m["trigger"], pre = %m["pre_tokens"], post = %m["post_tokens"], "claude compacted the conversation");
                 self.up(json!({"sessionUpdate": "compaction", "status": "completed", "preTokens": m["pre_tokens"], "postTokens": m["post_tokens"]}));
             }
@@ -868,6 +878,9 @@ impl Translate {
                 }
             }
             "user" => {
+                if let Some(u) = summary_after(&mut self.compacted, v) {
+                    self.up(u);
+                }
                 // A plugin's message (a heads up's "Chat in main session") starts its own turn
                 // without a prompt of Moe's: show it, and show the turn as running.
                 if let Some(ups) = plugin_message(v) {
@@ -1380,7 +1393,7 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let me = Arc::new(claude_writing_to(&file));
         let acp = Acp::new();
-        let mut st = Translate { acp: acp.clone(), sid: "s".into(), cwd: tasks_project("claude"), guard: true, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
+        let mut st = Translate { acp: acp.clone(), sid: "s".into(), cwd: tasks_project("claude"), guard: true, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, compacted: false, cache_ttl_secs: None };
         let ask = |cmd: &str, id: &str| json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": id, "input": {"command": cmd}}});
         st.control(&me, &ask("FOO=1 cargo test -p x && git status", "r1"));
         let lines = written_lines(&file, 1);
@@ -1475,7 +1488,7 @@ mod tests {
         })));
         let t = std::thread::spawn(move || {
             let acp = Acp::new();
-            let mut st = Translate { acp, sid: "s".into(), cwd: std::env::temp_dir(), guard: false, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
+            let mut st = Translate { acp, sid: "s".into(), cwd: std::env::temp_dir(), guard: false, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, compacted: false, cache_ttl_secs: None };
             st.on(&me, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": "moe-steer-change-1", "response": {"cancelled": true}}}));
         });
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("change_steer reply re-entering cancel deadlocked").unwrap()["applied"], true);
@@ -1520,6 +1533,20 @@ mod tests {
         t.ended();
         assert_eq!(rx.recv().unwrap().unwrap()["applied"], false);
         assert!(t.steers.is_empty() && t.changes.is_empty());
+    }
+
+    /// As Claude Code 2 sends it (seen on 2026-12-26): the end of the compaction, then the summary as words of its own.
+    #[test]
+    fn the_first_words_of_its_own_after_a_compaction_are_the_summary() {
+        let words = |own: bool, text: Value| json!({"type": "user", "isSynthetic": own, "message": {"role": "user", "content": text}});
+        let mut compacted = false;
+        assert_eq!(summary_after(&mut compacted, &words(true, json!("This session is being continued"))), None, "no compaction before it");
+        compacted = true;
+        assert_eq!(summary_after(&mut compacted, &words(false, json!("what the person said"))), None);
+        assert_eq!(summary_after(&mut compacted, &words(true, json!([{"type": "tool_result"}]))), None);
+        let told = summary_after(&mut compacted, &words(true, json!("This session is being continued"))).unwrap();
+        assert_eq!((told["status"].as_str(), told["text"].as_str()), (Some("summary"), Some("This session is being continued")));
+        assert_eq!(summary_after(&mut compacted, &words(true, json!("more"))), None, "once");
     }
 
     #[test]

@@ -104,6 +104,10 @@ fn menu_of(
     mut entries: Vec<&'static Action>,
 ) -> El {
     entries.retain(|a| a.is_listed(s));
+    // The Hub is one and stays: nothing that renames, archives or deletes a conversation.
+    if surface == Surface::Talk && crate::hub::is_open(s) {
+        entries.retain(|a| a.group != Group::Session);
+    }
     let many = session::ids(s).len();
     let choices = entries
         .iter()

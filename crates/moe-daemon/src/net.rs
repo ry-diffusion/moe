@@ -58,6 +58,9 @@ pub enum Access {
     /// The web app's bundle (card #723, ADR 0100): public files of a verified set, plain HTTP GET and HEAD, never a WebSocket. They hold
     /// no data of the host and no secret; what they let a browser do (open `/v1`) still needs a token.
     Static,
+    /// A ticket in the path, made over `/v1` for one device, one file and one right (ADR 0196): the socket of a design's sandboxed page,
+    /// whose `Origin` is `null` and which has no cookie. No other route takes that origin.
+    Ticket,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -80,6 +83,8 @@ pub const ROUTES: &[Route] = &[
     Route { path: "/", access: Access::Static },
     Route { path: "/assets/", access: Access::Static },
     Route { path: "/icons/", access: Access::Static },
+    Route { path: crate::design::PAGE_PATH, access: Access::Static },
+    Route { path: crate::design::SOCKET_PATH, access: Access::Ticket },
 ];
 
 impl Route {
@@ -98,7 +103,7 @@ pub enum Role {
 
 impl Role {
     fn serves(self, a: Access) -> bool {
-        matches!((self, a), (Role::Main, Access::Token | Access::Static) | (Role::Pairing, Access::PairingCode | Access::PairingPage))
+        matches!((self, a), (Role::Main, Access::Token | Access::Static | Access::Ticket) | (Role::Pairing, Access::PairingCode | Access::PairingPage))
     }
 }
 
@@ -460,7 +465,7 @@ mod server {
                 None => Ok(Admitted::Pairing),
             },
             // Static files and the pairing page are plain HTTP, answered before the upgrade machinery; nothing is ever upgraded on them.
-            Access::Static | Access::PairingPage => Err(http(404, None)),
+            Access::Static | Access::PairingPage | Access::Ticket => Err(http(404, None)),
         }
     }
 
@@ -527,7 +532,7 @@ mod server {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(HELLO_WITHIN));
         let Ok(peer) = stream.peer_addr() else { return };
-        if serve_plain_http(&stream, cfg, peer.ip()) {
+        if serve_plain_http(&stream, cfg, peer.ip(), stop) {
             return;
         }
         let stream_local = stream.local_addr().ok();
@@ -592,7 +597,7 @@ mod server {
     /// Looks at the request head without consuming it. A WebSocket upgrade is left for tungstenite (and `admit`); any other request on the
     /// main role's listener is answered here by [`crate::web::respond`] (the bundle's files, or a 404) and the connection closes. Returns
     /// whether the connection is done. A head that never completes, is too big or is not HTTP closes the connection with no answer.
-    fn serve_plain_http(stream: &TcpStream, cfg: &Config, peer: IpAddr) -> bool {
+    fn serve_plain_http(stream: &TcpStream, cfg: &Config, peer: IpAddr, stop: &AtomicBool) -> bool {
         use crate::web::{self, Head};
         use std::io::Read as _;
         let deadline = Instant::now() + HELLO_WITHIN;
@@ -618,7 +623,9 @@ mod server {
             std::thread::sleep(Duration::from_millis(2));
         };
         let parsed = Head::parse(&buf[..end]);
-        if parsed.as_ref().is_some_and(|h| h.websocket) {
+        // A design's socket is not an upgrade of the protocol's: its ticket lets it in, and its bytes are carried as they are.
+        let design = cfg.role == Role::Main && parsed.as_ref().is_some_and(|h| h.path.starts_with(crate::design::SOCKET_PATH));
+        if !design && parsed.as_ref().is_some_and(|h| h.websocket) {
             return false;
         }
         // Consume the head, then answer. (The request has no body we read: the connection closes after the answer.)
@@ -627,7 +634,15 @@ mod server {
         if reader.read_exact(&mut head).is_err() {
             return true;
         }
+        if design && let Some(h) = &parsed {
+            crate::design::socket(stream, cfg, h, &String::from_utf8_lossy(&head), stop);
+            return true;
+        }
         let response = match (parsed, cfg.role) {
+            (Some(h), Role::Main) if h.path.starts_with(crate::design::PAGE_PATH) => match cfg.remote.upgrade() {
+                Some(remote) => remote.designs().respond(&h),
+                None => web::respond(None, &h),
+            },
             (Some(h), Role::Main) => web::respond(cfg.bundle.as_deref(), &h),
             (Some(h), Role::Pairing) => pairing_page(stream, cfg, &h, peer),
             (None, _) => web::bad_request(),
@@ -798,7 +813,9 @@ mod server {
         // Hub ids are the hub's; the client's are its own, put back in the answer. Everything told with an id goes through here.
         let mut asked: HashMap<RequestId, Pending> = HashMap::new();
         let mut looked = Instant::now();
-        let mut mux = Mux::new(&session.device_id, cfg.streams.clone(), registry.clone()).with_roots(cfg.project_roots.clone());
+        let views = cfg.remote.upgrade().and_then(|r| r.views());
+        let mut seen_views = 0;
+        let mut mux = Mux::new(&session.device_id, cfg.streams.clone(), registry.clone()).with_roots(cfg.project_roots.clone()).with_views(views.clone());
         // Forwarded ports (card #607): what this connection has told its client is listening, and whether the device may forward at all.
         let ports = cfg.streams.ports.clone();
         let mut told: HashSet<(u16, u32)> = HashSet::new();
@@ -850,6 +867,10 @@ mod server {
                 for o in crate::ports::unannounced(&mut told, &offers) {
                     hub.tell(client.client_id(), Event::PortDetected { port: o.port, process: Some(o.process), session: o.session }, now_ms());
                 }
+            }
+            if let Some(views) = views.as_deref().filter(|v| v.version() != seen_views) {
+                seen_views = views.version();
+                hub.tell(client.client_id(), Event::ViewsChanged { views: views.list() }, now_ms());
             }
             // The streams' turn: what their backends have, within the clients' credit; then what they consumed, granted back.
             let pumped = mux.pump();
@@ -977,6 +998,13 @@ mod server {
                                     auth.audit_for(&session, kind, result, target, Some(digest));
                                     tell(&client, match answer {
                                         Ok((reply, _)) => Event::Reply { id: frame.id, reply },
+                                        Err(error) => Event::Error { id: Some(frame.id), error },
+                                    });
+                                } else if let Some(answer) = views.as_deref().and_then(|v| v.command(&frame.command)) {
+                                    let result = if answer.is_ok() { AuditResult::Ok } else { AuditResult::Error };
+                                    auth.audit_for(&session, kind, result, target, Some(digest));
+                                    tell(&client, match answer {
+                                        Ok(reply) => Event::Reply { id: frame.id, reply },
                                         Err(error) => Event::Error { id: Some(frame.id), error },
                                     });
                                 } else if let Some(answer) = stream_command(&mut mux, scope, &frame.command) {
@@ -1160,7 +1188,7 @@ mod server {
                 None => Err(ProtoError::new(ErrorCode::NotAvailable, "this Moe does not answer for its devices here")),
             };
             // The person's own look at the page is no news in the history the page shows.
-            let quiet = matches!(by, crate::auth::Actor::Local) && matches!(command, Command::GetRemoteAccess | Command::ListDeviceHistory { .. } | Command::ListConnections | Command::ListMachines) || matches!(command, Command::ListPeers);
+            let quiet = matches!(by, crate::auth::Actor::Local) && matches!(command, Command::GetRemoteAccess | Command::ListDeviceHistory { .. } | Command::ListConnections | Command::ListMachines) || matches!(command, Command::ListPeers | Command::ListDesignFiles { .. });
             if !quiet {
                 auth.audit_by(&by, kind, if answer.is_ok() { AuditResult::Ok } else { AuditResult::Error }, target, digest);
             }

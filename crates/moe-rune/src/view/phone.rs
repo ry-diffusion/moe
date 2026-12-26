@@ -14,21 +14,22 @@ use crate::model::Event;
 /// The places, in the order of the bar.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum To {
-    Hub,
+    Home,
     Issues,
+    Hub,
     List,
     Search,
 }
 
 const ALL: [(To, &str, &str, &rune::Icon); 4] = [
-    (To::Hub, "nav-hub", "hub-hello", &icons::HOUSE),
+    (To::Home, "nav-home", "home-hello", &icons::HOUSE),
     (
         To::Issues,
         "nav-issues",
         "board-title",
         &icons::CHECK_CIRCLE,
     ),
-    (To::List, "nav-talks", "nav-list", &icons::CHAT_CIRCLE),
+    (To::Hub, "nav-hub", "hub-name", &icons::CHAT_CIRCLE),
     (
         To::Search,
         "nav-search",
@@ -45,14 +46,16 @@ fn here(s: &State) -> Option<To> {
     }
     if s.list {
         Some(To::List)
-    } else if s.hub {
+    } else if crate::hub::is_open(s) && !s.model.create.shown {
         Some(To::Hub)
+    } else if s.home {
+        Some(To::Home)
     } else if s.model.create.shown {
         None
     } else if s.model.board.is_some() {
         Some(To::Issues)
     } else {
-        s.model.conversation().is_none().then_some(To::Hub)
+        s.model.conversation().is_none().then_some(To::Home)
     }
 }
 
@@ -70,9 +73,9 @@ fn project(s: &State) -> Option<String> {
 fn go(s: &mut State, tx: &mut Tx, to: To) {
     s.from_keys = false;
     match to {
-        To::Hub => {
+        To::Home => {
             s.send(tx.clock(), Event::Focus(None));
-            s.hub = true;
+            s.home = true;
         }
         To::Issues => {
             if let Some(of) = project(s) {
@@ -80,14 +83,15 @@ fn go(s: &mut State, tx: &mut Tx, to: To) {
                 board::open(s, tx.clock(), of);
             }
         }
-        To::List => (s.hub, s.list) = (false, true),
+        To::List => (s.home, s.list) = (false, true),
+        To::Hub => crate::hub::open(s, tx),
         To::Search => s.surface = Some(Surface::Search),
     }
 }
 
 pub(super) fn places(s: &State, k: &Kit, under: f32) -> Option<El> {
     let on = here(s)?;
-    let [chats, code] = s.model.waiting;
+    let hub = crate::hub::mark(s).is_some_and(|m| m.waits + m.new > 0);
     // With no project there are no issues to go to.
     let none = s.model.grouped().is_some() && project(s).is_none();
     let all: Vec<_> = ALL
@@ -99,7 +103,11 @@ pub(super) fn places(s: &State, k: &Kit, under: f32) -> Option<El> {
         name: s.i18n.t(name),
         icon,
         on: to == on,
-        waits: to == To::List && chats + code > 0,
+        waits: match to {
+            To::Home => s.model.waiting > 0,
+            To::Hub => hub,
+            _ => false,
+        },
     });
     Some(nav_bar(k, places.collect(), under, |n, place| {
         let to = all[n].0;
@@ -113,7 +121,7 @@ pub(super) fn lead(s: &State, k: &Kit) -> Option<El> {
         let name = s.i18n.t("nav-list");
         let look = IconButton::new(&icons::SIDEBAR_SIMPLE)
             .label(name.clone())
-            .on_press(|s: &mut State| (s.hub, s.list) = (false, true));
+            .on_press(|s: &mut State| (s.home, s.list) = (false, true));
         quiet_icon(k, "nav-talks", look).help(name)
     };
     let list = || (width(k) == Width::Medium).then(list);
@@ -145,8 +153,8 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
     }
     match here(s) {
         None => leave(s, tx),
-        Some(To::Hub) => return false,
-        Some(_) => go(s, tx, To::Hub),
+        Some(To::Home) => return false,
+        Some(_) => go(s, tx, To::Home),
     }
     true
 }
@@ -155,13 +163,13 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
 pub(super) fn beneath(s: &State, k: &Kit) -> Option<El> {
     let issues = || s.model.board.is_some().then_some(To::Issues);
     let to = match here(s) {
-        Some(_) => To::Hub,
+        Some(_) => To::Home,
         None if s.settings.page.is_some() || s.files.path.is_some() => return None,
         None if board::page(s).is_some() && s.inbox => return None,
-        None if s.inbox || s.model.create.shown => To::Hub,
-        None if board::page(s).is_some() || s.files.shelf.is_some() => match (s.list, s.hub) {
+        None if s.inbox || s.model.create.shown => To::Home,
+        None if board::page(s).is_some() || s.files.shelf.is_some() => match (s.list, s.home) {
             (true, _) => To::List,
-            (_, true) => To::Hub,
+            (_, true) => To::Home,
             _ => issues()?,
         },
         None if s.board.settings.is_some() => issues()?,
@@ -171,18 +179,23 @@ pub(super) fn beneath(s: &State, k: &Kit) -> Option<El> {
     let mut layer = Vec::new();
     let k = &moe_kit::swipe::beneath(k);
     Some(match to {
-        To::Hub => super::hub::page(s, k, &mut layer),
+        To::Home => super::home::page(s, k, &mut layer),
         To::Issues => super::board::board(s, k, &mut layer),
         To::List => super::sidebar::sidebar(s, k, &mut layer),
-        To::Search => return None,
+        To::Hub | To::Search => return None,
     })
 }
 
 /// How many times [`back`] can be done.
 pub(crate) fn depth(s: &State) -> usize {
-    let place = if s.hub {
+    let place = if s.home {
         0
-    } else if s.list || s.inbox || s.model.create.shown || s.model.board.is_some() {
+    } else if s.list
+        || s.inbox
+        || s.model.create.shown
+        || s.model.board.is_some()
+        || crate::hub::is_open(s)
+    {
         1
     } else {
         2 * usize::from(s.model.conversation().is_some())
@@ -208,7 +221,7 @@ fn leave(s: &mut State, tx: &mut Tx) {
     } else if s.board.settings.is_some() {
         board::turn_settings(s, tx.clock(), None);
     } else if std::mem::take(&mut s.inbox) || s.model.create.shown {
-        s.hub = true;
+        s.home = true;
     } else {
         s.list = true;
     }

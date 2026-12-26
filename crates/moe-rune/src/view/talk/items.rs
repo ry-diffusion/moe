@@ -64,13 +64,12 @@ pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
         } => recorded(t, at, title, by, *when, steps),
         Item::Error { text } => trouble(t, at, text),
         Item::Compact {
-            done: false, idle, ..
+            done: false,
+            idle,
+            leaving,
+            ..
         } => {
-            let said = i.t(if *idle {
-                "compacting-idle"
-            } else {
-                "compacting"
-            });
+            let said = say::compacting(i, *idle, leaving.as_deref());
             row()
                 .role("status")
                 .gap(SP_2)
@@ -78,10 +77,20 @@ pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
                 .child(look::thinking_mark(k))
                 .child(look::shimmer(k, said, k.ty.ui, k.c.text_faint))
         }
-        Item::Compact { from, to, idle, .. } => {
-            look::divider(k, None, say::compacted(i, *from, *to, *idle), false)
+        Item::Compact {
+            from,
+            to,
+            idle,
+            leaving,
+            ..
+        } => {
+            let said = match leaving {
+                Some(to) => i.ta("compacted-leaving", &[("to", to.clone().into())]),
+                None => say::compacted(i, *from, *to, *idle),
+            };
+            look::divider(k, None, said, false)
         }
-        Item::Migrated { from, to } => {
+        Item::Migrated { from, to, .. } => {
             let args = [("from", from.clone().into()), ("to", to.clone().into())];
             let said = i.ta("migrated-divider", &args);
             look::divider(k, Some(&icons::ARROWS_LEFT_RIGHT), said, false)

@@ -65,12 +65,52 @@ pub trait Page {
 /// Makes a page in this place, and calls the waker when it has news. `Ok(None)`: the place is not in a window yet.
 pub type Opens = Rc<dyn Fn(&NativeView, &str, Waker) -> Result<Option<Box<dyn Page>>, String>>;
 
+/// What this computer has of the engine of the agents' browser.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EngineHas {
+    /// There is no build of it for this system, or this Moe does not carry its programs.
+    Unsupported,
+    NoPrograms,
+    /// What a download takes, and what it takes on the disk after.
+    Absent {
+        download: u64,
+        disk: u64,
+    },
+    Getting {
+        done: u64,
+        total: u64,
+    },
+    Installed {
+        version: String,
+    },
+    Failed {
+        why: String,
+        download: u64,
+        disk: u64,
+    },
+}
+
+/// The setting and the download, as whoever starts the window keeps them. Nothing is downloaded unless [`Engine::install`] is called.
+pub trait Engine {
+    fn has(&self) -> EngineHas;
+    /// Whether agents' pages use it. Off until the person turns it on.
+    fn on(&self) -> bool;
+    fn set_on(&self, on: bool);
+    fn install(&self, news: rune::Waker);
+    fn cancel(&self);
+    fn remove(&self);
+}
+
 #[derive(Default)]
 pub struct Browser {
     /// `None`: there is no web view on this system.
     pub opens: Option<Opens>,
     /// The pages the agents drive.
     pub agent: crate::agent_browser::Agents,
+    /// The engine of the agents' browser (ADR 0194), of this computer. `None`: this window has no say on it.
+    pub engine: Option<std::rc::Rc<dyn Engine>>,
+    /// As the last frame saw it.
+    engine_was: Option<EngineHas>,
     pub address: TextEdit,
     pub picking: bool,
     pub failed: Option<Failed>,
@@ -199,6 +239,13 @@ pub fn open_outside(s: &mut State, now: f64) {
 
 /// Before each frame: makes the page that was asked for, and hears what it has to say.
 pub(crate) fn follow(s: &mut State, tx: &mut Tx) -> bool {
+    // A download tells of itself only by waking the window.
+    let has = s.browser.engine.as_ref().map(|e| e.has());
+    let told = std::mem::replace(&mut s.browser.engine_was, has) != s.browser.engine_was;
+    told | paged(s, tx)
+}
+
+fn paged(s: &mut State, tx: &mut Tx) -> bool {
     let shown = is_visible(s, Pane::Browser);
     let waker = s.waker.clone();
     let b = &mut s.browser;

@@ -9,11 +9,12 @@ use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
     BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Delivered, Draft, Envelope,
-    ErrorCode, Event, FoundItems, GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item,
-    Lane, LayoutOp, Markdown, Mentions, MessageReply, Notice, NoticesReply, PROTOCOL, Peer, Peers,
-    Places, PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reason,
-    Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace,
-    SessionStarted, SessionStatus, SessionsReply, SidebarLayout, TaskOutput, TranscriptPage, Watch,
+    ErrorCode, Event, FoundItems, GithubBoard, GithubPreview, GithubStatus, GroupMember, HubMark,
+    IndexedItem, Item, Lane, LayoutOp, Markdown, Mentions, MessageReply, Notice, NoticesReply,
+    PROTOCOL, Peer, Peers, Places, PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction,
+    QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
+    SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply, SidebarLayout,
+    TaskOutput, TranscriptPage, Watch,
 };
 use rune::Waker;
 
@@ -86,6 +87,12 @@ pub enum Scenario {
     /// [`Scenario::Group`] with no bot made yet, and with no project called in it.
     NoBots,
     GroupAlone,
+    /// The Hub with nothing in it, with news read in part, and with what waits for the person.
+    HubEmpty,
+    Hub,
+    HubWaits,
+    /// The Hub with two projects talking.
+    HubTalk,
     /// The plan of a new app is refused, or never comes; and the same for the steps left after it was made.
     PlanFails,
     PlanNoAnswer,
@@ -157,6 +164,10 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         | Scenario::GroupNoAnswer
         | Scenario::NoBots
         | Scenario::GroupAlone => kinds::group(),
+        Scenario::HubEmpty => Vec::new(),
+        Scenario::Hub => kinds::hub(false),
+        Scenario::HubWaits => kinds::hub(true),
+        Scenario::HubTalk => kinds::hub_talk(),
         // As a Host leaves it: a turn that ended draws no row of its own.
         Scenario::Asleep => {
             let ended = Item::TurnEnd {
@@ -321,6 +332,30 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
             // The orchestrator of the project that takes part.
             sessions[1].place = Some(SessionPlace {
                 role: "coordinator".into(),
+                ..SessionPlace::default()
+            });
+            (projects(), sessions)
+        }
+        Scenario::HubEmpty | Scenario::Hub | Scenario::HubWaits | Scenario::HubTalk => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            let items = transcript(scenario);
+            let waits = items
+                .iter()
+                .filter(|i| matches!(i, Item::BotReply { post: Some(p), .. } if p.done.is_none()))
+                .count();
+            let seen = items
+                .len()
+                .saturating_sub(if scenario == Scenario::Hub { 2 } else { 0 });
+            sessions[0].title = "Hub".into();
+            sessions[0].status = SessionStatus::Idle;
+            sessions[0].place = Some(SessionPlace {
+                role: "chat".into(),
+                in_chats: true,
+                hub: Some(HubMark {
+                    seen,
+                    new: items.len() - seen,
+                    waits,
+                }),
                 ..SessionPlace::default()
             });
             (projects(), sessions)
@@ -778,6 +813,8 @@ fn is_write(cmd: &Command) -> bool {
         || matches!(
             cmd,
             Command::EditSidebar { .. }
+                | Command::ReplyInGroup { .. }
+                | Command::MarkHubSeen { .. }
                 | Command::MoveSession { .. }
                 | Command::NewSession { .. }
                 | Command::ForkSession { .. }
@@ -1718,7 +1755,25 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             group.members.truncate(2);
             Ok(group.into())
         }
+        // Every project is in the Hub.
+        (
+            Command::GetGroup { .. },
+            Scenario::HubEmpty | Scenario::Hub | Scenario::HubWaits | Scenario::HubTalk,
+        ) => {
+            let mut group = app::group();
+            group.members.truncate(2);
+            group
+                .members
+                .extend(PROJECTS.iter().map(|path| GroupMember {
+                    id: format!("project:{path}"),
+                    name: crate::tree::folder(path).to_string(),
+                    working: false,
+                    session_id: None,
+                }));
+            Ok(group.into())
+        }
         (Command::GetGroup { .. }, _) => Ok(app::group().into()),
+        (Command::MarkHubSeen { .. }, _) => Ok(Reply::Ack),
         (Command::GetPreferences, Scenario::NoBots) => Ok(moe_proto::Preferences::default().into()),
         (Command::GetPreferences, _) => Ok(app::preferences().into()),
         (Command::PlanProject { idea, parent }, _) => Ok(app::plan(idea, parent.as_deref()).into()),
@@ -1973,6 +2028,7 @@ pub fn session(i: usize) -> SessionInfo {
             archived: i == 3,
             waiting: i == 2,
             in_chats: i == 4,
+            hub: None,
             // Minutes, hours and days ago; one failed, one waits for its usage limit.
             last_activity: Some(ago([2, 18, 45, 180, 660, 3000, 20, 90][i % 8])),
             asleep_until: (i == 5).then(|| ago(-90)),

@@ -159,7 +159,7 @@ fn everything_else_says_what_it_says_today() {
         &rt,
         &["Limite de uso atingido", "resets 9pm", "Erro de conexão"],
     );
-    says(&rt, &["Compactando sessão…"]);
+    says(&rt, &["Guardando tudo o que importa para o Codex continuar…"]);
     // A picture that did not come is a card like the other files.
     says(&rt, &["sumiu.png"]);
     says_none(&rt, &["Com calma.", "E em outro.", "Conferir tudo"]);
@@ -452,15 +452,15 @@ fn a_group_chat_says_who_wrote_each_message_once_for_each_run() {
     let state = state_of(vec![host.named("Exemplo")]);
     let mut rt = app(state).headless_runtime((1200.0, 1200.0), Env::new(false, 1.0));
     run(&mut rt, 0.1);
-    // It is in the list of chats: the first half of the switch.
-    let [x, y, w, h] = rect(&rt, "tabs");
-    rt.pointer_down(x + w / 4.0, y + h / 2.0);
-    rt.pointer_up(x + w / 4.0, y + h / 2.0);
+    // A conversation about no project is one of the old ones, listed in the Hub.
+    rt.update(|s, _| s.surface = Some(moe_rune::app::Surface::OldChats));
     run(&mut rt, 0.5);
-    rt.click("session-s0");
+    rt.click("old-chat-s0");
     run(&mut rt, 1.0);
     // The column of members names them too: it is turned away, to count only the messages.
     rt.click("group-members");
+    // Nor the list of projects beside, which has their names.
+    rt.update(|s, _| s.sidebar_hidden = true);
     run(&mut rt, 1.0);
     let there = dump(&rt);
     let named = |name: &str| there.matches(&format!("Some(\"{name}\")")).count();

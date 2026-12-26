@@ -10,8 +10,12 @@ use moe_proto::{
     AccountEdit, BotEdit, BotView, Command, ConnectionEdit, MachineAddress, MachineEdit,
     Preference, SecretText, WebAccess,
 };
+use std::cell::Cell;
+use std::rc::Rc;
+
 use moe_rune::app::{Connection, State, Surface, app};
 use moe_rune::bare::Bare;
+use moe_rune::browser::{Engine, EngineHas};
 use moe_rune::fixture::settings::CODE;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::settings::form::{self, PUSH, TOKEN};
@@ -1179,4 +1183,64 @@ fn on_a_phone_each_control_is_inside_of_its_own_line() {
             }
         }
     }
+}
+
+/// The engine of the agents' browser, as a test says it is.
+#[derive(Default)]
+struct Kept {
+    on: Cell<bool>,
+    installs: Cell<u32>,
+    there: Cell<bool>,
+}
+
+impl Engine for Kept {
+    fn has(&self) -> EngineHas {
+        if self.there.get() {
+            return EngineHas::Installed {
+                version: "1".into(),
+            };
+        }
+        EngineHas::Absent {
+            download: 141_000_000,
+            disk: 359_000_000,
+        }
+    }
+    fn on(&self) -> bool {
+        self.on.get()
+    }
+    fn set_on(&self, on: bool) {
+        self.on.set(on);
+    }
+    fn install(&self, _: rune::Waker) {
+        self.installs.set(self.installs.get() + 1);
+    }
+    fn cancel(&self) {}
+    fn remove(&self) {
+        self.there.set(false);
+    }
+}
+
+#[test]
+fn the_browser_engine_starts_on_and_downloads_only_when_pressed() {
+    let host = TestHost::new(Scenario::Ready).at_rest();
+    let kept = Rc::new(Kept { on: Cell::new(true), ..Kept::default() });
+    let mut state = window(vec![host.named("a")]);
+    state.browser.engine = Some(kept.clone());
+    let mut rt = app(state).headless_runtime((moe_kit::WINDOW.0, 2400.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    go(&mut rt, Page::General);
+    assert!(says(&rt, "141") && says(&rt, "359"));
+    assert!(kept.on.get() && kept.installs.get() == 0);
+    click(&mut rt, "set-browser-engine");
+    assert!(!kept.on.get() && kept.installs.get() == 0);
+    click(&mut rt, "set-browser-engine");
+    assert!(kept.on.get());
+    assert_eq!(kept.installs.get(), 0, "the switch downloads nothing");
+    click(&mut rt, "set-browser-engine-get");
+    assert_eq!(kept.installs.get(), 1);
+    kept.there.set(true);
+    rt.update(|_, _| {});
+    run(&mut rt, 0.5);
+    click(&mut rt, "set-browser-engine-remove");
+    assert!(!kept.there.get());
 }

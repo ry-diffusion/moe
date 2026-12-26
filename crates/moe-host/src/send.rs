@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn idle_compaction_counts_failures_and_resets_on_success() {
         let mut h = host();
-        h.sessions[0].t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true });
+        h.sessions[0].t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true, summary: None, leaving: None });
         h.settle_idle_compaction(1, Some("boom"));
         assert_eq!(h.sessions[0].t.items.len(), 0);
         assert_eq!(h.sessions[0].idle_compact_failures, 1);

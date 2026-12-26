@@ -1,9 +1,15 @@
 //! How the window looks and speaks, and what Moe does with the system.
 
+use std::sync::Arc;
+
+use moe_kit::button::small;
+use moe_kit::controls::switch;
 use moe_kit::settings::{group, line};
 use moe_proto::{Command, Preference};
 use rune::El;
-use rune_kit::Kit;
+use rune_kit::{Kit, Switch};
+
+use crate::browser::{Engine, EngineHas};
 
 use super::{Ask, State, To, choice, named_by, setting, shown, stale};
 
@@ -85,5 +91,100 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         group(k, "set-grp-look", i.t("set-grp-look"), None, look),
         group(k, "set-grp-system", i.t("set-grp-system"), None, system),
     ];
-    stale.into_iter().chain(groups).collect()
+    stale
+        .into_iter()
+        .chain(groups)
+        .chain(browser(s, k))
+        .collect()
+}
+
+/// The engine of the agents' browser (ADR 0194). It is of this computer, so it is not one of the Host's preferences.
+fn browser(s: &State, k: &Kit) -> Option<El> {
+    let engine = s.browser.engine.as_ref().filter(|_| s.model.local)?;
+    let i = &s.i18n;
+    let on = engine.on();
+    let has = engine.has();
+    let title = i.t("set-browser-engine");
+    let look = Switch::new(on)
+        .label(title.clone())
+        .hide_label()
+        .disabled(matches!(
+            has,
+            EngineHas::Unsupported | EngineHas::NoPrograms
+        ))
+        .on_toggle(move |s: &mut State| {
+            if let Some(engine) = &s.browser.engine {
+                engine.set_on(!on);
+            }
+        });
+    let used = line(
+        k,
+        title,
+        Some(i.t("set-browser-engine-hint")),
+        Some(switch(k, "set-browser-engine", look)),
+    );
+    let act = |key: &str, name: String, press: fn(&dyn Engine, rune::Waker)| {
+        small(k, key, name, |b| {
+            b.on_press(move |s: &mut State| {
+                let waker = s.waker.clone();
+                if let Some(engine) = &s.browser.engine {
+                    press(engine.as_ref(), waker.unwrap_or_else(|| Arc::new(|| {})));
+                }
+            })
+        })
+    };
+    let mb = |bytes: u64| (bytes / 1_000_000).to_string();
+    let sizes = |id: &str, download: u64, disk: u64| {
+        i.ta(
+            id,
+            &[("download", mb(download).into()), ("disk", mb(disk).into())],
+        )
+    };
+    let get = |name: &str| {
+        act("set-browser-engine-get", i.t(name), |e, news| {
+            e.install(news);
+        })
+    };
+    let (said, does) = match has {
+        EngineHas::Unsupported => (i.t("set-browser-engine-none"), None),
+        EngineHas::NoPrograms => (i.t("set-browser-engine-bare"), None),
+        EngineHas::Absent { download, disk } => (
+            sizes("set-browser-engine-absent", download, disk),
+            Some(get("set-browser-engine-download")),
+        ),
+        EngineHas::Getting { done, total } => (
+            i.ta(
+                "set-browser-engine-getting",
+                &[("done", mb(done).into()), ("total", mb(total).into())],
+            ),
+            Some(act(
+                "set-browser-engine-cancel",
+                i.t("act-cancel"),
+                |e, _| e.cancel(),
+            )),
+        ),
+        EngineHas::Installed { version } => (
+            i.ta("set-browser-engine-there", &[("version", version.into())]),
+            Some(act(
+                "set-browser-engine-remove",
+                i.t("set-browser-engine-remove"),
+                |e, _| e.remove(),
+            )),
+        ),
+        EngineHas::Failed {
+            why,
+            download,
+            disk,
+        } => (
+            format!(
+                "{} {}",
+                i.ta("set-browser-engine-failed", &[("why", why.into())]),
+                sizes("set-browser-engine-absent", download, disk)
+            ),
+            Some(get("set-browser-engine-again")),
+        ),
+    };
+    let download = line(k, i.t("set-browser-engine-files"), Some(said), does);
+    let name = "set-grp-browser";
+    Some(group(k, name, i.t(name), None, vec![used, download]))
 }

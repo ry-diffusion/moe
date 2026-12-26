@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::{
-    Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, GithubPreview,
+    Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, GithubPreview,
     GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, Symbols, Watchers, Worktrees,
 };
 use crate::devices::{Connections, DeviceHistory, PairingCode, Peers, RemoteAccess};
@@ -43,12 +43,15 @@ pub enum Reply {
     Overturned(Overturned),
     TermOpened(TermOpened),
     StreamOpened(StreamOpened),
+    Views(ViewsReply),
     Devices(DevicesReply),
     Markdown(Markdown),
     Branches(BranchesReply),
     Notices(NoticesReply),
     CardLog(CardLog),
     DesignFrames(DesignFrames),
+    DesignFiles(DesignFiles),
+    DesignOpened(DesignOpened),
     Watchers(Watchers),
     BoardSettings(BoardSettings),
     CardStart(CardStart),
@@ -141,12 +144,15 @@ impl Reply {
         "overturned",
         "term_opened",
         "stream_opened",
+        "views",
         "devices",
         "markdown",
         "branches",
         "notices",
         "card_log",
         "design_frames",
+        "design_files",
+        "design_opened",
         "watchers",
         "board_settings",
         "card_start",
@@ -235,12 +241,15 @@ impl Reply {
             Reply::Overturned(_) => "overturned",
             Reply::TermOpened(_) => "term_opened",
             Reply::StreamOpened(_) => "stream_opened",
+            Reply::Views(_) => "views",
             Reply::Devices(_) => "devices",
             Reply::Markdown(_) => "markdown",
             Reply::Branches(_) => "branches",
             Reply::Notices(_) => "notices",
             Reply::CardLog(_) => "card_log",
             Reply::DesignFrames(_) => "design_frames",
+            Reply::DesignFiles(_) => "design_files",
+            Reply::DesignOpened(_) => "design_opened",
             Reply::Watchers(_) => "watchers",
             Reply::BoardSettings(_) => "board_settings",
             Reply::CardStart(_) => "card_start",
@@ -360,12 +369,15 @@ responses! {
     Overturned(Overturned) = "overturned",
     TermOpened(TermOpened) = "term_opened",
     StreamOpened(StreamOpened) = "stream_opened",
+    Views(ViewsReply) = "views",
     Devices(DevicesReply) = "devices",
     Markdown(Markdown) = "markdown",
     Branches(BranchesReply) = "branches",
     Notices(NoticesReply) = "notices",
     CardLog(CardLog) = "card_log",
     DesignFrames(DesignFrames) = "design_frames",
+    DesignFiles(DesignFiles) = "design_files",
+    DesignOpened(DesignOpened) = "design_opened",
     Watchers(Watchers) = "watchers",
     BoardSettings(BoardSettings) = "board_settings",
     CardStart(CardStart) = "card_start",
@@ -680,6 +692,38 @@ pub struct Overturned {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TermOpened {
     pub tab: String,
+}
+
+/// `ListViews`, and every command that changes a view.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ViewsReply {
+    pub views: Vec<ViewInfo>,
+}
+
+/// Who drives a view now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewDriver {
+    #[default]
+    Nobody,
+    Agent,
+    Person,
+}
+
+/// A view: one page (ADR 0197).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ViewInfo {
+    pub view: u16,
+    pub url: String,
+    pub title: String,
+    /// The session it was opened for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// The view whose page asked for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u16>,
+    #[serde(default)]
+    pub driver: ViewDriver,
 }
 
 /// `OpenStream`.

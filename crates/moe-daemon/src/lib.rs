@@ -13,6 +13,7 @@ pub mod audit;
 pub mod auth;
 pub mod browser;
 pub mod cli;
+pub mod design;
 pub mod devbox;
 pub mod limits;
 pub mod links;
@@ -35,6 +36,7 @@ pub mod service;
 pub mod streams;
 pub mod term_stream;
 pub mod uploads;
+pub mod views;
 pub mod web;
 pub mod window;
 

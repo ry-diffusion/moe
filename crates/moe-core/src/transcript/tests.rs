@@ -230,7 +230,7 @@ fn plan_is_replaced_within_a_turn_and_usage_adds_up() {
     t.apply(&up(json!({"sessionUpdate": "compaction", "status": "in_progress"})));
     t.apply(&up(json!({"sessionUpdate": "compaction", "status": "completed", "preTokens": 150_000, "postTokens": 32_000})));
     assert_eq!(t.items.iter().filter(|i| matches!(i, Item::Compact { .. })).count(), 1);
-    assert!(t.items.contains(&Item::Compact { done: true, from: 150_000, to: Some(32_000), idle: false }));
+    assert!(t.items.contains(&Item::Compact { done: true, from: 150_000, to: Some(32_000), idle: false, summary: None, leaving: None }));
     t.apply(&up(json!({"sessionUpdate": "session_info_update", "_meta": {"moe": {"cacheTtlSecs": 3600}}})));
     assert_eq!(t.cache_ttl_secs, Some(3600));
     t.apply(&up(json!({"sessionUpdate": "usage_update", "used": 5000, "size": 200_000, "cost": {"amount": 0.42, "currency": "USD"}})));

@@ -7,6 +7,18 @@ use crate::machines::MachineEdit;
 use crate::prefs::{AccountEdit, BotEdit, Preference};
 use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, LineComment, MigrateScope, QueuedAction, Remember, SessionStatus};
 
+/// What a person does to a view besides touching it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewAct {
+    Back,
+    Forward,
+    Reload,
+    Go(String),
+    /// Gives the hand back to the agent.
+    Give,
+}
+
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
 /// Session and board commands use the argument names of the sessions MCP tools: `session_id`
@@ -326,6 +338,17 @@ pub enum Command {
     ForwardPort { port: u16 },
     UnforwardPort { port: u16 },
 
+    // Views (ADR 0197): the pages the Host's own engine has. Their pictures and the person's touches go over a `view` stream.
+    ListViews,
+    /// Opens a page of the Host's computer as a view, of a session when one is named.
+    OpenView {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    CloseView { view: u16 },
+    ActOnView { view: u16, act: ViewAct },
+
     // Devices.
     ListDevices,
     RevokeDevice { device_id: String },
@@ -374,6 +397,20 @@ pub enum Command {
     },
     /// The frames of the design documents open for the project, to pick from.
     ListDesignFrames { project: String },
+    /// The `.figcraft` files of a project, and what the editor still lacks (ADR 0196). Answered by the daemon, as the three below.
+    ListDesignFiles { project: String },
+    /// Downloads FigCraft's published page and programs, at the person's word.
+    InstallDesignEditor,
+    /// A way into one design: where its page is and the socket it may open once. `edit` asks to change it; a device that only reads is
+    /// answered with `edit: false`.
+    OpenDesignFile { project: String, path: String, edit: bool },
+    /// Writes what the editor has over the file, or beside it with `copy`.
+    SaveDesignFile {
+        project: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copy: bool,
+    },
     /// MCP `board_link_design`.
     LinkDesign { card: i64, design: Vec<DesignRef> },
     /// The change of the card's linked frames was handled: they count from today's revision on.
@@ -744,6 +781,8 @@ pub enum Command {
     // The group chat, and an app made from an idea (card MOE-1224).
     /// Who is in a group chat, and who is at work there.
     GetGroup { session_id: String },
+    /// The person saw the Hub up to item `upto` (ADR 0198). Answered with `Ack`.
+    MarkHubSeen { session_id: String, upto: usize },
     /// A message that answers item `index` of a group chat: it goes with a quote of it, and to the project that wrote it when it calls nobody.
     ReplyInGroup { session_id: String, index: usize, message: String },
     /// A new conversation that starts by calling someone, answered with `SessionStarted`: a bot, in a project's folder ("@Moe ..."), or,
@@ -778,9 +817,9 @@ impl Command {
         "move_card", "decide_card", "acknowledge_consequences",
         "set_autopilot", "set_gate", "set_fsd", "set_council_pick", "council_overturn",
         "term_open", "term_input", "term_resize", "term_close",
-        "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port",
+        "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port", "list_views", "open_view", "close_view", "act_on_view",
         "list_devices", "revoke_device", "grant_scope", "ping",
-        "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
+        "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "list_design_files", "install_design_editor", "open_design_file", "save_design_file", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
         "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "list_project_files", "get_project_file", "find_symbols", "list_worktrees", "set_base_branch", "migrate_sessions",
         "list_machine_workers", "set_machine_worker_limit", "list_engines",
@@ -860,6 +899,10 @@ impl Command {
             Command::StreamCredit { .. } => "stream_credit",
             Command::ForwardPort { .. } => "forward_port",
             Command::UnforwardPort { .. } => "unforward_port",
+            Command::ListViews => "list_views",
+            Command::OpenView { .. } => "open_view",
+            Command::CloseView { .. } => "close_view",
+            Command::ActOnView { .. } => "act_on_view",
             Command::ListDevices => "list_devices",
             Command::RevokeDevice { .. } => "revoke_device",
             Command::GrantScope { .. } => "grant_scope",
@@ -869,6 +912,10 @@ impl Command {
             Command::CreateBundle { .. } => "create_bundle",
             Command::EditBundle { .. } => "edit_bundle",
             Command::ListDesignFrames { .. } => "list_design_frames",
+            Command::ListDesignFiles { .. } => "list_design_files",
+            Command::InstallDesignEditor => "install_design_editor",
+            Command::OpenDesignFile { .. } => "open_design_file",
+            Command::SaveDesignFile { .. } => "save_design_file",
             Command::LinkDesign { .. } => "link_design",
             Command::MarkDesignSeen { .. } => "mark_design_seen",
             Command::ListWatchers { .. } => "list_watchers",
@@ -989,6 +1036,7 @@ impl Command {
             Command::OpenPluginsFolder => "open_plugins_folder",
             Command::CreatePlugin { .. } => "create_plugin",
             Command::GetGroup { .. } => "get_group",
+            Command::MarkHubSeen { .. } => "mark_hub_seen",
             Command::ReplyInGroup { .. } => "reply_in_group",
             Command::StartChat { .. } => "start_chat",
             Command::PlanProject { .. } => "plan_project",

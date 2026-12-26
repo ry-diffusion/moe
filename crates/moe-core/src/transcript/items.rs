@@ -220,6 +220,53 @@ fn percent(s: &str) -> String {
     out
 }
 
+/// An engine's own conversation, by the account it was made with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Left {
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    pub resume: String,
+}
+
+/// What a posted message of the Hub carries besides its words.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Post {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<PostCard>,
+    /// Up to four answers as buttons.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// Moe posted it for something that waits for the person; an agent's own post has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<Wait>,
+    /// The answer, once answered: empty when it was settled elsewhere with no words to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<String>,
+    /// One agent writing to another: the name of the project it is addressed to. Nothing here waits for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// The session that has the whole text, when this one is cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PostCard {
+    pub id: i64,
+    pub code: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Wait {
+    /// The card of the post is in `needs_you`.
+    Card,
+    /// A permission or a question of this session, at this item.
+    Ask { session: String, index: usize },
+    /// The card left `needs_you`: the post is history, and the next time it waits gets a new one.
+    Over,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Item {
     User {
@@ -252,6 +299,9 @@ pub enum Item {
         /// How many tool calls its turn made, folded under the reply ("used 5 tools"); 0 when none or unknown.
         #[serde(default, skip_serializing_if = "is_zero")]
         tools: u32,
+        /// Set on a message of the Hub that was posted, not answered: what it is about and what can be done with it (ADR 0198).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<Box<Post>>,
     },
     /// The agent's reasoning. `at` is the unix ms of its first chunk and `ms` how long it streamed (to the last chunk);
     /// both are 0 in thoughts saved before they were timed, and then the row shows no time (card #675).
@@ -300,9 +350,21 @@ pub enum Item {
         to: Option<u64>,
         #[serde(default)]
         idle: bool,
+        /// All that the agent wrote down of the conversation, for who takes it over (ADR 0200).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        /// Who the conversation goes to as soon as this is done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leaving: Option<String>,
     },
     /// Session migrated from one model/engine to another without losing the visible transcript.
-    Migrated { from: String, to: String },
+    Migrated {
+        from: String,
+        to: String,
+        /// The conversation of its own that the agent of before has, to be taken up when it comes back (MOE-1334).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<Box<Left>>,
+    },
     TurnEnd { secs: u64, stop: String },
 }
 

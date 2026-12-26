@@ -68,7 +68,7 @@ pub struct Connection {
 }
 
 /// The client in use. Closing one may wait for its thread, 10 s in the middle of a connect, so it is closed on a thread of its own.
-struct InUse(Option<Box<dyn Client + Send>>);
+pub(crate) struct InUse(pub(crate) Option<Box<dyn Client + Send>>);
 
 impl Drop for InUse {
     fn drop(&mut self) {
@@ -97,6 +97,8 @@ pub enum Surface {
     New,
     /// The dialog that starts a conversation by calling a bot.
     Bot,
+    /// The conversations about no project from before the Hub.
+    OldChats,
     /// The menu of the row that was right-clicked, or of the selected ones.
     Row,
     /// Where the folder of the open conversation can be opened.
@@ -282,13 +284,19 @@ pub struct State {
     pub glass: Glass,
     pub(crate) connections: Vec<Connection>,
     through: Option<Through>,
+    /// The origin of the page this runs in, and how to leave for another of its pages; `None` in a window.
+    pub(crate) web: Option<(String, Box<dyn Fn(&str)>)>,
+    /// Who paints what is around the canvas.
+    pub(crate) around: Option<Box<dyn Fn(bool)>>,
     pub(crate) open_first: Option<String>,
     /// The column of who works on the project was turned away.
     pub team_hidden: bool,
     /// What waits for the person is in the place of what was on the screen.
     pub inbox: bool,
     /// The start of the app is in the place of what was on the screen.
-    pub hub: bool,
+    pub home: bool,
+    /// The pages of the Host's engine, and the one looked at (ADR 0197).
+    pub views: crate::views::Views,
     /// The fingers that go back, or forward.
     pub swipe: crate::swipe::Swipe,
     /// Whether the system gives its panel to choose files, asked before each time. `None`: nobody has to ask.
@@ -323,10 +331,10 @@ pub struct State {
     pub(crate) large: Option<Large>,
     /// The original of a picture to be copied, once it is decoded.
     pub(crate) copying_picture: Option<Image>,
-    decoder: Option<ImageCache>,
+    pub(crate) decoder: Option<ImageCache>,
     /// The ones still being decoded: the end of it changes the screen, and no event of the Host tells it.
     pub(crate) decoding: Vec<Picture>,
-    client: InUse,
+    pub(crate) client: InUse,
     pub(crate) waker: Option<Waker>,
     started: bool,
 }
@@ -366,6 +374,16 @@ impl State {
     pub fn goes_through(&mut self, through: Through) {
         self.model.goes_through = true;
         self.through = Some(through);
+    }
+
+    /// `tell` hears before each frame whether the theme is dark, for what is around the canvas.
+    pub fn tells_theme(&mut self, tell: Box<dyn Fn(bool)>) {
+        self.around = Some(tell);
+    }
+
+    /// This runs in a page of `origin`, which `go` leaves for another of its addresses.
+    pub fn opens_pages(&mut self, origin: String, go: Box<dyn Fn(&str)>) {
+        self.web = Some((origin, go));
     }
 
     /// The window starts on the first connection.
@@ -421,10 +439,13 @@ impl State {
             glass: Glass::Frosted,
             connections,
             through: None,
+            web: None,
+            around: None,
             open_first: None,
             team_hidden: false,
             inbox: false,
-            hub: false,
+            home: false,
+            views: crate::views::Views::default(),
             swipe: crate::swipe::Swipe::default(),
             picker: None,
             handles: cfg!(target_family = "wasm"),
@@ -483,15 +504,11 @@ impl State {
         if create || matches!(event, Event::Open(_) | Event::Board(_)) {
             crate::panel::leave_page(self);
         }
-        if create
-            || matches!(
-                event,
-                Event::Open(_) | Event::Board(_) | Event::Focus(_) | Event::Tab(_)
-            )
-        {
+        if create || matches!(event, Event::Open(_) | Event::Board(_) | Event::Focus(_)) {
             board::leave(self);
             self.inbox = false;
-            self.hub = false;
+            self.home = false;
+            self.views.page = false;
             self.list = false;
             self.files.shelf = None;
         }
@@ -622,6 +639,7 @@ impl State {
                 Effect::Redraw => redraw = true,
                 Effect::Connect(to) => {
                     self.client = InUse(None);
+                    self.views.forget();
                     self.at_row = None;
                     self.peek = None;
                     self.picked.clear();
@@ -724,8 +742,11 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let arrived = s.client.0.as_mut().map(|c| c.poll()).unwrap_or_default();
     let mut changed = s.decoded() | attach::arrived(s, now);
     for env in arrived {
+        s.views.heard(&env);
+        changed |= matches!(env.event, Wire::ViewsChanged { .. });
         changed |= s.send(now, Event::Arrived(env));
     }
+    changed |= crate::views::follow(s);
     if !std::mem::replace(&mut s.started, true) {
         changed |= s.send(now, Event::Connect(0));
         if let Some(key) = s.open_first.take() {
@@ -789,6 +810,11 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.
     tx.wake_at_key(PATIENCE, s.model.due().unwrap_or(f64::INFINITY));
     changed
+}
+
+/// What an input method finished goes to who has the keyboard: the page of a view, or the terminal.
+fn composed(s: &mut State, ime: &rune::Ime, tx: &mut Tx) -> bool {
+    crate::views::composed(s, ime) || term::composed(s, ime, tx)
 }
 
 fn setup(s: &mut State, waker: Waker) {
@@ -1058,6 +1084,21 @@ pub fn app(state: State) -> App<State> {
             }),
             ("group-alone", |s| {
                 fixture::talk(s, Scenario::GroupAlone, |_, _| ());
+            }),
+            ("hub-empty", |s| {
+                fixture::talk(s, Scenario::HubEmpty, |_, _| ());
+            }),
+            ("hub", |s| {
+                fixture::talk(s, Scenario::Hub, |_, _| ());
+            }),
+            ("hub-waits", |s| {
+                fixture::talk(s, Scenario::HubWaits, |_, _| ());
+            }),
+            ("hub-talk", |s| {
+                fixture::talk(s, Scenario::HubTalk, |_, _| ());
+            }),
+            ("hub-old", |s| {
+                fixture::talk(s, Scenario::Hub, |s, _| s.surface = Some(Surface::OldChats));
             }),
             ("group-offline", |s| {
                 fixture::talk(s, Scenario::Group, fixture::drops);
@@ -1514,6 +1555,14 @@ pub fn app(state: State) -> App<State> {
                     design::open(s, 12);
                 });
             }),
+            ("views", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| fixture::beside::looks(s, None));
+            }),
+            ("view-live", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    fixture::beside::looks(s, Some(2))
+                });
+            }),
             ("plugin", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| {
                     panel::show(s, Pane::Plugin);
@@ -1858,7 +1907,7 @@ pub fn app(state: State) -> App<State> {
     let app = spec.with_state(state).chrome(CHROME);
     let app = app
         .on_url_change(swipe::moved)
-        .on_ime(term::composed)
+        .on_ime(composed)
         .on_frame_drawn(watch(part));
     let app = paced(app, std::env::var(RATE_OVERRIDE).ok().as_deref());
     if lens {

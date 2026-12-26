@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use moe_core::Img;
 use moe_core::design::{cache_key, keyed_scale};
 use moe_proto::{
-    Command, Design, DesignComments, DesignImage, DesignLayers, DiskSizes, MachineUse,
+    Command, Design, DesignComments, DesignFiles, DesignImage, DesignLayers, DiskSizes, MachineUse,
     MessageReply, PluginActed, PluginUi, PluginView, Reply, SideChat,
 };
 use rune::machine::{Attempt, Effects};
@@ -37,6 +37,8 @@ pub enum Ask {
     Disk,
     /// The documents, the pages and the comments of the design of this project, on this document or on the one in use.
     Design(String, Option<String>),
+    /// The `.figcraft` files of this project, for the editor that runs in a page.
+    DesignFiles(String),
     /// A frame drawn at this scale, in hundredths.
     Shot(Of, u32),
     Layers(Of),
@@ -54,6 +56,7 @@ pub enum Answer {
     Use(MachineUse),
     Disk(DiskSizes),
     Design(Design),
+    DesignFiles(DesignFiles),
     Shot(Img),
     Layers(DesignLayers),
     Facts(String),
@@ -73,6 +76,7 @@ impl Ask {
             Ask::Use => Command::GetMachineUse,
             Ask::Disk => Command::MeasureDisk,
             Ask::Design(project, doc) => Command::GetDesign { project, doc },
+            Ask::DesignFiles(project) => Command::ListDesignFiles { project },
             Ask::Shot(of, scale) => Command::RenderDesign {
                 project: of.project,
                 doc: of.doc,
@@ -102,6 +106,7 @@ impl Ask {
             Ask::Use => Answer::Use(decode(reply)?),
             Ask::Disk => Answer::Disk(decode(reply)?),
             Ask::Design(..) => Answer::Design(decode(reply)?),
+            Ask::DesignFiles(_) => Answer::DesignFiles(decode(reply)?),
             Ask::Shot(..) => {
                 let image: DesignImage = decode(reply)?;
                 let img = Img::from_b64("image/png", &image.data);
@@ -432,6 +437,10 @@ impl Beside {
                     d.builds.retain(|b| b.card != Some(*card));
                 }
                 self.again(now, |a| *a == Ask::Use);
+            }
+            // A download that brought it, and a copy that is a new file.
+            Command::InstallDesignEditor | Command::SaveDesignFile { .. } => {
+                self.again(now, |a| matches!(a, Ask::DesignFiles(_)));
             }
             Command::PressAgentBand { .. } | Command::RunPluginAction { .. } => {
                 self.again(now, |a| matches!(a, Ask::Plugins(_) | Ask::Screen(..)));

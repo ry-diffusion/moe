@@ -1,0 +1,415 @@
+//! The views of the Host (ADR 0197): pages of its own engine, seen as pictures on a `view` stream and touched from here. One is looked
+//! at, at a time. In the window of the computer that draws the page, the engine's own surface is shown and no picture travels.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use moe_engine::wire::{Input, PICTURE_HEADER, PICTURE_MOST, Size, VIEW_KIND, Viewer};
+use moe_proto::client::{Client, Link};
+use moe_proto::mux::{ClientMux, Out};
+use moe_proto::{Command, Envelope, Event, Reply, RequestId, ViewAct, ViewInfo};
+use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Waker};
+
+use crate::app::State;
+
+/// Credit for a few pictures, so that one never waits for the answer of each piece of it.
+const WINDOW: u32 = 1 << 20;
+
+/// The engine's surface of a view, for a window that draws it itself.
+pub type Surfaces = Rc<dyn Fn(u16, Waker) -> Option<NativeSurface>>;
+
+/// A picture and the page's size in points, which is what a touch is told in.
+pub struct Picture {
+    pub view: u16,
+    pub image: Image,
+    pub page: (u16, u16),
+}
+
+#[derive(Default)]
+pub struct Views {
+    pub list: Vec<ViewInfo>,
+    /// The page "Views" is on the screen.
+    pub page: bool,
+    /// The one looked at there.
+    pub open: Option<u16>,
+    /// The last picture of each view that was looked at, for the list.
+    pub thumbs: HashMap<u16, Image>,
+    pub shown: Option<Picture>,
+    pub surfaces: Option<Surfaces>,
+    pub surface: Option<(u16, NativeSurface)>,
+    /// The words for the address, and what a phone's keyboard writes into.
+    pub address: TextEdit,
+    /// What was written there is no address of the Host's computer.
+    pub refused: bool,
+    pub keys: TextEdit,
+    listed: bool,
+    /// The view the stream is of, and the answer that opens it.
+    of: Option<u16>,
+    asked: Option<RequestId>,
+    stream: Option<u32>,
+    mux: Option<ClientMux>,
+    got: Vec<u8>,
+    /// Being decoded, and the newest that came meanwhile: no more wait than these.
+    coming: Option<Picture>,
+    next: Option<(Vec<u8>, (u16, u16))>,
+    /// The room the picture has, and what was said of it.
+    pub(crate) room: Option<Size>,
+    said: Option<Size>,
+    /// The page has the keyboard.
+    pub(crate) focused: bool,
+    /// The finger on the picture went far enough to be scrolling.
+    pub(crate) scrolling: bool,
+}
+
+/// A packet of the stream, when it is whole. `Err`: it is not one.
+fn packet(got: &mut Vec<u8>) -> Result<Option<(Vec<u8>, (u16, u16))>, ()> {
+    let Some(head) = got.get(..PICTURE_HEADER) else {
+        return Ok(None);
+    };
+    let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
+    let page = (
+        u16::from_le_bytes([head[4], head[5]]),
+        u16::from_le_bytes([head[6], head[7]]),
+    );
+    if len > PICTURE_MOST {
+        return Err(());
+    }
+    if got.len() < PICTURE_HEADER + len {
+        return Ok(None);
+    }
+    let jpeg = got[PICTURE_HEADER..PICTURE_HEADER + len].to_vec();
+    got.drain(..PICTURE_HEADER + len);
+    Ok(Some((jpeg, page)))
+}
+
+impl Views {
+    /// Another Host, or the connection fell: nothing of it holds.
+    pub(crate) fn forget(&mut self) {
+        let (page, surfaces) = (self.page, self.surfaces.take());
+        *self = Self {
+            page,
+            surfaces,
+            ..Self::default()
+        };
+    }
+
+    /// What of the connection is about the views.
+    pub(crate) fn heard(&mut self, env: &Envelope) {
+        match &env.event {
+            Event::ViewsChanged { views } => self.lists(views.clone()),
+            Event::Reply { id, reply } => match reply {
+                Reply::Views(all) => self.lists(all.views.clone()),
+                Reply::StreamOpened(o) if Some(*id) == self.asked => {
+                    self.asked = None;
+                    self.stream = Some(o.stream);
+                    self.mux().opened(o.stream, o.window);
+                }
+                _ => {}
+            },
+            // Refused: it is not asked again until another view is looked at.
+            Event::Error { id: Some(id), .. } if Some(*id) == self.asked => self.asked = None,
+            Event::StreamClosed { stream, .. } if Some(*stream) == self.stream => {
+                self.stream = None
+            }
+            event @ Event::StreamCredit { .. } => self.mux().on_event(event),
+            _ => {}
+        }
+    }
+
+    fn lists(&mut self, views: Vec<ViewInfo>) {
+        self.thumbs
+            .retain(|no, _| views.iter().any(|v| v.view == *no));
+        if self
+            .open
+            .is_some_and(|open| !views.iter().any(|v| v.view == open))
+        {
+            self.open = None;
+        }
+        self.list = views;
+    }
+
+    fn mux(&mut self) -> &mut ClientMux {
+        self.mux.get_or_insert_with(|| ClientMux::new(WINDOW))
+    }
+
+    /// Before each frame: the stream of the view on screen and no other, what it sent, and what is said to it.
+    pub(crate) fn follow(
+        &mut self,
+        client: &mut dyn Client,
+        decoder: Option<&ImageCache>,
+        waker: Option<Waker>,
+        wanted: Option<u16>,
+    ) -> bool {
+        let up = matches!(client.link(), None | Some(Link::Connected { .. }));
+        if !up {
+            if self.listed {
+                self.forget();
+            }
+            return false;
+        }
+        if !std::mem::replace(&mut self.listed, true) {
+            client.send(Command::ListViews);
+        }
+        if self.of != wanted {
+            self.look_at(client, waker, wanted);
+        }
+        for frame in client.frames() {
+            if let Err(e) = self.mux().on_frame(frame) {
+                tracing::debug!(error = %e, "a frame of a view was not taken");
+            }
+        }
+        if let Some(stream) = self.stream {
+            let all = self.mux().read(stream, usize::MAX);
+            self.got.extend(all);
+            loop {
+                match packet(&mut self.got) {
+                    Ok(Some(picture)) => self.next = Some(picture),
+                    Ok(None) => break,
+                    Err(()) => {
+                        tracing::warn!("a view sent what is not a picture");
+                        self.mux().close(stream);
+                        (self.stream, self.got) = (None, Vec::new());
+                        break;
+                    }
+                }
+            }
+            if let Some(room) = self.room.filter(|r| Some(*r) != self.said) {
+                let drawn_here = self.surface.is_some();
+                let said = if drawn_here {
+                    Viewer::Surface(room)
+                } else {
+                    Viewer::Room(room)
+                };
+                self.say(&said);
+                self.said = Some(room);
+            }
+        }
+        self.send_out(client);
+        self.decode(decoder)
+    }
+
+    fn look_at(&mut self, client: &mut dyn Client, waker: Option<Waker>, wanted: Option<u16>) {
+        if let Some(stream) = self.stream.take() {
+            self.mux().close(stream);
+        }
+        self.send_out(client);
+        // Its last picture stays for the list.
+        if let Some(last) = self.shown.take()
+            && let Some(old) = self.thumbs.insert(last.view, last.image)
+        {
+            drop(old);
+        }
+        (self.coming, self.next, self.got, self.said) = (None, None, Vec::new(), None);
+        self.of = wanted;
+        self.surface = None;
+        self.asked = None;
+        let Some(view) = wanted else { return };
+        let drawn = self.surfaces.as_ref().zip(waker);
+        self.surface = drawn
+            .and_then(|(of, waker)| of(view, waker))
+            .map(|s| (view, s));
+        let open = Command::OpenStream {
+            port: view,
+            kind: Some(VIEW_KIND.into()),
+        };
+        self.asked = Some(client.send(open));
+    }
+
+    fn send_out(&mut self, client: &mut dyn Client) {
+        let Some(mux) = &mut self.mux else { return };
+        for out in mux.take_out() {
+            match out {
+                Out::Frame(frame) => client.send_frame(frame),
+                Out::Command(command) => {
+                    client.send(command);
+                }
+            }
+        }
+    }
+
+    /// One picture is decoded at a time, and the one before it is let go of when the next is ready, so that memory does not grow.
+    fn decode(&mut self, decoder: Option<&ImageCache>) -> bool {
+        let Some(decoder) = decoder else { return false };
+        let mut changed = false;
+        if let Some(coming) = &self.coming
+            && (coming.image.is_ready() || coming.image.error().is_some())
+            && let Some(done) = self.coming.take()
+        {
+            if done.image.error().is_none() {
+                if let Some(before) = self.shown.replace(done) {
+                    decoder.evict(before.image.id());
+                }
+                changed = true;
+            } else {
+                decoder.evict(done.image.id());
+            }
+        }
+        if self.coming.is_none()
+            && let (Some((jpeg, page)), Some(view)) = (self.next.take(), self.of)
+        {
+            let image = decoder.load(Arc::<[u8]>::from(jpeg));
+            self.coming = Some(Picture { view, image, page });
+        }
+        changed
+    }
+
+    fn say(&mut self, said: &Viewer) {
+        let Some(stream) = self.stream else { return };
+        let Ok(mut line) = serde_json::to_vec(said) else {
+            return;
+        };
+        line.push(b'\n');
+        // A full window means the Host is not taking any: what a person did long ago is not wanted later.
+        if let Err(e) = self.mux().write(stream, &line) {
+            tracing::debug!(error = %e, "a view was not told");
+        }
+    }
+
+    /// The person does this in the page.
+    pub(crate) fn input(&mut self, input: Input) {
+        self.say(&Viewer::Input(input));
+    }
+
+    /// A point of the room, in points of the page: the picture fills the room as far as its shape goes.
+    pub(crate) fn point(&self, x: f32, y: f32) -> (f32, f32) {
+        let (Some(room), Some(shown)) = (self.room, &self.shown) else {
+            return (x, y);
+        };
+        moe_kit::beside::fitted((room.width, room.height), shown.page, (x, y))
+    }
+
+    pub(crate) fn act(&self, s: &mut dyn Client, act: ViewAct) {
+        if let Some(view) = self.open {
+            s.send(Command::ActOnView { view, act });
+        }
+    }
+
+    pub(crate) fn info(&self) -> Option<&ViewInfo> {
+        self.list.iter().find(|v| Some(v.view) == self.open)
+    }
+}
+
+/// Words an input method finished, for the page that has the keyboard: accents and the like.
+pub(crate) fn composed(s: &mut State, ime: &Ime) -> bool {
+    let here = s.views.page && s.views.focused;
+    if let (Ime::Commit(words), true) = (ime, here) {
+        s.views.input(Input::Text(words.to_string()));
+    }
+    here
+}
+
+/// Before each frame.
+pub(crate) fn follow(s: &mut State) -> bool {
+    let wanted = s.views.open.filter(|_| s.views.page);
+    // The engine's surface is of this computer's pages only.
+    let waker = s.waker.clone().filter(|_| s.model.local);
+    let Some(client) = s.client.0.as_mut() else {
+        return false;
+    };
+    s.views
+        .follow(client.as_mut(), s.decoder.as_ref(), waker, wanted)
+}
+
+/// Sends a command about the views, or an act on the one that is open.
+pub(crate) fn send(s: &mut State, command: Command) {
+    if let Some(client) = s.client.0.as_mut() {
+        client.send(command);
+    }
+}
+
+pub(crate) fn act(s: &mut State, act: ViewAct) {
+    if let Some(client) = s.client.0.as_mut() {
+        s.views.act(client.as_mut(), act);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use moe_proto::wire::StreamFrame;
+    use moe_proto::{Envelope, PROTOCOL, StreamOpened};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Fake {
+        sent: Vec<Command>,
+        frames: VecDeque<StreamFrame>,
+        out: Vec<StreamFrame>,
+    }
+
+    impl Client for Fake {
+        fn send(&mut self, cmd: Command) -> RequestId {
+            self.sent.push(cmd);
+            RequestId(self.sent.len() as u64)
+        }
+        fn poll(&mut self) -> Vec<Envelope> {
+            Vec::new()
+        }
+        fn frames(&mut self) -> Vec<StreamFrame> {
+            self.frames.drain(..).collect()
+        }
+        fn send_frame(&mut self, frame: StreamFrame) {
+            self.out.push(frame);
+        }
+    }
+
+    #[test]
+    fn one_view_is_looked_at_and_told_its_room_and_a_packet_is_taken_whole() {
+        let (mut views, mut client) = (Views::default(), Fake::default());
+        views.page = true;
+        views.open = Some(3);
+        views.room = Some(Size {
+            width: 400,
+            height: 800,
+            scale: moe_kit::AGENT_PAGE_SCALE,
+        });
+        views.follow(&mut client, None, None, Some(3));
+        let open = Command::OpenStream {
+            port: 3,
+            kind: Some("view".into()),
+        };
+        assert_eq!(client.sent, [Command::ListViews, open]);
+        let reply = Reply::StreamOpened(StreamOpened {
+            stream: 9,
+            window: Some(65_536),
+        });
+        let event = Event::Reply {
+            id: RequestId(2),
+            reply,
+        };
+        views.heard(&Envelope {
+            v: PROTOCOL,
+            seq: 1,
+            ts: 0,
+            event,
+        });
+        views.follow(&mut client, None, None, Some(3));
+        let said: Vec<u8> = client.out.iter().flat_map(|f| f.data.clone()).collect();
+        assert!(said.starts_with(b"{\"Room\""), "the room is said first");
+
+        let mut bytes = 3_u32.to_le_bytes().to_vec();
+        bytes.extend([200, 0, 100, 0, 0xff, 0xd8]);
+        client.frames.push_back(StreamFrame {
+            stream: 9,
+            seq: 0,
+            data: bytes,
+        });
+        views.follow(&mut client, None, None, Some(3));
+        assert!(views.next.is_none(), "one byte short");
+        client.frames.push_back(StreamFrame {
+            stream: 9,
+            seq: 1,
+            data: vec![0xd9],
+        });
+        views.follow(&mut client, None, None, Some(3));
+        assert_eq!(
+            views.next.as_ref().map(|(j, p)| (j.len(), *p)),
+            Some((3, (200, 100)))
+        );
+        views.follow(&mut client, None, None, None);
+        assert!(client.sent.contains(&Command::CloseStream { stream: 9 }));
+    }
+}

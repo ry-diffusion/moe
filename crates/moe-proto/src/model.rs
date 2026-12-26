@@ -93,6 +93,17 @@ pub struct SessionInfo {
     pub place: Option<SessionPlace>,
 }
 
+/// Where the person stopped reading the Hub and what waits there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HubMark {
+    /// How many items of the Hub the person has seen: what comes at or after it is new.
+    pub seen: usize,
+    /// The new messages of agents and of Moe.
+    pub new: usize,
+    /// The messages that still wait for an answer.
+    pub waits: usize,
+}
+
 /// What a list of sessions needs to know of one besides what it says of itself (card #1101).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -107,6 +118,9 @@ pub struct SessionPlace {
     pub waiting: bool,
     /// Its folder is the one of the chats, which is no project.
     pub in_chats: bool,
+    /// Set on one session only: the Hub (ADR 0198).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hub: Option<HubMark>,
     /// Unix seconds of the last thing that happened in it (card MOE-1179); `None` for one that was never used. This and what follows are
     /// additive in v1 and left out when there is nothing to say.
     #[serde(skip_serializing_if = "Option::is_none")]

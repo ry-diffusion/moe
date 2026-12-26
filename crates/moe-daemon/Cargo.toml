@@ -25,6 +25,7 @@ futures.workspace = true
 moe-acp.workspace = true
 moe-core.workspace = true
 moe-db.workspace = true
+moe-engine.workspace = true
 moe-host = { workspace = true, features = ["os-keyring"] }
 moe-i18n.workspace = true
 moe-mcp.workspace = true
@@ -35,6 +36,8 @@ smol = "2"
 dirs.workspace = true
 tungstenite.workspace = true
 sha2.workspace = true
+# ADR 0196: reads the zip and the tar.gz of FigCraft's release without the system's programs (already in the lockfile).
+flate2 = "1"
 base64.workspace = true
 toml_edit = "0.22"
 # Constant-time comparison of token hashes (ADR 0049 section 7.7).

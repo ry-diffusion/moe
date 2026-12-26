@@ -20,7 +20,7 @@ pub mod feedback;
 pub mod floating;
 pub mod gallery;
 pub mod group;
-pub mod hub;
+pub mod home;
 pub mod icons;
 pub mod lens;
 mod loader_shapes;

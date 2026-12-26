@@ -420,6 +420,23 @@ impl Auth {
         s
     }
 
+    /// The session of a design's socket (ADR 0196), which a ticket made for `actor` opens: counted and closed with the device's other
+    /// connections. `None` when the device is gone or has no room.
+    pub(crate) fn view_session(self: &Arc<Self>, actor: &Actor) -> Option<Session> {
+        let Actor::Device { id, name, addr } = actor else { return matches!(actor, Actor::Local).then(|| self.local_session()) };
+        let closed = Arc::new(AtomicBool::new(false));
+        {
+            let mut inner = self.inner();
+            let open = inner.live.by_device.entry(id.clone()).or_default();
+            if open.len() >= self.cfg.max_connections_per_device {
+                return None;
+            }
+            open.push(closed.clone());
+        }
+        let session = Session { auth: self.clone(), device_id: id.clone(), name: name.clone(), addr: Some(*addr), closed, guest: None };
+        session.scope_now().ok().map(|_| session)
+    }
+
     /// A device of the Moe this one offers itself through (ADR 0192), which says who it is and what it may do. It is not in this store: it is
     /// here while that line is up, with the limits of a device and never as the local user.
     pub(crate) fn guest_session(self: &Arc<Self>, id: &str, name: &str, scope: Scope) -> Session {

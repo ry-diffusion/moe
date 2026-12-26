@@ -63,7 +63,7 @@ fn two_fingers_go_back_and_letting_go_early_stays() {
 #[test]
 fn a_phone_goes_to_its_places_and_an_arrow_leaves_what_is_inside_of_one() {
     let mut rt = opened((390.0, 844.0));
-    assert!(there(&rt, "hub") && there(&rt, "nav-bar") && !there(&rt, "sidebar"));
+    assert!(there(&rt, "home") && there(&rt, "nav-bar") && !there(&rt, "sidebar"));
     rt.click("nav-issues");
     run(&mut rt, 0.8);
     assert!(there(&rt, "board") && there(&rt, "nav-bar"));
@@ -73,12 +73,15 @@ fn a_phone_goes_to_its_places_and_an_arrow_leaves_what_is_inside_of_one() {
     rt.click("nav-up");
     run(&mut rt, 0.8);
     assert!(there(&rt, "board") && !there(&rt, "card"));
-    rt.click("nav-talks");
+    // The conversations of the projects are from Home: the bar goes to the Hub (ADR 0198).
+    rt.click("nav-home");
+    run(&mut rt, 0.8);
+    rt.click("home-list");
     run(&mut rt, 0.8);
     assert!(there(&rt, "sidebar") && there(&rt, "nav-bar"));
-    rt.click("nav-hub");
+    rt.click("nav-home");
     run(&mut rt, 0.8);
-    assert!(there(&rt, "hub"));
+    assert!(there(&rt, "home"));
 }
 
 #[test]
@@ -129,7 +132,7 @@ fn what_a_finger_goes_back_to_shows_under_the_page_and_takes_its_place_where_it_
     run(&mut rt, 0.4);
     assert!(!there(&rt, "card") && !there(&rt, "beneath") && there(&rt, "board"));
     // One that has nothing of a place under it leaves too.
-    rt.click("nav-hub");
+    rt.click("nav-home");
     run(&mut rt, 0.8);
     rt.touch(1, TouchPhase::Started, 5.0, 400.0, 9.0);
     rt.touch(1, TouchPhase::Moved, 90.0, 400.0, 9.1);
@@ -165,7 +168,7 @@ fn the_back_of_the_browser_is_ours_until_the_start() {
     assert!(there(&rt, "board"), "that was the arrow's own");
     rt.notify_popstate("https://moe.example/");
     run(&mut rt, 0.8);
-    assert!(there(&rt, "hub"));
+    assert!(there(&rt, "home"));
     assert!(rt.take_history_requests().is_empty() && rt.take_history_back_requests() == 0);
 }
 
@@ -174,5 +177,41 @@ fn with_no_project_a_phone_has_no_way_to_the_issues_of_one() {
     let state = window(vec![TestHost::new(Scenario::Empty).named("Exemplo")]);
     let mut rt = app(state).headless_runtime((390.0, 844.0), Env::new(true, 1.0));
     run(&mut rt, 0.8);
-    assert!(there(&rt, "nav-bar") && there(&rt, "nav-talks") && !there(&rt, "nav-issues"));
+    assert!(there(&rt, "nav-bar") && there(&rt, "nav-hub") && !there(&rt, "nav-issues"));
+}
+
+/// An iPhone does not make the page smaller for its keyboard, it says how much it covers: all there is stands over it.
+#[test]
+fn the_keyboard_of_a_phone_or_a_tablet_covers_nothing() {
+    for size in [(390.0, 844.0), (1024.0, 1366.0)] {
+        let mut rt = opened(size);
+        if there(&rt, "home-list") && !there(&rt, "session-s1") {
+            rt.click("home-list");
+            run(&mut rt, 0.8);
+        }
+        rt.click("session-s1");
+        run(&mut rt, 1.0);
+        let foot = |rt: &Runtime<State>| {
+            let all = rt.elements();
+            let it = all
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("composer"));
+            it.map(|e| e.rect[1] + e.rect[3])
+                .expect("the box to write in")
+        };
+        let before = foot(&rt);
+        rt.set_keyboard_inset(336.0);
+        run(&mut rt, 1.0);
+        assert!(
+            foot(&rt) <= size.1 - 336.0,
+            "{size:?}: it ends at {}, under the keyboard",
+            foot(&rt)
+        );
+        rt.set_keyboard_inset(0.0);
+        run(&mut rt, 1.0);
+        assert!(
+            (foot(&rt) - before).abs() < 1.0,
+            "{size:?}: and it is back where it was"
+        );
+    }
 }

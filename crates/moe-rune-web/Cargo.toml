@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 moe-i18n.workspace = true
 moe-proto.workspace = true
+moe-kit.workspace = true
 moe-rune.workspace = true
 rune.workspace = true
 tracing.workspace = true
@@ -20,7 +21,7 @@ tracing.workspace = true
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "Window", "Document", "HtmlDocument", "Navigator"] }
+web-sys = { version = "0.3", features = ["WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "Window", "Location", "Document", "HtmlDocument", "Navigator", "Element", "HtmlElement", "NodeList", "CssStyleDeclaration"] }
 
 [lints]
 workspace = true

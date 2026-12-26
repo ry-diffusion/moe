@@ -10,7 +10,7 @@ use moe_kit::floating::{Glass, edge, floating, floats, on_glass, over_page, tool
 use moe_kit::motion::still;
 use moe_kit::nav::tight;
 use moe_kit::{
-    BAR_H, BAR_NAME_MIN, BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, Width,
+    BAR_H, BAR_NAME_MIN, BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, SP_5, TALK_W, Width,
     icons, width,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
@@ -51,6 +51,10 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ]
     });
     let title = info.map(|i| {
+        // The Hub has one name, and it is not renamed.
+        if i.place.as_ref().is_some_and(|p| p.hub.is_some()) {
+            return words(s.i18n.t("hub-name"), k.c.text_base).key("title");
+        }
         super::session::title_field(s, k).unwrap_or_else(|| {
             words(i.title.clone(), k.c.text_base)
                 .key("title")
@@ -70,6 +74,7 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .collect();
     let ends = ways(s, k, layer).into_iter();
     let wide = width(k) != Width::Compact && !tight(k);
+    let wide = wide && !crate::hub::is_open(s);
     let folder = wide.then(|| super::session::folder(s, k, layer));
     let ends = ends.chain(folder.flatten()).collect();
     let some = width(k) != Width::Compact;
@@ -170,6 +175,10 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         return Vec::new();
     }
     let find = action_button(s, k, "conversation-find", &icons::MAGNIFYING_GLASS);
+    // The Hub has no plan, no detail, no panes and no folder of its own: only its search and who is in it.
+    if crate::hub::is_open(s) {
+        return find.into_iter().chain(members(s, k)).collect();
+    }
     // The rest is in the menu of the title and in the search.
     if width(k) == Width::Compact {
         return find.into_iter().collect();
@@ -195,19 +204,24 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         "panels-open",
         &icons::COLUMNS,
     );
-    let members = s.model.members().map(|m| {
+    let members = members(s, k);
+    // Both are in the menu of the title too.
+    let plan = plan.filter(|_| !tight);
+    let detail = (!tight).then_some(detail);
+    let all = find.into_iter().chain(plan).chain(members);
+    all.chain(detail).chain(panels).collect()
+}
+
+/// The way to the column of who is in a group chat, with how many they are.
+fn members(s: &State, k: &Kit) -> Option<El> {
+    s.model.members().and_then(|m| {
         let n = m.shown().map_or(0, |g| g.members.len() as u64);
         let words = match n {
             0 => s.i18n.t("act-group-members"),
             n => s.i18n.ta("group-members", &[("n", n.into())]),
         };
         super::board::worded(s, k, "group-members", words)
-    });
-    // Both are in the menu of the title too.
-    let plan = plan.filter(|_| !tight);
-    let detail = (!tight).then_some(detail);
-    let all = find.into_iter().chain(plan).chain(members.flatten());
-    all.chain(detail).chain(panels).collect()
+    })
 }
 
 pub(super) fn conversation(
@@ -254,6 +268,11 @@ pub(super) fn conversation(
         .h_full()
         .min_h(0.0)
         .child(words)
+        // Under the bar a group's words fade out instead of ending on a hard line.
+        .children(s.model.session(key).is_some_and(is_group).then(|| {
+            let strip = el().pin(Some(0.0), Some(BAR_H), Some(0.0), None).h(SP_5);
+            edge(chat.c.bg_base, strip)
+        }))
         .child(over_talk(
             s,
             &floats(&chat, float.glass),
@@ -386,7 +405,12 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
     };
     let (kit, known) = (k.clone(), Known::new(s, key));
     if c.items.is_empty() {
-        let empty = || nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
+        let hub = s
+            .model
+            .session(key)
+            .is_some_and(|i| i.place.as_ref().is_some_and(|p| p.hub.is_some()));
+        let words = if hub { "hub-empty" } else { "rune-empty" };
+        let empty = || nothing(k, "conversation-empty", s.i18n.t(words));
         // An agent that starts says so in its place.
         let empty = (!s.model.starts()).then(empty);
         let waits = before_the_first(s, k, &known);
@@ -422,7 +446,7 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
             s.model.wants()
         });
     // Keyed by session: another conversation is another viewport, and opens at its end.
-    col()
+    let area = col()
         .key(talk_key(key))
         .role("log")
         .w_full()
@@ -450,8 +474,13 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         })
         .children(older(s, k, key, c.has_older()))
         .child(rows)
-        .pt(BAR_H)
-        .pb(end)
+        .pb(end);
+    // A group's names are at the left, where the pieces of the bar float: its words end under the bar instead of passing behind them.
+    if s.model.session(key).is_some_and(is_group) {
+        area.mt(BAR_H)
+    } else {
+        area.pt(BAR_H)
+    }
 }
 
 /// Over the first row that is here: the ones before it are on their way, or did not come.

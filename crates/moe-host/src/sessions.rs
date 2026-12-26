@@ -168,6 +168,9 @@ impl Host {
     /// whole set. An archived session needs no running agent; unarchiving resumes it on demand.
     /// False when none of the ids is a session: the shell shows the archive at once and takes it back on a refusal (card #536).
     pub fn archive_sessions(&mut self, ids: &[u64]) -> bool {
+        let hub = self.hub_id();
+        let ids: Vec<u64> = ids.iter().copied().filter(|id| Some(*id) != hub).collect();
+        let ids = ids.as_slice();
         let target = archive_target(self.sessions.iter().filter(|s| ids.contains(&s.id)).map(|s| s.archived));
         let any = self.sessions.iter().any(|s| ids.contains(&s.id));
         for id in ids {
@@ -192,7 +195,9 @@ impl Host {
 
     /// Deletes sessions for good: agent stopped, rows and slices dropped through `store::delete` (which forgets the save
     /// bookkeeping, so nothing re-seeds or resurrects them) and the queues (ADR 0038) forgotten.
-    pub fn delete_sessions(&mut self, ids: Vec<u64>) -> Deleted {
+    pub fn delete_sessions(&mut self, mut ids: Vec<u64>) -> Deleted {
+        // There is always one Hub.
+        ids.retain(|id| Some(*id) != self.hub_id());
         for id in &ids {
             if let Some(s) = self.session_mut(*id) {
                 if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
@@ -282,6 +287,13 @@ impl Host {
         s.halt_agent();
         s.t.resume = None;
         s.t.items.truncate(idx);
+        // What the engines of before still have goes further than here.
+        let known: Vec<usize> = s.t.items.iter().enumerate().filter(|(_, it)| matches!(it, moe_core::Item::Migrated { left: Some(_), .. })).map(|(at, _)| at).collect();
+        for at in known {
+            if let Some(moe_core::Item::Migrated { left, .. }) = s.t.items.get_mut(at) {
+                *left = None;
+            }
+        }
         s.fork_context = !s.t.items.is_empty();
         self.save(sid);
         Some(message)
@@ -416,7 +428,7 @@ mod tests {
     fn a_bot_reply_is_in_the_markdown_under_its_name() {
         let items = [
             Item::User { text: "hi".into(), images: vec![], files: vec![], at: 0, system: None },
-            Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: "oi!".into(), at: 0, tools: 0 },
+            Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: "oi!".into(), at: 0, tools: 0, post: None },
             Item::Agent { text: "ok".into(), images: vec![] },
         ];
         assert_eq!(items_markdown(items.iter()), "**You:** hi\n\n**@Fujoshi:** oi!\n\nok\n\n");

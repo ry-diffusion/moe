@@ -25,7 +25,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::local::Stream;
-use moe_proto::wire::Frame;
+use moe_proto::wire::{Frame, StreamFrame};
 use moe_proto::client::Client;
 pub use moe_proto::client::{Link, Refusal};
 use moe_proto::{ClientKind, Command, CommandFrame, Envelope, ErrorCode, Event, Hello, HelloFrame, PROTOCOL, ProtoError, RequestId, WelcomeFrame};
@@ -99,6 +99,8 @@ pub struct WsClient {
     next_id: u64,
     thread: Option<JoinHandle<()>>,
     addr: String,
+    frames: Receiver<StreamFrame>,
+    send: Sender<StreamFrame>,
 }
 
 impl std::fmt::Debug for WsClient {
@@ -112,15 +114,17 @@ impl WsClient {
     pub fn connect(cfg: WsConfig, waker: Option<Waker>) -> Self {
         let (out, out_rx) = channel();
         let (in_tx, inbox) = channel();
+        let (frame_tx, frames) = channel();
+        let (send_tx, to_send) = channel();
         let link = Arc::new(Mutex::new(Link::Connecting));
         let stop = Arc::new(AtomicBool::new(false));
         let addr = cfg.addr.clone();
-        let ctx = Ctx { cfg, out: out_rx, inbox: in_tx, link: link.clone(), stop: stop.clone(), waker };
+        let ctx = Ctx { cfg, out: out_rx, inbox: in_tx, frames: frame_tx, to_send, link: link.clone(), stop: stop.clone(), waker };
         let thread = std::thread::Builder::new().name("moe-ws-client".into()).spawn(move || ctx.run()).ok();
         if thread.is_none() {
             *link.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Link::Refused(Refusal::Other("the connection thread did not start".into()));
         }
-        Self { out, inbox, link, stop, next_id: 1, thread, addr }
+        Self { out, inbox, frames, send: send_tx, link, stop, next_id: 1, thread, addr }
     }
 
     pub fn link(&self) -> Link {
@@ -156,6 +160,14 @@ impl Client for WsClient {
     fn link(&self) -> Option<Link> {
         Some(WsClient::link(self))
     }
+
+    fn frames(&mut self) -> Vec<StreamFrame> {
+        self.frames.try_iter().collect()
+    }
+
+    fn send_frame(&mut self, frame: StreamFrame) {
+        let _ = self.send.send(frame);
+    }
 }
 
 impl Drop for WsClient {
@@ -189,6 +201,8 @@ struct Ctx {
     cfg: WsConfig,
     out: Receiver<(RequestId, Command)>,
     inbox: Sender<Envelope>,
+    frames: Sender<StreamFrame>,
+    to_send: Receiver<StreamFrame>,
     link: Arc<Mutex<Link>>,
     stop: Arc<AtomicBool>,
     waker: Option<Waker>,
@@ -311,6 +325,8 @@ impl Ctx {
         *pause = self.cfg.backoff_min;
         tracing::info!(addr = %self.cfg.addr, head_seq, resume_from = ?*last_seq, "connected to the host");
         self.set(Link::Connected { head_seq });
+        // Frames of the streams of the connection before went with them.
+        while self.to_send.try_recv().is_ok() {}
         let _ = ws.get_ref().set_read_timeout(Some(POLL));
         let mut heard = Instant::now();
         let mut pinged = Instant::now();
@@ -341,6 +357,11 @@ impl Ctx {
                     Err(TryRecvError::Disconnected) => return Ended::Stopped,
                 }
             }
+            while let Ok(frame) = self.to_send.try_recv() {
+                if let Err(e) = ws.send(Message::Binary(frame.encode().into())) {
+                    return Ended::Lost(e.to_string());
+                }
+            }
             if pinged.elapsed() >= PING_EVERY {
                 pinged = Instant::now();
                 if let Err(e) = ws.send(Message::Ping(Vec::new().into())) {
@@ -363,8 +384,10 @@ impl Ctx {
                             }
                             Err(e) => tracing::warn!(error = %e, "an envelope from the host did not decode; dropped"),
                         },
-                        // Streams (terminal, ports) have no consumer in this client yet.
-                        Ok(Frame::Stream(_)) => {}
+                        Ok(Frame::Stream(frame)) => {
+                            let _ = self.frames.send(frame);
+                            self.wake();
+                        }
                         Err(e) => tracing::warn!(error = %e, "a frame from the host did not parse; dropped"),
                     }
                 }

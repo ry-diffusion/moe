@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use base64::Engine;
 use moe_core::diff::DLine;
 use moe_proto::{
-    BlastRadius, Changes, Command, FileDiff, ProjectTasksReply, ProtoError, Reply, Response,
-    SessionDigest, TermScreen, TermTabView, TermTabs,
+    BlastRadius, Changes, Command, DesignOpened, FileDiff, ProjectTasksReply, ProtoError, Reply,
+    Response, SessionDigest, TermScreen, TermTabView, TermTabs,
 };
 use rune::machine::Attempt;
 
@@ -118,6 +118,10 @@ pub struct Panes {
     pub(crate) done: Vec<Command>,
     /// The page of a pull request, for the browser of this computer.
     pub(crate) page: Option<String>,
+    /// A design that is ready to open.
+    pub(crate) design_page: Option<DesignOpened>,
+    /// The design whose save was refused for what only a copy gets around.
+    pub(crate) design_copy: Option<String>,
 }
 
 /// It was never asked for, was lost with the connection, or its time came.
@@ -207,6 +211,7 @@ impl Panes {
                 picked: std::mem::take(&mut self.picked),
                 done: std::mem::take(&mut self.done),
                 page: self.page.take(),
+                design_page: self.design_page.take(),
                 size: self.size,
                 ..Self::default()
             };

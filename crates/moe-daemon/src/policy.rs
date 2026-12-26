@@ -58,6 +58,8 @@ pub fn need(c: &Command) -> Need {
         // Card #1125.
         | Command::GetCardLog { .. }
         | Command::ListDesignFrames { .. }
+        | Command::ListDesignFiles { .. }
+        | Command::OpenDesignFile { .. }
         | Command::ListWatchers { .. }
         | Command::GetBoardSettings { .. }
         | Command::ListCouncilDecisions { .. }
@@ -74,6 +76,8 @@ pub fn need(c: &Command) -> Need {
         | Command::ListMachineWorkers
         // Card MOE-1293: the names of the Moes that offer themselves here; opening one takes the scope the device has.
         | Command::ListPeers
+        // ADR 0197: looking at the views.
+        | Command::ListViews
         // Card MOE-1219: names of engines and models only.
         | Command::ListEngines
         | Command::Ping => Need::Read,
@@ -107,6 +111,8 @@ pub fn need(c: &Command) -> Need {
         | Command::CreateBundle { .. }
         | Command::EditBundle { .. }
         | Command::LinkDesign { .. }
+        | Command::InstallDesignEditor
+        | Command::SaveDesignFile { .. }
         | Command::MarkDesignSeen { .. }
         | Command::WatchPr { .. }
         | Command::PauseWatcher { .. }
@@ -119,6 +125,9 @@ pub fn need(c: &Command) -> Need {
         | Command::TermResize { .. }
         | Command::TermClose { .. }
         | Command::ForwardPort { .. }
+        | Command::OpenView { .. }
+        | Command::CloseView { .. }
+        | Command::ActOnView { .. }
         | Command::UnforwardPort { .. }
         | Command::RevokeDevice { .. }
         | Command::GrantScope { .. }
@@ -129,6 +138,7 @@ pub fn need(c: &Command) -> Need {
         | Command::FindMentions { .. }
         // Card MOE-1224: the same, in a group chat; a new conversation is in a listed project or in the chats.
         | Command::GetGroup { .. }
+        | Command::MarkHubSeen { .. }
         | Command::ReplyInGroup { .. }
         | Command::StartChat { .. }
         | Command::ListTasks { .. }
@@ -258,6 +268,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::FindInSession { session_id, .. }
         | Command::FindMentions { session_id, .. }
         | Command::GetGroup { session_id }
+        | Command::MarkHubSeen { session_id, .. }
         | Command::ReplyInGroup { session_id, .. }
         | Command::ListTasks { session_id }
         | Command::SymbolMap { session_id }
@@ -303,6 +314,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ListBranches { project }
         | Command::CreateBundle { project, .. }
         | Command::ListDesignFrames { project }
+        | Command::ListDesignFiles { project }
         | Command::ListWatchers { project }
         | Command::WatchPr { project, .. }
         | Command::GetBoardSettings { project }
@@ -333,6 +345,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ResolveDesignComment { project, .. }
         | Command::PreviewDesign { project, .. }
         | Command::SetProjectTasks { project, .. } => Some(format!("project:{project}")),
+        Command::OpenDesignFile { project, path, .. } | Command::SaveDesignFile { project, path, .. } => Some(format!("project:{project} file:{}", path.chars().take(200).collect::<String>())),
         Command::SetMachineWorkerLimit { machine, .. } => Some(format!("machine:{machine}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
         Command::GetCard { card, .. }
@@ -353,6 +366,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
         Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
+        Command::CloseView { view } | Command::ActOnView { view, .. } => Some(format!("view:{view}")),
         Command::TermInput { tab, .. } | Command::TermResize { tab, .. } | Command::TermClose { tab } | Command::ReadTerm { tab, .. } => Some(format!("tab:{tab}")),
         Command::RevokeDevice { device_id } | Command::GrantScope { device_id, .. } => Some(format!("device:{device_id}")),
         Command::NewSession { cwd, .. } => Some(format!("cwd:{cwd}")),

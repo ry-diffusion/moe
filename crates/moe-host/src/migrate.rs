@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use moe_acp::AgentKind;
-use moe_core::Item;
-use moe_core::migrate::{BatchScope, CardContext, ContinuationContext, SessionCandidate, build_handoff, select_batch, should_continue_after_migration};
+use moe_core::{Item, Left};
+use moe_core::migrate::{BatchScope, CardContext, ContinuationContext, SessionCandidate, build_handoff, build_return, left_with, select_batch, should_continue_after_migration};
 
 use crate::host::Host;
 use crate::session::{PendingMessage, Session};
@@ -44,6 +44,29 @@ pub struct CrossMigration {
     pub card_lane: Option<String>,
     pub card_ctx: Option<CardContext>,
     pub cwd: std::path::PathBuf,
+    /// Where the target left this conversation, and the token of its own one, which is still there.
+    pub back: Option<(usize, String)>,
+}
+
+/// Whether the engine still has its conversation `token` on the disk: `config` is the folder of the account, or none for its usual one.
+/// Reads folders: off the actor.
+pub fn still_there(agent: AgentKind, config: Option<&Path>, token: &str) -> bool {
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return false;
+    }
+    let usual = |name: &str| config.map_or_else(|| moe_acp::home_dir().join(name), Path::to_path_buf);
+    let inside = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    match agent {
+        AgentKind::Claude => inside(&usual(".claude").join("projects")).iter().any(|p| p.join(format!("{token}.jsonl")).is_file()),
+        AgentKind::Codex => {
+            let ends = format!("{token}.jsonl");
+            let here = |dir: &Path| inside(dir).iter().any(|f| f.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&ends)));
+            // sessions/<year>/<month>/<day>
+            inside(&usual(".codex").join("sessions")).iter().flat_map(|y| inside(y)).flat_map(|m| inside(&m)).any(|d| here(&d))
+        }
+        // shortcut: Antigravity's own store is not looked into, so coming back to it starts anew.
+        AgentKind::Agy => false,
+    }
 }
 
 /// Short `git status --short --branch` snapshot for handoff context.
@@ -122,6 +145,23 @@ pub struct Migrated {
     pub clear_ask_autofocus: bool,
 }
 
+/// A switch that waits for the agent that leaves to write down what it knows (ADR 0200).
+#[derive(Clone, Debug)]
+pub struct Leaving {
+    pub agent: AgentKind,
+    pub profile: Option<String>,
+    pub model: Option<String>,
+    /// It was in the middle of a turn when the switch was asked for: the next one goes on with it.
+    pub was_active: bool,
+    pub since: std::time::Instant,
+}
+
+/// A big conversation takes a minute and a half to compact.
+const WRITES_FOR: std::time::Duration = std::time::Duration::from_mins(4);
+/// Below this the excerpts of the handoff say about all there is.
+const WORTH_TOKENS: u64 = 15_000;
+const WRITE_ALL: &str = "Another agent, of another engine, takes this conversation over and knows nothing of it. Write down everything it needs: every request of the user that is open or still holds, in their words, the decisions and why, the rules and limits they set, what is done, what is running, what comes next, and the paths, branches, ids and commands in use. Leave out secrets.";
+
 impl Host {
     /// Best known model list for `agent` (the shell's old `models_for`, now on the Host).
     pub fn models_for(&self, agent: AgentKind) -> Vec<crate::session::ModelOpt> {
@@ -177,7 +217,7 @@ impl Host {
     /// What only the shell can do (send the handoff, cancel a running turn, refresh the board) is parked in `Done::migrated`.
     pub fn migrate_session(&mut self, sid: u64, target_agent: AgentKind, target_profile: Option<String>, target_model: Option<String>) {
         let target_models = self.models_for(target_agent);
-        let Some(Before { agent: old_agent, profile: old_profile, model: old_model, models: old_models, running: was_running, connecting: was_connecting, sleep_cut: was_sleep_cut, failed: last_failed, has_parent, cwd, card_id, role }) = self.migration_before(sid) else { return };
+        let Some(Before { agent: old_agent, profile: old_profile, model: old_model, models: old_models, running: was_running, connecting: was_connecting, cwd, role, .. }) = self.migration_before(sid) else { return };
         let was_active = was_running || was_connecting;
         let same_engine = old_agent == target_agent;
         let same_profile = old_profile == target_profile;
@@ -205,6 +245,107 @@ impl Host {
             return;
         }
 
+        let to = Leaving { agent: target_agent, profile: target_profile, model: target_model, was_active, since: std::time::Instant::now() };
+        // Asked again while the agent writes: the person does not want to wait.
+        if let Some(waiting) = self.session_mut(sid).and_then(|s| s.leaving.take()) {
+            self.cross(sid, Leaving { was_active: waiting.was_active, ..to });
+        } else if !self.writes_first(sid, &to, target_agent.name()) {
+            self.cross(sid, to);
+        }
+    }
+
+    /// Whether the agent that leaves first writes down all it knows: it is there, has quota for one more turn and knows more than fits in
+    /// the excerpts of [`build_handoff`]. The switch goes on at the end of that turn, good or bad, or after [`WRITES_FOR`].
+    fn writes_first(&mut self, sid: u64, to: &Leaving, name: &str) -> bool {
+        let answers = self.session(sid).is_some_and(|s| self.limits_for(s.agent, s.profile_id.as_deref()).is_none_or(crate::limits::PlanLimits::answers));
+        let Some(s) = self.session_mut(sid) else { return false };
+        let there = s.client.is_some() && s.acp_id.is_some() && !s.connecting && s.transcript_loaded;
+        if !there || !answers || s.context_tokens() < WORTH_TOKENS || moe_core::migrate::is_written_down(&s.t) {
+            return false;
+        }
+        tracing::info!(sid, to = name, running = s.running, "the agent writes down what it knows before the switch");
+        s.leaving = Some(to.clone());
+        if s.idle_compacting {
+            self.names_who_comes(sid, name);
+        } else if s.running {
+            // Its end starts the writing (`leaves_on`).
+            self.cancel_turn(sid);
+        } else {
+            self.write_down(sid);
+        }
+        if let Some(me) = self.mailbox.clone() {
+            let since = to.since;
+            self.runtime.after(WRITES_FOR, move || me.post_named("leaving_late", move |h| h.leaves_late(sid, since))).detach();
+        }
+        true
+    }
+
+    fn names_who_comes(&mut self, sid: u64, name: &str) {
+        let Some(s) = self.session_mut(sid) else { return };
+        if let Some(Item::Compact { leaving, .. }) = s.t.items.iter_mut().rev().find(|it| matches!(it, Item::Compact { done: false, .. })) {
+            *leaving = Some(name.into());
+        }
+    }
+
+    fn write_down(&mut self, sid: u64) {
+        let Some((name, claude)) = self.session(sid).and_then(|s| Some((s.leaving.as_ref()?.agent.name(), s.agent == AgentKind::Claude))) else { return };
+        // The guard of the limit may have put it to sleep: this one turn is what that guard keeps the quota for.
+        let started = self.edit(sid, crate::edit::SessionEdit::StartIdleCompaction { asleep: false });
+        if !matches!(started, Some(crate::edit::Edited::Started(true))) {
+            self.leaves(sid);
+            return;
+        }
+        self.names_who_comes(sid, name);
+        let words = if claude { format!("/compact {WRITE_ALL}") } else { format!("[moe] {WRITE_ALL} Answer with the summary alone and use no tool.") };
+        self.send_blocks(sid, vec![serde_json::json!({"type": "text", "text": words})]);
+    }
+
+    /// The end of a turn of a session that leaves. True: it was all taken care of here.
+    pub fn leaves_on(&mut self, sid: u64, wrote: bool) -> bool {
+        if self.session(sid).is_none_or(|s| s.leaving.is_none()) {
+            return false;
+        }
+        if wrote { self.leaves(sid) } else { self.write_down(sid) }
+        true
+    }
+
+    /// An agent with no compaction of its own answered with the summary: it becomes the item's, and the answer leaves the conversation.
+    pub fn keep_written(&mut self, sid: u64) {
+        let Some(s) = self.session_mut(sid).filter(|s| s.leaving.is_some() && s.agent != AgentKind::Claude) else { return };
+        let Some(at) = s.t.items.iter().rposition(|it| matches!(it, Item::Compact { done: false, .. })) else { return };
+        let words: Vec<&str> = s.t.items.skip_to(at + 1).filter_map(|it| if let Item::Agent { text, .. } = it { Some(text.trim()) } else { None }).collect();
+        let words = words.join("\n\n");
+        s.t.items.truncate(at + 1);
+        if words.is_empty() {
+            return;
+        }
+        if let Some(Item::Compact { done, summary, .. }) = s.t.items.get_mut(at) {
+            (*done, *summary) = (true, Some(words));
+        }
+    }
+
+    fn leaves(&mut self, sid: u64) {
+        if let Some(to) = self.session_mut(sid).and_then(|s| s.leaving.take()) {
+            self.cross(sid, to);
+        }
+    }
+
+    fn leaves_late(&mut self, sid: u64, since: std::time::Instant) {
+        if self.session(sid).and_then(|s| s.leaving.as_ref()).is_some_and(|l| l.since == since) {
+            tracing::warn!(sid, "the agent did not write down what it knows in time: the switch goes on with what there is");
+            self.leaves(sid);
+        }
+    }
+
+    /// The switch to another engine or account, once nothing more is waited for.
+    fn cross(&mut self, sid: u64, to: Leaving) {
+        let Leaving { agent: target_agent, profile: target_profile, model: target_model, was_active, .. } = to;
+        let target_models = self.models_for(target_agent);
+        let Some(Before { agent: old_agent, profile: old_profile, model: old_model, models: old_models, running: was_running, sleep_cut: was_sleep_cut, failed: last_failed, has_parent, cwd, card_id, role, .. }) = self.migration_before(sid) else { return };
+        let old_prof_lbl = self.profile_label(old_agent, old_profile.as_deref());
+        let new_prof_lbl = self.profile_label(target_agent, target_profile.as_deref());
+        let from_label = engine_label(old_agent, old_prof_lbl.as_deref(), old_model.as_deref(), &old_models);
+        let to_label = engine_label(target_agent, new_prof_lbl.as_deref(), target_model.as_deref(), &target_models);
         // Cross-engine or cross-account profile: cancel the outgoing turn and kill the old holder immediately, so the replacement starts
         // right away without concurrent writers.
         if was_running
@@ -216,15 +357,22 @@ impl Host {
         let card = card_id.and_then(|cid| crate::store::read("card", |db| db.card(cid)));
         let card_lane = card.as_ref().map(|c| c.lane.clone());
         let card_ctx = card.map(|c| CardContext { code: c.code(), title: c.title, spec: c.spec, note: c.note, branch: c.branch });
-        let m = CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, cwd: cwd.clone() };
+        let m = CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, cwd: cwd.clone(), back: None };
         let Some(me) = self.mailbox.clone() else {
             self.finish_migration(m, None);
             return;
         };
+        let back = self.session(sid).and_then(|s| left_with(&s.t, target_agent.code(), m.target_profile.as_deref()));
+        let config = self.agent_profiles.iter().find(|p| Some(&p.id) == m.target_profile.as_ref()).map(|p| p.config_dir.clone());
         // `git status` runs off the actor; the handoff is built and parked when it returns.
         self.runtime
             .spawn(async move {
-                let git_summary = smol::unblock(move || git_state_summary(&cwd)).await;
+                let (git_summary, back) = smol::unblock(move || {
+                    let there = back.filter(|(_, token)| still_there(target_agent, config.as_deref(), token));
+                    (git_state_summary(&cwd), there)
+                })
+                .await;
+                let m = CrossMigration { back, ..m };
                 me.post_named("finish_migration", move |h| h.finish_migration(m, git_summary));
             })
             .detach();
@@ -302,7 +450,7 @@ impl Host {
         s.title_locked = true;
         s.model = target_model;
         s.choice_dirty = true;
-        s.t.items.push(Item::Migrated { from: from_label.to_string(), to: to_label.to_string() });
+        s.t.items.push(Item::Migrated { from: from_label.to_string(), to: to_label.to_string(), left: None });
         if was_running && s.queued.first().is_none_or(|m| m.system.as_deref() != Some("migrate")) {
             let msg = format!("[moe] Model switched from {from_label} to {to_label} mid-turn. Resume immediately and continue seamlessly without redoing completed work.");
             s.queued.insert(0, PendingMessage::new(msg, vec![], Some("migrate")));
@@ -317,7 +465,7 @@ impl Host {
     /// The engine swap: retires the old connection, swaps agent, profile and models, and returns the handoff text to
     /// send. `instructions` ride on the next message; `expired` answers permissions the old agent left open.
     pub fn swap_engine(&mut self, m: CrossMigration, instructions: Option<String>, git_summary: Option<&str>, expired: &str) -> Option<String> {
-        let CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, .. } = m;
+        let CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, back, .. } = m;
         let s = self.session_mut(sid)?;
         let buffered = !s.queue.is_empty();
         let keep = s.display_title().to_string();
@@ -327,14 +475,24 @@ impl Host {
         s.t.title = None;
         s.title_locked = true;
         s.sleep_cut = false;
+        let left = s.t.resume.take().map(|resume| Box::new(Left { agent: s.agent.code().into(), account: s.profile_id.clone(), resume }));
         reset_agent_for_migration(s, expired);
-        s.preamble = instructions;
-        s.inject_memory = true;
+        s.t.items.retain(|it| !matches!(it, Item::Compact { done: false, .. }));
+        // Who takes its own conversation up again has its instructions and the memory there.
+        s.preamble = instructions.filter(|_| back.is_none());
+        s.inject_memory = back.is_none();
         let should_continue = should_continue_after_migration(
             &s.t,
             &ContinuationContext { role: &role, has_parent, card_lane: card_lane.as_deref(), was_running: was_active, sleep_cut: was_sleep_cut, last_failed, buffered },
         );
-        let mut h = build_handoff(&s.t, &from_label, &to_label, git_summary, card_ctx.as_ref(), should_continue);
+        let mut h = match back {
+            Some((at, token)) => {
+                tracing::info!(sid, %to_label, "the agent takes up its own conversation again");
+                s.t.resume = Some(token);
+                build_return(&s.t, at, &from_label, &to_label, git_summary, card_ctx.as_ref(), should_continue)
+            }
+            None => build_handoff(&s.t, &from_label, &to_label, git_summary, card_ctx.as_ref(), should_continue),
+        };
         if buffered {
             h.push_str("\n\nMoe will send the buffered prompts and attachments in later turns. Wait for them before acting on their requests.");
         }
@@ -348,7 +506,7 @@ impl Host {
         s.t.context = None;
         s.t.usage.ctx_used = 0;
         s.t.usage.ctx_size = 0;
-        s.t.items.push(Item::Migrated { from: from_label, to: to_label });
+        s.t.items.push(Item::Migrated { from: from_label, to: to_label, left });
         Some(h)
     }
 }
@@ -521,12 +679,13 @@ mod tests {
             card_lane: None,
             card_ctx: None,
             cwd: std::env::temp_dir(),
+            back: None,
         };
         let handoff = h.swap_engine(m, Some("rules".into()), None, "expired").expect("handoff");
         assert!(handoff.contains("Claude") && handoff.contains("Codex"));
         let s = &h.sessions[0];
         assert_eq!((s.agent, s.model.as_deref(), s.preamble.as_deref()), (AgentKind::Codex, Some("gpt"), Some("rules")));
         assert!(s.inject_memory && s.t.resume.is_none() && s.connection.generation() > before);
-        assert!(h.swap_engine(CrossMigration { sid: 9, role: String::new(), has_parent: false, was_active: false, was_sleep_cut: false, last_failed: false, from_label: String::new(), to_label: String::new(), target_agent: AgentKind::Codex, target_profile: None, target_models: vec![], target_model: None, card_lane: None, card_ctx: None, cwd: std::env::temp_dir() }, None, None, "").is_none());
+        assert!(h.swap_engine(CrossMigration { sid: 9, role: String::new(), has_parent: false, was_active: false, was_sleep_cut: false, last_failed: false, from_label: String::new(), to_label: String::new(), target_agent: AgentKind::Codex, target_profile: None, target_models: vec![], target_model: None, card_lane: None, card_ctx: None, cwd: std::env::temp_dir(), back: None }, None, None, "").is_none());
     }
 }

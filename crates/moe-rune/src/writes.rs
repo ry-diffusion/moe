@@ -180,6 +180,9 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::PushChanges { .. } => "write-git-push",
         Command::ReviewChanges { .. } => "write-review",
         Command::GetPullRequestPage { .. } => "write-pr",
+        Command::InstallDesignEditor => "write-design-install",
+        Command::OpenDesignFile { .. } => "write-design-open",
+        Command::SaveDesignFile { .. } => "write-design-save",
         Command::SetBlastRadius { .. } => "write-blast",
         Command::EndProcess { .. } => "write-process-end",
         Command::RemoveWorktree { .. } => "write-worktree",
@@ -289,6 +292,9 @@ pub const WHATS: &[&str] = &[
     "write-git-push",
     "write-review",
     "write-pr",
+    "write-design-install",
+    "write-design-open",
+    "write-design-save",
     "write-blast",
     "write-process-end",
     "write-worktree",
@@ -401,6 +407,8 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::ReviewChanges { .. }
             | Command::RemoveWorktree { .. }
             | Command::PreviewDesign { .. }
+            | Command::InstallDesignEditor
+            | Command::SaveDesignFile { .. }
             // The current interface says nothing of it, even when it fails.
             | Command::RunPluginAction { .. }
             | Command::MigrateSessions { .. }

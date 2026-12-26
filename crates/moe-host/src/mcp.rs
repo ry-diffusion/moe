@@ -128,7 +128,11 @@ impl Host {
                 prepared.text = Some(target().and_then(|id| self.session_data(id)).map(|info| serde_json::to_string_pretty(&for_agents(info)).unwrap_or_default()));
             }
             "send_message" => {
-                let target = target();
+                // "@Project" is that project's orchestrator; only here, so no other tool gains a way to a session.
+                let target = match args["session_id"].as_str().and_then(|v| v.strip_prefix('@')) {
+                    Some(name) => self.orchestrator_called(name),
+                    None => target(),
+                };
                 // The same order as the tool: the message is checked before anything changes, then the session comes back, then the delivery is decided.
                 if let (Ok(id), Some(_)) = (&target, args["message"].as_str()) {
                     let id = *id;
@@ -182,6 +186,7 @@ impl Host {
             archived: s.archived,
             waiting: s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none())),
             in_chats: s.cwd == crate::settings::data_dir().join("chats"),
+            hub: self.hub_mark(s),
             // The same rows that say it in the current interface.
             last_activity: s.has_activity().then(|| unix(s.last_activity)),
             asleep_until: self.held_until(s),
@@ -214,6 +219,7 @@ impl Host {
                 || p.last_activity.is_some_and(|at| at != unix(s.last_activity))
                 || p.turn_started.is_some() != s.turn_started.is_some()
                 || p.asleep_until != self.held_until(s)
+                || p.hub != self.hub_mark(s)
         })
     }
 

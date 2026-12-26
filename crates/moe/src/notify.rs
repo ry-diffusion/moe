@@ -10,7 +10,7 @@ use crate::app::Moe;
 impl Moe {
     pub fn notify_input(&self, focused: bool) -> Input {
         let autopilot = |id| self.project_of(id).is_some_and(|p| moe_host::orchestra::autopilot_enabled(&p, self.coordinator(&p).is_some()));
-        input(self.sessions(), &self.cards_in_order(), (self.notifications, focused), self.current_id().filter(|_| self.board.is_none()), autopilot)
+        input(self.sessions(), &self.cards_in_order(), (self.notifications, focused), self.current_id().filter(|_| self.board.is_none()), None, autopilot)
     }
 }
 

@@ -373,6 +373,9 @@ fn placeholder(s: &State, id: &str, (wide, phone): (bool, bool)) -> String {
             said.unwrap_or_else(|| s.i18n.t(words))
         },
         |i| {
+            if i.place.as_ref().is_some_and(|p| p.hub.is_some()) {
+                return s.i18n.t("hub-placeholder");
+            }
             let name = i.title.as_str().into();
             s.i18n.ta("group-placeholder", &[("name", name)])
         },

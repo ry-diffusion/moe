@@ -15,8 +15,8 @@ use crate::tree::{caret, off_hover, on_hover};
 use crate::values::{
     ADDRESS_W, BAR, BAR_MIN, COMMENT_W, DOT, GLYPH_LG, GLYPH_MD, HOT_FILL, IC_CARET, IC_SM, INDENT,
     LEAD_HEAD, LEAD_TITLE, LINE, NOTICE_H, PIN_LINE, RAD_LG, RAD_MD, RAD_ROW, RAD_SM, ROW_LIST,
-    ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, STAGE_REST, STAGE_ROOM, STAT_W, THUMB_SHAPE, TXT_HEAD,
-    TXT_TITLE, USE_CPU_W, USE_DISK_W, USE_MEM_W, WHOLE_H, roles,
+    ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, STAGE_REST, STAGE_ROOM, STAT_W, THUMB_H, THUMB_SHAPE,
+    THUMB_W, TXT_HEAD, TXT_TITLE, USE_CPU_W, USE_DISK_W, USE_MEM_W, WHOLE_H, roles,
 };
 
 /// What is inside a pane, which scrolls on its own.
@@ -347,13 +347,64 @@ const GOES_LEAST: f32 = 0.06;
 
 /// The page of a web view the program keeps, over all the room there is.
 pub fn page(slot: &NativeView) -> El {
+    framed_page(el().w_full().h_full().native_view(slot))
+}
+
+/// The place of a page under its bar, with `page` filling it.
+pub fn framed_page(page: El) -> El {
     el().w_full()
         .grow(1.0)
         .shrink()
         .min_h(0.0)
         .px(SP_1)
         .pb(SP_1)
-        .child(el().w_full().h_full().native_view(slot))
+        .child(page)
+}
+
+/// A live view (ADR 0197): its last picture, whole, as large as its place.
+pub fn live(image: Option<&Image>) -> El {
+    let shown = el().w_full().h_full().min_h(0.0);
+    match image {
+        Some(i) => shown.pixels_fit(i.pixels(), SurfaceFit::Fit),
+        None => shown,
+    }
+}
+
+/// A view in the list of them: its last picture, small, at the start of its row.
+pub fn small_view(k: &Kit, image: Option<&Image>, row_of: El) -> El {
+    let picture = el()
+        .w(THUMB_W)
+        .h(THUMB_H)
+        .radius(RAD_SM)
+        .clip_rounded(RAD_SM)
+        .fill(k.c.layer_02)
+        .children(image.map(|i| {
+            el().w(THUMB_W)
+                .h(THUMB_H)
+                .pixels_fit(i.pixels(), SurfaceFit::Fit)
+                .a11y_hidden()
+        }));
+    row()
+        .w_full()
+        .items_center()
+        .gap(SP_2)
+        .px(SP_2)
+        .child(picture)
+        .child(row_of.grow(1.0).shrink())
+}
+
+/// Where a point of a room is in a page drawn whole in its middle, in the page's own points.
+pub fn fitted(room: (u32, u32), page: (u16, u16), at: (f32, f32)) -> (f32, f32) {
+    let (w, h) = (f32::from(page.0), f32::from(page.1));
+    let (wide, high) = (room.0 as f32, room.1 as f32);
+    let by = (wide / w).min(high / h);
+    if !by.is_finite() || by <= 0.0 {
+        return at;
+    }
+    (
+        (at.0 - (wide - w * by) / 2.0) / by,
+        (at.1 - (high - h * by) / 2.0) / by,
+    )
 }
 
 // ---- a design ----
@@ -853,6 +904,16 @@ pub fn top(k: &Kit, name: String, under: Vec<String>, badge: Option<El>, acts: V
 /// The parts of a screen, one under the other.
 pub fn parts(all: Vec<El>) -> El {
     col().w_full().px(SP_4).pb(SP_3).gap(SP_3).children(all)
+}
+
+/// A file and what can be done with it.
+pub fn file(k: &Kit, name: String, ends: Vec<El>) -> El {
+    let name = text(name).font(k.ty.ui).color(k.c.text_base);
+    col()
+        .w_full()
+        .gap(SP_1)
+        .child(name.wrap())
+        .child(buttons(ends))
 }
 
 /// Buttons in a line, on more than one when they do not fit.

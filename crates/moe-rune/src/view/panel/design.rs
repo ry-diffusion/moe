@@ -7,14 +7,14 @@ use moe_kit::button::{button, quiet, quiet_icon, small};
 use moe_kit::dialog::dialog;
 use moe_kit::feedback::skeleton;
 use moe_kit::icons;
-use moe_proto::{Design, DesignComment, DesignPageFrame};
+use moe_proto::{Command, Design, DesignComment, DesignPageFrame};
 use rune::{El, Icon, PointerEvent, Tx, col};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use crate::app::{State, Surface};
-use crate::beside::Ask;
+use crate::beside::{Answer, Ask};
 use crate::design::{self as act, Large, Size};
-use crate::model::{Patience, Read};
+use crate::model::{Event, Patience, Read};
 use crate::talk::Picture;
 use crate::view::project::ago;
 use crate::view::{failure, waiting};
@@ -44,7 +44,7 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
     let fetch = s.model.beside.get(&ask);
     let error = fetch.and_then(|f| f.load.error());
     let trouble = error.map(|e| failure(s, k, "design-failed", "design-failed", e, read.clone()));
-    let mut all: Vec<El> = Vec::new();
+    let mut all: Vec<El> = vec![files(s, k, &act::project(s).unwrap_or_default())];
     match act::design(s) {
         Some(d) => {
             all.push(bar(s, k, d));
@@ -59,6 +59,89 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
         }),
     }
     look::scrolls(&format!("design-{key}"), col().w_full().children(all))
+}
+
+/// The project's `.figcraft` files: each opens in `FigCraft`'s own page, and what was edited there is saved from here.
+fn files(s: &State, k: &Kit, project: &str) -> El {
+    let i = &s.i18n;
+    let ask = Ask::DesignFiles(project.into());
+    let Some(Answer::DesignFiles(known)) = s.model.beside.answer(&ask) else {
+        let fetch = s.model.beside.get(&ask);
+        let failed = fetch.and_then(|f| f.load.error());
+        let failed = failed.map(|e| {
+            failure(
+                s,
+                k,
+                "design-files-failed",
+                "design-failed",
+                e,
+                Read::Beside(ask),
+            )
+        });
+        return col().w_full().children(failed);
+    };
+    if known.files.is_empty() {
+        return look::hint(k, i.t("design-no-files"));
+    }
+    let send = |command: Command| {
+        move |s: &mut State, tx: &mut Tx| {
+            s.send(tx.clock(), Event::Write(command.clone()));
+        }
+    };
+    let mut all = vec![look::part(k, i.t("design-files"), None)];
+    let mut lacks = Vec::new();
+    if known.unsupported {
+        lacks.push(look::hint(k, i.t("design-no-server")));
+    }
+    if known.download > 0 {
+        let mb = known.download.div_ceil(1_000_000);
+        let name = i.ta("design-download", &[("mb", mb.into())]);
+        let get = Button::new(name).on_press(send(Command::InstallDesignEditor));
+        let get = button(k, "design-install", get);
+        lacks.push(look::parts(vec![look::buttons(vec![get])]));
+    }
+    if s.inside.design.no_door {
+        lacks.push(look::hint(k, i.t("design-no-door")));
+    }
+    all.extend(lacks);
+    let rows = known.files.iter().map(|f| {
+        let path = f.path.clone();
+        let edit = !s.model.narrow;
+        let open = Command::OpenDesignFile {
+            project: project.into(),
+            path: path.clone(),
+            edit,
+        };
+        let save = |copy| Command::SaveDesignFile {
+            project: project.into(),
+            path: path.clone(),
+            copy,
+        };
+        let mut ends = vec![button(
+            k,
+            &format!("design-open-{path}"),
+            Button::new(i.t("design-file-open")).on_press(send(open)),
+        )];
+        if edit {
+            let look = Button::new(i.t("design-save")).variant(ButtonVariant::Ghost);
+            ends.push(button(
+                k,
+                &format!("design-save-{path}"),
+                look.on_press(send(save(false))),
+            ));
+        }
+        if s.model.panes.design_copy.as_ref() == Some(&path) {
+            let look = Button::new(i.t("design-save-copy")).variant(ButtonVariant::Ghost);
+            ends.push(button(
+                k,
+                &format!("design-copy-{path}"),
+                look.on_press(send(save(true))),
+            ));
+        }
+        look::file(k, path, ends)
+    });
+    all.push(look::parts(rows.collect()));
+    col().w_full().children(all)
 }
 
 fn bar(s: &State, k: &Kit, d: &Design) -> El {

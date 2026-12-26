@@ -109,6 +109,8 @@ const within = (hit, node) => {
   for (let at = hit; at; at = at.assignedSlot || at.parentNode || at.host) if (at === node) return true;
   return false;
 };
+// The engine's pages (ADR 0194) say where to click and what to type, and the input is real.
+const real = globalThis.__moeReal === true;
 const click = (node) => {
   node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const box = node.getBoundingClientRect();
@@ -119,6 +121,15 @@ const click = (node) => {
   if (!within(hit, node)) {
     const r = role(hit) || hit.tagName.toLowerCase();
     return 'the element is covered by ' + r + ' ' + JSON.stringify(name(hit, r) || clean(hit.textContent, 80));
+  }
+  if (real) {
+    let [px, py] = [x, y];
+    for (let w = node.ownerDocument.defaultView; w.frameElement; w = w.parent) {
+      const frame = w.frameElement.getBoundingClientRect();
+      px += frame.left + w.frameElement.clientLeft;
+      py += frame.top + w.frameElement.clientTop;
+    }
+    return { at: [px, py] };
   }
   const at = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0 };
   node.dispatchEvent(new PointerEvent('pointerdown', at));
@@ -177,6 +188,7 @@ const press = (key) => {
   return did;
 };
 
+const typable = ['text', 'search', 'email', 'url', 'tel', 'password', 'number'];
 const act = () => {
   if (arg.op === 'wait') {
     let met;
@@ -186,7 +198,7 @@ const act = () => {
     else met = matches(arg.target).some(visible);
     return { met };
   }
-  if (arg.op === 'press') return { did: press(arg.key) };
+  if (arg.op === 'press') return real ? { press: arg.key, did: 'pressed the key' } : { did: press(arg.key) };
   const target = one(arg.target);
   if (target.error) return target;
   const { node, used } = target;
@@ -194,6 +206,7 @@ const act = () => {
   if (no) return failed(no);
   if (arg.op === 'click') {
     const why = click(node);
+    if (typeof why === 'object') return { used, ...why };
     return why ? failed(why) : { used };
   }
   if (arg.op === 'type') {
@@ -202,6 +215,11 @@ const act = () => {
     if (!field && !node.isContentEditable) return failed('the element does not take text');
     if (node.readOnly) return failed('the element is read only');
     node.focus();
+    if (real && (node.tagName === 'TEXTAREA' || node.isContentEditable || typable.includes(node.type))) {
+      if (field) node.select();
+      else node.ownerDocument.getSelection().selectAllChildren(node);
+      return { used, insert: arg.text, submit: arg.submit === true };
+    }
     // Set from this world, so a framework that watches the page's own setter sees a change.
     if (field) node.value = arg.text;
     else node.textContent = arg.text;

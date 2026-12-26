@@ -4,7 +4,7 @@
 use moe_kit::board::{chip, notice, part};
 use moe_kit::button::{button, quiet, small};
 use moe_kit::controls::Tone;
-use moe_kit::hub as look;
+use moe_kit::home as look;
 use moe_kit::{BAR_H, SP_1, SP_2, SP_5, Width, icons, width};
 use moe_proto::{Lane, SessionInfo};
 use rune::{El, ScrollSpec, Tx, col, row};
@@ -18,10 +18,8 @@ use crate::app::{State, Surface};
 use crate::commands::action_button;
 use crate::model::Event;
 use crate::project;
-use crate::tree::{Tab, archived, folder, hidden, in_chats, project_of, unix_now};
+use crate::tree::{folder, in_chats, project_of, unix_now};
 
-/// The last conversations about no project that are listed.
-const CHATS: usize = 5;
 /// The lines of one part, before the list of the project says the rest.
 const LINES: usize = 6;
 
@@ -34,17 +32,17 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let person = s.model.grouped().and_then(|p| p.person.clone());
     let hello = match person {
         Some(name) => i.ta(hour(), &[("name", name.into())]),
-        None => i.t("hub-hello"),
+        None => i.t("home-hello"),
     };
     let calls = all.asks.len() + all.cards.len();
     // Before the first answer nobody knows whether something waits.
     let said = if s.model.grouped().is_some() {
         i.ta(
-            "hub-now",
+            "home-now",
             &[("waits", calls.into()), ("works", all.works.len().into())],
         )
     } else {
-        i.t("hub-looking")
+        i.t("home-looking")
     };
     let hello = look::hello(k, hello, said, calls > 0).grow(1.0).shrink();
     // With no list beside it, the settings are at the top, as in any app of a phone.
@@ -60,12 +58,19 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ("session-new", true),
         ("board-orchestrator", false),
         ("search", false),
+        ("views", false),
     ];
     let ways = ways
         .into_iter()
         .filter_map(|(id, main)| way(s, k, id, main));
+    // A phone has no list beside it, and its bar goes to the Hub: the conversations of the projects are from here.
+    let talks = (width(k) == Width::Compact).then(|| {
+        let look = Button::new(s.i18n.t("nav-list"))
+            .on_press(|s: &mut State| (s.home, s.list) = (false, true));
+        quiet(k, "home-list", look)
+    });
     let body = col()
-        .key("hub-body")
+        .key("home-body")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -83,36 +88,42 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(row().w_full().items_start().child(hello).children(gear))
                 .children(computers)
                 .children(asks(s, k))
-                .child(row().w_full().flex_wrap().gap(SP_2).children(ways))
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(SP_2)
+                        .children(ways)
+                        .children(talks),
+                )
                 .children(calling(s, k, &all))
                 .children(projects(s, k))
                 .children(works(s, k, &all))
-                .children(ended(s, k, &all))
-                .children(chats(s, k)),
+                .children(ended(s, k, &all)),
         );
-    framed(s, k, "hub", bar.unwrap_or_else(col), body)
+    framed(s, k, "home", bar.unwrap_or_else(col), body)
 }
 
 /// Where anything is asked for: the words, and the project whose orchestrator makes issues of them.
 fn asks(s: &State, k: &Kit) -> Option<El> {
     let to = crate::board::asks_of(s)?;
     let i = &s.i18n;
-    let name = i.t("hub-ask");
+    let name = i.t("home-ask");
     let field = TextInput::new(&s.board.ask)
         .label(name.clone())
         .placeholder(i.t(crate::board::ask_hint(k)))
         .width(None)
         .plain()
         .on_edit(|s: &mut State| &mut s.board.ask)
-        .on_submit(crate::board::ask_from_hub);
+        .on_submit(crate::board::ask_from_home);
     let empty = s.board.ask.text.trim().is_empty();
     let send = IconButton::new(&icons::PAPER_PLANE_TILT)
         .label(name.clone())
         .disabled(empty)
-        .on_press(crate::board::ask_from_hub);
-    let send = moe_kit::button::send(k, "hub-ask-send", send).help(name);
-    let field = field.build(k).key("hub-ask");
-    let line = moe_kit::board::ask(k, "hub-ask-line", field, Some(send));
+        .on_press(crate::board::ask_from_home);
+    let send = moe_kit::button::send(k, "home-ask-send", send).help(name);
+    let field = field.build(k).key("home-ask");
+    let line = moe_kit::board::ask(k, "home-ask-line", field, Some(send));
     // The projects show once there is something to send to one of them.
     let chips = crate::board::asked_projects(s).into_iter().map(|path| {
         let on = path == to;
@@ -122,10 +133,10 @@ fn asks(s: &State, k: &Kit) -> Option<El> {
             ButtonVariant::GhostMuted
         };
         let name = project::name(s, &path);
-        let key = format!("hub-to-{path}");
+        let key = format!("home-to-{path}");
         small(k, &key, name, |b| {
             b.variant(look)
-                .on_press(move |s: &mut State| s.board.hub_to = Some(path.clone()))
+                .on_press(move |s: &mut State| s.board.home_to = Some(path.clone()))
         })
     });
     let chips = (!empty).then(|| row().w_full().flex_wrap().gap(SP_1).children(chips));
@@ -137,9 +148,9 @@ fn hour() -> &'static str {
     let clock = moe_core::sleep::clock(unix_now(), None);
     let hour = clock.split(':').next().and_then(|h| h.parse::<u8>().ok());
     match hour {
-        Some(5..12) => "hub-morning",
-        Some(12..18) => "hub-afternoon",
-        _ => "hub-evening",
+        Some(5..12) => "home-morning",
+        Some(12..18) => "home-afternoon",
+        _ => "home-evening",
     }
 }
 
@@ -152,7 +163,7 @@ fn way(s: &State, k: &Kit, id: &'static str, main: bool) -> Option<El> {
         s.from_keys = false;
         a.press(s, tx);
     });
-    let key = format!("hub-{id}");
+    let key = format!("home-{id}");
     Some(if main {
         button(k, &key, look.variant(ButtonVariant::Submit))
     } else {
@@ -165,13 +176,13 @@ fn talk(s: &State, k: &Kit, info: &SessionInfo, tone: Tone, why: &str) -> El {
     let last = info.last_message.as_deref().unwrap_or_default();
     let last = moe_core::text::clean_status_line(last).0;
     let of = if in_chats(info) {
-        s.i18n.t("tab-chat")
+        s.i18n.t("hub-old-chats")
     } else {
         project::name(s, &project_of(info, s.model.grouped()))
     };
     let title = format!("{of} · {}", info.title);
     let why = chip(k, None, s.i18n.t(why), tone);
-    notice(k, &format!("hub-talk-{id}"), title, last, why).on_press(
+    notice(k, &format!("home-talk-{id}"), title, last, why).on_press(
         move |s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::Open(id.clone()));
         },
@@ -192,16 +203,16 @@ fn calling(s: &State, k: &Kit, all: &Waits) -> Option<El> {
         let id = c.id;
         let title = format!("{} · {}", c.code, c.title);
         let why = chip(k, None, s.i18n.t("inbox-answer"), Tone::Warning);
-        notice(k, &format!("hub-card-{id}"), title, c.note.clone(), why)
+        notice(k, &format!("home-card-{id}"), title, c.note.clone(), why)
             .on_press(move |s: &mut State| s.surface = Some(Surface::Card(id)))
     });
-    lines(s, k, "hub-waits", talks.chain(cards).take(LINES).collect())
+    lines(s, k, "home-waits", talks.chain(cards).take(LINES).collect())
 }
 
 fn works(s: &State, k: &Kit, all: &Waits) -> Option<El> {
     let talks = all.works.iter().take(LINES);
     let talks = talks.map(|t| talk(s, k, t, Tone::Accent, "worker-working"));
-    lines(s, k, "hub-works", talks.collect())
+    lines(s, k, "home-works", talks.collect())
 }
 
 fn ended(s: &State, k: &Kit, all: &Waits) -> Option<El> {
@@ -213,30 +224,12 @@ fn ended(s: &State, k: &Kit, all: &Waits) -> Option<El> {
         .ended
         .iter()
         .map(|t| talk(s, k, t, Tone::Success, "inbox-read"));
-    lines(s, k, "hub-ended", failed.chain(ended).take(LINES).collect())
-}
-
-fn chats(s: &State, k: &Kit) -> Option<El> {
-    let there = |i: &&SessionInfo| in_chats(i) && !hidden(i) && !archived(i);
-    let mut all: Vec<&SessionInfo> = s.model.listed().iter().filter(there).collect();
-    all.sort_by_key(|i| std::cmp::Reverse(i.place.as_ref().and_then(|p| p.last_activity)));
-    let one = |i: &&SessionInfo| {
-        let id = i.session_id.clone();
-        let last = i.last_message.as_deref().unwrap_or_default();
-        let last = moe_core::text::clean_status_line(last).0;
-        notice(
-            k,
-            &format!("hub-chat-{id}"),
-            i.title.clone(),
-            last,
-            rune::el(),
-        )
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::Tab(Tab::Chats));
-            s.send(tx.clock(), Event::Open(id.clone()));
-        })
-    };
-    lines(s, k, "hub-chats", all.iter().take(CHATS).map(one).collect())
+    lines(
+        s,
+        k,
+        "home-ended",
+        failed.chain(ended).take(LINES).collect(),
+    )
 }
 
 /// Each project as a card that goes to its issues.
@@ -257,12 +250,12 @@ fn projects(s: &State, k: &Kit) -> Option<El> {
             name: project::name(s, path),
             folder: folder(path),
             logo: logo_of(s, path),
-            said: s.i18n.ta("hub-open", &[("n", open.into())]),
-            calls: (calls > 0).then(|| s.i18n.ta("hub-calls", &[("n", calls.into())])),
+            said: s.i18n.ta("home-open", &[("n", open.into())]),
+            calls: (calls > 0).then(|| s.i18n.ta("home-calls", &[("n", calls.into())])),
             works,
         };
         let to = path.clone();
-        look::project(k, &format!("hub-project-{path}"), look).on_press(
+        look::project(k, &format!("home-project-{path}"), look).on_press(
             move |s: &mut State, tx: &mut Tx| {
                 s.send(tx.clock(), Event::Focus(Some(to.clone())));
                 crate::board::open(s, tx.clock(), to.clone());
@@ -273,8 +266,8 @@ fn projects(s: &State, k: &Kit) -> Option<El> {
     (!all.is_empty()).then(|| {
         part(
             k,
-            "hub-projects",
-            s.i18n.t("hub-projects"),
+            "home-projects",
+            s.i18n.t("home-projects"),
             [look::grid(all)],
         )
     })

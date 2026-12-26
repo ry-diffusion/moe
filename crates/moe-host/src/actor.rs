@@ -105,6 +105,8 @@ pub fn take_stats() -> MailboxStats {
 pub struct Snapshot {
     pub sessions: Vec<Session>,
     pub current: Option<u64>,
+    /// The Hub's session and how much of it the person saw (ADR 0198).
+    pub hub: Option<(u64, usize)>,
     /// The last `set_current` the actor ran (card #510): the shell shows its own pick until a snapshot carries this token.
     pub current_token: u64,
     pub cards_by_id: Arc<std::collections::HashMap<i64, moe_db::Card>>,
@@ -159,6 +161,7 @@ impl Snapshot {
         Self {
             sessions: h.sessions.iter().map(Session::read_copy).collect(),
             current: h.current,
+            hub: h.hub_id().map(|id| (id, h.hub_seen)),
             current_token: h.current_token,
             cards_by_id: h.cards_by_id.clone(),
             cards_sorted: h.cards_sorted.clone(),
@@ -358,6 +361,7 @@ impl HostActor {
                     let msg = match next {
                         Ok(msg) => msg,
                         Err(RecvTimeoutError::Timeout) => {
+                            host.hub_sync();
                             snap.store(&host);
                             snap.notify();
                             (last, dirty) = (Some(Instant::now()), false);
@@ -377,7 +381,8 @@ impl HostActor {
                         Msg::Run { job, publish, hook: run_hook } => {
                             // Whoever waits for this one may read the snapshot next: what was posted before it is there.
                             if dirty && !publish {
-                                snap.store(&host);
+                                host.hub_sync();
+                            snap.store(&host);
                                 snap.notify();
                                 (last, dirty) = (Some(Instant::now()), false);
                             }
@@ -387,7 +392,8 @@ impl HostActor {
                             }
                             dirty |= publish;
                             if dirty && left(last).is_zero() {
-                                snap.store(&host);
+                                host.hub_sync();
+                            snap.store(&host);
                                 snap.notify();
                                 (last, dirty) = (Some(Instant::now()), false);
                             }
@@ -398,7 +404,8 @@ impl HostActor {
                     }
                 }
                 if dirty {
-                    snap.store(&host);
+                    host.hub_sync();
+                            snap.store(&host);
                     snap.notify();
                 }
                 tracing::debug!("host actor stopped");

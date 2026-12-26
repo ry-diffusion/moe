@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::wire::StreamFrame;
+
 use crate::{BoardSnapshotReply, CardView, Command, Envelope, Event, Lane, RequestId, TranscriptPage};
 
 /// Sends commands and receives events. Replies come back as `Event::Reply`/`Event::Error` with
@@ -14,6 +16,14 @@ pub trait Client {
     fn send(&mut self, cmd: Command) -> RequestId;
     /// Everything that arrived since the last call, oldest first.
     fn poll(&mut self) -> Vec<Envelope>;
+    /// The stream frames that arrived since the last call (ADR 0078). A client that carries no streams has none.
+    fn frames(&mut self) -> Vec<StreamFrame> {
+        Vec::new()
+    }
+    /// Sends a frame of a stream this client opened.
+    fn send_frame(&mut self, frame: StreamFrame) {
+        let _ = frame;
+    }
     /// The scope the daemon said this device has (`read` or `control`), once known. A hint for what the UI enables; `None` before the
     /// welcome, from an older daemon, and for an in-process client (which is the host's own user).
     fn scope(&self) -> Option<String> {

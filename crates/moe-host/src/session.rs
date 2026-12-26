@@ -102,6 +102,8 @@ pub struct Session {
     pub idle_compact_failures: u8,
     /// True while a background idle `/compact` turn is running (hides TurnEnd/user-bubble noise).
     pub idle_compacting: bool,
+    /// It goes to another agent once this one wrote down what it knows (ADR 0200).
+    pub leaving: Option<crate::migrate::Leaving>,
     /// The turn was cut by a plan limit (card #151): it gets "continue" when its agent wakes.
     pub sleep_cut: bool,
     /// Woken from a plan limit with something to send: a big conversation compacts before it (card MOE-1229).
@@ -404,6 +406,7 @@ impl Session {
             idle_compact_failed_at: None,
             idle_compact_failures: 0,
             idle_compacting: false,
+            leaving: None,
             sleep_cut: false,
             compact_on_wake: false,
             user_stopped: false,
@@ -470,6 +473,7 @@ impl Session {
             idle_compact_failed_at: self.idle_compact_failed_at,
             idle_compact_failures: self.idle_compact_failures,
             idle_compacting: self.idle_compacting,
+            leaving: self.leaving.clone(),
             sleep_cut: self.sleep_cut,
             compact_on_wake: self.compact_on_wake,
             user_stopped: self.user_stopped,
@@ -505,6 +509,7 @@ impl Session {
         stop_agent(self);
         self.reset_agent_link();
         self.turn_started = None;
+        self.leaving = None;
     }
 
     /// Ends a session for good: the agent halted and the session archived (MCP `stop_session`
@@ -541,7 +546,7 @@ impl Session {
     }
 
     /// The context the agent carries, as last reported.
-    fn context_tokens(&self) -> u64 {
+    pub(crate) fn context_tokens(&self) -> u64 {
         self.t.context.as_ref().map(|c| c.total).filter(|&t| t > 0).unwrap_or(self.t.usage.ctx_used)
     }
 
@@ -1038,7 +1043,7 @@ mod tests {
 
         let mut migrated = Session::new(4, AgentKind::Agy, PathBuf::from("/p"), Level::Off);
         migrated.title = "Debug login".into();
-        migrated.t.items.push(moe_core::Item::Migrated { from: "Codex".into(), to: "Antigravity".into() });
+        migrated.t.items.push(moe_core::Item::Migrated { from: "Codex".into(), to: "Antigravity".into(), left: None });
         migrated.t.title = Some("Ready. Acknowledging migration".into());
         assert_eq!(migrated.display_title(), "Debug login");
 

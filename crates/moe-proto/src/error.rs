@@ -64,6 +64,14 @@ pub enum Reason {
     GitRefused,
     /// The operating system could not do it; its words are in `message`.
     SystemFailed,
+    /// The design's file is not what the editor opened: it is not written over.
+    DesignChanged,
+    /// The FigCraft installed here is newer than the editor: a save over the file could drop what only it knows.
+    AppNewer,
+    /// The design editor is not downloaded, or its server is missing.
+    EditorMissing,
+    /// The design editor's socket does not go through another computer yet.
+    NotThroughAnother,
     /// Only a running window can do it, and there is none.
     NeedsWindow,
     CardNotFound,

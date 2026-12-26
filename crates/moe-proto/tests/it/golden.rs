@@ -194,6 +194,10 @@ fn commands() -> Vec<Command> {
         Command::StreamCredit { stream: 1, bytes: 65_536 },
         Command::ForwardPort { port: 3000 },
         Command::UnforwardPort { port: 3000 },
+        Command::ListViews,
+        Command::OpenView { url: s("http://localhost:3000/"), session_id: Some(s("k1")) },
+        Command::CloseView { view: 1 },
+        Command::ActOnView { view: 1, act: ViewAct::Give },
         Command::ListDevices,
         Command::RevokeDevice { device_id: s("dev-1") },
         Command::GrantScope { device_id: s("dev-1"), scope: s("control") },
@@ -203,6 +207,10 @@ fn commands() -> Vec<Command> {
         Command::CreateBundle { project: s("/work/demo"), title: s("Small fixes"), spec: s("Do them together."), cards: vec![7, 8] },
         Command::EditBundle { bundle: 9, add: vec![10], remove: vec![7], note: Some(s("On its own.")) },
         Command::ListDesignFrames { project: s("/work/demo") },
+        Command::ListDesignFiles { project: s("/work/demo") },
+        Command::InstallDesignEditor,
+        Command::OpenDesignFile { project: s("/work/demo"), path: s("design/app.figcraft"), edit: true },
+        Command::SaveDesignFile { project: s("/work/demo"), path: s("design/app.figcraft"), copy: false },
         Command::LinkDesign { card: 7, design: vec![DesignRef { doc: s("doc-1"), frame: 12 }] },
         Command::MarkDesignSeen { card: 7 },
         Command::ListWatchers { project: s("/work/demo") },
@@ -422,6 +430,10 @@ fn github_board() -> GithubBoard {
     GithubBoard { on: true, repo: s("owner/repo"), number: Some(3), people: vec![s("ana"), s("bia")] }
 }
 
+fn view_sample() -> ViewInfo {
+    ViewInfo { view: 1, url: s("http://localhost:3000/"), title: s("Home"), session_id: Some(s("k1")), from: None, driver: ViewDriver::Agent }
+}
+
 /// One sample per [`Reply`] kind, in `Reply::KINDS` order.
 fn replies() -> Vec<Reply> {
     let item = || IndexedItem { index: 4, item: Item::Agent { text: s("Done."), images: vec![] } };
@@ -454,12 +466,15 @@ fn replies() -> Vec<Reply> {
         Reply::Overturned(Overturned { decision: 12, overturned: true }),
         Reply::TermOpened(TermOpened { tab: s("t-1") }),
         Reply::StreamOpened(StreamOpened { stream: 1, window: Some(65_536) }),
+        Reply::Views(ViewsReply { views: vec![view_sample()] }),
         Reply::Devices(DevicesReply { devices: vec![DeviceInfo { device_id: s("d-1"), scope: s("read-only"), name: None, paired_at: None, last_seen: None, last_address: None }] }),
         Reply::Markdown(Markdown { markdown: s("# Fix the parser\n\n**You:** Go on.\n\n") }),
         Reply::Branches(BranchesReply { current: Some(s("main")), branches: vec![s("main"), s("fix/parser")] }),
         Reply::Notices(NoticesReply { notices: vec![notice()] }),
         Reply::CardLog(CardLog { card: 7, entries: vec![CardLogEntry { at: 1_780_000_000, kind: s("decision"), text: s("Use a flag.") }] }),
         Reply::DesignFrames(DesignFrames { frames: vec![DesignFrame { doc: s("doc-1"), page: s("Page 1"), frame: 12, name: s("Home") }] }),
+        Reply::DesignFiles(DesignFiles { files: vec![DesignFile { path: s("design/app.figcraft"), bytes: 58_167 }], download: 0, unsupported: false }),
+        Reply::DesignOpened(DesignOpened { page: s("/view/design/"), socket: s("/view/s/t1/?file=f1&token=k1"), local: None, edit: true }),
         Reply::Watchers(Watchers { watchers: vec![WatcherView { id: s("w-1"), target: s("owner/repo#7"), triggers: vec![s("checks_finished")], state: s("watching"), owner: s("board"), last_event: 1_780_000_000 }] }),
         Reply::BoardSettings(BoardSettings { base: Some(s("main")), queue: true, worker_limit: 3, global_worker_limit: 4, autopilot: true, gate: true, fsd: false, team: [(s("worker"), TeamPick { agent: Some(s("claude")), model: None })].into(), council: [(s("risk"), TeamPick::default())].into() }),
         Reply::CardStart(CardStart { card: 7, state: StartState::Queued, session_id: None, position: Some(2), message: s("queued") }),
@@ -673,6 +688,7 @@ fn events() -> Vec<Event> {
         Event::ResourceSample { cpu_percent: 12.5, mem_bytes: 1_073_741_824, processes: 214 },
         Event::TermOutput { tab: s("t-1"), data: s("aGkK") },
         Event::PortDetected { port: 3000, process: Some(s("node")), session: None },
+        Event::ViewsChanged { views: vec![view_sample()] },
         Event::StreamData { stream: 1, data: s("aGkK") },
         Event::StreamClosed { stream: 1, reason: Some(s("peer closed")) },
         Event::StreamCredit { stream: 1, bytes: 32_768 },
@@ -879,15 +895,15 @@ fn an_item_with_an_image_goes_by_hash() {
 /// optional, so a reply saved without one reads and is written back without the field.
 #[test]
 fn a_bot_reply_is_a_new_item_variant() {
-    let item = Item::BotReply { bot: s("fujoshi"), name: s("Fujoshi"), avatar: Some(s("F")), text: s("Oi!"), at: 0, tools: 0 };
+    let item = Item::BotReply { bot: s("fujoshi"), name: s("Fujoshi"), avatar: Some(s("F")), text: s("Oi!"), at: 0, tools: 0, post: None };
     golden("event_item_appended_bot_reply", &ev(Event::ItemAppended { session_id: s("a1b2c3"), index: 5, item }));
     let no_avatar: Item = serde_json::from_str(r#"{"BotReply":{"bot":"moe","name":"Moe","text":"ok"}}"#).unwrap();
-    assert_eq!(no_avatar, Item::BotReply { bot: s("moe"), name: s("Moe"), avatar: None, text: s("ok"), at: 0, tools: 0 });
+    assert_eq!(no_avatar, Item::BotReply { bot: s("moe"), name: s("Moe"), avatar: None, text: s("ok"), at: 0, tools: 0, post: None });
     assert!(serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("avatar").is_none(), "an absent avatar is not written");
     // Card #647: the hour and the folded tool count are additive too; zero is not written, and a reply from before reads as zero.
     assert!(serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("at").is_none() && serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("tools").is_none());
     let timed: Item = serde_json::from_str(r#"{"BotReply":{"bot":"project:/p","name":"Projeto A","text":"ok","at":1700000000,"tools":5}}"#).unwrap();
-    assert_eq!(timed, Item::BotReply { bot: s("project:/p"), name: s("Projeto A"), avatar: None, text: s("ok"), at: 1_700_000_000, tools: 5 });
+    assert_eq!(timed, Item::BotReply { bot: s("project:/p"), name: s("Projeto A"), avatar: None, text: s("ok"), at: 1_700_000_000, tools: 5, post: None });
 }
 
 /// Card MOE-1306: what an agent saved of a test. Its pictures go by hash, and what a step does not say is not written.

@@ -95,6 +95,7 @@ fn a_member_with_a_conversation_is_opened_and_the_column_is_turned_away() {
 fn calling_a_bot_starts_a_group_chat_and_opens_it() {
     let host = TestHost::new(Scenario::Group);
     let mut w = open(&host);
+    w.send(Do::Open("s1".into()));
     w.act("chat-bot");
     assert_eq!(w.surface, Some(Surface::Bot));
     let bots = w.model.chat.bots.shown().unwrap();
@@ -107,7 +108,7 @@ fn calling_a_bot_starts_a_group_chat_and_opens_it() {
     w.start_chat();
     w.wait(0.1);
     let start = Command::StartChat {
-        project: None,
+        project: Some("/exemplo/proj-a".into()),
         message: "@Revisora arrume a vitrine".into(),
     };
     assert_eq!(host.wrote().last(), Some(&start));
@@ -127,7 +128,6 @@ fn calling_a_bot_starts_a_group_chat_and_opens_it() {
 fn a_bot_called_beside_a_project_starts_in_it_and_a_refusal_keeps_the_dialog() {
     let host = TestHost::new(Scenario::Refuses);
     let mut w = open(&host);
-    w.send(Do::Tab(moe_rune::tree::Tab::Code));
     w.act("chat-bot");
     w.call("Moe", "arrume");
     w.start_chat();
@@ -146,6 +146,7 @@ fn a_bot_called_beside_a_project_starts_in_it_and_a_refusal_keeps_the_dialog() {
 fn the_bots_that_do_not_come_say_why() {
     let host = TestHost::new(Scenario::GroupFails);
     let mut w = open(&host);
+    w.send(Do::Open("s1".into()));
     w.act("chat-bot");
     assert!(w.model.chat.bots.load.error().is_some());
     host.link(down());
@@ -161,6 +162,7 @@ fn the_bots_that_do_not_come_say_why() {
 fn with_no_bot_the_list_is_empty_and_alone_there_is_no_project_among_the_members() {
     let host = TestHost::new(Scenario::NoBots);
     let mut w = open(&host);
+    w.send(Do::Open("s1".into()));
     w.act("chat-bot");
     assert!(w.model.chat.bots.shown().is_some_and(|b| b.is_empty()));
 

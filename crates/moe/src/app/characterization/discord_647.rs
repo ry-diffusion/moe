@@ -16,7 +16,7 @@ fn user(text: &str, at: u64) -> Item {
 }
 
 fn reply(bot: &str, name: &str, text: &str, at: u64, tools: u32) -> Item {
-    Item::BotReply { bot: bot.into(), name: name.into(), avatar: None, text: text.into(), at, tools }
+    Item::BotReply { bot: bot.into(), name: name.into(), avatar: None, text: text.into(), at, tools, post: None }
 }
 
 fn open(m: &M, vcx: &mut Vcx, key: &str, items: Vec<Item>) -> u64 {

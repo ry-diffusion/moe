@@ -350,7 +350,12 @@ fn every_route_needs_auth_or_is_the_pairing_handshake() {
     let page: Vec<_> = open.iter().filter(|r| r.access == net::Access::PairingPage).collect();
     assert_eq!(page.len(), 1, "exactly one pairing page: {open:?}");
     assert_eq!(page[0].path, net::BROWSER_PAIR_PATH);
-    assert!(open.iter().all(|r| matches!(r.access, net::Access::PairingCode | net::Access::PairingPage | net::Access::Static)), "an open route that is none of these: {open:?}");
+    assert!(open.iter().all(|r| matches!(r.access, net::Access::PairingCode | net::Access::PairingPage | net::Access::Static | net::Access::Ticket)), "an open route that is none of these: {open:?}");
+    // The socket of a design's page (ADR 0196) has no token: its ticket is its credential (design_1312.rs). Without the page's origin it
+    // is refused at once, with a token or not.
+    let ticket: Vec<_> = open.iter().filter(|r| r.access == net::Access::Ticket).collect();
+    assert_eq!(ticket.len(), 1, "exactly one ticket route: {open:?}");
+    assert_eq!(ticket[0].path, moe_daemon::design::SOCKET_PATH);
     assert!(net::ROUTES.iter().any(|r| r.access == net::Access::Token), "the protocol route has a token");
 
     for route in net::ROUTES {
@@ -358,7 +363,11 @@ fn every_route_needs_auth_or_is_the_pairing_handshake() {
         rig.now.fetch_add(3_600_000, Ordering::SeqCst);
         for token in [None, Some("not-a-token"), Some("A".repeat(43)).as_deref()] {
             let err = rig.try_connect(route.path, token).err().unwrap_or_else(|| panic!("{} upgraded without a valid token", route.path));
-            let want = if route.access == net::Access::Token { 401 } else { 404 };
+            let want = match route.access {
+                net::Access::Token => 401,
+                net::Access::Ticket => 403,
+                _ => 404,
+            };
             assert_eq!(status(&err), want, "{} with {token:?}", route.path);
         }
         // Even a valid token does not open the pairing route on the main server.

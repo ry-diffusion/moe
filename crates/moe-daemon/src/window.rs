@@ -7,17 +7,21 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
+use moe_engine::wire::VIEW_KIND;
 use moe_host::actor::HostHandle;
 use moe_host::host::Change;
 use moe_host::hub::{Hub, InProcess};
 use moe_proto::client::{Client, Link};
+use moe_proto::wire::StreamFrame;
 use moe_proto::{Command, Envelope, ErrorCode, Event, ProtoError, Reply, RequestId};
 
 use crate::ask::Ask as _;
 use crate::audit::AuditResult;
 use crate::auth::{Auth, Session};
 use crate::net::{Asked, administer, device_admin, port_command, upload_command};
-use crate::policy;
+use crate::policy::{self, Scope};
+use crate::streams::{Mux, StreamsConfig};
+use crate::views::Views;
 use crate::ports::{Ports, unannounced};
 use crate::remote::{Remote, RemoteRef};
 use crate::uploads::Uploads;
@@ -44,6 +48,10 @@ pub struct WindowClient {
     /// Writes the Host has not answered: kind and target, for the audit.
     asked: HashMap<RequestId, (&'static str, Option<String>)>,
     waker: Waker,
+    views: Arc<Views>,
+    seen_views: u64,
+    /// The window's `view` streams: the same ones a device has, with no socket between.
+    mux: Mux,
     /// Its thread ends when this goes.
     _open: Arc<()>,
 }
@@ -53,13 +61,19 @@ fn now_ms() -> u64 {
 }
 
 impl WindowClient {
-    pub(crate) fn open(host: &HostHandle, hub: &Hub, remote: Option<&Arc<Remote>>, ports: Arc<Ports>, waker: Waker) -> Self {
+    pub(crate) fn open(host: &HostHandle, hub: &Hub, remote: Option<&Arc<Remote>>, views: Arc<Views>, ports: Arc<Ports>, waker: Waker) -> Self {
         let mut client = hub.connect_in_process();
         let (head_seq, _) = client.attach(None, now_ms());
         let open = Arc::new(());
         let doors = remote.map(|r| Doors { auth: r.auth().clone(), session: r.auth().local_session(), remote: Arc::downgrade(r) });
         listen(host.clone(), hub.clone(), client.client_id(), ports.clone(), waker.clone(), Arc::downgrade(&open));
-        Self { hub: hub.clone(), client, head_seq, doors, uploads: Uploads::default(), ports, asked: HashMap::new(), waker, _open: open }
+        let (wake, alive) = (waker.clone(), Arc::downgrade(&open));
+        views.on_change(Box::new(move || {
+            wake();
+            alive.strong_count() > 0
+        }));
+        let mux = Mux::new("window", StreamsConfig::default(), Arc::default()).with_views(Some(views.clone()));
+        Self { hub: hub.clone(), client, head_seq, doors, uploads: Uploads::default(), ports, asked: HashMap::new(), waker, views, seen_views: 0, mux, _open: open }
     }
 
     fn tell(&self, id: RequestId, answer: Result<Reply, ProtoError>) {
@@ -108,8 +122,27 @@ impl Client for WindowClient {
         if let Some(answer) = port_command(&self.ports, "window", &cmd) {
             return self.answer(kind, target, answer.map(|(reply, _)| reply));
         }
-        if matches!(cmd, Command::OpenStream { .. } | Command::CloseStream { .. } | Command::StreamCredit { .. }) {
-            return self.answer(kind, target, Err(ProtoError::new(ErrorCode::NotAvailable, "streams are for another computer")));
+        if let Some(answer) = self.views.command(&cmd) {
+            return self.answer(kind, target, answer);
+        }
+        match &cmd {
+            Command::OpenStream { port, kind: Some(of) } if of == VIEW_KIND => {
+                let answer = self.mux.open(Some(VIEW_KIND), *port, Scope::Control).map(|(opened, _)| Reply::StreamOpened(opened));
+                return self.answer(kind, target, answer);
+            }
+            // Flow control has no answer and no line in the history.
+            Command::StreamCredit { stream, bytes } => {
+                let _ = self.mux.credit(Scope::Control, *stream, *bytes);
+                return self.client.spare_id();
+            }
+            Command::CloseStream { stream } => {
+                self.mux.close(*stream);
+                return self.client.spare_id();
+            }
+            Command::OpenStream { .. } => {
+                return self.answer(kind, target, Err(ProtoError::new(ErrorCode::NotAvailable, "streams are for another computer")));
+            }
+            _ => {}
         }
         let Some(doors) = &self.doors else { return self.to_host(kind, target, cmd) };
         if crate::admin::is_admin_command(&cmd) || matches!(cmd, Command::RevokeDevice { .. }) {
@@ -124,7 +157,27 @@ impl Client for WindowClient {
         }
     }
 
+    fn frames(&mut self) -> Vec<StreamFrame> {
+        let pumped = self.mux.pump();
+        for event in pumped.events {
+            self.hub.tell(self.client.client_id(), event, now_ms());
+        }
+        if pumped.busy {
+            (self.waker)();
+        }
+        pumped.frames
+    }
+
+    fn send_frame(&mut self, frame: StreamFrame) {
+        let _ = self.mux.data(Scope::Control, frame);
+    }
+
     fn poll(&mut self) -> Vec<Envelope> {
+        if self.views.version() != self.seen_views {
+            self.seen_views = self.views.version();
+            let views = self.views.list();
+            self.hub.tell(self.client.client_id(), Event::ViewsChanged { views }, now_ms());
+        }
         let arrived = self.client.poll();
         for env in &arrived {
             let (id, result) = match &env.event {

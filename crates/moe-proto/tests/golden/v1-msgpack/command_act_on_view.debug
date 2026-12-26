@@ -1,0 +1,12 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: ActOnView {
+        view: 1,
+        act: Give,
+    },
+}

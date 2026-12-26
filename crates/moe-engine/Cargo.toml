@@ -1,0 +1,20 @@
+[package]
+name = "moe-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Moe's side of the browser engine (ADR 0194): installing it, starting it and speaking with it. Links no CEF."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+moe-tmp = { path = "../moe-tmp" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

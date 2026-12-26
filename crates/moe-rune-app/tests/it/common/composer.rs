@@ -257,6 +257,7 @@ fn group() {
         text: "Fui eu".into(),
         at: 1,
         tools: 0,
+        post: None,
     };
     let work = move |h: &mut Host| {
         // An agent that ends at once: who is asked is what is looked at.

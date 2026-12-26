@@ -353,6 +353,8 @@ m-help = Help
 m-logs = Open Logs
 m-plugins-dir = Open Plugins Folder
 compacting = Compacting session…
+compacting-leaving = Writing down all that { $to } needs to go on…
+compacted-leaving = The whole context was written down for { $to }
 compacting-idle = Compacting while idle…
 compacted = Compacted session
 compacted-from = Compacted session · from { $tokens } tokens
@@ -800,6 +802,27 @@ design-preview = Preview prototype
 design-send = Send to agent
 design-comments = Comments
 design-loading = Loading…
+design-files = Design files
+design-no-files = This project has no .figcraft file.
+design-file-open = Open
+design-save = Save to project
+design-save-copy = Save a copy
+design-download = Download the editor ({ $mb } MB)
+design-no-server = FigCraft has no server for an Intel Mac or for this system.
+design-no-door = Turn on remote access on this computer, or open Moe in a browser.
+write-design-install-done = Editor downloaded
+write-design-install-failed = The editor was not downloaded
+write-design-install-doing = Downloading the editor.
+write-design-open-done = Design opened
+write-design-open-failed = The design did not open
+write-design-open-doing = Opening the design.
+write-design-save-done = Saved to the project
+write-design-save-failed = Not saved
+write-design-save-doing = Saving the design.
+why-design-changed = The file changed on disk after the editor opened it. Nothing was written.
+why-design-app-newer = The FigCraft installed here is newer than the editor. Save a copy.
+why-design-editor = The design editor is not complete on this computer.
+why-design-through = Designs do not open through another computer yet.
 design-empty-page = This page has no top-level layers.
 design-no-figcraft = FigCraft is not running and this project has no .figcraft file. Install FigCraft (github.com/storytold/figcraft) and turn on "Start FigCraft with Moe" in Settings.
 design-no-cli = FigCraft is not running and figcraft-cli was not found on PATH or in ~/.local/bin.
@@ -1636,8 +1659,6 @@ act-filter-waiting = Waiting for you
 act-filter-waiting-help = Shows only the sessions that need an answer from you.
 act-filter-archived = Archived sessions
 act-filter-archived-help = Shows what was archived; you can open and read it.
-act-tabs-switch = Switch between Chat and Code
-act-tabs-switch-help = Loose chats on one side, projects with their sessions on the other.
 act-row-fold = Close or open the row
 act-row-fold-help = Closes or opens the group, project or agents of the last row used. In the list, also with ← and →.
 act-row-up = Move up
@@ -3018,12 +3039,12 @@ team-tasks = { $n ->
 }
 
 # The start of the app (MOE-1273).
-hub-hello = Home
-hub-morning = Good morning, { $name }
-hub-afternoon = Good afternoon, { $name }
-hub-evening = Good evening, { $name }
-hub-looking = Looking for what waits for you…
-hub-now = { $waits ->
+home-hello = Home
+home-morning = Good morning, { $name }
+home-afternoon = Good afternoon, { $name }
+home-evening = Good evening, { $name }
+home-looking = Looking for what waits for you…
+home-now = { $waits ->
     [0] Nothing waits for you
     [one] 1 thing waits for you
    *[other] { $waits } things wait for you
@@ -3032,17 +3053,17 @@ hub-now = { $waits ->
     [one] 1 agent at work
    *[other] { $works } agents at work
 }
-hub-waits = Waiting for you
-hub-works = At work now
-hub-ended = Ended
-hub-chats = Recent conversations
-hub-projects = Projects
-hub-open = { $n ->
+home-waits = Waiting for you
+home-works = At work now
+home-ended = Ended
+home-chats = Recent conversations
+home-projects = Projects
+home-open = { $n ->
     [0] no open issue
     [one] 1 open issue
    *[other] { $n } open issues
 }
-hub-calls = { $n ->
+home-calls = { $n ->
     [one] 1 waits for you
    *[other] { $n } wait for you
 }
@@ -3055,7 +3076,7 @@ nav-up = Back
 # The code in the search (MOE-1277).
 rune-symbols = Code
 file-from = From line { $n } · see it from the start
-hub-ask = Ask for work
+home-ask = Ask for work
 
 # The copies of a project (MOE-1264).
 shelf-worktrees = Worktrees
@@ -3101,3 +3122,55 @@ set-less = Decrease: { $name }
 set-more = Increase: { $name }
 gh-set-what = The issues here and the ones on GitHub stay together, both ways.
 gh-set-private = Specs and notes stay here unless you mark an issue's spec as public.
+set-grp-browser = Agents' browser
+set-browser-engine = Browser engine for agents
+set-browser-engine-hint = Agents' pages run on Chromium, in a program apart, with real clicks and typing. Off, or with the engine not downloaded, they use the system's web view.
+set-browser-engine-files = Chromium engine
+set-browser-engine-absent = Downloads { $download } MB and takes about { $disk } MB on the disk.
+set-browser-engine-download = Download
+set-browser-engine-getting = Downloading: { $done } of { $total } MB. Unpacking follows.
+set-browser-engine-there = Installed, CEF { $version }.
+set-browser-engine-remove = Remove
+set-browser-engine-failed = It was not installed: { $why }.
+set-browser-engine-again = Try again
+set-browser-engine-none = There is no engine for this system yet.
+set-browser-engine-bare = This copy of Moe was built without the engine's programs.
+web-gone = The browser engine stopped. The page is lost.
+web-restart = Start it again
+
+# The Hub (ADR 0198)
+hub-name = Hub
+hub-old-chats = Old conversations
+hub-old-none = There are no old conversations.
+hub-new = New
+hub-waits = Waiting for you
+hub-answered = Answered: { $answer }
+hub-settled = Settled
+hub-open-talk = Open conversation
+hub-accept = I read the consequences, go on
+hub-empty = News of your projects lands here. Call one with @ to ask for something.
+act-hub-open = Open the Hub
+act-hub-open-help = The general conversation with every project.
+act-hub-old-chats = Old conversations
+act-hub-old-chats-help = The conversations from before the Hub.
+hub-more = { $n ->
+    [one] 1 more message
+   *[other] { $n } more messages
+}
+hub-placeholder = Message the Hub
+hub-many-wait = { $rest ->
+    [0] { $n } issues wait for you: { $codes }.
+   *[other] { $n } issues wait for you: { $codes } and { $rest } more. All of them are in Home.
+}
+act-views = Views
+act-views-help = The pages Moe has open, to look at and to touch.
+view-title = Views
+view-none = No page is open. When an agent opens one it shows here.
+view-waiting = Waiting for the picture of the page…
+view-refused = A View opens only addresses of the computer where Moe runs, like localhost:3000.
+view-untitled = Untitled
+view-agent = the agent is using it
+view-person = you are using it
+view-all = All views
+view-type = Type in the page
+view-erase = Delete

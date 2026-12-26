@@ -1,0 +1,21 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: ViewsChanged {
+        views: [
+            ViewInfo {
+                view: 1,
+                url: "http://localhost:3000/",
+                title: "Home",
+                session_id: Some(
+                    "k1",
+                ),
+                from: None,
+                driver: Agent,
+            },
+        ],
+    },
+}

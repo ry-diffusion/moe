@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use moe_proto::client::{Client, Link as Shown, Refusal};
-use moe_proto::wire::Frame;
+use moe_proto::wire::{Frame, StreamFrame};
 use moe_proto::{
     ClientKind, Command, CommandFrame, Envelope, Hello, HelloFrame, PROTOCOL, RequestId,
     WelcomeFrame,
@@ -34,6 +34,7 @@ pub struct Link {
     /// Frames for the socket.
     out: Vec<Vec<u8>>,
     inbox: Vec<Envelope>,
+    frames: Vec<StreamFrame>,
     why_closed: Option<String>,
     scope: Option<String>,
     /// The sockets that closed since one was welcomed.
@@ -85,8 +86,7 @@ impl Link {
     pub fn received(&mut self, bytes: &[u8]) {
         match Frame::parse(bytes) {
             Ok(Frame::Message(_)) => {}
-            // shortcut: no terminal and no forwarded page in a browser yet, their frames are left out; read them when the pane is drawn there.
-            Ok(Frame::Stream(_)) => return,
+            Ok(Frame::Stream(frame)) => return self.frames.push(frame),
             Err(e) => {
                 tracing::warn!(error = ?e, "a frame of the daemon did not parse");
                 return;
@@ -154,6 +154,20 @@ impl Client for LinkClient {
 
     fn poll(&mut self) -> Vec<Envelope> {
         std::mem::take(&mut self.link().inbox)
+    }
+
+    fn frames(&mut self) -> Vec<StreamFrame> {
+        std::mem::take(&mut self.link().frames)
+    }
+
+    fn send_frame(&mut self, frame: StreamFrame) {
+        let mut link = self.link();
+        if link.state == State::Ready {
+            link.out.push(frame.encode());
+        }
+        drop(link);
+        #[cfg(target_family = "wasm")]
+        crate::socket::flush();
     }
 
     fn scope(&self) -> Option<String> {

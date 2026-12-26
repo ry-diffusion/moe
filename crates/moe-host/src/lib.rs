@@ -47,6 +47,7 @@ pub mod github_sync;
 pub mod host;
 pub mod headless_write;
 pub mod hub;
+pub mod hub_chat;
 pub mod hub_serve;
 pub mod iostats;
 pub mod jobserver;

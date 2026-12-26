@@ -10,7 +10,7 @@ use moe_kit::check::broken;
 use moe_kit::{WINDOW, WINDOW_MIN};
 use moe_proto::client::Link;
 use moe_proto::{Command, Event as HostEvent};
-use moe_rune::agent_browser::{self, AgentPage};
+use moe_rune::agent_browser::{self, AgentPage, PageInput};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::artifacts;
 use moe_rune::bare::Bare;
@@ -816,6 +816,12 @@ struct Driven {
     says: RefCell<String>,
     ran: RefCell<Vec<String>>,
     taken: Cell<bool>,
+    /// A page that is drawn in the window, and whether what draws it ended.
+    surface: Option<rune::NativeSurface>,
+    gone: Cell<bool>,
+    /// What the person did in it, and how often it was told its size.
+    inputs: RefCell<Vec<PageInput>>,
+    sized: Cell<usize>,
 }
 
 struct Agents(Rc<Driven>);
@@ -853,6 +859,18 @@ impl AgentPage for Agents {
     }
     fn give_back(&self) {
         self.0.taken.set(false);
+    }
+    fn surface(&self) -> Option<rune::NativeSurface> {
+        self.0.surface.clone()
+    }
+    fn gone(&self) -> bool {
+        self.0.gone.get()
+    }
+    fn resize(&self, _width: f32, _height: f32, _scale: f32) {
+        self.0.sized.set(self.0.sized.get() + 1);
+    }
+    fn input(&self, input: PageInput) {
+        self.0.inputs.borrow_mut().push(input);
     }
 }
 
@@ -1047,6 +1065,102 @@ fn the_pane_of_the_agent_gives_back_and_closes() {
     run(&mut rt, 0.5);
     let gone = rt.elements();
     assert!(gone.iter().all(|e| e.key.as_deref() != Some("web-close")));
+}
+
+#[test]
+fn a_page_of_the_engine_that_ended_can_be_started_again() {
+    let host = TestHost::new(Scenario::Beside).at_rest();
+    let made = Rc::new(RefCell::new(Vec::new()));
+    let all = made.clone();
+    let mut state = window(vec![host.named("a")]);
+    state.browser.agent.opens = Some(Rc::new(move |_, _, _| {
+        let driven = Rc::new(Driven {
+            surface: Some(rune::NativeSurface::new()),
+            ..Driven::default()
+        });
+        all.borrow_mut().push(driven.clone());
+        Ok(Some(Box::new(Agents(driven)) as Box<dyn AgentPage>))
+    }));
+    let mut rt = app(state).headless_runtime(WINDOW, Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    rt.click("session-s0");
+    run(&mut rt, 0.5);
+    rt.update(|s, tx| {
+        let open = json!({"url": "localhost:3000"});
+        agent_browser::call(s, tx, "s0", "browser_open", &open, Box::new(|_| {}));
+        show(s, Pane::Browser);
+    });
+    run(&mut rt, 0.5);
+    let has = |rt: &Runtime<State>, key: &str| {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    };
+    assert!(has(&rt, "web-surface-s0"));
+    made.borrow()[0].gone.set(true);
+    rt.update(|_, _| {});
+    run(&mut rt, 0.5);
+    assert!(!has(&rt, "web-surface-s0"));
+    let found = broken(&rt, part);
+    assert!(found.is_empty(), "{found:#?}");
+    rt.click("web-restart");
+    run(&mut rt, 0.5);
+    assert_eq!(made.borrow().len(), 2);
+    assert!(has(&rt, "web-surface-s0"));
+}
+
+#[test]
+fn each_agent_has_a_page_told_its_size_and_the_wheel_goes_its_way() {
+    let host = TestHost::new(Scenario::Beside).at_rest();
+    let made = Rc::new(RefCell::new(Vec::new()));
+    let all = made.clone();
+    let mut state = window(vec![host.named("a")]);
+    state.browser.agent.opens = Some(Rc::new(move |_, _, _| {
+        let driven = Rc::new(Driven {
+            surface: Some(rune::NativeSurface::new()),
+            ..Driven::default()
+        });
+        all.borrow_mut().push(driven.clone());
+        Ok(Some(Box::new(Agents(driven)) as Box<dyn AgentPage>))
+    }));
+    let mut rt = app(state).headless_runtime(WINDOW, Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    for session in ["s0", "s1"] {
+        rt.update(|s, tx| {
+            let open = json!({"url": "localhost:3000"});
+            agent_browser::call(s, tx, session, "browser_open", &open, Box::new(|_| {}));
+        });
+    }
+    for session in ["s0", "s1"] {
+        rt.click(&format!("session-{session}"));
+        run(&mut rt, 0.5);
+        rt.update(|s, _| show(s, Pane::Browser));
+        run(&mut rt, 0.5);
+    }
+    let sized: Vec<usize> = made.borrow().iter().map(|d| d.sized.get()).collect();
+    assert!(sized.iter().all(|n| *n > 0), "{sized:?}");
+
+    let all = rt.elements();
+    let page = all
+        .iter()
+        .find(|e| e.key.as_deref() == Some("web-surface-s1"));
+    let [x, y, wide, high] = page.expect("no page").visible;
+    let (x, y) = (x + wide / 2.0, y + high / 2.0);
+    // `wheel` only scrolls; this one reaches `on_wheel`.
+    rt.wheel_xy(x, y, 0.0, -60.0);
+    run(&mut rt, 0.3);
+    let went = made.borrow()[1].inputs.borrow().clone();
+    let down = |i: &PageInput| matches!(i, PageInput::Wheel { dy, .. } if *dy > 0.0);
+    assert!(went.iter().any(down), "{went:?}");
+}
+
+#[test]
+fn a_text_that_would_end_the_engine_is_refused() {
+    let (mut w, driven) = driving();
+    let ran = driven.ran.borrow().len();
+    let text = "a".repeat(5 << 20);
+    let args = json!({"target": {"ref": "e1"}, "text": text});
+    let no = asked(&mut w, "browser_type", args);
+    assert!(heard(&no).unwrap_err().contains("shorter"));
+    assert_eq!(driven.ran.borrow().len(), ran);
 }
 
 #[test]

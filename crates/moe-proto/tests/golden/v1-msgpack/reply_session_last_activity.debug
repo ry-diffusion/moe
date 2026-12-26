@@ -37,6 +37,7 @@ Envelope {
                     archived: false,
                     waiting: false,
                     in_chats: false,
+                    hub: None,
                     last_activity: Some(
                         1780000000,
                     ),

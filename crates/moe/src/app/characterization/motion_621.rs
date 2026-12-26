@@ -206,7 +206,7 @@ fn cpu_while_revealing_and_when_idle(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_reply_that_arrives_in_a_group_chat_is_revealed_and_an_old_one_is_not(cx: &mut gpui::TestAppContext) {
     let (m, vcx, sid) = setup(cx, false, true);
-    let reply = |text: &str| Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: text.into(), at: 1, tools: 0 };
+    let reply = |text: &str| Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: text.into(), at: 1, tools: 0, post: None };
     let drawn_reply = |m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext| {
         m.update(vcx, |m, _| {
             let s = m.sessions().get(sid).unwrap();

@@ -9,6 +9,8 @@ description = "Moe's new interface, in Rune (ADR 0135). It sees the Host only as
 [dependencies]
 base64.workspace = true
 moe-core.workspace = true
+# Only its wire types, for the person's input to a page (ADR 0194). Plain Rust, no CEF.
+moe-engine.workspace = true
 moe-i18n.workspace = true
 moe-kit.workspace = true
 moe-proto.workspace = true

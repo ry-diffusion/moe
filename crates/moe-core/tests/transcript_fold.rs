@@ -135,7 +135,7 @@ fn replayed_history_compaction_and_unknown_updates() {
     t.apply(&up(json!({"sessionUpdate": "from_the_future"})));
     assert!(matches!(&t.items[0], Item::User { text, system: None, .. } if text == "hello"));
     assert!(matches!(&t.items[1], Item::User { text, system: Some(s), .. } if text == "tick" && s == "plugin:clock"));
-    assert!(matches!(&t.items[2], Item::Compact { done: true, from: 900, to: Some(100), idle: true }));
+    assert!(matches!(&t.items[2], Item::Compact { done: true, from: 900, to: Some(100), idle: true, .. }));
     assert_eq!(t.items.len(), 3);
 }
 
