@@ -906,6 +906,16 @@ pub fn parts(all: Vec<El>) -> El {
     col().w_full().px(SP_4).pb(SP_3).gap(SP_3).children(all)
 }
 
+/// A file and what can be done with it.
+pub fn file(k: &Kit, name: String, ends: Vec<El>) -> El {
+    let name = text(name).font(k.ty.ui).color(k.c.text_base);
+    col()
+        .w_full()
+        .gap(SP_1)
+        .child(name.wrap())
+        .child(buttons(ends))
+}
+
 /// Buttons in a line, on more than one when they do not fit.
 pub fn buttons(all: Vec<El>) -> El {
     row()

@@ -97,7 +97,8 @@ fn files(s: &State, k: &Kit, project: &str) -> El {
         let mb = known.download.div_ceil(1_000_000);
         let name = i.ta("design-download", &[("mb", mb.into())]);
         let get = Button::new(name).on_press(send(Command::InstallDesignEditor));
-        lacks.push(look::buttons(vec![button(k, "design-install", get)]));
+        let get = button(k, "design-install", get);
+        lacks.push(look::parts(vec![look::buttons(vec![get])]));
     }
     if s.inside.design.no_door {
         lacks.push(look::hint(k, i.t("design-no-door")));
@@ -137,10 +138,7 @@ fn files(s: &State, k: &Kit, project: &str) -> El {
                 look.on_press(send(save(true))),
             ));
         }
-        col()
-            .w_full()
-            .child(look::hint(k, path))
-            .child(look::buttons(ends))
+        look::file(k, path, ends)
     });
     all.push(look::parts(rows.collect()));
     col().w_full().children(all)

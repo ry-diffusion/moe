@@ -1550,7 +1550,7 @@ pub fn app(state: State) -> App<State> {
             ("views", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| fixture::beside::looks(s, None));
             }),
-            ("view", |s| {
+            ("view-live", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| {
                     fixture::beside::looks(s, Some(2))
                 });
