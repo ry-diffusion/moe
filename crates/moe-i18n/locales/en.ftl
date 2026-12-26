@@ -243,6 +243,18 @@ archived = Archived
 search-archived-ph = Search archived…
 lane-older = { $n } older issues are not shown here
 archived-n = Archived · { $n }
+changed-n = { $n ->
+    [one] 1 file changed
+   *[other] { $n } files changed
+}
+changed-review = Review
+art-note = Comment on this
+art-note-send = Send the comment to the agent
+art-note-said = About "{ $title }": { $note }
+art-go = Go ahead
+art-go-help = Tells the agent that this is approved. What is written goes with it.
+art-go-said = I approve "{ $title }". Go ahead.
+art-go-with = I approve "{ $title }". Go ahead, with this: { $note }
 art-markdown = Document
 art-chart = Chart
 art-svg = Diagram

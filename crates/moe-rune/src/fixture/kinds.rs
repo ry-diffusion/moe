@@ -214,7 +214,8 @@ pub(super) fn artifacts() -> Vec<Item> {
     if let Item::User { images, .. } = &mut first {
         *images = vec![design(Some("Botão"), "120 × 40"), design(None, "")];
     }
-    [first].into_iter().chain(all).collect()
+    let end = Item::Tool(edit());
+    [first].into_iter().chain(all).chain([end]).collect()
 }
 
 pub(super) fn blob() -> BlobData {
@@ -235,16 +236,25 @@ fn changed(path: &str, old: Option<&str>, new: &str) -> Diff {
     }
 }
 
-/// Tools closed and open, alone and together, that ended, failed and run.
-pub(super) fn steps() -> Vec<Item> {
-    use ToolStatus::{Done, Failed, Running};
-    let edit = Tool {
+/// A tool that changed a file and made another: three lines come and one goes.
+fn edit() -> Tool {
+    Tool {
         diffs: vec![
             changed("src/loja.rs", Some("a\nb\n"), "a\nc\nd\n"),
             changed("src/novo.rs", None, "fn novo() {}\n"),
         ],
-        ..tool("e1", "edit", "Edit /exemplo/proj-a/src/loja.rs", Done)
-    };
+        ..tool(
+            "e1",
+            "edit",
+            "Edit /exemplo/proj-a/src/loja.rs",
+            ToolStatus::Done,
+        )
+    }
+}
+
+/// Tools closed and open, alone and together, that ended, failed and run.
+pub(super) fn steps() -> Vec<Item> {
+    use ToolStatus::{Done, Failed, Running};
     let look = Tool {
         images: vec![picture()],
         ..tool("r2", "read", "Read /exemplo/proj-a/tela.png", Done)
@@ -270,7 +280,7 @@ pub(super) fn steps() -> Vec<Item> {
         command("c0", "ls", "Cargo.toml\nsrc", Done),
         Item::Tool(tool("r0", "read", "Read /exemplo/proj-a/src/loja.rs", Done)),
         said("Vou mudar a loja."),
-        Item::Tool(edit),
+        Item::Tool(edit()),
         said("Agora a tela."),
         Item::Tool(look),
         said("E os usos."),

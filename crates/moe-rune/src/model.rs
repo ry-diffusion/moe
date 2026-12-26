@@ -727,6 +727,8 @@ pub enum Event {
     Card(Option<i64>),
     /// Sends what is in the box of the open conversation, to wait for the end of the turn when `true`.
     Submit(bool),
+    /// Says this in the open conversation, with nothing of what is in its box.
+    Say(String),
     /// Answers what the agent of the open conversation asks, or fills its form.
     Reply(ask::Reply),
     /// The menu of the machines opens: where the project's tasks may run is read again.
@@ -3149,6 +3151,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.ask_card(now, id)
         }
         Event::Submit(later) => m.submit(now, later),
+        Event::Say(message) => m.say(now, message),
         Event::Create => m.show_create(),
         Event::CreateIn(parent) => m.create_in(now, parent),
         Event::EditIdea => {

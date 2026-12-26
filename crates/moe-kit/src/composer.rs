@@ -27,7 +27,7 @@ pub enum Dress {
     Quiet,
     /// With a line around it.
     Outlined,
-    /// Filled with the colour of the words: what is pressed most.
+    /// Filled with the main colour of the app: what is pressed most.
     Solid,
 }
 
@@ -55,7 +55,8 @@ pub fn tool(
         }
     }
     let c = &k.c;
-    let (words, page, hover, faint) = (c.text_base, c.bg_base, c.hover, c.text_faint);
+    let (words, hover, faint) = (c.text_base, c.hover, c.text_faint);
+    let (main, on_main) = (roles(k).primary_container, roles(k).on_primary_container);
     let (fill, line) = (c.layer_03, c.border_base);
     let b = IconButton::new(drawn).label(name);
     let b = match dress {
@@ -69,9 +70,9 @@ pub fn tool(
             (s.fill, s.icon) = if off {
                 (hover.alpha(hover.a * OFF_FILL), faint.alpha(OFF_INK))
             } else {
-                (words, page)
+                (main, on_main)
             };
-            s.hover = page.alpha(SOLID_HOVER);
+            s.hover = on_main.alpha(SOLID_HOVER);
             s
         }),
     };
@@ -95,8 +96,9 @@ pub fn words(k: &Kit, area: TextArea) -> El {
     area.scroll_bar(true).build(&own)
 }
 
-/// The box: what is attached, and under it the row with the field between its buttons. With `many` lines the buttons stay beside the last one.
-/// `over`: files are being dragged over it.
+/// The box: what is attached, and under it the field between its buttons. With `many` lines the buttons stay beside the last one. With `tools`
+/// (what runs it: the model, the mode) the field has the whole width, and all that is pressed is in one row under it. `over`: files are being
+/// dragged over it.
 pub fn frame(
     k: &Kit,
     over: bool,
@@ -104,21 +106,43 @@ pub fn frame(
     attached: Option<El>,
     before: Option<El>,
     field: El,
+    tools: Vec<El>,
     after: Vec<El>,
 ) -> El {
     let c = &k.c;
-    let line = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(SP_3)
-        .padding(SP_3)
-        .children(before)
-        .child(row().grow(1.0).min_w(0.0).child(field.w_full()))
-        .child(row().gap(SP_1).items_center().children(after));
-    let line = if many {
-        line.items_end()
+    let under = !tools.is_empty();
+    let after = row().gap(SP_1).items_center().children(after);
+    let beside = |before: Option<El>, field: El, after: El| {
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(SP_3)
+            .padding(SP_3)
+            .children(before)
+            .child(row().grow(1.0).min_w(0.0).child(field.w_full()))
+            .child(after)
+    };
+    let line = if under {
+        let words = row().w_full().px(SP_4).pt(SP_4).pb(SP_2);
+        let pressed = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(SP_1)
+            .px(SP_2)
+            .pb(SP_2)
+            .items_center()
+            .children(before)
+            .children(tools)
+            .child(el().grow(1.0))
+            .child(after);
+        col()
+            .w_full()
+            .child(words.child(field.w_full()))
+            .child(pressed)
+    } else if many {
+        beside(before, field, after).items_end()
     } else {
-        line.items_center()
+        beside(before, field, after).items_center()
     };
     let look = chat_look(k);
     let drop = k.elevation.raised.first().copied();
@@ -400,9 +424,9 @@ pub fn strip(k: &Kit, lines: Vec<El>) -> El {
     above(box_surface(k, strip))
 }
 
-/// The row under the box, always one line: the facts of where the conversation is, the buttons beside them, and at the end what runs it. What
-/// does not fit is cut: the first two before the last, and never a button to less than its icon.
-pub fn chin(facts: Vec<El>, buttons: Vec<El>, right: Vec<El>) -> El {
+/// The row under the box, always one line: the facts of where the conversation is, and the buttons beside them. What does not fit is cut, never
+/// a button to less than its icon.
+pub fn chin(facts: Vec<El>, buttons: Vec<El>) -> El {
     // A button has room of its own around its words.
     let facts = facts.into_iter().map(|e| e.mr(SP_3 - SP_1));
     let buttons = buttons.into_iter();
@@ -417,8 +441,6 @@ pub fn chin(facts: Vec<El>, buttons: Vec<El>, right: Vec<El>) -> El {
         .items_center()
         .children(facts)
         .children(buttons)
-        .child(el().grow(1.0))
-        .children(right)
 }
 
 /// A fact of that row. `faint` is the second one; its words are cut when there is no room. `short`: only the icon, and the words are its help.
@@ -477,8 +499,9 @@ pub fn picker(
             .gap(SP_1)
             .items_center()
             .children(lead.map(|(drawn, size)| {
+                let own = icons::is_engine(drawn);
                 let drawn = icon(drawn, size).a11y_hidden();
-                if muted { drawn.color(ink) } else { drawn }
+                if own { drawn } else { drawn.color(ink) }
             }))
             .child(if muted {
                 text(words.clone())

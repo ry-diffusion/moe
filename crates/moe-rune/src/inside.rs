@@ -22,6 +22,8 @@ pub struct Inside {
     pub side: side::Form,
     pub design: design::Form,
     pub plugins: plugins::Form,
+    /// What is being said of a deliverable, and of which.
+    pub note: (String, TextEdit),
     pub(crate) doubt: Option<Doubt>,
 }
 

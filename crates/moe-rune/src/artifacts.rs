@@ -3,8 +3,10 @@
 use moe_core::Artifact;
 use moe_core::tiles::Pane;
 use moe_proto::Item;
+use rune::TextEdit;
 
 use crate::app::State;
+use crate::model::Event;
 use crate::panel;
 
 /// Each with its place among the items, in the order they were made. One an older Host only names is left out: there is nothing to show of it.
@@ -53,6 +55,33 @@ pub fn versions(s: &State) -> Vec<u32> {
         }
     }
     out
+}
+
+/// The words that are being written of it.
+pub fn note<'a>(s: &'a State, id: &str) -> Option<&'a TextEdit> {
+    let (of, words) = &s.inside.note;
+    (of == id).then_some(words)
+}
+
+/// Says it to the agent, with the name of the deliverable before it. Without words of the person it is the go-ahead.
+pub fn answer(s: &mut State, now: f64, go: bool) {
+    let Some(a) = shown(s).map(|(_, a)| (a.id.clone(), a.title.clone())) else {
+        return;
+    };
+    let words = note(s, &a.0).map(|n| n.text.trim().to_string());
+    let words = words.unwrap_or_default();
+    let id = match (go, words.is_empty()) {
+        (true, true) => "art-go-said",
+        (true, false) => "art-go-with",
+        (false, false) => "art-note-said",
+        (false, true) => return,
+    };
+    let args = [("title", a.1.into()), ("note", words.into())];
+    let said = s.i18n.ta(id, &args);
+    if !s.model.cut_off() {
+        s.inside.note = Default::default();
+        s.send(now, Event::Say(said));
+    }
 }
 
 /// Shows this one beside the conversation, in its newest version without one.

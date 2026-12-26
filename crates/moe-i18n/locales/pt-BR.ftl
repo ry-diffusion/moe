@@ -243,6 +243,18 @@ archived = Arquivadas
 search-archived-ph = Buscar arquivadas…
 lane-older = { $n } issues mais antigas não aparecem aqui
 archived-n = Arquivadas · { $n }
+changed-n = { $n ->
+    [one] 1 arquivo mudou
+   *[other] { $n } arquivos mudaram
+}
+changed-review = Revisar
+art-note = Comente esta entrega
+art-note-send = Enviar o comentário ao agente
+art-note-said = Sobre "{ $title }": { $note }
+art-go = Pode seguir
+art-go-help = Diz ao agente que esta entrega está aprovada. O que estiver escrito vai junto.
+art-go-said = Aprovei "{ $title }". Pode seguir.
+art-go-with = Aprovei "{ $title }". Pode seguir, com isto: { $note }
 art-markdown = Documento
 art-chart = Gráfico
 art-svg = Diagrama

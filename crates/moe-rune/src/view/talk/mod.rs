@@ -1,19 +1,25 @@
 //! The rows of a conversation, one file for each family of items: words, steps, and the rest. What each says comes from `moe-core` and
 //! `moe-proto`, where the current interface reads it too; how it looks is in `moe_kit::talk`.
 
+use std::collections::HashSet;
+
 use moe_core::group_chat::is_message;
-use moe_core::say;
 use moe_core::tasks::record::State as RunState;
+use moe_core::tiles::Pane;
+use moe_core::{Diff, Tool, say};
 use moe_i18n::I18n;
+use moe_kit::button::small;
+use moe_kit::diff::counts;
 use moe_kit::talk::{self, Going, Word};
 use moe_kit::{SP_2, SP_4, TALK_TOP, chat_look};
 use moe_proto::rows::{joined_in, thinking_seed};
 use moe_proto::{Item, SessionInfo};
-use rune::{El, Tx, col, el, row, text};
+use rune::{El, Tx, col, el, memo, row, text};
 use rune_kit::Kit;
 
 use crate::app::State;
 use crate::model::Event;
+use crate::panel;
 use crate::talk::{Conversation, Mark, agent_name};
 
 pub(super) mod acts;
@@ -175,14 +181,51 @@ fn after(t: Talk<'_>) -> Option<El> {
     let awaited = t.s.model.watches().iter().map(|w| acts::awaited(t, w));
     let awaited: Vec<El> = awaited.collect();
     let failure = failure(t);
-    if failure.is_none() && thinking.is_none() && queue.is_empty() && awaited.is_empty() {
+    let changed = changed(t);
+    let nothing = failure.is_none() && thinking.is_none() && changed.is_none();
+    if nothing && queue.is_empty() && awaited.is_empty() {
         return None;
     }
     // A message of a group reaches the edge; this does not.
     let room = if t.is_group() { SP_4 } else { 0.0 };
     let all = col().w_full().px(room).pt(SP_2).gap(SP_2);
-    let all = all.children(failure).children(thinking);
+    let all = all.children(changed).children(failure).children(thinking);
     Some(all.children(awaited).children(queue))
+}
+
+/// What the last turn changed, once it ended.
+fn changed(t: Talk<'_>) -> Option<El> {
+    if t.s.model.running() || t.s.model.starts() || t.is_group() {
+        return None;
+    }
+    let (k, i, all) = (t.k, t.i(), t.c.window());
+    let from = all.range(0..t.c.end());
+    let mut turn: Vec<&Tool> = Vec::new();
+    for item in from {
+        match item {
+            Item::User { .. } => turn.clear(),
+            Item::Tool(tool) if !tool.diffs.is_empty() => turn.push(tool),
+            _ => {}
+        }
+    }
+    let last = turn.last()?.id.clone();
+    // Counting reads every line of every change, and this row is drawn again with each letter in the box.
+    let card = memo(
+        "changed-memo",
+        (last, turn.len(), k.dark, i.lang.code()),
+        || {
+            let diffs = || turn.iter().flat_map(|t| &t.diffs);
+            let files: HashSet<&str> = diffs().map(|d| d.path.as_str()).collect();
+            let sum = |a: (usize, usize), b: (usize, usize)| (a.0 + b.0, a.1 + b.1);
+            let (gone, come) = diffs().map(Diff::stats).fold((0, 0), sum);
+            let said = i.ta("changed-n", &[("n", files.len().into())]);
+            let look = small(k, "changed-review", i.t("changed-review"), |b| {
+                b.on_press(|s: &mut State| panel::show(s, Pane::Changes))
+            });
+            talk::changed(k, said, counts(k, come as u64, gone as u64), look)
+        },
+    );
+    Some(card)
 }
 
 /// A conversation nothing was said in yet may have messages that wait.

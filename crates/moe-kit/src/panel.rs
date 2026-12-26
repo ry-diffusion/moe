@@ -7,10 +7,11 @@ use rune_kit::{Kit, SplitAxis, SplitPane};
 use crate::button::pressable;
 use crate::motion::{fade, moves};
 use crate::values::{
-    IC_SM, LINE, PANE_H_MIN, PANE_MIN, RAD_MD, RAD_SM, ROW_MAIN, SP_1, SP_2, SP_4, SP_5, SPLIT_HIT,
+    IC_SM, LINE, PANE_H_MIN, PANE_MIN, RAD_LG, RAD_MD, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4,
+    SPLIT_HIT, roles,
 };
 
-/// A pane: its head, and what it shows under it.
+/// A pane: its head, and what it shows under it, on a sheet of its own beside the one of the conversation (the supporting pane of Material).
 pub fn pane(k: &Kit, key: String, head: El, body: El) -> El {
     col()
         .key(key)
@@ -18,7 +19,9 @@ pub fn pane(k: &Kit, key: String, head: El, body: El) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .radius(RAD_LG)
+        .clip_rounded(RAD_LG)
+        .fill(roles(k).container_low)
         .transition(fade())
         .child(head)
         .child(
@@ -32,14 +35,13 @@ pub fn pane(k: &Kit, key: String, head: El, body: El) -> El {
 }
 
 /// The top of a pane: what it is, or the tabs, and what is done to it.
-pub fn head(k: &Kit, said: El, ends: impl IntoIterator<Item = El>) -> El {
+pub fn head(said: El, ends: impl IntoIterator<Item = El>) -> El {
     row()
         .w_full()
         .h(ROW_MAIN)
-        .px(SP_2)
+        .px(SP_3)
         .gap(SP_1)
         .items_center()
-        .fill(k.c.bg_deep)
         .child(said.grow(1.0).shrink().min_w(0.0))
         .children(ends)
 }
@@ -66,21 +68,26 @@ pub fn tabs(key: &str, label: String, all: Vec<El>) -> El {
         .key(key.to_string())
         .role("tablist")
         .label(label)
-        .gap(SP_1)
         .items_center()
         .scroll_x()
-        .children(all)
+        // Inside of a row that scrolls each would be as wide as the row.
+        .child(row().gap(SP_1).items_center().children(all))
+        .child(el().grow(1.0))
 }
 
 /// One of them. Add `on_press` to what this returns.
 pub fn tab(k: &Kit, key: &str, i: Option<&'static Icon>, name: String, on: bool) -> El {
-    let ink = if on { k.c.text_base } else { k.c.text_muted };
+    let ink = if on {
+        roles(k).on_secondary_container
+    } else {
+        k.c.text_muted
+    };
     let look = row()
-        .h(SP_5)
-        .px(SP_2)
+        .h(ROW_LIST)
+        .px(SP_3)
         .gap(SP_1)
         .items_center()
-        .radius(RAD_SM)
+        .radius(ROW_LIST / 2.0)
         .role("tab")
         .label(name.clone())
         .a11y_selected(on)
@@ -89,11 +96,17 @@ pub fn tab(k: &Kit, key: &str, i: Option<&'static Icon>, name: String, on: bool)
         .children(i.map(|i| icon(i, IC_SM).color(ink).a11y_hidden()))
         .child(text(name).font(k.ty.ui).color(ink));
     let look = if on {
-        look.fill(k.c.layer_03)
+        look.fill(roles(k).secondary_container)
     } else {
         look.hover_fill(k.c.hover)
     };
     pressable(key, look)
+}
+
+/// The room around the panes beside a conversation: each is a sheet, and the page shows between them.
+pub fn beside(under: f32, panes: El) -> El {
+    let room = col().w_full().h_full().min_h(0.0);
+    room.pt(under).pr(SP_2).pb(SP_2).child(panes)
 }
 
 /// Two parts with a line between them that is dragged, or moved with the arrows. `first` is the share of the first one, and `least` how many
@@ -123,6 +136,8 @@ pub fn split<S: 'static>(
         .key(key)
         .min_sizes(a, b)
         .handle_size(SPLIT_HIT)
+        // The sheets say where one ends; the line comes with the pointer.
+        .divider_color(k.c.border_muted.alpha(0.0))
         .label(label)
         .tab_stop(true)
         .disabled(moved.is_none());

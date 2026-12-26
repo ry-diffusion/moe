@@ -183,7 +183,7 @@ fn the_button_of_the_plugins_is_in_the_row_under_the_box_at_every_size() {
         let rt = opened(Scenario::Beside, "s0", size, false);
         let middle = |key| rect(&rt, key)[1] + rect(&rt, key)[3] / 2.0;
         let (folder, plugins) = (middle("composer-folder"), middle("composer-plugins"));
-        assert!((middle("composer-model") - folder).abs() < 1.0);
+        assert!(middle("composer-model") < folder, "that one is in the box");
         plugins - folder
     };
     for size in [WINDOW, WINDOW_MIN] {

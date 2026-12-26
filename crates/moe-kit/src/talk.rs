@@ -1246,6 +1246,35 @@ pub fn thumbs(k: &Kit, cells: Vec<El>, more: usize) -> El {
         .children(more)
 }
 
+/// What a turn changed, right under its answer: how much, and the way to look at it.
+pub fn changed(k: &Kit, said: String, counts: El, look: El) -> El {
+    row()
+        .key("changed")
+        .w_full()
+        .gap(SP_2)
+        .pl(SP_4)
+        .pr(SP_2)
+        .py(SP_2)
+        .items_center()
+        .radius(RAD_LG)
+        .fill(roles(k).container_low)
+        .child(
+            icon(&icons::GIT_MERGE, IC_SM)
+                .color(k.c.icon_muted)
+                .a11y_hidden(),
+        )
+        .child(
+            text(said)
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .truncate()
+                .shrink(),
+        )
+        .child(counts)
+        .child(el().grow(1.0))
+        .child(look)
+}
+
 /// A file: attached by the person, or delivered by the agent, with what can be done to it.
 pub fn file(k: &Kit, i: &'static Icon, name: String, about: String, acts: Vec<El>) -> El {
     let slot = row()

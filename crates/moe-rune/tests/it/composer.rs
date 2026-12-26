@@ -1,7 +1,7 @@
 //! The box where a message is written, on screen: what is there in each state, where it is, and the keys. What becomes of the words is in
 //! `src/composer_tests.rs`.
 
-use moe_kit::{GLYPH_LG, SP_2, SP_3, SP_4, TALK_W};
+use moe_kit::{GLYPH_LG, LEAD_MD, SP_2, SP_4, TALK_W};
 use moe_proto::{Command, Delivery};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::fixture::{Scenario, TestHost, window};
@@ -52,22 +52,20 @@ fn sent(host: &TestHost) -> Vec<(String, Option<Delivery>)> {
 }
 
 #[test]
-fn the_box_is_where_and_as_large_as_in_the_current_interface() {
+fn the_box_is_as_wide_as_the_words_and_has_a_row_of_buttons_under_its_own() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = opened(&host, "s1");
     let frame = rect(&rt, "composer");
     // As wide as the text of the conversation: the column, or what the window leaves of it.
     let room = rect(&rt, "talk-s1")[2] - 2.0 * SP_4;
     assert!((frame[2] - room.min(TALK_W)).abs() < 1.0, "{frame:?}");
-    // One line: the buttons say how high it is.
-    assert!(
-        (frame[3] - (GLYPH_LG + 2.0 * SP_3)).abs() < 1.5,
-        "{frame:?}"
-    );
+    // One line of words, and the row of what is pressed.
+    let high = SP_4 + LEAD_MD + SP_2 + GLYPH_LG + SP_2;
+    assert!((frame[3] - high).abs() < 1.5, "{frame:?}");
     let send = rect(&rt, "composer-send");
     let right = frame[0] + frame[2] - send[0] - send[2];
     assert!(
-        (right - SP_3).abs() < 1.0 && (send[2] - GLYPH_LG).abs() < 0.5,
+        (right - SP_2).abs() < 1.0 && (send[2] - GLYPH_LG).abs() < 0.5,
         "{send:?}"
     );
     // It grows with the words, upwards.
@@ -76,7 +74,7 @@ fn the_box_is_where_and_as_large_as_in_the_current_interface() {
     let grown = rect(&rt, "composer");
     assert!(grown[1] < frame[1] && (grown[1] + grown[3] - frame[1] - frame[3]).abs() < 1.0);
     let low = rect(&rt, "composer-send");
-    assert!((low[1] - send[1]).abs() < 1.0, "beside the last line");
+    assert!((low[1] - send[1]).abs() < 1.0, "at the foot of the box");
 }
 
 #[test]
@@ -166,19 +164,28 @@ fn the_row_under_the_box_says_where_and_with_what_the_conversation_runs() {
     let (frame, chin) = (rect(&rt, "composer"), rect(&rt, "composer-chin"));
     assert!((chin[1] - (frame[1] + frame[3]) - SP_2).abs() < 1.0);
     assert!((chin[3] - GLYPH_LG).abs() < 0.5);
-    // From left to right as in the current interface.
-    let row = [
-        "composer-folder",
-        "composer-branch",
-        "composer-machine",
+    let in_order = |row: &[&str]| {
+        let starts: Vec<f32> = row.iter().map(|key| rect(&rt, key)[0]).collect();
+        assert!(starts.is_sorted(), "{starts:?}");
+    };
+    in_order(&["composer-folder", "composer-branch", "composer-machine"]);
+    // What runs it is inside the box, in one row with what is pressed, under words as wide as the box.
+    let inside = [
+        "composer-attach",
         "composer-model",
         "composer-mode",
         "composer-ring",
+        "composer-send",
     ];
-    let starts = row.map(|key| rect(&rt, key)[0]);
-    assert!(starts.is_sorted(), "{starts:?}");
-    let ring = rect(&rt, "composer-ring");
-    assert!((ring[0] + ring[2] - (chin[0] + chin[2])).abs() < SP_2);
+    in_order(&inside);
+    let field = rect(&rt, "composer-text-s1");
+    for key in inside {
+        let r = rect(&rt, key);
+        assert!(
+            r[1] >= field[1] + field[3] && r[1] + r[3] <= frame[1] + frame[3],
+            "{key}"
+        );
+    }
     for words in ["main", "Modelo grande  Alto", "Manual", "25% usado"] {
         assert!(says(&rt, words), "{words}");
     }
@@ -440,4 +447,46 @@ fn answering_a_message_of_a_group_shows_what_is_answered_over_the_box() {
     rt.click("reply-cancel");
     run(&mut rt, 0.5);
     assert!(part(&rt, "reply-bar").is_none());
+}
+
+#[test]
+fn what_is_said_of_a_deliverable_goes_to_the_agent_with_its_name() {
+    let host = TestHost::new(Scenario::Artifacts);
+    let mut rt = opened(&host, "s1");
+    rt.update(|s, _| {
+        let last = moe_rune::artifacts::all(s).pop().map(|(_, a)| a.id.clone());
+        moe_rune::artifacts::show(s, last.expect("there is one"), None);
+    });
+    run(&mut rt, 0.8);
+    let off = part(&rt, "artifact-note-send").unwrap().disabled;
+    assert!(off, "there is nothing to send yet");
+    rt.click("artifact-note");
+    rt.key(KeyEvent::from(Key::Text("troque a cor".into())));
+    run(&mut rt, 0.2);
+    rt.click("artifact-note-send");
+    run(&mut rt, 0.3);
+    rt.click("artifact-go");
+    run(&mut rt, 0.3);
+    let said: Vec<String> = sent(&host).into_iter().map(|(said, _)| said).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[0].starts_with("Sobre \"") && said[0].ends_with(": troque a cor"),
+        "{said:?}"
+    );
+    assert!(
+        said[1].starts_with("Aprovei \"") && said[1].ends_with("Pode seguir."),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn what_a_turn_changed_is_said_when_it_ends_with_the_way_to_look_at_it() {
+    let host = TestHost::new(Scenario::Artifacts);
+    let rt = opened(&host, "s0");
+    assert!(part(&rt, "changed").is_none(), "it still works");
+    let mut rt = opened(&host.at_rest(), "s0");
+    assert!(says(&rt, "2 arquivos mudaram") && says(&rt, "+3") && says(&rt, "−1"));
+    rt.click("changed-review");
+    run(&mut rt, 0.8);
+    assert!(part(&rt, "page-changes-s0").is_some());
 }

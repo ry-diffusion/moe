@@ -118,8 +118,7 @@ pub(super) fn beside(
             Node::Stack { id, children, .. } => {
                 let panes = column(s, k, layer, key, l, *id, children);
                 // The bar of the window is over the conversation only.
-                let under = col().w_full().h_full().min_h(0.0).pt(BAR_H);
-                Some(under.child(panes))
+                Some(look::beside(BAR_H, panes))
             }
         };
         parts.extend(part.map(|e| (children[*n].flex(), e)));
@@ -145,7 +144,7 @@ fn column(
     });
     let panes: Vec<_> = panes.collect();
     let alone = |s: &State, layer: &mut Vec<El>, pane| {
-        let head = look::head(k, title(s, k, pane), ends(s, k, layer, pane));
+        let head = look::head(title(s, k, pane), ends(s, k, layer, pane));
         framed(s, k, layer, key, pane, head)
     };
     if l.side_split || panes.iter().any(|(p, _)| l.is_tiled(*p)) {
@@ -165,7 +164,7 @@ fn column(
         Some(tab.on_press(move |s: &mut State| panel::show(s, pane)))
     });
     let tabs = look::tabs("panel-tabs", s.i18n.t("panels-open"), tabs.collect());
-    let head = look::head(k, tabs, ends(s, k, layer, on));
+    let head = look::head(tabs, ends(s, k, layer, on));
     framed(s, k, layer, key, on, head)
 }
 
@@ -276,7 +275,7 @@ pub(super) fn floating(
     let popups = panel::layout(s).map(|l| l.popups.clone());
     let one = |p: moe_core::tiles::Popup| {
         let (pane, (x, y, w, h)) = (p.pane, p.frame.clamped(room));
-        let head = look::head(k, title(s, k, pane), ends(s, k, layer, pane));
+        let head = look::head(title(s, k, pane), ends(s, k, layer, pane));
         let inside = body(s, k, layer, key, pane);
         look::floating(
             k,

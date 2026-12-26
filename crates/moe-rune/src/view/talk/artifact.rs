@@ -5,17 +5,18 @@ use moe_core::tiles::Pane;
 use moe_core::{Artifact, parse_chart};
 use moe_i18n::I18n;
 use moe_kit::beside;
-use moe_kit::composer::picker;
+use moe_kit::button::quiet;
+use moe_kit::composer::{Dress, picker, tool, words};
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::talk as look;
-use moe_kit::{ARTIFACT_DRAWING_H, MENU_MODE_W, icons};
-use rune::{El, Icon, Tx, col, row, text};
-use rune_kit::{Button, Kit};
+use moe_kit::{ARTIFACT_DRAWING_H, IC_SM, MENU_MODE_W, SP_3, SP_4, icons};
+use rune::{El, Icon, TextEdit, Tx, col, row, text};
+use rune_kit::{Button, Kit, TextArea};
 
 use super::words::{Known, chart_of, copy, markdown, picture};
 use super::{Talk, acts};
 use crate::app::{State, Surface};
-use crate::artifacts::{newest, show, shown, versions};
+use crate::artifacts::{answer, newest, note, show, shown, versions};
 use crate::panel::is_visible;
 use crate::talk::{Picture, drawing};
 
@@ -82,15 +83,49 @@ pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) 
     let head = beside::bar(k, "artifact-bar", head.collect());
     // Another artifact starts at its top.
     let place = format!("{place}-{}-{}", a.id, a.version);
-    let body = beside::lines(vec![inside(t, a)]);
-    col().w_full().h_full().min_h(0.0).child(head).child(
-        row()
-            .w_full()
-            .min_h(0.0)
-            .grow(1.0)
-            .shrink()
-            .child(beside::scrolls(&place, body)),
-    )
+    let body = beside::lines(vec![inside(t, a)]).px(SP_4);
+    let page = row().w_full().min_h(0.0).grow(1.0).shrink();
+    let whole = col().w_full().h_full().min_h(0.0).child(head);
+    let whole = whole.child(page.child(beside::scrolls(&place, body)));
+    whole.child(answers(s, k, a))
+}
+
+/// What the person says of it, right under it: a comment, or that the agent may go on.
+fn answers(s: &State, k: &Kit, a: &Artifact) -> El {
+    let i = &s.i18n;
+    let empty = TextEdit::default();
+    let edit = note(s, &a.id).unwrap_or(&empty);
+    let id = a.id.clone();
+    let field = TextArea::new(edit)
+        .label(i.t("art-note"))
+        .placeholder(i.t("art-note"))
+        .on_edit_opt(move |s: &mut State| {
+            // Words of another one are not of this.
+            if s.inside.note.0 != id {
+                s.inside.note = (id.clone(), TextEdit::default());
+            }
+            Some(&mut s.inside.note.1)
+        })
+        .on_submit(|s: &mut State, tx: &mut Tx| answer(s, tx.clock(), false));
+    let field = words(k, field).key("artifact-note");
+    let off = s.model.cut_off();
+    let name = i.t("art-note-send");
+    let send = tool(
+        k,
+        "artifact-note-send",
+        &icons::ARROW_UP,
+        name.clone(),
+        Dress::Solid,
+        off || edit.text.trim().is_empty(),
+        |b| b.on_press(|s: &mut State, tx: &mut Tx| answer(s, tx.clock(), false)),
+    );
+    let go = Button::new(i.t("art-go"))
+        .leading(rune::icon(&icons::CHECK, IC_SM).color(k.c.icon_muted))
+        .disabled(off)
+        .on_press(|s: &mut State, tx: &mut Tx| answer(s, tx.clock(), true));
+    let go = quiet(k, "artifact-go", go).help(i.t("art-go-help"));
+    let all = beside::box_with(k, "artifact-note-box", field, go, send.help(name));
+    row().w_full().padding(SP_3).child(all)
 }
 
 /// The name of one of the two menus of the pane, and what a choice of it shows.

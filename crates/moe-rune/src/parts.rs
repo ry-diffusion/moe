@@ -71,6 +71,9 @@ const OTHERS: &[Part] = &[
     Part::new("github-retry"),
     Part::new("beside-retry"),
     Part::new("side-send"),
+    Part::new("artifact-note-send"),
+    Part::new("artifact-go"),
+    Part::new("changed-review"),
     // The design.
     Part::new("design-less"),
     Part::new("design-more"),

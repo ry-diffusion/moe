@@ -186,6 +186,22 @@ impl Model {
         self.write(now, command, false)
     }
 
+    /// Says something the person asked for elsewhere, like of a deliverable. While the agent works it joins the turn.
+    pub(crate) fn say(&mut self, now: f64, message: String) -> Effects<Effect> {
+        let Some(session_id) = self.open.clone().filter(|_| !self.cut_off()) else {
+            return Effects::none();
+        };
+        let command = Command::Send {
+            session_id,
+            message,
+            priority: self.running().then_some(Delivery::Next),
+            images: Vec::new(),
+            files: Vec::new(),
+            uploads: Vec::new(),
+        };
+        self.write(now, command, false)
+    }
+
     /// The person's message that would be taken back first.
     fn last_queued(&self) -> Option<&QueuedMessage> {
         self.queue.shown()?.last()

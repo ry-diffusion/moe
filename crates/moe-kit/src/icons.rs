@@ -102,6 +102,11 @@ pub fn engine(code: &str) -> Option<&'static Icon> {
     }
 }
 
+/// Whether it is one of those: their colours are theirs.
+pub(crate) fn is_engine(i: &'static Icon) -> bool {
+    [&CLAUDE, &CODEX, &AGY].iter().any(|e| std::ptr::eq(*e, i))
+}
+
 /// `rune-kit`'s own drawings, replaced where we have ours.
 pub(crate) fn glyphs() -> Glyphs {
     Glyphs {
