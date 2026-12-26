@@ -9,7 +9,7 @@ use moe_kit::swipe::EDGE;
 use moe_kit::tree::summary;
 use moe_kit::{SP_2, SP_4, Width, width};
 use moe_proto::{PlanStatus, Reason, SessionInfo};
-use rune::{Cx, El, SwipeEdge, Tx, col, row, text};
+use rune::{Cx, El, SwipeEdge, Tx, col, el, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
 
 use crate::app::State;
@@ -86,34 +86,43 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let side = (!alone(s, &k) && page.is_none() && set.is_none())
         .then(|| sidebar::sidebar(s, &k, &mut layer));
     let column = page.is_none().then(|| sidebar::rail(s, &k)).flatten();
+    // One that a finger takes away goes with it, and the one that was under it is there already.
+    let by_hand = s.swipe.held || s.swipe.landed;
+    let comes = |page| {
+        if by_hand {
+            page
+        } else {
+            motion::page(&k, page)
+        }
+    };
     let inside = if let Some(page) = page {
         let page = settings::settings(s, &k, &mut layer, page);
-        motion::page(&k, page)
+        comes(page)
     } else if let Some((of, on)) = set {
         let page = sheets::project_settings(s, &k, &mut layer, of, on);
-        motion::page(&k, page)
+        comes(page)
     } else if let Some(page) = card::page(s, &k, &mut layer, cx.window_size()) {
-        motion::page(&k, page)
+        comes(page)
     } else if let Some(at) = s.model.focused().zip(s.files.shelf) {
         let page = files::page(s, &k, &mut layer, at, cx.window_size());
-        motion::page(&k, page)
+        comes(page)
     } else if let Some(of) = s.model.focused().filter(|_| s.inbox) {
         let page = inbox::page(s, &k, &mut layer, of);
-        motion::page(&k, page)
+        comes(page)
     } else if list {
         let page = sidebar::sidebar(s, &k, &mut layer);
-        motion::page(&k, page)
+        comes(page)
     } else if s.hub {
         let page = hub::page(s, &k, &mut layer);
-        motion::page(&k, page)
+        comes(page)
     } else if s.model.create.shown {
         create::screen(s, &k, &mut layer)
     } else if s.model.board.is_some() {
         let page = board::board(s, &k, &mut layer);
-        motion::page(&k, page)
+        comes(page)
     } else if s.model.conversation().is_none() {
         let page = hub::page(s, &k, &mut layer);
-        motion::page(&k, page)
+        comes(page)
     } else {
         conversation::conversation(s, &k, &mut layer, float, cx.window_size())
     };
@@ -123,6 +132,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         moe_kit::containers::sheet(&k, column.is_none() && side.is_none(), inside)
     };
+    let held = s.swipe.held && wide == Width::Compact;
+    let beneath = held.then(|| phone::beneath(s, &k).unwrap_or_else(el));
     let base = row()
         .key("window")
         .w_full()
@@ -133,7 +144,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(
             s.swipe
                 .page
-                .draw(&k, s.swipe.armed, sheet)
+                .draw(&k, s.swipe.armed, sheet, beneath)
                 .on_wheel(crate::swipe::wheel),
         )
         .children(group::column(s, &k, cx.window_size()));
@@ -235,6 +246,10 @@ pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<Stri
             let at = crate::browser::name_of(*port, program);
             return (i.t(n.what), Some(at));
         }
+        End::Fell(at) => {
+            let title = i.ta("app-fell", &[("at", at.as_str().into())]);
+            return (title, Some(i.t("app-fell-kept")));
+        }
         End::Done { .. } => (
             "done",
             n.count.map(|(done, of)| {
@@ -284,7 +299,7 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
         let tone = match &n.end {
             End::Done { .. } => Tone::Success,
             End::Refused(_) => Tone::Danger,
-            End::NotSent | End::Unknown => Tone::Warning,
+            End::NotSent | End::Unknown | End::Fell(_) => Tone::Warning,
             End::Listens { .. } => Tone::Accent,
         };
         let back = matches!(n.end, End::Done { undo: Some(_) });

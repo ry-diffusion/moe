@@ -105,6 +105,37 @@ fn a_finger_from_the_side_of_a_phone_goes_back() {
     assert!(finger(5.0, 50.0), "it was not far enough");
     assert!(finger(200.0, 150.0), "it was not from the side");
     assert!(!finger(5.0, 150.0));
+    assert!(there(&rt, "board") && !there(&rt, "beneath"));
+}
+
+#[test]
+fn what_a_finger_goes_back_to_shows_under_the_page_and_takes_its_place_where_it_is() {
+    let mut rt = opened((390.0, 844.0));
+    rt.click("nav-issues");
+    run(&mut rt, 0.8);
+    rt.click("card-at-12");
+    run(&mut rt, 0.8);
+    assert!(!there(&rt, "board"));
+    rt.touch(1, TouchPhase::Started, 5.0, 400.0, 1.0);
+    for n in 1..=12_u8 {
+        let x = 5.0 + 20.0 * f32::from(n);
+        rt.touch(1, TouchPhase::Moved, x, 400.0, 1.0 + f64::from(n) * FRAME);
+        rt.frame(FRAME);
+    }
+    assert!(there(&rt, "card") && there(&rt, "beneath") && there(&rt, "board"));
+    rt.touch(1, TouchPhase::Ended, 245.0, 400.0, 1.5);
+    run(&mut rt, 0.1);
+    assert!(there(&rt, "card"), "it is still on its way out");
+    run(&mut rt, 0.4);
+    assert!(!there(&rt, "card") && !there(&rt, "beneath") && there(&rt, "board"));
+    // One that has nothing of a place under it leaves too.
+    rt.click("nav-hub");
+    run(&mut rt, 0.8);
+    rt.touch(1, TouchPhase::Started, 5.0, 400.0, 9.0);
+    rt.touch(1, TouchPhase::Moved, 90.0, 400.0, 9.1);
+    run(&mut rt, 0.1);
+    assert!(!there(&rt, "beneath"), "there is nothing before the start");
+    rt.touch(1, TouchPhase::Ended, 90.0, 400.0, 9.2);
 }
 
 #[test]

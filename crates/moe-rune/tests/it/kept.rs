@@ -84,3 +84,18 @@ fn a_function_is_found_by_its_name_and_opens_at_its_line() {
     assert_eq!(rt.state.files.path.as_deref(), Some("src/loja.rs"));
     assert_eq!(rt.state.files.line, Some(12));
 }
+
+#[test]
+fn a_run_that_fell_is_said_once_the_list_is_there_and_until_it_is_closed() {
+    let mut rt = opened(|s| s.fell = Some("01:02".into()));
+    run(&mut rt, 30.0);
+    let all = rt.elements();
+    let said = |words: &str| {
+        all.iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)))
+    };
+    assert!(said("fechou sozinho às 01:02"));
+    let close = key_of(&rt, "dismiss-");
+    click(&mut rt, &close);
+    assert!(rt.state.model.notices.is_empty() && rt.state.fell.is_none());
+}

@@ -58,6 +58,8 @@ pub enum End {
         port: u16,
         program: String,
     },
+    /// Nothing was asked: the last run of the app ended by itself at this time.
+    Fell(String),
 }
 
 const UNARCHIVE: &str = "write-unarchive";

@@ -28,8 +28,21 @@ pub const NO_WINDOW: &str = "--no-window";
 /// The owner of this process, until it ends.
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 
+/// The end was asked for: it is no fall.
+fn quits() {
+    #[cfg(target_os = "macos")]
+    moe_app::fall::quits(&moe_db::logs_dir());
+}
+
+/// The time of the clock, for a person.
+fn clock(at: std::time::SystemTime) -> String {
+    let since = at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    moe_core::sleep::clock(i64::try_from(since.as_secs()).unwrap_or_default(), None)
+}
+
 /// Saves and lets the store go. Every normal end of the interface comes through here, once.
 fn finish() {
+    quits();
     let running = RUNNING
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -41,6 +54,7 @@ fn finish() {
 
 /// The system ends the session and may not wait for [`finish`]: what is not on disk goes now, in a bounded time.
 fn save() {
+    quits();
     let host = RUNNING
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -171,7 +185,12 @@ pub fn run(args: &[String]) -> Result<()> {
         _ => bail!("{OWNER} goes alone"),
     };
     moe_app::cli::use_login_path();
-    moe_app::cli::init_tracing("info", true);
+    // Read by nobody, what is printed goes to a file, and the log is a file already.
+    #[cfg(target_os = "macos")]
+    let read = moe_app::fall::keep_printed(&moe_db::logs_dir());
+    #[cfg(not(target_os = "macos"))]
+    let read = true;
+    moe_app::cli::init_tracing("info", read);
     moe_host::platform::raise_nofile();
     moe_app::cli::log_panics();
     if moe_host::IN_MEMORY_STORE {
@@ -200,6 +219,15 @@ pub fn run(args: &[String]) -> Result<()> {
     };
     #[cfg(target_os = "macos")]
     moe_acp::launchd::startup_cleanup();
+    #[cfg(target_os = "macos")]
+    let fell = {
+        let dir = moe_db::logs_dir();
+        let fell = moe_app::fall::last(&dir);
+        moe_app::fall::watch(&dir);
+        fell
+    };
+    #[cfg(not(target_os = "macos"))]
+    let fell: Option<std::time::SystemTime> = None;
 
     let again = if window {
         vec![OWNER]
@@ -221,7 +249,10 @@ pub fn run(args: &[String]) -> Result<()> {
     *RUNNING.lock().unwrap_or_else(PoisonError::into_inner) = Some(running);
     desk.serves(host.clone());
     #[cfg(unix)]
-    moe_host::lifecycle::watch_stop_signals(host.clone(), |code| std::process::exit(code))?;
+    moe_host::lifecycle::watch_stop_signals(host.clone(), |code| {
+        quits();
+        std::process::exit(code)
+    })?;
 
     if !window {
         let (tx, ended) = std::sync::mpsc::channel();
@@ -244,6 +275,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let mut state = State::new(lang, vec![here]);
     state.disk = disk(open);
     state.browser.opens = pages();
+    state.fell = fell.map(clock);
     let looks = Arc::new(Looks::default());
     accompany(&mut state, host.clone(), looks.clone());
     let mut typed = typed(host);

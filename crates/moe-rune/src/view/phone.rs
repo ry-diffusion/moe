@@ -2,6 +2,7 @@
 
 use moe_kit::button::quiet_icon;
 use moe_kit::nav::{Place, nav_bar};
+use moe_kit::swipe::is_beneath;
 use moe_kit::{BAR_H, SP_2, Width, icons, width};
 use rune::{El, Tx, row};
 use rune_kit::{IconButton, Kit};
@@ -121,7 +122,7 @@ pub(super) fn lead(s: &State, k: &Kit) -> Option<El> {
 
 /// The arrow of a page that is inside of another.
 pub(super) fn up(s: &State, k: &Kit) -> Option<El> {
-    if here(s).is_some() {
+    if here(s).is_some() || is_beneath(k) {
         return None;
     }
     let name = s.i18n.t("nav-up");
@@ -161,6 +162,33 @@ pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
         Some(_) => go(s, tx, To::Hub),
     }
     true
+}
+
+/// The page that [`back`] comes to, to be drawn under the one a finger takes away. `None`: it is not one of the places, and shows when it comes.
+pub(super) fn beneath(s: &State, k: &Kit) -> Option<El> {
+    let issues = || s.model.board.is_some().then_some(To::Issues);
+    let to = match here(s) {
+        Some(_) => To::Hub,
+        None if s.settings.page.is_some() || s.files.path.is_some() => return None,
+        None if board::page(s).is_some() && s.inbox => return None,
+        None if s.inbox || s.model.create.shown => To::Hub,
+        None if board::page(s).is_some() || s.files.shelf.is_some() => match (s.list, s.hub) {
+            (true, _) => To::List,
+            (_, true) => To::Hub,
+            _ => issues()?,
+        },
+        None if s.board.settings.is_some() => issues()?,
+        None => To::List,
+    };
+    // What would open over it is not for now.
+    let mut layer = Vec::new();
+    let k = &moe_kit::swipe::beneath(k);
+    Some(match to {
+        To::Hub => super::hub::page(s, k, &mut layer),
+        To::Issues => super::board::board(s, k, &mut layer),
+        To::List => super::sidebar::sidebar(s, k, &mut layer),
+        To::Search => return None,
+    })
 }
 
 /// How many times [`back`] can be done.

@@ -2077,6 +2077,11 @@ impl Model {
         due
     }
 
+    /// The last run of the app ended by itself. It stays until the person closes it.
+    pub(crate) fn fell(&mut self, at: String) {
+        self.tell(0, None, "app-fell", End::Fell(at));
+    }
+
     fn tell(&mut self, write: u64, until: Option<f64>, what: &'static str, end: End) {
         self.count += 1;
         // One thing at a time can be undone: the last. What cannot be undone does not take that away.

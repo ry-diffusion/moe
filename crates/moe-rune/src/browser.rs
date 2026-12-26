@@ -15,7 +15,7 @@ use crate::view::composer::focus_box;
 use crate::writes::{End, OPEN_FILE};
 
 /// Beside the one of `app.rs`.
-const PLACE: WakeKey = WakeKey::new(2);
+const PLACE: WakeKey = WakeKey::new(3);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Go {

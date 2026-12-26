@@ -5,6 +5,8 @@
 pub mod cli;
 mod design;
 pub mod desk;
+#[cfg(target_os = "macos")]
+pub mod fall;
 pub mod launch;
 pub mod local_auth;
 pub mod notices;

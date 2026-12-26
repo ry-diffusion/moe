@@ -286,6 +286,8 @@ pub struct State {
     pub hub: bool,
     /// The fingers that go back, or forward.
     pub swipe: crate::swipe::Swipe,
+    /// When the last run ended by itself, until it is said.
+    pub fell: Option<String>,
     /// The list came, once in this run.
     pub(crate) listed: bool,
     /// Where the list is not beside the page, it is in its place.
@@ -408,6 +410,7 @@ impl State {
             inbox: false,
             hub: false,
             swipe: crate::swipe::Swipe::default(),
+            fell: None,
             listed: false,
             list: false,
             pages: Default::default(),
@@ -709,6 +712,12 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         act(s, now);
         changed = true;
     }
+    if s.listed
+        && let Some(at) = s.fell.take()
+    {
+        s.model.fell(at);
+        changed = true;
+    }
     while let Ok((what, done)) = s.told.1.try_recv() {
         changed |= match done {
             // It is there to be seen.
@@ -743,6 +752,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if changed {
         meet(s, tx);
     }
+    changed |= swipe::lands(s, now, tx);
     s.tell();
     swipe::follow(s, tx);
     // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.

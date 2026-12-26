@@ -1,11 +1,13 @@
 //! Going back: with two fingers on the trackpad (and forward), with a finger from the edge of a phone, and with the back of its browser. What the page does meanwhile is in `moe-kit` (`swipe.rs`).
 
-use moe_kit::swipe::{Page, Way, way};
-use rune::{Drag, GesturePhase, Phase, Tx, WheelEvent};
+use moe_kit::swipe::{LANDS, Page, Way, leaves, reach, way};
+use rune::{Drag, GesturePhase, Phase, Tx, WakeKey, WheelEvent};
 
 use crate::app::State;
 use crate::view::phone;
 use crate::{actions, panel};
+
+const LANDING: WakeKey = WakeKey::new(4);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum At {
@@ -19,7 +21,6 @@ enum At {
     Going(f32),
 }
 
-#[derive(Default)]
 pub struct Swipe {
     at: At,
     pub page: Page,
@@ -27,6 +28,30 @@ pub struct Swipe {
     pub armed: bool,
     /// The entries of ours in the history of the browser. The address has the number of each.
     entries: usize,
+    /// A finger has the page, and what is under it shows.
+    pub(crate) held: bool,
+    /// The page is leaving, and this is when what was under it takes its place.
+    leaving: Option<f64>,
+    /// It just did: it is where it should be, so it does not come in again.
+    pub(crate) landed: bool,
+    /// Whether the history of the browser has our steps. On an iPhone it has none: the gesture there would show a picture of the page before,
+    /// and then ours would move too.
+    pub history: bool,
+}
+
+impl Default for Swipe {
+    fn default() -> Self {
+        Self {
+            at: At::default(),
+            page: Page::default(),
+            armed: false,
+            entries: 0,
+            held: false,
+            leaving: None,
+            landed: false,
+            history: true,
+        }
+    }
 }
 
 impl Swipe {
@@ -40,21 +65,41 @@ fn action(back: bool) -> Option<&'static actions::Action> {
     actions::find(if back { "nav-back" } else { "nav-forward" })
 }
 
-/// A finger from the side of the screen: the page goes with it, and letting go far enough leaves what is on screen.
+/// A finger from the side of the screen: the page goes with it over the one that comes, and letting go far enough, or fast, leaves it.
 pub(crate) fn edge(s: &mut State, d: &mut Drag, tx: &mut Tx) {
-    if phone::depth(s) == 0 {
+    if s.swipe.leaving.is_some() || phone::depth(s) == 0 {
         return;
     }
+    let (raw, y) = reach(d.dx, d.window_point()[1], (d.w, d.h));
     if d.phase != Phase::Up {
-        s.swipe.armed = s.swipe.page.follow(d.dx);
-        return;
+        s.swipe.page.follow_finger(raw, y);
+        // Only the first time is there something else to draw.
+        if std::mem::replace(&mut s.swipe.held, true) {
+            tx.live_only();
+        }
+    } else if !d.cancelled() && leaves(raw, d.velocity()[0]) {
+        s.swipe.page.leave();
+        s.swipe.leaving = Some(tx.clock() + LANDS);
+    } else {
+        s.swipe.page.rest();
+        s.swipe.held = false;
     }
-    let goes = s.swipe.armed && !d.cancelled();
-    s.swipe.rest();
-    if goes {
-        s.from_keys = false;
-        phone::back(s, tx);
+}
+
+/// Once the page a finger took is gone, the step back is taken. Whether it was.
+pub(crate) fn lands(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    s.swipe.landed = false;
+    let Some(due) = s.swipe.leaving else {
+        return false;
+    };
+    if now < due {
+        tx.wake_at_key(LANDING, due);
+        return false;
     }
+    (s.swipe.leaving, s.swipe.held, s.swipe.landed) = (None, false, true);
+    s.swipe.page.land();
+    s.from_keys = false;
+    phone::back(s, tx)
 }
 
 /// The browser went to another entry of its history. Fewer of ours than there were is the back of the phone, that many times.
@@ -69,6 +114,9 @@ pub(crate) fn moved(s: &mut State, url: &str, tx: &mut Tx) {
 
 /// Has as many entries in the history of the browser as there are steps to go back, so its back is ours until the start. Nothing in a window.
 pub(crate) fn follow(s: &mut State, tx: &mut Tx) {
+    if !s.swipe.history {
+        return;
+    }
     let depth = phone::depth(s);
     for n in s.swipe.entries..depth {
         if let Err(why) = tx.push_url(&format!("#{}", n + 1)) {
