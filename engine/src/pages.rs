@@ -19,6 +19,19 @@ const SCRIPT_MS: u64 = 10_000;
 const LAST: std::time::Duration = std::time::Duration::from_secs(3);
 /// Between two pictures of a page somebody looks at (at most 15 a second, ADR 0197). Chromium sends no other until this is answered.
 const SHOT_EVERY: std::time::Duration = std::time::Duration::from_millis(66);
+/// Two pictures closer than this are of a page that moves: from there on they are light, until none came for `STILL`.
+const MOVES: std::time::Duration = std::time::Duration::from_millis(150);
+const STILL: i64 = 300;
+/// Of the quality of a picture while the page moves, and of its side too while it is scrolled, in percent.
+const LIGHT: u32 = 55;
+
+/// How the pictures are made now. A page that only turns a wheel in a corner keeps its size, so that its words stay readable.
+#[derive(Clone, Copy, PartialEq)]
+enum Pace {
+    Sharp,
+    Moves,
+    Scrolls,
+}
 
 /// What the answer of a DevTools message is for.
 enum Step {
@@ -59,6 +72,12 @@ struct Page {
     ring: Ring,
     /// What is asked of the pictures, while somebody looks.
     cast: Option<Cast>,
+    pace: Pace,
+    /// How many pictures came, when the last did, and when the page was last scrolled and to where.
+    shots: u64,
+    came: std::time::Instant,
+    scrolled: std::time::Instant,
+    offset: (f64, f64),
     /// When the last picture was, or will be, answered.
     answered: std::time::Instant,
 }
@@ -238,9 +257,15 @@ fn asked(said: ToEngine) {
                 host.was_resized();
             }
         }
-        ToEngine::Input { page, input } => person(page, &input),
+        ToEngine::Input { page, input } => {
+            // A box inside the page may be what scrolls: its offset is not told.
+            if matches!(input, Input::Wheel { .. }) {
+                with(page, |p| p.scrolled = std::time::Instant::now());
+            }
+            person(page, &input);
+        }
         ToEngine::Watch { page, cast } => {
-            with(page, |p| p.cast = cast);
+            with(page, |p| (p.cast, p.pace) = (cast, Pace::Sharp));
             watch(page, cast);
         }
         ToEngine::Nav { page, nav } => {
@@ -348,6 +373,11 @@ fn open(id: u64, load: u64, url: &str, size: Size) {
         next: 0,
         ring: Ring::default(),
         cast: None,
+        pace: Pace::Sharp,
+        shots: 0,
+        came: std::time::Instant::now(),
+        scrolled: std::time::Instant::now(),
+        offset: (0.0, 0.0),
         answered: std::time::Instant::now(),
     };
     PAGES.with_borrow_mut(|p| p.insert(id, page));
@@ -589,6 +619,68 @@ fn watch(page: u64, cast: Option<Cast>) {
     }
 }
 
+/// A picture came: whether the page moves now, and a look later at whether it stopped.
+fn moves(page: u64, about: &Value) {
+    let offset = |name: &str| about[name].as_f64().unwrap_or_default();
+    let offset = (offset("scrollOffsetX"), offset("scrollOffsetY"));
+    let found = with(page, |p| {
+        let now = std::time::Instant::now();
+        if offset != p.offset {
+            (p.offset, p.scrolled) = (offset, now);
+        }
+        let close = now - p.came < MOVES;
+        (p.came, p.shots) = (now, p.shots + 1);
+        let pace = match close {
+            true if now - p.scrolled < MOVES * 2 => Pace::Scrolls,
+            true => Pace::Moves,
+            false => p.pace,
+        };
+        let other = pace != p.pace;
+        p.pace = pace;
+        (p.cast.filter(|_| other), pace, p.shots)
+    });
+    let Some((again, pace, shots)) = found else {
+        return;
+    };
+    if let Some(cast) = again {
+        watch(page, Some(light(cast, pace)));
+    }
+    if pace != Pace::Sharp {
+        post_delayed_task(ThreadId::UI, Some(&mut Still::new(page, shots)), STILL);
+    }
+}
+
+fn light(cast: Cast, pace: Pace) -> Cast {
+    let side = |side: u32| match pace {
+        Pace::Scrolls => side * LIGHT / 100,
+        _ => side,
+    };
+    Cast {
+        quality: (u32::from(cast.quality) * LIGHT / 100) as u8,
+        width: side(cast.width),
+        height: side(cast.height),
+    }
+}
+
+wrap_task! {
+    struct Still { page: u64, shots: u64 }
+    impl Task {
+        fn execute(&self) {
+            // None came since: a sharp one of the page as it was left.
+            let cast = with(self.page, |p| {
+                let stopped = p.pace != Pace::Sharp && p.shots == self.shots;
+                if stopped {
+                    p.pace = Pace::Sharp;
+                }
+                p.cast.filter(|_| stopped)
+            });
+            if let Some(cast) = cast.flatten() {
+                watch(self.page, Some(cast));
+            }
+        }
+    }
+}
+
 wrap_task! {
     struct Ack { page: u64, shot: i64 }
     impl Task {
@@ -684,6 +776,7 @@ wrap_dev_tools_message_observer! {
                 if let Some(jpeg) = params["data"].as_str() {
                     tell(&FromEngine::Shot { page: self.id, jpeg: jpeg.into() });
                 }
+                moves(self.id, &params["metadata"]);
                 // Chromium may have two on their way: the answers are spaced, not each one delayed, or twice as many would come.
                 if let Some(shot) = params["sessionId"].as_i64()
                     && let Some(wait) = with(self.id, |p| {
@@ -698,6 +791,7 @@ wrap_dev_tools_message_observer! {
             }
             // Pictures asked for while a page still loads may never start (seen on Linux): they are asked for again once it did.
             if let Some(cast) = with(self.id, |p| p.cast.filter(|_| p.nav.whole(&method, &params))).flatten() {
+                with(self.id, |p| p.pace = Pace::Sharp);
                 watch(self.id, Some(cast));
             }
             if with(self.id, |p| p.nav.event(&method, &params)) == Some(true) {
