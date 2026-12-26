@@ -420,9 +420,7 @@ fn rows(s: &State, k: &Kit) -> El {
         let place = row().key("sessions-empty").w_full();
         return place.px(SP_2 + SP_3).py(SP_2).child(words);
     }
-    // On the page of the views no conversation is the one on the screen.
-    let open = s.model.open.as_deref().filter(|_| !s.views.page);
-    let open = open.map(crate::tree::session_key);
+    let open = s.model.open.as_deref().map(crate::tree::session_key);
     let kit = k.clone();
     let count = rows.len();
     let keys = rows.clone();

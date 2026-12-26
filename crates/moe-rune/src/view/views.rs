@@ -7,7 +7,7 @@ use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::icons;
 use moe_kit::{BAR_H, TOUCH_SLOP, Width, width};
 use moe_proto::{Command, ViewAct, ViewDriver, ViewInfo};
-use rune::{El, Icon, Key, Phase, PointerKind, SurfaceFit, Tx, col, el, row};
+use rune::{El, Icon, Key, Phase, PointerKind, SurfaceFit, Tx, col, el};
 use rune_kit::{IconButton, Kit, TextInput};
 
 use super::conversation::{bar_of, framed};
@@ -111,10 +111,16 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
                 Err(_) => s.views.refused = true,
             }
         });
-    let mut bar = vec![
-        tool("view-list", &icons::COLUMNS, "view-all", |s, _| {
-            s.views.open = None
-        }),
+    let no = view.view;
+    let list = tool("view-list", &icons::COLUMNS, "view-all", |s, _| {
+        s.views.open = None
+    });
+    let close = tool("view-close", &icons::X, "web-close-page", |s, _| {
+        if let Some(view) = s.views.open {
+            act::send(s, Command::CloseView { view });
+        }
+    });
+    let mut moves = vec![
         tool("view-back", &icons::CARET_LEFT, "web-back", |s, _| {
             act::act(s, ViewAct::Back)
         }),
@@ -130,40 +136,47 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
             "web-reload",
             |s, _| act::act(s, ViewAct::Reload),
         ),
-        look::typed(k, "view-address".into(), address.build(k)),
     ];
-    if view.driver == ViewDriver::Person {
-        bar.push(small(k, "view-give", i.t("web-give"), |b| {
+    let address = look::typed(k, "view-address".into(), address.build(k));
+    let give = (view.driver == ViewDriver::Person).then(|| {
+        small(k, "view-give", i.t("web-give"), |b| {
             b.on_press(|s: &mut State, _: &mut Tx| act::act(s, ViewAct::Give))
-        }));
-    }
-    let no = view.view;
-    bar.push(tool("view-close", &icons::X, "web-close-page", |s, _| {
-        if let Some(view) = s.views.open {
-            act::send(s, Command::CloseView { view });
-        }
-    }));
+        })
+    });
+    // A phone has no room for all of it in one line.
+    let bars = if width(k) == Width::Compact {
+        moves.push(look::space());
+        moves.extend(give);
+        vec![
+            look::bar("view-bar", vec![list, address, close]),
+            look::bar("view-moves", moves),
+        ]
+    } else {
+        let mut all = vec![list];
+        all.extend(moves);
+        all.push(address);
+        all.extend(give);
+        all.push(close);
+        vec![look::bar("view-bar", all)]
+    };
     let surface = s.views.surface.as_ref().filter(|(of, _)| *of == no);
     let picture = match surface {
         Some((_, surface)) => el()
             .w_full()
             .h_full()
             .native_surface(surface, SurfaceFit::Fit),
-        None => look::live(
-            s.views
-                .shown
-                .as_ref()
-                .filter(|p| p.view == no)
-                .map(|p| &p.image),
-        ),
+        None => {
+            // Until the first picture of now comes, the last one there was.
+            let now = s.views.shown.as_ref().filter(|p| p.view == no);
+            let last = now.map(|p| &p.image).or(s.views.thumbs.get(&no));
+            let waits = last.is_none();
+            look::live(last).children(waits.then(|| look::hint(k, i.t("view-waiting"))))
+        }
     };
     let page = look::framed_page(touched(picture.label(name(s, view))));
     let whole = col().w_full().h_full().min_h(0.0);
     let refused = s.views.refused.then(|| look::hint(k, i.t("view-refused")));
-    let whole = whole
-        .child(look::bar("view-bar", bar))
-        .children(refused)
-        .child(page);
+    let whole = whole.children(bars).children(refused).child(page);
     // A phone's keyboard comes up for a field, and for nothing else.
     whole.children((width(k) == Width::Compact).then(|| keyboard(s, k)))
 }
@@ -290,9 +303,5 @@ fn keyboard(s: &State, k: &Kit) -> El {
         .label(i.t("view-erase"))
         .on_press(|s: &mut State| s.views.input(Input::Key("Backspace".into())));
     let field = field.build(k).key("view-type").grow(1.0);
-    row()
-        .w_full()
-        .items_center()
-        .child(field)
-        .child(quiet_icon(k, "view-erase", erase))
+    look::bar("view-keys", vec![field, quiet_icon(k, "view-erase", erase)])
 }

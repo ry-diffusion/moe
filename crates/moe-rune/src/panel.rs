@@ -82,6 +82,7 @@ pub(crate) fn slug(pane: Pane) -> &'static str {
 pub(crate) fn covered(s: &State) -> bool {
     s.inbox
         || s.home
+        || s.views.page
         || s.files.shelf.is_some()
         || s.model.board.is_some()
         || s.settings.page.is_some()
