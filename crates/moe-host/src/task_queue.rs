@@ -227,6 +227,13 @@ impl Queue {
         Ok(try_lock(&file).then_some(CardLock { _file: file }))
     }
 
+    /// A slot for a task that already runs, out of the line and over the cap.
+    pub fn take_now(&self) -> Option<Slot> {
+        ensure_base_of(&self.dir).ok()?;
+        std::fs::create_dir_all(&self.dir).ok()?;
+        self.take_free(64)
+    }
+
     /// Takes a free slot among the first `cap`, if any.
     fn take_free(&self, cap: usize) -> Option<Slot> {
         for i in 0..cap.max(1) {
@@ -347,7 +354,7 @@ impl Drop for Waiter {
 /// A card's turn in a queue, from [`Queue::try_card`]; released when dropped.
 #[derive(Debug)]
 pub struct CardLock {
-    _file: File,
+    pub(crate) _file: File,
 }
 
 /// A held slot; released when dropped (or when the process holding the descriptor ends).
@@ -360,6 +367,13 @@ pub struct Slot {
 impl Slot {
     pub const fn index(&self) -> usize {
         self.index
+    }
+
+    /// The descriptor that holds the lock.
+    #[cfg(unix)]
+    pub fn fd(&self) -> i32 {
+        use std::os::fd::AsRawFd as _;
+        self.file.as_raw_fd()
     }
 
     /// Lets a child started by `exec` keep the slot (the lock lives as long as the descriptor): the `cargo` shim execs the real cargo.

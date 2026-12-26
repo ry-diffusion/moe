@@ -15,7 +15,7 @@ use moe_db::Card;
 use super::cards::{GateFailureAction, MovePlan, PersonaStep, card_dir, decide_gate_failure, gates_in_flight, head_of_guarded, result_is_current};
 use super::notices::Wake;
 use super::gate_disk::DiskCheck;
-use super::{GateVerdict, LEASE, base_branch, clean_target, extract_gate_failure, git, judge_gate_result, max_heal_attempts, run_gates, setup_worktree, short, slot_watchdog, stuck_infra_notice, waiting_for_slot_note};
+use super::{GateConfig, GateVerdict, LEASE, base_branch, clean_target, extract_gate_failure, git, judge_gate_result, max_heal_attempts, run_gates, setup_worktree, short, plan_of, slot_watchdog, stuck_infra_notice, waiting_for_slot_note};
 use crate::host::Host;
 use crate::store;
 
@@ -38,6 +38,7 @@ impl Host {
                 s.remove(&id);
             }
             super::gate_guard::bump(id);
+            super::gate_holder::forget(id);
             self.runtime.spawn(async move { smol::unblock(move || super::gate_guard::kill_card_gates(id)).await }).detach();
         }
         // A card reopened after its integrate lost its worktree with the landing: recreate it from the branch before a worker or a gate needs it (card #631).
@@ -164,6 +165,19 @@ impl Host {
         // Card #822: the gate also takes a slot of the machine-wide heavy queue (behind integrates, ahead of worker builds).
         let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Gate, Some(id), format!("gate {id_code}", id_code = store::code_of(id))).for_project(&root).cancelled_when(move || !super::gate_guard::is_current(id, generation));
         let here = task.host.is_none();
+        // The commit the gate of the last Moe tested must be this one (MOE-1314).
+        let (epoch, taken) = (card.lease_epoch, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let (mut task, taken_up, root_up, dir_up) = (task, taken.clone(), root.clone(), dir.clone());
+        task.take_up = Some(Box::new(move || {
+            let Some(head) = head_of_guarded(&dir_up) else { return false };
+            let yes = super::gate_guard::is_current(id, generation) && super::gate_holder::take_up(&super::gate_holder::Keep { card: id, epoch, head }, &plan_of(&GateConfig::read(&root_up, &dir_up)));
+            if !yes {
+                // One an earlier Moe left with no record must not run beside the new one in this folder.
+                super::gate_guard::kill_orphan_gates_of(id);
+            }
+            taken_up.store(yes, std::sync::atomic::Ordering::SeqCst);
+            yes
+        }));
         let rx = super::run_in_heavy_slot(
             task,
             Some(slot_watchdog(&root, id)),
@@ -179,8 +193,10 @@ impl Host {
                 }
                 let head = head_of_guarded(&dir);
                 let start = std::time::SystemTime::now();
-                let (ok, out) = run_gates(&root, &dir);
-                if queued && here && !super::is_no_space(&out) {
+                let keep = head.clone().map(|head| super::gate_holder::Keep { card: id, epoch, head });
+                let (ok, out) = run_gates(&root, &dir, keep.as_ref());
+                // A gate taken up did not start here: its cost cannot be measured.
+                if queued && here && !taken.load(std::sync::atomic::Ordering::SeqCst) && !super::is_no_space(&out) {
                     super::gate_disk::record_gate_cost(&root, super::gate_disk::measure_gate_cost(&dir, start));
                 }
                 (ok, out, head)
@@ -209,6 +225,8 @@ impl Host {
 
     /// The gates ended. `current`: the card as the Host has it now; `started_at` and `now`: the worktree's HEAD when they began and ended.
     pub fn gates_done(&mut self, id: i64, current: Option<Card>, ok: bool, out: &str, started_at: Option<&str>, now: Option<&str>) {
+        // Read: a run that follows starts anew.
+        super::gate_holder::forget(id);
         // The result is for the code the gates ran on; if the worktree moved since, it says nothing about the new code.
         if !result_is_current(started_at, now) {
             store::log_card("gate log", id, "gate", "gate result dropped: the code changed while the gates ran");

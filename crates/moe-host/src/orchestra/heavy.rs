@@ -48,11 +48,13 @@ pub struct HeavyTask {
     pub cancelled: Option<Box<dyn Fn() -> bool + Send>>,
     /// The machine it runs on and its queue there, when that is not this computer: it then takes no slot, load or disk here (ADR 0134).
     pub host: Option<(String, String)>,
+    /// Asked on the task's thread: true when the work already runs, left by the last Moe; it is counted and never waits.
+    pub take_up: Option<Box<dyn FnOnce() -> bool + Send>>,
 }
 
 impl HeavyTask {
     pub fn new(priority: Priority, card: Option<i64>, label: impl Into<String>) -> Self {
-        Self { priority, card, label: label.into(), cancelled: None, host: None }
+        Self { priority, card, label: label.into(), cancelled: None, host: None, take_up: None }
     }
 
     /// Goes to the machine the user chose for `project`, if any.
@@ -235,6 +237,20 @@ fn remote_hold_note(host: &str, hold: &Hold) -> String {
     }
 }
 
+/// The slot of a task that already runs: taken at once, over the cap if need be. On another machine its own process still holds it.
+pub fn take_up(task: HeavyTask) -> HeavySlot {
+    let id = current();
+    let slot = match task.host {
+        Some(host) => {
+            set_host(id, host);
+            None
+        }
+        None => queue().take_now(),
+    };
+    set_phase(id, Phase::Running { step: None });
+    HeavySlot { slot, _card: None, _own: None }
+}
+
 /// Blocks (on a dedicated thread) until `task` holds a heavy slot. None when it was cancelled. When the queue cannot be used (an
 /// I/O error) the task runs without a slot rather than never, and the log says so. The current thread's task (see [`register`]) shows
 /// the wait; with none registered the wait is shown under a task of its own.
@@ -321,6 +337,19 @@ pub fn jobserver_status() -> Option<JobserverStatus> {
     let flags = crate::jobserver::ensure()?;
     let tokens = crate::jobserver::tokens_of(&flags)?;
     Some(JobserverStatus { tokens, path: crate::jobserver::fifo_path() })
+}
+
+impl HeavySlot {
+    /// The lock files held, for a child that must keep them.
+    pub fn fds(&self) -> Vec<i32> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd as _;
+            self.slot.iter().map(Slot::fd).chain(self._card.iter().map(|c| c._file.as_raw_fd())).collect()
+        }
+        #[cfg(not(unix))]
+        vec![]
+    }
 }
 
 /// A held heavy slot (released on drop). `slot` is None when the queue was unavailable.

@@ -187,7 +187,8 @@ pub fn holders_in(table: &[Row]) -> Vec<Holder> {
     let four: Vec<(u32, u32, u64, String)> = table.iter().map(|(p, pp, s, c, ..)| (*p, *pp, *s, c.clone())).collect();
     table
         .iter()
-        .filter(|(_, _, _, cmd, ..)| cmd.contains(marker))
+        // A gate shell forks a subshell with the same command line: one holder a gate.
+        .filter(|(_, ppid, _, cmd, ..)| cmd.contains(marker) && !table.iter().any(|p| p.0 == *ppid && p.3.contains(marker)))
         .map(|(pid, _, age, cmd, cwd, _)| {
             let card = cmd.rfind(marker).and_then(|m| cmd[m + marker.len()..].trim().strip_prefix('#')).and_then(|n| n.trim().parse().ok());
             let tree = descendants(table, *pid);

@@ -54,6 +54,11 @@ impl Host {
     /// Picks up what the last run left in memory only (card #253).
     fn resume_in_flight(&mut self, dry: bool) {
         let cards = store::read("cards", |db| db.cards(None)).unwrap_or_default();
+        // A held gate of a card that is not in validating any more has nobody to read it.
+        let validating: std::collections::HashSet<i64> = cards.iter().filter(|c| c.lane == "validating").map(|c| c.id).collect();
+        for id in super::gate_holder::cards().into_iter().filter(|id| !dry && !validating.contains(id)) {
+            super::gate_holder::forget(id);
+        }
         // A batch's marker is on every member: the step is settled once.
         let mut batches = std::collections::HashSet::new();
         for card in cards {
@@ -151,7 +156,9 @@ impl Host {
 
     /// A card the last run left in validating: the worktree's HEAD is read off the actor (git), then the plan runs on the state of that moment.
     fn resume_validating(&mut self, card: Card, events: Vec<r::Ev>, dry: bool) {
-        let Some(dir) = card.worktree.clone().map(PathBuf::from) else {
+        // Without a worktree only a held gate needs the commit (of the project checkout).
+        let dir = card.worktree.clone().map(PathBuf::from).or_else(|| super::gate_holder::cards().contains(&card.id).then(|| PathBuf::from(&card.project)));
+        let Some(dir) = dir else {
             self.resume_validating_with(card, &events, None, dry);
             return;
         };
@@ -168,13 +175,22 @@ impl Host {
     pub fn resume_validating_with(&mut self, card: Card, events: &[r::Ev], head: Option<String>, dry: bool) {
         let reviewer_live = self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some());
         let over_budget = moe_core::budget::over_budget(card.spent_tokens, card.budget_tokens);
-        let plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
+        let mut plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
+        // A gate that goes on (or ended unread) is not one more try: no marker, and no cap on restarts.
+        let held = !over_budget && !matches!(plan, r::ValidatingPlan::Leave | r::ValidatingPlan::Reviewer(_)) && head.as_deref().is_some_and(|h| super::gate_holder::held(card.id, h, card.lease_epoch));
+        if held {
+            plan = r::ValidatingPlan::Regate;
+        }
         tracing::info!(card = card.id, dry, ?plan, "resume: card left in validating by the last run");
         if dry {
             return;
         }
         match plan {
             r::ValidatingPlan::Leave => {}
+            r::ValidatingPlan::Regate if held => {
+                store::log_card("gate log", card.id, "gate", "Moe restarted while this card was in validating: taking up the gate it had started");
+                self.run_card_gates(card);
+            }
             r::ValidatingPlan::Regate => {
                 store::log_card("gate log", card.id, "gate", &format!("Moe restarted while this card was in validating: running the gates again ({})", r::RESUMED));
                 self.run_card_gates(card);

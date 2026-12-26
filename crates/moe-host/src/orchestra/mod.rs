@@ -22,6 +22,7 @@ pub mod consequences;
 pub mod gate_disk;
 pub mod gate_stuck;
 pub mod gate_guard;
+pub mod gate_holder;
 pub mod gate_plan;
 pub mod gates;
 pub mod machine_wip;

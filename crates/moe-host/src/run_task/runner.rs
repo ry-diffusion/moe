@@ -29,6 +29,19 @@ pub fn spawn_detached(exe: &Path, record: &Path, env: &[(String, String)]) -> st
     }
     // A runner is not an agent: it never refuses its own command, and never waits again in the cargo shim for a slot it holds.
     c.env_remove("MOE_TASK_GUARD");
+    own_session(&mut c);
+    let child = c.spawn()?;
+    let pid = child.id();
+    // Reap it when it ends so no zombie stays under Moe.
+    std::thread::Builder::new().name("moe-task-reap".into()).spawn(move || {
+        let mut child = child;
+        let _ = child.wait();
+    })?;
+    Ok(pid)
+}
+
+/// The child gets a session of its own: it does not end with Moe's.
+pub(crate) fn own_session(c: &mut std::process::Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
@@ -41,14 +54,8 @@ pub fn spawn_detached(exe: &Path, record: &Path, env: &[(String, String)]) -> st
             });
         }
     }
-    let child = c.spawn()?;
-    let pid = child.id();
-    // Reap it when it ends so no zombie stays under Moe.
-    std::thread::Builder::new().name("moe-task-reap".into()).spawn(move || {
-        let mut child = child;
-        let _ = child.wait();
-    })?;
-    Ok(pid)
+    #[cfg(not(unix))]
+    let _ = c;
 }
 
 fn now() -> i64 {

@@ -1,5 +1,6 @@
 //! Gates never outlive their owner (ADR 0088, card #629): a card that leaves validating loses its gate (running or queued),
-//! and a gate left behind by a Moe that died (restart, crash) is killed at the next start. The timeout of a gate lives in the
+//! and a gate left behind by a Moe that died (restart, crash) is killed at the next start,
+//! unless it is a card gate with a record ([`super::gate_holder`], MOE-1314), which is followed again. The timeout of a gate lives in the
 //! thread that waits for it, so with that thread gone nothing would ever stop it (seen 2026-12-14: 52 min on a 1200 s limit).
 
 use std::collections::HashMap;
@@ -100,6 +101,17 @@ pub fn kill_card_gates(card: i64) {
     }
 }
 
+/// Kills the gates of `card` whose Moe died (blocking).
+pub fn kill_orphan_gates_of(card: i64) {
+    let table = process_table();
+    let orphans = orphan_gate_pids(&table);
+    let pids: Vec<u32> = card_gate_pids(&table, card).into_iter().filter(|p| orphans.contains(p)).collect();
+    if !pids.is_empty() {
+        tracing::warn!(card, ?pids, "killing the gate an earlier Moe left");
+        kill_groups(&pids);
+    }
+}
+
 /// Both steps at once.
 pub fn cancel_card(card: i64) {
     bump(card);
@@ -113,7 +125,8 @@ pub fn reap_orphan_gates_once() {
         return;
     }
     let _ = std::thread::Builder::new().name("moe-gate-reap".into()).spawn(|| {
-        let pids = orphan_gate_pids(&process_table());
+        let held = super::gate_holder::live_pids();
+        let pids: Vec<u32> = orphan_gate_pids(&process_table()).into_iter().filter(|p| !held.contains(p)).collect();
         if !pids.is_empty() {
             tracing::warn!(?pids, "killing gate processes left behind by an earlier Moe (their cards re-run the gates)");
             kill_groups(&pids);

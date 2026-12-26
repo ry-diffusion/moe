@@ -4,6 +4,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::gate_disk::{Admission, DiskCheck, DiskWaitMark};
+use super::gate_holder::Keep;
 use super::worktree_scripts;
 
 /// The project's own checks, guessed from what it is built with.
@@ -346,6 +347,11 @@ impl GateQueue {
         self.cap
     }
 
+    /// Counts a gate that already runs, past the line and the cap.
+    pub fn take_up(&mut self) {
+        self.running += 1;
+    }
+
     pub fn finish(&mut self) {
         self.running = self.running.saturating_sub(1);
     }
@@ -544,16 +550,29 @@ pub fn run_in_gate_slot_disk<T: Send + 'static>(stuck: Option<(Duration, Box<dyn
 /// The whole admission of a gate or an integrate (card #822, ADR 0114), on a dedicated thread: Moe's gate slot (by priority, then
 /// the disk of ADR 0088), then a slot of the machine-wide heavy queue (shared with every worker's cargo; it waits while the machine
 /// is loaded or short of RAM). The task's phase is readable all along ([`super::heavy::tasks`]); the job runs with the slots held.
-pub fn run_in_heavy_slot<T: Send + 'static>(task: super::heavy::HeavyTask, stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, disk: Option<DiskCheck>, on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
+pub fn run_in_heavy_slot<T: Send + 'static>(mut task: super::heavy::HeavyTask, stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, disk: Option<DiskCheck>, on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
     use super::heavy::{Phase, Wait};
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = std::thread::Builder::new().name("moe-gates".into()).spawn(move || {
         let guard = super::heavy::register(task.priority, task.card, &task.label, Phase::Waiting(Wait::GateSlot { running: gates_running(), cap: gate_slots() }));
         guard.enter();
         // On another machine it uses nothing of this one: no gate slot and no disk check here, only that machine's queue (ADR 0134).
-        let slot = task.host.is_none().then(|| acquire_gate_slot(task.priority, on_wait, stuck, disk));
+        // A gate left running by the last Moe is counted, never queued: it runs already.
+        let taken = task.take_up.take().is_some_and(|f| f());
+        let remote = task.host.is_some();
+        let slot = (!remote).then(|| {
+            if taken {
+                gate_queue().take_up();
+                GateSlot
+            } else {
+                acquire_gate_slot(task.priority, on_wait, stuck, disk)
+            }
+        });
         // None: cancelled while it waited (the job sees its card left validating and ends at once).
-        let machine = super::heavy::acquire(task);
+        let machine = if taken { Some(super::heavy::take_up(task)) } else { super::heavy::acquire(task) };
+        if let Some(m) = machine.as_ref().filter(|_| remote) {
+            super::gate_holder::keep_locks(m.fds());
+        }
         let out = job();
         drop((machine, guard));
         deliver_after_release(slot, out, |out| {
@@ -792,8 +811,16 @@ pub fn stuck_infra_notice(card: i64, last_command: Option<&str>) -> String {
 /// Runs the gates (blocking; call off the UI thread, and through `run_in_gate_slot` to respect the cap).
 /// (passed, last lines of output)
 /// The command and timeout come from the project root `root`; the run happens in `dir` (the card's worktree).
-pub fn run_gates(root: &Path, dir: &Path) -> (bool, String) {
-    run_gates_within(dir, &GateConfig::read(root, dir))
+/// With `keep` the gate is detached and survives Moe ([`super::gate_holder`]).
+pub fn run_gates(root: &Path, dir: &Path, keep: Option<&Keep>) -> (bool, String) {
+    run_gates_with(dir, &GateConfig::read(root, dir), cargo_worker_env(dir), keep)
+}
+
+/// What makes two card gates the same one: the commands, the time limit and the machine (not whether the steps run together, which the
+/// free disk decides at each start).
+pub fn plan_of(c: &GateConfig) -> String {
+    let what = c.plan.as_ref().map_or_else(|| format!("{:?}", c.cmd), |p| format!("{:?}", p.groups));
+    format!("{} {}s {:?} {what}", c.phase.as_str(), c.timeout.as_secs(), c.host.as_ref().map(|h| &h.name))
 }
 
 /// Lightweight Cargo env for disposable worker worktrees and gates: disables incremental
@@ -833,7 +860,7 @@ fn ran_out_of_space(output: &str) -> bool {
 /// `config` was read before the merge (see `GateConfig`).
 pub fn run_integrate_gates(project: &Path, config: &GateConfig) -> (bool, String) {
     // The private target is for a gate that builds here.
-    run_gates_with(project, config, if config.host.is_some() { vec![] } else { integrate_env(project) })
+    run_gates_with(project, config, if config.host.is_some() { vec![] } else { integrate_env(project) }, None)
 }
 
 /// Worker env plus `CARGO_TARGET_DIR` pointing at the project's private integrate target. Cargo projects only.
@@ -936,11 +963,12 @@ fn ok_of(s: Option<std::process::ExitStatus>) -> bool {
     s.is_some_and(|s| s.success())
 }
 
+#[cfg(test)]
 fn run_gates_within(dir: &Path, config: &GateConfig) -> (bool, String) {
-    run_gates_with(dir, config, cargo_worker_env(dir))
+    run_gates_with(dir, config, cargo_worker_env(dir), None)
 }
 
-fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, String)>) -> (bool, String) {
+fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, String)>, keep: Option<&Keep>) -> (bool, String) {
     let timeout = config.timeout;
     // A staged plan replaces the single command: `cmd` is what runs (one sh line), `label` what the card shows.
     let (cmd, label) = match &config.plan {
@@ -960,32 +988,41 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     };
     let label = remote.as_ref().map_or_else(|| label.clone(), |(h, ..)| format!("[{}] {label}", h.name));
     let line = remote.as_ref().map_or_else(|| format!("{}({cmd})", crate::jobserver::login_prefix()), |(_, script, _)| format!("(\n{script}\n)"));
-    let mut command = crate::platform::shell_command(&format!("{line} 2>&1{}", crate::resources::gate_marker(dir)), true);
-    command.current_dir(remote.as_ref().map_or(dir, |(_, _, top)| top)).env("PATH", moe_acp::search_path());
-    // A server that serialised itself would time this run out (card #637): stop it before it is used.
-    if let Some((_, bin)) = env.iter().find(|(k, _)| *k == "RUSTC_WRAPPER") {
-        super::sccache::watch(Path::new(bin));
-    }
-    for (k, v) in env {
-        command.env(k, v);
-    }
-    // Card #822: the share of the cores of a task holding a heavy slot, and the machine's jobserver (CARGO_MAKEFLAGS).
-    for (k, v) in super::heavy::task_env() {
-        command.env(k, v);
-    }
-    command.env("MOE_GATE_PHASE", config.phase.as_str());
-    for (k, v) in &config.extra_env {
-        command.env(k, v);
-    }
+    let marker = crate::resources::gate_marker(dir);
+    let shell = |script: &str| {
+        let mut command = crate::platform::shell_command(script, true);
+        command.current_dir(remote.as_ref().map_or(dir, |(_, _, top)| top)).env("PATH", moe_acp::search_path());
+        // A server that serialised itself would time this run out (card #637): stop it before it is used.
+        if let Some((_, bin)) = env.iter().find(|(k, _)| *k == "RUSTC_WRAPPER") {
+            super::sccache::watch(Path::new(bin));
+        }
+        for (k, v) in &env {
+            command.env(k, v);
+        }
+        // Card #822: the share of the cores of a task holding a heavy slot, and the machine's jobserver (CARGO_MAKEFLAGS).
+        for (k, v) in super::heavy::task_env() {
+            command.env(k, v);
+        }
+        command.env("MOE_GATE_PHASE", config.phase.as_str());
+        for (k, v) in &config.extra_env {
+            command.env(k, v);
+        }
+        command
+    };
     // `({cmd}) 2>&1` groups the chain: unparenthesised, `2>&1` binds to the last command only, so an earlier
     // step's stderr (cargo's compile errors) used to land in `err` and be dropped. Anything still on stderr is
     // appended to the output as a safety net.
     let last_cmd = std::sync::Mutex::new(None::<String>);
     // What the gate runs now (card #822), for the UI: sampled from the process tree while the gate runs.
-    let sampler = StepSampler::start(super::heavy::current(), crate::resources::gate_marker(dir));
-    let r = crate::platform::run_in_process_group_observed(command, "gates", timeout, None, &|pid| {
+    let sampler = StepSampler::start(super::heavy::current(), marker.clone());
+    let on_timeout = |pid| {
         *last_cmd.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = last_command_under(pid);
-    })
+    };
+    // Elsewhere nothing here tells whether a detached shell still runs, so the gate stays a child of Moe as before.
+    let r = match keep.filter(|_| cfg!(unix)) {
+        Some(keep) => super::gate_holder::run(keep, &plan_of(config), &format!("{line} 2>&1"), &marker, shell, timeout, &on_timeout),
+        None => crate::platform::run_in_process_group_observed(shell(&format!("{line} 2>&1{marker}")), "gates", timeout, None, &on_timeout),
+    }
     .map(|(s, out, err)| {
         let out = if err.trim().is_empty() { out } else if out.is_empty() { err } else { format!("{out}\n{err}") };
         (s, out, String::new())
@@ -1075,7 +1112,7 @@ mod tests {
     fn a_failing_first_step_reports_its_stderr() {
         let dir = std::env::temp_dir();
         let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30), plan: None, phase: GatePhase::Card, extra_env: vec![], host: None };
-        let (ok, summary) = run_gates_with(&dir, &config, vec![]);
+        let (ok, summary) = run_gates_with(&dir, &config, vec![], None);
         assert!(!ok);
         assert!(summary.contains("boom"), "{summary}");
         assert!(!summary.contains("no output"), "{summary}");
@@ -1601,7 +1638,7 @@ mod tests {
         // The shell records the pid of a long sleeper it started, then waits on it.
         let cmd = format!("sh -c 'echo $$ > {}; sleep 300' & wait", pidfile.display());
         let dir = d.to_path_buf();
-        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5), plan: None, phase: GatePhase::Card, extra_env: vec![], host: None }, vec![]));
+        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5), plan: None, phase: GatePhase::Card, extra_env: vec![], host: None }, vec![], None));
         let started = std::time::Instant::now();
         let (ok, out) = futures::executor::block_on(rx).unwrap();
         assert!(!ok && is_timeout(&out) && out.contains("(killed)"), "{out}");
@@ -1770,7 +1807,7 @@ mod tests {
         let d = tmp("gates-phase-env");
         for (phase, want) in [(GatePhase::Card, "card"), (GatePhase::Integrate, "integrate")] {
             let cfg = GateConfig { cmd: Some("echo phase=$MOE_GATE_PHASE".into()), timeout: Duration::from_secs(10), plan: None, phase, extra_env: vec![], host: None };
-            let (ok, out) = run_gates_with(&d, &cfg, vec![]);
+            let (ok, out) = run_gates_with(&d, &cfg, vec![], None);
             assert!(ok && out.contains(&format!("phase={want}")), "{out}");
         }
     }
@@ -1781,7 +1818,7 @@ mod tests {
         let d = tmp("gates-partial");
         let run = |echo: &str| {
             let cfg = GateConfig { cmd: Some(format!("echo '{echo}'")), timeout: Duration::from_secs(10), plan: None, phase: GatePhase::Card, extra_env: vec![], host: None };
-            run_gates_with(&d, &cfg, vec![])
+            run_gates_with(&d, &cfg, vec![], None)
         };
         let (ok, out) = run("[gate-card] phase=card mode=subset step=test  affected: moe-ui");
         assert!(ok && out.contains(super::super::gate_plan::PARTIAL_MARK), "{out}");
