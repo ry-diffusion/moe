@@ -15,11 +15,10 @@ echo wasm >assets/plugins/a.wasm; echo '{}' >assets/plugins/a.json
 tool() { cat >"$1"; chmod +x "$1"; }
 # The "compiled" app is a script that answers warm-plugins.
 tool new-moe <<<$'#!/bin/sh\nexit 0'
-tool new-rune <<<$'#!/bin/sh\n# rune\nexit 0'
 tool bin/cargo <<'S'
 #!/bin/sh
 [ "$FAIL" != compile ] || exit 1
-echo local >>built; mkdir -p target/debug; cp new-moe target/debug/moe; cp new-rune target/debug/moe-rune
+echo local >>built; mkdir -p target/debug; cp new-moe target/debug/moe-rune
 S
 cp "$root/scripts/mac-build.sh" scripts/
 tool bin/uname <<<$'#!/bin/sh\necho Darwin'
@@ -70,31 +69,22 @@ for prebuilt in "" 1; do
     only_the_app "$step (prebuilt '$prebuilt')"
   done
   previous; rm -rf built target/mac-build
-  if [ -n "$prebuilt" ]; then mkdir -p target/mac-build/debug; cp new-moe target/mac-build/debug/moe; fi
+  if [ -n "$prebuilt" ]; then mkdir -p target/mac-build/debug; cp new-moe target/mac-build/debug/moe-rune; fi
   run none "$prebuilt" || die "a good run (prebuilt '$prebuilt') failed"
   cmp -s new-moe dist/Moe.app/Contents/MacOS/Moe || die "the new binary is not in place"
-  [ ! -e dist/Moe.app/Contents/MacOS/Moe-classic ] && [ ! -e dist/Moe.app/Contents/Resources/rune-owner ] || die "the default is not the current app alone"
+  [ "$(ls dist/Moe.app/Contents/MacOS)" = Moe ] || die "another program is in the app"
+  [ -s dist/Moe.app/Contents/Resources/rune-owner ] || die "the app is not told that it is Moe"
   [ ! -e dist/Moe.app/Contents/Resources/r ] || die "a file of the previous app stayed"
   for f in Info.plist Resources/Assets.car Resources/plugins/a.wasm; do [ -s "dist/Moe.app/Contents/$f" ] || die "no $f"; done
   only_the_app "good run"
   if [ -n "$prebuilt" ]; then [ ! -e built ] || die "compiled again"; else [ "$(cat built)" = local ] || die "not compiled here"; fi
 done
 
-# With the new interface: it is the app, and the current one is beside it, signed as the same app before the bundle is.
-previous; rm -rf built signed target/mac-build
-cp dist/Moe.app/Contents/MacOS/Moe was-moe
-run none "" rune || die "a run with the new interface failed"
-cmp -s new-rune dist/Moe.app/Contents/MacOS/Moe || die "the new interface is not the app"
-cmp -s was-moe dist/Moe.app/Contents/MacOS/Moe-classic || die "the app that was there is not beside it"
-[ -s dist/Moe.app/Contents/Resources/rune-owner ] || die "the new interface is not told that it is Moe"
-grep -q '<string>br.com.zesmoi.moe</string>' dist/Moe.app/Contents/Info.plist || die "another identifier"
-head -1 signed | grep -q -- '--identifier br.com.zesmoi.moe .*/Moe-classic$' || die "Moe-classic is not signed first, as Moe"
-only_the_app "with the new interface"
-rm -rf before; cp -Rp dist/Moe.app before
-if run sign "" rune; then die "sign (new interface) did not fail"; fi
-diff -r before dist/Moe.app >&2 || die "a failed run with the new interface changed the previous app"
-run none "" || die "the default after it failed"
-cmp -s new-moe dist/Moe.app/Contents/MacOS/Moe && [ ! -e dist/Moe.app/Contents/MacOS/Moe-classic ] || die "the default does not bring the current app back"
+# The word of when there were two interfaces changes nothing, and one it does not know is refused before anything is touched.
+run none "" rune || die "the word rune is not taken"
+cmp -s new-moe dist/Moe.app/Contents/MacOS/Moe || die "the word rune changed the app"
+if run none "" classic; then die "an unknown word is taken"; fi
+only_the_app "an unknown word"
 
 # A run killed between the two renames: the next one puts the previous app back before anything else.
 previous; mv dist/Moe.app dist/.Moe.app.old; mkdir dist/.Moe.app.new

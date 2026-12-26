@@ -1,6 +1,6 @@
 //! Card #816: `snapshot_ui` through the sessions MCP's own path (`mcp_prepare` then `serve_prepared`, as the app and the daemon call it).
-//! The renderer here is a stand-in script in the calling worker's worktree (`target/debug/moe-snapshot`): it checks the tool finds it there,
-//! hands it the scene's command line and answers with the path of the PNG it wrote, in the temp folder. `mode: "window"` is refused without `user_asked` (card #817 has its own test).
+//! The program here is a stand-in script in the calling worker's worktree (`target/debug/moe-rune-fixture`): the tool finds it there, hands it the
+//! scene's command line and answers with the path of the PNG it wrote, in the temp folder.
 
 use moe_acp::AgentKind;
 use moe_core::Level;
@@ -44,28 +44,27 @@ fn snapshot_ui_answers_with_the_png_path_from_the_worktree_renderer() {
     // Nothing built yet: the answer says how to build it, and nothing ran cargo.
     std::fs::create_dir_all(wt.join("target/debug")).unwrap();
     let e = snapshot(&h, json!({})).unwrap_err();
-    assert!(e.contains("cargo build -p moe-snapshot --features snapshot"), "{e}");
+    assert!(e.contains("-p moe-rune --bins"), "{e}");
 
-    // A stand-in renderer: records its arguments and writes a PNG signature to the path after --out.
-    let bin = wt.join("target/debug/moe-snapshot");
+    // A stand-in: records its arguments and writes a PNG signature to the path after --snap.
+    let bin = wt.join("target/debug/moe-rune-fixture");
     let log = wt.join("args.txt");
     std::fs::write(&bin, format!("#!/bin/sh\necho \"$@\" > '{}'\nfor a; do last=$a; done\nmkdir -p \"$(dirname \"$last\")\"\nprintf '\\211PNG' > \"$last\"\n", log.display())).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let said = snapshot(&h, json!({"screen": "settings/engines", "theme": "dark", "size": "1280x800"})).unwrap();
+    let said = snapshot(&h, json!({"screen": "settings-engines", "theme": "dark", "size": "1280x800"})).unwrap();
     let v: Value = serde_json::from_str(&said).unwrap();
     let path = std::path::PathBuf::from(v["path"].as_str().unwrap());
     assert!(path.starts_with(std::env::temp_dir().join("moe-snapshots")), "{}", path.display());
     assert!(!path.starts_with(&wt), "the picture is not written into the worktree");
     assert_eq!(&std::fs::read(&path).unwrap()[1..4], b"PNG");
-    assert_eq!((v["screen"].as_str(), v["theme"].as_str(), v["width"].as_u64(), v["height"].as_u64()), (Some("settings/engines"), Some("dark"), Some(1280), Some(800)));
+    assert_eq!((v["screen"].as_str(), v["theme"].as_str(), v["size"].as_str()), (Some("settings-engines"), Some("dark"), Some("1280x800")));
     let args = std::fs::read_to_string(&log).unwrap();
-    assert!(args.starts_with("--screen settings/engines --size 1280x800 --scale 1 --theme dark --tab code --out "), "{args}");
+    assert!(args.starts_with("--scene settings-engines --theme dark --at 3 --size 1280x800 --snap "), "{args}");
 
-    // The real window needs the user's ask (card #817), and a bad screen is refused before anything runs.
-    assert!(snapshot(&h, json!({"mode": "window"})).unwrap_err().contains("user_asked"));
+    // A bad scene is refused before anything runs.
     std::fs::remove_file(&log).unwrap();
-    assert!(snapshot(&h, json!({"screen": "desktop"})).is_err());
+    assert!(snapshot(&h, json!({"screen": "../desktop"})).is_err());
     assert!(!log.exists(), "a refused call starts no renderer");
 
     let _ = std::fs::remove_file(path);

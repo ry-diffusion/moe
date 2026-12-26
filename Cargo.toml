@@ -1,11 +1,9 @@
 [workspace]
 resolver = "3"
-# The app crate is the only one that pulls GPUI; the others are plain std + serde
-# so editing the UI never rebuilds them, and their tests run without a window.
 members = ["crates/*"]
 # Plugins build for wasm32 on their own (plugins/build.sh).
 exclude = ["plugins"]
-default-members = ["crates/moe"]
+default-members = ["crates/moe-rune-app"]
 
 [workspace.package]
 # Fixed on purpose: the app version lives only in VERSION (ADR 0016). A version here is part of every crate's
@@ -33,15 +31,6 @@ unicode-width = "0.2"
 rmp-serde = "1"
 # The daemon's WebSocket server (card #488): sync, no runtime, one thread per connection.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-# One meta-crate (ADR 0048): gpui-pre, gpui-base, gpui-component and the kit assets come
-# from it, so a single bump moves the whole stack. Renamed to `gpui` so `use gpui::*` keeps
-# working (the kit re-exports gpui at its root); gpui-component is `gpui::component`.
-# syntect: code blocks get syntax highlighting. The default backend (gpui-pre) enables
-# font-kit, the macOS text system. gpui-fast stays off.
-# default-features is off so moe-ui builds for wasm32 on stable without `web-threads` (ADR 0049,
-# threads section); the list below is gpui-kit's default minus `web-threads`, which only the native
-# shell (crates/moe) adds back so its feature set is exactly what it was.
-gpui = { package = "gpui-kit", version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "syntect"] }
 moe-acp = { path = "crates/moe-acp" }
 moe-app = { path = "crates/moe-app" }
 moe-core = { path = "crates/moe-core" }
@@ -49,7 +38,6 @@ moe-i18n = { path = "crates/moe-i18n" }
 moe-kit = { path = "crates/moe-kit" }
 moe-mcp = { path = "crates/moe-mcp" }
 moe-proto = { path = "crates/moe-proto" }
-moe-ui = { path = "crates/moe-ui" }
 moe-host = { path = "crates/moe-host" }
 moe-daemon = { path = "crates/moe-daemon" }
 moe-adapters = { path = "crates/moe-adapters" }

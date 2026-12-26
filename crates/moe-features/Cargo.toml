@@ -18,7 +18,6 @@ required-features = ["never"]
 # Every other crate of the workspace, and nothing else: cargo finds the features by itself. A test of moe-core says when one is missing.
 # No crate may depend on this one: the app and the browser build would get the features of all the others.
 [dependencies]
-moe = { path = "../moe" } # a program with no library: cargo warns, and still counts its features
 moe-acp = { path = "../moe-acp" }
 moe-adapters = { path = "../moe-adapters" }
 moe-app = { path = "../moe-app" }
@@ -37,12 +36,9 @@ moe-proto = { path = "../moe-proto" }
 moe-rune = { path = "../moe-rune" }
 moe-rune-app = { path = "../moe-rune-app" }
 moe-rune-web = { path = "../moe-rune-web" }
-moe-snapshot = { path = "../moe-snapshot" }
 moe-term = { path = "../moe-term" }
 moe-tmp = { path = "../moe-tmp" }
-moe-ui = { path = "../moe-ui" }
 moe-web = { path = "../moe-web" }
-moe-web-app = { path = "../moe-web-app" }
 
 [lints]
 workspace = true

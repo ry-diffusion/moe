@@ -1813,7 +1813,7 @@ mod tests {
         }
     }
 
-    /// Cold-start numbers on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe --release? bench_cold_load -- --ignored --nocapture`.
+    /// Cold-start numbers on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe-host bench_cold_load -- --ignored --nocapture`.
     #[test]
     #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]
     fn bench_cold_load() {

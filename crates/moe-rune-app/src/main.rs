@@ -15,23 +15,6 @@ const USAGE: &str = "usage: moe-rune [<listener address> <pairing address> <pair
 With no arguments it connects to the Moe on this computer. Each group of three adds the Moe of another machine: there, Settings, Remote, Pair device (Read), then Accept connections. Each start pairs a new device; revoke it there afterwards.
 With --owner it is the Moe of this computer: it opens the store itself, and does not start while another Moe has it.";
 
-/// Opens the previous interface, on the same store.
-const CLASSIC: &str = "--classic";
-
-/// Becomes the program beside this one. The same process: the system still shows one Moe.
-#[cfg(unix)]
-fn classic(exe: &std::path::Path) -> Result<()> {
-    use std::os::unix::process::CommandExt as _;
-    let program = exe.with_file_name("Moe-classic");
-    let error = std::process::Command::new(&program).exec();
-    Err(eyre!("{}: {error}", program.display()))
-}
-
-#[cfg(not(unix))]
-fn classic(_: &std::path::Path) -> Result<()> {
-    Err(eyre!("{CLASSIC} is for the bundle of the Mac"))
-}
-
 fn main() -> Result<()> {
     color_eyre::install()?;
     let args: Vec<String> = std::env::args().collect();
@@ -39,20 +22,22 @@ fn main() -> Result<()> {
     if let Some(done) = moe_app::cli::subcommand(&args) {
         return done;
     }
+    // SAFETY: no thread exists yet.
+    #[allow(unsafe_code)]
+    unsafe {
+        moe_host::inherited_env::strip();
+    }
     let args = &args[1..];
     if args.first().is_some_and(|a| a == OWNER) {
         return run(args);
     }
-    // In a bundle where it is the app, it is Moe with no option at all, and the previous one is a program beside it.
-    let bundled = std::env::current_exe()
-        .ok()
-        .filter(|exe| in_rune_bundle(exe));
-    if let Some(exe) = bundled {
-        match args.first().map(String::as_str) {
-            Some(CLASSIC) if args.len() == 1 => return classic(&exe),
-            first if opens_app(first) => return run(&[OWNER.into()]),
-            _ => return Err(eyre!("{HELP}\n\n{CLASSIC} opens the previous interface")),
+    // In a bundle where it is the app, it is Moe with no option at all.
+    let bundled = std::env::current_exe().is_ok_and(|exe| in_rune_bundle(&exe));
+    if bundled {
+        if opens_app(args.first().map(String::as_str)) {
+            return run(&[OWNER.into()]);
         }
+        return Err(eyre!(HELP));
     }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())

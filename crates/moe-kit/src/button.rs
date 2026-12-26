@@ -8,7 +8,7 @@ use rune::{Beat, El, LoopSpec, Sequence, Transition, el, runtime_slot, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::motion::moves;
-use crate::values::{GLYPH_LG, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_3, roles};
+use crate::values::{RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_3, roles};
 
 const SHRINK: f32 = 0.96;
 /// How much of the ink the ripple is at its start.

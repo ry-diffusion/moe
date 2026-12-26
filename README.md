@@ -2,7 +2,7 @@
 
 # Moe
 
-Moe is a desktop app, written in Rust with GPUI, that runs coding agents such as Claude Code and Codex over the Agent Client Protocol (ACP). An orchestrator splits work into cards on a kanban board, workers run each card in its own git worktree, and sandboxed WebAssembly plugins extend the app.
+Moe is a desktop app, written in Rust, that runs coding agents such as Claude Code and Codex over the Agent Client Protocol (ACP). An orchestrator splits work into cards on a kanban board, workers run each card in its own git worktree, and sandboxed WebAssembly plugins extend the app.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ Logs are written to `~/Library/Logs/Moe/moe.log` on macOS and `%LOCALAPPDATA%\Mo
 
 | Crate | Role |
 |---|---|
-| `moe` | The app: windows, views, orchestrator. The only crate that depends on GPUI. |
+| `moe-rune`, `moe-rune-app` | The app: the interface, drawn with [Rune](https://github.com/anomalyco/rune), and the program. |
 | `moe-acp` | ACP client over stdio; agents run as subprocesses. |
 | `moe-adapters` | `moe acp claude\|codex`: Moe's own ACP adapters for those CLIs. |
 | `moe-core` | Transcript folding and the orchestrator's decision logic. No UI. |

@@ -1,10 +1,10 @@
 //! Card #816: pictures of the UI come from Moe's own renderer, never from the system. This scans the sources (every crate, the scripts,
-//! the bundle script and the manifests) for the ways a program asks macOS or gpui for screen pixels, and fails on any of them.
+//! the bundle script and the manifests) for the ways a program asks macOS for screen pixels, and fails on any of them.
 
 use std::path::{Path, PathBuf};
 
 /// The system's screen and window capture: the `screencapture` tool, Core Graphics' images of windows and displays, `ScreenCaptureKit`
-/// and gpui's own `screen-capture` feature (which pulls `ScreenCaptureKit` in). `CGWindowListCopyWindowInfo`, which only says who has a
+/// and the features of libraries that pull it in. `CGWindowListCopyWindowInfo`, which only says who has a
 /// window and gives no pixel, is how a test sees that the browser engine opened none.
 const FORBIDDEN: [&str; 7] = ["screencapture", "CGWindowListCreateImage", "CGDisplayCreateImage", "ScreenCaptureKit", "SCScreenshotManager", "screen-capture", "screen_capture"];
 
@@ -46,5 +46,5 @@ fn no_code_captures_the_screen() {
             }
         }
     }
-    assert!(hits.is_empty(), "screen capture is forbidden (card #816); draw with moe_ui::snapshot or the snapshot_ui tool instead:\n{}", hits.join("\n"));
+    assert!(hits.is_empty(), "screen capture is forbidden (card #816); draw with the snapshot_ui tool instead:\n{}", hits.join("\n"));
 }

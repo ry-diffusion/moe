@@ -1026,40 +1026,8 @@ pub fn ground(dark: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    fn old(file: &str) -> Option<String> {
-        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../moe-ui/src");
-        std::fs::read_to_string(ui.join(file)).ok()
-    }
-
     #[test]
-    fn the_chat_style_has_the_numbers_of_the_current_interface() {
-        let Some(look) = old("chat_look.rs") else {
-            return;
-        };
-        for said in [
-            "row_gap: 15.,",
-            "txt: 16.4 / 1.2,",
-            "lead: 24.25 / 1.2,",
-            "bubble_radius: 22. / 1.2,",
-            "bubble_px: 22. / 1.2,",
-            "bubble_py: 12.5,",
-            "tool_pill: Some(Pill { h: 34. / 1.2, px: 14. / 1.2, txt: 15.3 / 1.2, fill: (0.06, 0.05) }),",
-            "steps_card: Some(Card { radius: 16. / 1.2, pad: 16. / 1.2 }),",
-            "plan_card: Some(Card { radius: 15., pad: 16. / 1.2 }),",
-            "thumb_radius: 8. / 1.2,",
-            "ask_radius: 20. / 1.2,",
-            "ask_pad: 15.,",
-            "ask_option_radius: 10.,",
-            "ask_option_gap: 4. / 1.2,",
-            "ask_key_radius: 7. / 1.2,",
-            "composer_radius: 20.,",
-            "composer_out: 19. / 1.2,",
-            "Shadow { y: 8. / 1.2, blur: 20., alpha: (0.28, 0.10) }",
-            "Tones { bg: 0x161616, surface: 0x202020, raised: 0x262626, text: 0xF5F5F5, secondary: 0x9B9B9B, status: Some([0x6293EA, 0x5EBE6F, 0xE26A60, 0xDCA23E]), quiet: 0.06, selected: 0.10 }",
-            "Tones { bg: 0xFAFAFA, surface: 0xF0F0F0, raised: 0xFFFFFF, text: 0x1A1A1A, secondary: 0x6B6B6B, status: None, quiet: 0.05, selected: 0.09 }",
-        ] {
-            assert!(look.contains(said), "chat_look.rs no longer has {said}");
-        }
+    fn a_chat_style_is_readable_and_an_unknown_one_is_the_usual() {
         for dark in [false, true] {
             let k = kit(dark, Moves::default());
             assert_eq!(chat_kit(&k, "claude").c.bg_base, k.c.bg_base);
@@ -1078,17 +1046,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dot_breathes_as_the_current_one() {
-        let Some(list) = old("sidebar_list.rs") else {
-            return;
-        };
-        for said in [
-            "Duration::from_millis(1000)",
-            "pulsating_between(0.4, 1.)",
-            "with_steps(8)",
-        ] {
-            assert!(list.contains(said), "sidebar_list.rs no longer has {said}");
-        }
+    fn the_dot_breathes_between_two_fifths_and_whole() {
         for (at, value) in PULSE {
             let t = (at * std::f32::consts::TAU).sin();
             let breath = (t * t * t + t) / 2.0;
@@ -1101,21 +1059,7 @@ mod tests {
     }
 
     #[test]
-    fn the_projects_initial_has_the_hues_of_the_current_interface() {
-        for (file, tuple) in [
-            ("sidebar_measures.rs", "if dark { 0.16 } else { 0.09 }"),
-            (
-                "sidebar_list.rs",
-                "[0.02, 0.08, 0.13, 0.33, 0.52, 0.6, 0.75, 0.9]",
-            ),
-            (
-                "sidebar_list.rs",
-                "hsla(hue, 0.55, if p.dark { 0.45 } else { 0.55 }, 1.)",
-            ),
-        ] {
-            let Some(source) = old(file) else { return };
-            assert!(source.contains(tuple), "{file} no longer has {tuple}");
-        }
+    fn a_hue_is_the_colour_it_says() {
         assert_eq!(hsl(0.0, 1.0, 0.5), Color::srgb(0xFF0000));
         assert_eq!(hsl(1.0 / 3.0, 1.0, 0.5), Color::srgb(0x00FF00));
     }

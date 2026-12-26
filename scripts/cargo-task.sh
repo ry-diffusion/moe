@@ -1,7 +1,7 @@
 #!/bin/sh
 # What the check, nextest, test and build tasks run (.moe/tasks.toml): cargo as given, plus `-p moe-features` when packages are named.
 #
-#   sh scripts/cargo-task.sh cargo nextest run -p moe-ui -E 'test(x)'
+#   sh scripts/cargo-task.sh cargo nextest run -p moe-rune -E 'test(x)'
 #
 # Cargo picks the features of every library from the packages it is given, so each set of -p compiled its own copies. With moe-features
 # selected (nothing of it is compiled) they are always those of the whole workspace: the copies the gates already built (ADR 0160).

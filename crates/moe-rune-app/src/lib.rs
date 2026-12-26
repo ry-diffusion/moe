@@ -3,10 +3,10 @@
 //! The Moe of this computer is reached by its local channel, with no pairing (ADR 0139). Another machine's is paired
 //! with a one-time code, so the device token stays in this process's memory: never on disk, in the environment or on screen.
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod engine;
 pub mod owner;
 pub mod system;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod web;
 
 use std::net::TcpStream;

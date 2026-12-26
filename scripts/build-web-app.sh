@@ -30,7 +30,7 @@ fi
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out/bindgen" "$wasm"
 
 raw="$out/bindgen/moe_rune_web_bg.wasm"
-size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
+size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
 row() { printf '| %s | %s |\n' "$1" "$2"; }
 
