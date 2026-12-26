@@ -554,9 +554,11 @@ const MIGRATIONS: &[Migration] = &[
 /// What a "decision" that compares a card with its design starts with.
 pub const DESIGN_MATCH: &str = "Design match:";
 
-/// The query of [`Db::events_of_kind`] for `n` cards.
+/// The query of [`Db::events_of_kind`] for `n` cards. The index of the design matches is named: left to choose, SQLite may take the one of
+/// every event of the cards.
 fn events_of_kind_sql(n: usize, kind: &str, prefix: &str) -> String {
-    format!("SELECT id, card_id, at, kind, text FROM card_events WHERE card_id IN ({}) AND {} ORDER BY id", placeholders(n), kind_and_prefix(kind, prefix))
+    let by = if (kind, prefix) == ("decision", DESIGN_MATCH) { " INDEXED BY card_events_design" } else { "" };
+    format!("SELECT id, card_id, at, kind, text FROM card_events{by} WHERE card_id IN ({}) AND {} ORDER BY id", placeholders(n), kind_and_prefix(kind, prefix))
 }
 
 /// A condition written out: SQLite takes a partial index only when the query has its very words, not parameters.

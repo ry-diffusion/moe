@@ -1455,7 +1455,7 @@ mod host_tests {
         let probe = ProjectProbe { min_free: min, ..ProjectProbe::default() };
         let inbox = [card(1, &p, "inbox")];
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &[card(1, &p, "ready")], None), SpawnGate::Stop, "nothing in the inbox");
-        let full: Vec<Card> = (10..13).map(|i| Card { session_key: Some("k".into()), ..card(i, &p, "building") }).chain(inbox.clone()).collect();
+        let full: Vec<Card> = (10..13).map(|i| Card { session_key: Some("k".into()), lease_until: Some(1), ..card(i, &p, "building") }).chain(inbox.clone()).collect();
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &full, None), SpawnGate::Stop, "every slot is taken");
         set(format!("base:{}", project_key(&p)), "develop");
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, None), SpawnGate::Stop, "the queue is off: nobody starts by itself");
