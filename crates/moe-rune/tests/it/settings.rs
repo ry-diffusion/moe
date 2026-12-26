@@ -1081,3 +1081,102 @@ fn the_slow_disk_warning_is_on_the_title_bar_only_with_its_setting() {
     tell(&mut rt, false);
     assert!(get(&rt, "tb-slow-io").is_none());
 }
+
+#[test]
+fn the_other_moes_on_the_line_of_the_first_are_opened_through_it() {
+    let (hub, laptop) = (
+        TestHost::new(Scenario::Ready),
+        TestHost::new(Scenario::Ready),
+    );
+    hub.on_the_line(&[("d-1", "Notebook")]);
+    let to = laptop.clone();
+    let mut state = window(vec![remote(&hub)]);
+    state.goes_through(Box::new(move |id| {
+        assert_eq!(id, "d-1");
+        to.named("").connect
+    }));
+    let mut rt = app(state).headless_runtime((1200.0, 900.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    let named = |rt: &Runtime<State>, key: &str| get(rt, key).and_then(|e| e.label);
+    assert_eq!(named(&rt, "connection-1").as_deref(), Some("Notebook"));
+    assert_eq!(laptop.connected(), 0);
+    click(&mut rt, "connection-1");
+    assert_eq!((laptop.connected(), hub.connected()), (1, 1));
+    // The one that was opened has a line of its own, or none: the way back stays.
+    run(&mut rt, 25.0);
+    assert!(get(&rt, "connection-1").is_some());
+    click(&mut rt, "connection-0");
+    assert_eq!(hub.connected(), 2);
+    // It went away: the list is asked for again.
+    hub.on_the_line(&[]);
+    run(&mut rt, 25.0);
+    assert!(get(&rt, "connection-1").is_none());
+}
+
+#[test]
+fn this_computer_is_opened_through_one_machine_at_a_time_and_only_from_here() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::Remote);
+    let keys = |rt: &Runtime<State>| -> Vec<String> {
+        let all = rt.elements().into_iter().filter_map(|e| e.key);
+        let mut all: Vec<_> = all.filter(|k| k.starts_with("set-through-")).collect();
+        all.dedup();
+        all
+    };
+    let all = keys(&rt);
+    let one = all.first().expect("a machine").clone();
+    let name = one.trim_start_matches("set-through-").to_string();
+    click(&mut rt, &one);
+    let on = Command::OfferThrough {
+        machine: Some(name),
+    };
+    assert_eq!(host.wrote().last(), Some(&on));
+    assert!(says(&rt, "abrem este computador"));
+    click(&mut rt, &one);
+    let off = Command::OfferThrough { machine: None };
+    assert_eq!(host.wrote().last(), Some(&off));
+    // Whoever is at another computer only looks.
+    let mut far = open_in(remote(&TestHost::new(Scenario::Ready)));
+    go(&mut far, Page::Remote);
+    assert!(get(&far, &one).is_some_and(|e| e.disabled));
+}
+
+#[test]
+fn on_a_phone_each_control_is_inside_of_its_own_line() {
+    for &page in Page::PARTS.iter().flat_map(|(_, pages)| *pages) {
+        let host = TestHost::new(Scenario::Ready);
+        let state = window(vec![host.named("a")]);
+        // As tall as the longest page, so nothing is out of the screen.
+        let mut rt = app(state).headless_runtime((390.0, 9000.0), Env::new(true, 1.0));
+        run(&mut rt, 0.5);
+        rt.update(|s, tx| form::open(s, tx.clock(), None));
+        run(&mut rt, 0.5);
+        click(&mut rt, page.key());
+        run(&mut rt, 0.6);
+        let all = rt.elements();
+        let named = |e: &&ElementInfo| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("line-") && k.contains("-of-"))
+        };
+        let lines: Vec<_> = all.iter().filter(named).collect();
+        assert!(!lines.is_empty(), "{page:?} has no lines");
+        let ends = |e: &ElementInfo| (e.rect[1], e.rect[1] + e.rect[3]);
+        let pressed = ["button", "switch", "tab", "textbox", "radio"];
+        for e in all.iter().filter(|e| pressed.contains(&e.role)) {
+            let (top, end) = ends(e);
+            for l in &lines {
+                let (from, to) = ends(l);
+                let touches = top < to - 0.5 && end > from + 0.5;
+                let inside = top >= from - 0.5 && end <= to + 0.5;
+                assert!(
+                    !touches || inside,
+                    "{page:?}: {:?} is at {top}..{end}, across the edge of {:?} ({from}..{to})",
+                    e.key,
+                    l.key
+                );
+            }
+        }
+    }
+}

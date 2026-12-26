@@ -34,6 +34,37 @@ pub struct RemoteAccess {
     pub fixed_origins: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixed_hosts: Vec<String>,
+    /// The Moe this one is opened through, while that is on (`OfferThrough`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<Through>,
+}
+
+/// This Moe on the line of the one at `machine`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Through {
+    /// Its name in the list of machines.
+    pub machine: String,
+    pub linked: bool,
+    /// Why it is not linked, in the words of who said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// The other Moe took this one off, so it does not try again by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+}
+
+/// `ListPeers`: the Moes that can be opened through this one, at `/v1/to/<id>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Peers {
+    pub peers: Vec<Peer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    /// When it came on the line.
+    pub since: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +136,16 @@ pub struct ConnectionInfo {
     pub address: String,
     /// Whether the token is still kept; without it the device has to pair again.
     pub token: bool,
+}
+
+/// What a Moe says, as text, on the line of one that offers itself through it (`/v1/link`): a device wants in. The other dials back at
+/// `/v1/link/<open>`, sends one `+` once it has read the answer to its upgrade, and serves the protocol on that connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkAsk {
+    pub open: u64,
+    pub device: String,
+    pub name: String,
+    pub scope: String,
 }
 
 /// One change to the connections (`EditConnections`).

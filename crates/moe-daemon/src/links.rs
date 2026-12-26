@@ -1,0 +1,516 @@
+//! The mesh (card MOE-1293, ADR 0192): a Moe that no device reaches opens itself through one that they do reach.
+//!
+//! The one that offers itself dials out to the other, the hub, and keeps that line open (`/v1/link`). When a device asks the hub for it
+//! (`/v1/to/<id>`), the hub says so on the line, and the Moe that offers itself dials once more (`/v1/link/<number>`) and serves the protocol
+//! on that connection as it does on its own listener. The hub only carries the bytes: it reads nothing of them, and each connection has a
+//! socket of its own, so a slow one holds nobody else.
+//!
+//! Who may do what: the hub lets in its own paired devices, with their token and scope. The Moe that offers itself takes the hub's word for
+//! who asks and with which scope, applies its own rules and limits to it (a device that comes through a hub is never the local user), and
+//! writes it in its own log. Its person turns that on at its own screen, and turning it off closes what came through.
+
+use std::collections::HashMap;
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+use moe_host::local::Stream;
+use moe_host::ws_client::{Secret, WsConfig};
+use moe_proto::{LinkAsk, Peer, Through};
+use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::protocol::{Role, WebSocketConfig};
+use tungstenite::{Message, WebSocket};
+
+use crate::audit::AuditResult;
+use crate::auth::Session;
+use crate::devbox::{self, Tunnel};
+use crate::net::{self, MAX_FRAME};
+use crate::policy::Scope;
+use crate::remote::Remote;
+
+type Ws = WebSocket<Stream>;
+
+const PING: Duration = Duration::from_secs(15);
+/// A line that said nothing for this long is gone.
+const SILENCE: Duration = Duration::from_secs(45);
+/// How long a device waits for the Moe it asked for to dial back.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// How often a thread that waits looks at whether it should end.
+const LOOK: Duration = Duration::from_millis(200);
+const STALL: Duration = Duration::from_secs(10);
+const RETRY_FIRST: Duration = Duration::from_secs(2);
+const RETRY_LAST: Duration = Duration::from_secs(30);
+/// The byte that says the one who dialled back has read the whole answer to its upgrade: what follows is the protocol's.
+const GO: u8 = b'+';
+
+fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// ---- the hub -----------------------------------------------------------------------------------------------------------------
+
+/// The Moes that offer themselves through this one.
+#[derive(Default)]
+pub struct Links(Mutex<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    last: u64,
+    online: HashMap<String, Online>,
+    waiting: HashMap<u64, Waiting>,
+}
+
+struct Online {
+    name: String,
+    since: i64,
+    /// Which arrival this is: a line that ends takes only itself off.
+    arrival: u64,
+    ask: Sender<LinkAsk>,
+    alive: Arc<AtomicBool>,
+}
+
+struct Waiting {
+    peer: String,
+    back: Sender<TcpStream>,
+}
+
+/// The way to a Moe that dialled back, good while its line is up.
+pub(crate) struct Way {
+    back: TcpStream,
+    alive: Arc<AtomicBool>,
+}
+
+impl Links {
+    pub fn peers(&self) -> Vec<Peer> {
+        let mut all: Vec<Peer> = hold(&self.0).online.iter().map(|(id, o)| Peer { id: id.clone(), name: o.name.clone(), since: o.since }).collect();
+        all.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        all
+    }
+
+    /// Asks `peer` to dial back for the device of `session`. `None` when it is not on the line or did not come in time.
+    pub(crate) fn open(&self, peer: &str, session: &Session, scope: Scope) -> Option<Way> {
+        let (back, came) = channel();
+        let (number, alive) = {
+            let mut inner = hold(&self.0);
+            inner.last += 1;
+            let number = inner.last;
+            let online = inner.online.get(peer)?;
+            let ask = LinkAsk { open: number, device: session.device_id.clone(), name: session.name.clone(), scope: scope.as_str().into() };
+            online.ask.send(ask).ok()?;
+            let alive = online.alive.clone();
+            inner.waiting.insert(number, Waiting { peer: peer.into(), back });
+            (number, alive)
+        };
+        let back = came.recv_timeout(ANSWER_WITHIN).ok();
+        hold(&self.0).waiting.remove(&number);
+        Some(Way { back: back?, alive })
+    }
+
+    /// Who waits for `number`, when it was asked of this very `peer`.
+    pub(crate) fn waits(&self, number: &str, peer: &str) -> Option<Sender<TcpStream>> {
+        let number = number.parse().ok()?;
+        let mut inner = hold(&self.0);
+        inner.waiting.get(&number).filter(|w| w.peer == peer)?;
+        inner.waiting.remove(&number).map(|w| w.back)
+    }
+
+    fn arrive(&self, session: &Session) -> (u64, Receiver<LinkAsk>, Arc<AtomicBool>) {
+        let (ask, asked) = channel();
+        let alive = Arc::new(AtomicBool::new(true));
+        let mut inner = hold(&self.0);
+        inner.last += 1;
+        let arrival = inner.last;
+        // One that was there loses its sender, and its thread ends by that.
+        // `moe-daemon devbox` pairs with this before the name.
+        let name = session.name.strip_prefix("Moe on ").unwrap_or(&session.name).to_string();
+        inner.online.insert(session.device_id.clone(), Online { name, since: moe_db::now(), arrival, ask, alive: alive.clone() });
+        (arrival, asked, alive)
+    }
+
+    fn leave(&self, peer: &str, arrival: u64) {
+        let mut inner = hold(&self.0);
+        if inner.online.get(peer).is_some_and(|o| o.arrival == arrival) {
+            inner.online.remove(peer);
+            inner.waiting.retain(|_, w| w.peer != peer);
+        }
+    }
+}
+
+/// One read of a line: `Ok(false)` when nothing came in the socket's own time.
+fn heard(ws: &mut Ws) -> Result<Option<Message>, ()> {
+    match ws.read() {
+        Ok(m) => Ok(Some(m)),
+        Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// The line of a Moe that offers itself, on the hub, until one of the two goes. The socket's read timeout is the caller's.
+pub(crate) fn serve_line(mut ws: Ws, session: &Session, links: &Links, stop: &AtomicBool, revalidate: Duration) {
+    let (arrival, asks, alive) = links.arrive(session);
+    session.auth().audit_for(session, "link", AuditResult::Ok, Some("open".into()), None);
+    tracing::info!(peer = %session.device_id, "another Moe can be opened through this one");
+    let (mut last, mut pinged, mut looked) = (Instant::now(), Instant::now(), Instant::now());
+    let why = loop {
+        if stop.load(Ordering::Acquire) {
+            break "daemon stopping";
+        }
+        let due = looked.elapsed() >= revalidate;
+        if session.is_closed() || (due && session.scope_now() != Ok(Scope::Control)) {
+            break "revoked";
+        }
+        if due {
+            looked = Instant::now();
+        }
+        match asks.try_recv() {
+            Ok(ask) => {
+                let said = serde_json::to_string(&ask).is_ok_and(|text| ws.send(Message::Text(text.into())).is_ok());
+                if !said {
+                    break "gone";
+                }
+            }
+            Err(TryRecvError::Disconnected) => break "replaced",
+            Err(TryRecvError::Empty) => {}
+        }
+        if pinged.elapsed() >= PING {
+            pinged = Instant::now();
+            if ws.send(Message::Ping(tungstenite::Bytes::new())).is_err() {
+                break "gone";
+            }
+        }
+        match heard(&mut ws) {
+            Err(()) | Ok(Some(Message::Close(_))) => break "gone",
+            Ok(Some(_)) => last = Instant::now(),
+            Ok(None) if last.elapsed() > SILENCE => break "silent",
+            Ok(None) => {}
+        }
+    };
+    alive.store(false, Ordering::Release);
+    links.leave(&session.device_id, arrival);
+    session.auth().audit_for(session, "link", AuditResult::Ok, Some(why.into()), None);
+    tracing::info!(peer = %session.device_id, why, "the other Moe is off the line");
+    net::close(&mut ws, CloseCode::Away, why);
+}
+
+/// The connection of a Moe that dialled back: once it says it is ready, the socket goes to the thread of the device that waits for it.
+pub(crate) fn hand_over(ws: Ws, waiting: &Sender<TcpStream>) {
+    let Stream::Tcp(mut tcp) = ws.into_inner() else { return };
+    let _ = tcp.set_read_timeout(Some(ANSWER_WITHIN));
+    let mut ready = [0];
+    if tcp.read_exact(&mut ready).is_ok() && ready[0] == GO {
+        let _ = waiting.send(tcp);
+    }
+}
+
+/// Carries what a device and the Moe it asked for say to each other, until one of them ends it, the device is revoked or has another scope
+/// than it came in with, or the line of the other Moe goes.
+pub(crate) fn carry(ws: Ws, way: &Way, session: &Session, scope: Scope, stop: &AtomicBool, revalidate: Duration) {
+    let Stream::Tcp(device) = ws.into_inner() else { return };
+    let mut looked = Instant::now();
+    join(&device, &way.back, || {
+        if stop.load(Ordering::Acquire) || session.is_closed() || !way.alive.load(Ordering::Acquire) {
+            return true;
+        }
+        if looked.elapsed() < revalidate {
+            return false;
+        }
+        looked = Instant::now();
+        session.scope_now() != Ok(scope)
+    });
+}
+
+/// Bytes both ways, each direction on a thread, until an end closes or `over`. A side that stops reading stops only its own pair.
+fn join(a: &TcpStream, b: &TcpStream, mut over: impl FnMut() -> bool) {
+    let ended = AtomicBool::new(false);
+    for s in [a, b] {
+        let _ = s.set_nodelay(true);
+        let _ = s.set_read_timeout(Some(LOOK));
+        let _ = s.set_write_timeout(Some(STALL));
+    }
+    let pour = |mut from: &TcpStream, mut to: &TcpStream, over: &mut dyn FnMut() -> bool| {
+        let mut buf = vec![0; 64 * 1024];
+        while !ended.load(Ordering::Acquire) && !over() {
+            match from.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if to.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                Err(_) => break,
+            }
+        }
+        ended.store(true, Ordering::Release);
+        let _ = a.shutdown(Shutdown::Both);
+        let _ = b.shutdown(Shutdown::Both);
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| pour(b, a, &mut || false));
+        pour(a, b, &mut over);
+    });
+}
+
+// ---- the Moe that offers itself ----------------------------------------------------------------------------------------------
+
+/// How the hub is reached this time: its listener as seen from here, and the token this Moe has there.
+pub struct Reached {
+    pub addr: SocketAddr,
+    pub token: Secret,
+    pub tunnel: Option<Tunnel>,
+}
+
+/// The way to the hub.
+pub struct Reach {
+    /// Asked before each attempt; it may take as long as `ssh` does.
+    pub to: Box<dyn Fn() -> Result<Reached, String> + Send>,
+    /// The hub refused the token: the next time the person turns this on, it pairs again.
+    pub forget: Box<dyn Fn() + Send>,
+}
+
+/// This Moe on the line of another one. Dropping it hangs up, and with that ends every connection that came through.
+pub struct Offer {
+    machine: String,
+    stop: Arc<AtomicBool>,
+    state: Arc<Mutex<State>>,
+}
+
+#[derive(Default)]
+struct State {
+    linked: bool,
+    since: i64,
+    problem: Option<String>,
+    stopped: bool,
+    /// How the hub was reached the last time. The way stays the same while this offer lasts, so a client of it comes back by itself.
+    hub: Option<(SocketAddr, Secret)>,
+    /// Here so that hanging up ends `ssh` even while the thread waits for it.
+    tunnel: Option<Tunnel>,
+}
+
+/// The id of the hub in the list of a Moe that offers itself: the line goes both ways.
+pub const HUB: &str = "hub";
+
+/// Why a line ended.
+enum Fell {
+    /// It may work the next time.
+    Lost(String),
+    /// The hub does not know this Moe any more: only the person here starts it again.
+    Refused(String),
+}
+
+impl Offer {
+    pub(crate) fn start(remote: Weak<Remote>, machine: String, reach: Reach) -> std::io::Result<Self> {
+        let offer = Self { machine: machine.clone(), stop: Arc::default(), state: Arc::default() };
+        let (stop, state) = (offer.stop.clone(), offer.state.clone());
+        std::thread::Builder::new().name("moe-link".into()).spawn(move || {
+            let mut wait = RETRY_FIRST;
+            while !stop.load(Ordering::Acquire) {
+                let began = Instant::now();
+                let fell = match (reach.to)() {
+                    Ok(at) => stay(&remote, &machine, at, &stop, &state),
+                    Err(why) => Fell::Lost(why),
+                };
+                let refused = matches!(fell, Fell::Refused(_));
+                let (Fell::Lost(why) | Fell::Refused(why)) = fell;
+                {
+                    let mut s = hold(&state);
+                    s.linked = false;
+                    s.tunnel = None;
+                    s.problem = Some(why.clone());
+                    s.stopped = refused;
+                    if refused {
+                        s.hub = None;
+                    }
+                }
+                tracing::info!(%machine, %why, refused, "off the line of the other Moe");
+                if refused {
+                    return (reach.forget)();
+                }
+                if began.elapsed() > SILENCE {
+                    wait = RETRY_FIRST;
+                }
+                let end = Instant::now() + wait;
+                while Instant::now() < end && !stop.load(Ordering::Acquire) {
+                    std::thread::sleep(LOOK);
+                }
+                wait = (wait * 2).min(RETRY_LAST);
+            }
+        })?;
+        Ok(offer)
+    }
+
+    /// The hub, for the window of this Moe: with the token this one has there, the person here is one of its devices.
+    pub fn hub(&self) -> Option<WsConfig> {
+        let s = hold(&self.state);
+        s.hub.as_ref().map(|(addr, token)| WsConfig::new(addr.to_string(), token.clone()))
+    }
+
+    pub(crate) fn as_peer(&self) -> Option<Peer> {
+        let s = hold(&self.state);
+        s.hub.is_some().then(|| Peer { id: HUB.into(), name: self.machine.clone(), since: s.since })
+    }
+
+    pub fn through(&self) -> Through {
+        let s = hold(&self.state);
+        Through { machine: self.machine.clone(), linked: s.linked, problem: s.problem.clone(), stopped: s.stopped }
+    }
+}
+
+impl Drop for Offer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        hold(&self.state).tunnel = None;
+    }
+}
+
+/// How the machine `host` is reached: the `ssh` of the person, and the token of this Moe there, asked for once if there is none.
+pub(crate) fn by_ssh(remote: &Weak<Remote>, host: String) -> Reach {
+    let (remote, theirs, there) = (remote.clone(), remote.clone(), host.clone());
+    let forget = move || {
+        if let Some(r) = theirs.upgrade()
+            && let Err(e) = devbox::forget(&r.tokens(), r.data_dir(), &there)
+        {
+            tracing::warn!(error = %e, "the token another Moe refused could not be forgotten");
+        }
+    };
+    // One port for as long as this lasts: whoever is on the hub through it finds it again after `ssh` starts over.
+    let port = std::cell::OnceCell::new();
+    let to = move || {
+        let (ssh, tokens, dir) = {
+            let r = remote.upgrade().ok_or("this Moe is closing")?;
+            (r.ssh(), Arc::new(r.tokens()), r.data_dir().to_path_buf())
+        };
+        let mut setup = devbox::Setup::to_reach(&ssh, &host, tokens.clone(), dir.clone()).map_err(|e| e.to_string())?;
+        setup.tunnel_local_port = port.get().copied();
+        let token = match devbox::saved_token(&tokens, &dir, &host).map_err(|e| e.to_string())?.0 {
+            Some(t) => t,
+            None => {
+                let (token, _) = devbox::pair(&setup).map_err(|e| e.to_string())?;
+                devbox::store_token(&setup, &token).map_err(|e| e.to_string())?;
+                Secret::new(&token)
+            }
+        };
+        let tunnel = devbox::open_tunnel(&setup, Some("cat")).map_err(|e| e.to_string())?;
+        let _ = port.set(tunnel.local_port);
+        Ok(Reached { addr: SocketAddr::from(([127, 0, 0, 1], tunnel.local_port)), token, tunnel: Some(tunnel) })
+    };
+    Reach { to: Box::new(to), forget: Box::new(forget) }
+}
+
+/// Dials `path` of the hub. The answer to the upgrade is the last thing the hub says before what `path` is for.
+fn dial(addr: SocketAddr, path: &str, token: &Secret) -> Result<Ws, Fell> {
+    use tungstenite::client::IntoClientRequest as _;
+    let lost = |e: String| Fell::Lost(e);
+    let tcp = TcpStream::connect_timeout(&addr, ANSWER_WITHIN).map_err(|e| lost(e.to_string()))?;
+    let _ = tcp.set_nodelay(true);
+    let _ = tcp.set_read_timeout(Some(ANSWER_WITHIN));
+    let _ = tcp.set_write_timeout(Some(STALL));
+    let mut req = format!("ws://{addr}{path}").into_client_request().map_err(|e| lost(e.to_string()))?;
+    let mut value = tungstenite::http::HeaderValue::from_str(&format!("Bearer {}", token.expose())).map_err(|_| Fell::Refused("the token is not one".into()))?;
+    value.set_sensitive(true);
+    req.headers_mut().insert("Authorization", value);
+    match tungstenite::client(req, Stream::Tcp(tcp)) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => match r.status().as_u16() {
+            401 | 403 => Err(Fell::Refused("the other Moe does not take this one any more".into())),
+            404 => Err(lost("the Moe there is older than this one; update it".into())),
+            s => Err(lost(format!("the other Moe answered HTTP {s}"))),
+        },
+        Err(e) => Err(lost(e.to_string())),
+    }
+}
+
+/// A `ssh` that was just started takes a moment to listen.
+fn dial_retrying(addr: SocketAddr, token: &Secret, stop: &AtomicBool) -> Result<Ws, Fell> {
+    let end = Instant::now() + ANSWER_WITHIN;
+    loop {
+        match dial(addr, net::LINK_PATH, token) {
+            Err(Fell::Lost(_)) if Instant::now() < end && !stop.load(Ordering::Acquire) => std::thread::sleep(LOOK),
+            other => return other,
+        }
+    }
+}
+
+fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool>, state: &Mutex<State>) -> Fell {
+    let Reached { addr, token, tunnel } = at;
+    {
+        let mut s = hold(state);
+        s.tunnel = tunnel;
+        // Hung up while `ssh` was starting: nobody else would end it.
+        if stop.load(Ordering::Acquire) {
+            s.tunnel = None;
+        }
+    }
+    let mut ws = match dial_retrying(addr, &token, stop) {
+        Ok(ws) => ws,
+        Err(fell) => return fell,
+    };
+    let _ = ws.get_ref().set_read_timeout(Some(LOOK));
+    {
+        let mut s = hold(state);
+        s.linked = true;
+        s.since = moe_db::now();
+        s.problem = None;
+        s.hub = Some((addr, token.clone()));
+    }
+    tracing::info!(%machine, "this Moe can be opened through the other one");
+    // Ends what came through when the line does, also on the way out of here.
+    struct Up(Arc<AtomicBool>);
+    impl Drop for Up {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    let up = Up(Arc::default());
+    let mut last = Instant::now();
+    loop {
+        if stop.load(Ordering::Acquire) {
+            net::close(&mut ws, CloseCode::Away, "turned off");
+            return Fell::Lost("turned off".into());
+        }
+        match heard(&mut ws) {
+            Err(()) => return Fell::Lost("the line fell".into()),
+            Ok(Some(Message::Close(f))) => {
+                let why = f.map_or_else(String::new, |f| f.reason.to_string());
+                return if why == "revoked" { Fell::Refused("the other Moe does not take this one any more".into()) } else { Fell::Lost(format!("the other Moe hung up: {why}")) };
+            }
+            Ok(Some(Message::Text(text))) => {
+                last = Instant::now();
+                let Ok(ask) = serde_json::from_str::<LinkAsk>(&text) else { continue };
+                let (remote, machine, token, over) = (remote.clone(), machine.to_string(), token.clone(), up.0.clone());
+                let work = move || answer(&remote, &machine, addr, &token, &ask, &over);
+                if let Err(e) = std::thread::Builder::new().name("moe-link-conn".into()).spawn(work) {
+                    tracing::error!(error = %e, "no thread for a device that came through the other Moe");
+                }
+            }
+            Ok(Some(_)) => last = Instant::now(),
+            Ok(None) if last.elapsed() > SILENCE => return Fell::Lost("the other Moe went silent".into()),
+            Ok(None) => {}
+        }
+        // A pong is queued by the read and goes out with the next write.
+        let _ = ws.flush();
+    }
+}
+
+/// Dials back for one device and serves it, with this Moe's own rules, for as long as the line is up.
+fn answer(remote: &Weak<Remote>, machine: &str, addr: SocketAddr, token: &Secret, ask: &LinkAsk, over: &AtomicBool) {
+    let Some(scope) = Scope::parse(&ask.scope) else { return };
+    let ws = match dial(addr, &format!("{}{}", net::BACK_PATH, ask.open), token) {
+        Ok(ws) => ws,
+        Err(Fell::Lost(why) | Fell::Refused(why)) => return tracing::info!(%machine, %why, "could not dial back for a device"),
+    };
+    let mut stream = ws.into_inner();
+    if stream.write_all(&[GO]).and_then(|()| stream.flush()).is_err() {
+        return;
+    }
+    let Some(remote) = remote.upgrade() else { return };
+    let session = remote.auth().guest_session(&ask.device, &format!("{} ({machine})", ask.name), scope);
+    let (hub, cfg) = (remote.hub().clone(), crate::remote::config(&remote));
+    drop(remote);
+    let config = WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME));
+    let ws = WebSocket::from_raw_socket(stream, Role::Server, Some(config));
+    net::serve_guest(ws, session, &hub, &cfg, over);
+}

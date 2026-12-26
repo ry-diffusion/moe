@@ -86,7 +86,7 @@ pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, end
 /// `inside` starts with [`BAR_H`] of room for it.
 pub(super) fn framed(s: &State, k: &Kit, key: &str, bar: El, inside: El) -> El {
     // With no sidebar to say it, the trouble with the connection is said here.
-    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
+    let trouble = super::alone(s, k).then(|| crate::connection::trouble(s, k));
     let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     let head = col()
         .key("head")
@@ -214,7 +214,7 @@ pub(super) fn conversation(
     window: (f32, f32),
 ) -> El {
     // With no sidebar to say it, the trouble with the connection is said here.
-    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
+    let trouble = super::alone(s, k).then(|| crate::connection::trouble(s, k));
     let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     if let Some(pane) = crate::panel::page(s)
         && let Some((key, _)) = s.model.conversation()

@@ -80,6 +80,14 @@ impl AgentPage for Driven {
     fn console(&self) -> Vec<(String, String)> {
         self.0.console()
     }
+
+    fn taken(&self) -> bool {
+        self.0.taken()
+    }
+
+    fn give_back(&self) {
+        self.0.give_back();
+    }
 }
 
 #[cfg(target_os = "macos")]

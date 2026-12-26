@@ -37,6 +37,14 @@ Envelope {
                 fixed_hosts: [
                     "other.example.com",
                 ],
+                through: Some(
+                    Through {
+                        machine: "box",
+                        linked: true,
+                        problem: None,
+                        stopped: false,
+                    },
+                ),
             },
         ),
     },

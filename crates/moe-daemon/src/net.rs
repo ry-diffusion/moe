@@ -11,6 +11,8 @@
 //! The one way in beside it is no network at all: the local channel (`crate::local`, ADR 0139) lets the host's own user in by the uid the
 //! kernel gives for the peer, and shares the loop that serves a connection.
 //!
+//! Three rows are the mesh (`crate::links`, ADR 0192): they need a device's token as `/v1` does, and lead to another Moe or from one.
+//!
 //! The address is fixed: `127.0.0.1`, and [`ensure_loopback`] refuses anything else (reach it from elsewhere through an SSH tunnel or a
 //! mesh, ADR 0049 section 7.3).
 //!
@@ -27,6 +29,11 @@ use crate::auth::Auth;
 
 /// The path of the protocol.
 pub const PATH: &str = "/v1";
+/// The line of a Moe that offers itself through this one (ADR 0192). Below it, the connection it dials back with.
+pub const LINK_PATH: &str = "/v1/link";
+pub(crate) const BACK_PATH: &str = "/v1/link/";
+/// The protocol of another Moe, through this one: its id follows.
+pub const TO_PATH: &str = "/v1/to/";
 /// The path of the pairing handshake.
 pub const PAIR_PATH: &str = "/v1/pair";
 /// The path of the browser's pairing page and its form's answer (card #543).
@@ -34,7 +41,7 @@ pub const BROWSER_PAIR_PATH: &str = "/pair";
 /// How many events the ring keeps for `resume_from` by default.
 pub const DEFAULT_RING: usize = 1024;
 /// Open connections at once, authenticated or not; the next one is refused with a 503.
-pub const MAX_CONNECTIONS: usize = 16;
+pub const MAX_CONNECTIONS: usize = 32;
 /// The most a frame may carry (ADR 0049 section 7.7). A bigger one closes the connection with 1009.
 pub const MAX_FRAME: usize = 1024 * 1024;
 
@@ -65,12 +72,21 @@ pub struct Route {
 /// (see [`crate::web`]). With no bundle configured the static rows answer 404.
 pub const ROUTES: &[Route] = &[
     Route { path: PATH, access: Access::Token },
+    Route { path: LINK_PATH, access: Access::Token },
+    Route { path: BACK_PATH, access: Access::Token },
+    Route { path: TO_PATH, access: Access::Token },
     Route { path: PAIR_PATH, access: Access::PairingCode },
     Route { path: BROWSER_PAIR_PATH, access: Access::PairingPage },
     Route { path: "/", access: Access::Static },
     Route { path: "/assets/", access: Access::Static },
     Route { path: "/icons/", access: Access::Static },
 ];
+
+impl Route {
+    fn answers(&self, path: &str) -> bool {
+        self.path == path || (self.path.len() > 1 && self.path.ends_with('/') && path.starts_with(self.path))
+    }
+}
 
 /// Which routes this server answers. The main daemon serves the token routes; `moe-daemon pair` serves only the pairing one, for as
 /// long as its code lives.
@@ -110,7 +126,7 @@ pub fn ensure_loopback(addr: SocketAddr) -> Result<SocketAddr, BindError> {
 }
 
 pub use server::{Server, start};
-pub(crate) use server::{Asked, administer, device_admin, port_command, upload_command};
+pub(crate) use server::{Asked, administer, close, device_admin, port_command, serve_guest, upload_command};
 #[cfg(unix)]
 pub(crate) use server::{Acceptor, local_connection};
 
@@ -150,6 +166,7 @@ mod server {
     use std::io::ErrorKind;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc::Sender;
     use std::sync::{Arc, Mutex};
     use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
@@ -165,6 +182,8 @@ mod server {
 
     use super::{Access, BindError, Config, MAX_CONNECTIONS, MAX_FRAME, ROUTES, Role, ensure_loopback};
     use crate::audit::{AuditEntry, AuditResult};
+    use crate::links::{self, Way};
+    use crate::remote::Remote;
     use crate::ports::{Dropped, Ports};
     use crate::auth::{Auth, AuthError, PairError, Session};
     use crate::policy::{self, Scope};
@@ -344,7 +363,7 @@ mod server {
         }
     }
 
-    fn close(ws: &mut Ws, code: CloseCode, reason: &str) {
+    pub(crate) fn close(ws: &mut Ws, code: CloseCode, reason: &str) {
         let _ = ws.close(Some(CloseFrame { code, reason: reason.to_string().into() }));
         let _ = ws.flush();
         // Read until the peer's close arrives (or a few polls pass): dropping the socket with unread frames in it would reset the
@@ -392,6 +411,12 @@ mod server {
     enum Admitted {
         Device(Session),
         Pairing,
+        /// A Moe that offers itself through this one.
+        Line(Session, Arc<Remote>),
+        /// It dialled back for the device that waits.
+        Back(Sender<TcpStream>),
+        /// A device for another Moe, and the way to it.
+        Through(Session, Scope, Way),
     }
 
     /// **The auth layer.** It is the only way past the HTTP upgrade, it runs before any route's own code, and a route has no say in it: the
@@ -400,7 +425,7 @@ mod server {
     /// (ADR 0064 item 11, card #543). `echo` receives the subprotocol the answer must repeat.
     #[allow(clippy::result_large_err)] // the error is tungstenite's: a whole HTTP response
     fn admit(cfg: &Config, req: &tungstenite::handshake::server::Request, addr: IpAddr, served: Option<SocketAddr>, echo: &mut Option<String>) -> Result<Admitted, Refusal> {
-        let Some(route) = ROUTES.iter().find(|r| r.path == req.uri().path() && cfg.role.serves(r.access)) else { return Err(http(404, None)) };
+        let Some(route) = ROUTES.iter().find(|r| r.answers(req.uri().path()) && cfg.role.serves(r.access)) else { return Err(http(404, None)) };
         let mut token_from_cookie = None;
         if let Some(origin) = req.headers().get("origin") {
             if route.access != Access::Token {
@@ -423,7 +448,7 @@ mod server {
                     None => req.headers().get("authorization").and_then(|v| v.to_str().ok()),
                 };
                 match cfg.auth.authenticate(addr, header) {
-                    Ok(s) => Ok(Admitted::Device(s)),
+                    Ok(s) => beyond(cfg, s, req.uri().path(), token_from_cookie.is_some()),
                     Err(AuthError::Blocked(ms)) => Err(http(429, Some(ms))),
                     Err(AuthError::TooManyConnections) => Err(http(429, None)),
                     Err(AuthError::Invalid | AuthError::Expired) => Err(http(401, None)),
@@ -437,6 +462,39 @@ mod server {
             // Static files and the pairing page are plain HTTP, answered before the upgrade machinery; nothing is ever upgraded on them.
             Access::Static | Access::PairingPage => Err(http(404, None)),
         }
+    }
+
+    /// Where a device that has its token goes: this Moe, or one of the ways of the mesh (ADR 0192). For another Moe it waits here until that
+    /// one dialled back, so the device's upgrade is answered only when there is somebody at the other end.
+    #[allow(clippy::result_large_err)]
+    fn beyond(cfg: &Config, session: Session, path: &str, page: bool) -> Result<Admitted, Refusal> {
+        if path == super::PATH {
+            return Ok(Admitted::Device(session));
+        }
+        let Some(remote) = cfg.remote.upgrade() else { return Err(http(404, None)) };
+        let Ok(scope) = session.scope_now() else { return Err(http(401, None)) };
+        if let Some(peer) = path.strip_prefix(super::TO_PATH) {
+            let way = remote.links().open(peer, &session, scope);
+            let result = if way.is_some() { AuditResult::Ok } else { AuditResult::Unanswered };
+            session.auth().audit_for(&session, "open_through", result, Some(format!("peer:{}", peer.chars().take(40).collect::<String>())), None);
+            return way.map(|way| Admitted::Through(session, scope, way)).ok_or_else(|| http(404, None));
+        }
+        // Only a program offers a Moe, and only one that controls this one.
+        if page || scope != Scope::Control {
+            return Err(http(403, None));
+        }
+        if path == super::LINK_PATH {
+            return Ok(Admitted::Line(session, remote));
+        }
+        let waiting = path.strip_prefix(super::BACK_PATH).and_then(|n| remote.links().waits(n, &session.device_id));
+        waiting.map(Admitted::Back).ok_or_else(|| http(404, None))
+    }
+
+    /// Serves a device that came through another Moe (ADR 0192), on the connection this one dialled back with.
+    pub(crate) fn serve_guest(ws: Ws, session: Session, hub: &Hub, cfg: &Config, stop: &AtomicBool) {
+        let _ = ws.get_ref().set_read_timeout(Some(POLL));
+        let _ = ws.get_ref().set_write_timeout(Some(WRITE_STALL));
+        serve_device(ws, session, hub, cfg, stop, &Arc::default());
     }
 
     /// The browser's four checks, in order (module [`crate::browser`]): origin allowed (403), host allowed (403), the cookie's token (401),
@@ -498,6 +556,9 @@ mod server {
         match admitted {
             Some(Admitted::Device(session)) => serve_device(ws, session, hub, cfg, stop, registry),
             Some(Admitted::Pairing) => serve_pairing(ws, peer.ip(), cfg, stop),
+            Some(Admitted::Line(session, remote)) => links::serve_line(ws, &session, remote.links(), stop, cfg.revalidate),
+            Some(Admitted::Back(waiting)) => links::hand_over(ws, &waiting),
+            Some(Admitted::Through(session, scope, way)) => links::carry(ws, &way, &session, scope, stop, cfg.revalidate),
             None => close(&mut ws, CloseCode::Policy, "unauthorized"),
         }
     }
@@ -1099,7 +1160,7 @@ mod server {
                 None => Err(ProtoError::new(ErrorCode::NotAvailable, "this Moe does not answer for its devices here")),
             };
             // The person's own look at the page is no news in the history the page shows.
-            let quiet = matches!(by, crate::auth::Actor::Local) && matches!(command, Command::GetRemoteAccess | Command::ListDeviceHistory { .. } | Command::ListConnections | Command::ListMachines);
+            let quiet = matches!(by, crate::auth::Actor::Local) && matches!(command, Command::GetRemoteAccess | Command::ListDeviceHistory { .. } | Command::ListConnections | Command::ListMachines) || matches!(command, Command::ListPeers);
             if !quiet {
                 auth.audit_by(&by, kind, if answer.is_ok() { AuditResult::Ok } else { AuditResult::Error }, target, digest);
             }

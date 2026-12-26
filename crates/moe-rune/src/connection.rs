@@ -1,7 +1,7 @@
 //! What the screen says about the connection: why something did not load, whether the link is up, and which connection is in use.
 
 use moe_kit::button::button;
-use moe_kit::containers::{ListRow, list_row};
+use moe_kit::settings::segments;
 use moe_kit::{SP_2, SP_4};
 use moe_proto::client::{Link, Refusal};
 use rune::{El, Tx, col, row, text};
@@ -23,33 +23,48 @@ pub(crate) fn why(s: &State, error: &LoadError) -> String {
     }
 }
 
-/// Under the head of the sidebar: the other connections, when there are any, and the trouble with this one. While it connects the skeletons
-/// already say that something is on its way.
+/// Above the list: the computers, when there is more than one, and the trouble with the one in use.
 pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
+    let all = [computers(s, k).map(|c| c.px(SP_4)), trouble(s, k)];
+    let mut all = all.into_iter().flatten().peekable();
+    all.peek()?;
+    Some(col().w_full().gap(SP_2).children(all))
+}
+
+/// The computers this window opens, side by side.
+pub(crate) fn computers(s: &State, k: &Kit) -> Option<El> {
+    if s.connections.len() < 2 {
+        return None;
+    }
+    let names = s.connections.iter().map(|c| match c.open_host {
+        Some(_) => s.i18n.t("this-computer"),
+        None => c.name.clone(),
+    });
+    let names: Vec<String> = names.collect();
+    let keys: Vec<String> = (0..names.len())
+        .map(|n| format!("connection-{n}"))
+        .collect();
+    let on = s.model.connection;
+    let pick = |s: &mut State, to: usize, tx: &mut Tx| {
+        s.send(tx.clock(), Event::Connect(to));
+    };
+    let called = s.i18n.t("act-group-connection");
+    let all = segments(k, "connections", &called, (&names, &keys), on, false, pick);
+    Some(row().w_full().child(all))
+}
+
+/// What is wrong with the connection. While it connects the skeletons already say that something is on its way.
+pub(crate) fn trouble(s: &State, k: &Kit) -> Option<El> {
     let i = &s.i18n;
     let why = |id: &str, why: &str| i.ta(id, &[("why", why.into())]);
     let trouble = match &s.model.link {
-        None | Some(Link::Connecting | Link::Connected { .. } | Link::Stopped) => None,
-        Some(Link::Reconnecting { .. }) => Some(i.t("rune-offline")),
-        Some(Link::Absent) => Some(i.t("rune-absent")),
-        Some(Link::Refused(Refusal::Token)) => Some(i.t("set-connect-refused-token")),
-        Some(Link::Refused(Refusal::Protocol(w))) => Some(why("set-connect-refused-protocol", w)),
-        Some(Link::Refused(Refusal::Other(w))) => Some(why("set-connect-refused-other", w)),
+        None | Some(Link::Connecting | Link::Connected { .. } | Link::Stopped) => return None,
+        Some(Link::Reconnecting { .. }) => i.t("rune-offline"),
+        Some(Link::Absent) => i.t("rune-absent"),
+        Some(Link::Refused(Refusal::Token)) => i.t("set-connect-refused-token"),
+        Some(Link::Refused(Refusal::Protocol(w))) => why("set-connect-refused-protocol", w),
+        Some(Link::Refused(Refusal::Other(w))) => why("set-connect-refused-other", w),
     };
-    if trouble.is_none() && s.connections.len() < 2 {
-        return None;
-    }
-    let mut bar = col()
-        .key("connection-bar")
-        .w_full()
-        .px(SP_4)
-        .pb(SP_2)
-        .gap(SP_2);
-    if s.connections.len() > 1 {
-        let all = (0..s.connections.len()).map(|at| pick(s, k, at));
-        let list = col().key("connections").role("list").w_full().gap(SP_2);
-        bar = bar.child(list.label(i.t("act-group-connection")).children(all));
-    }
     // What comes back by itself is said calmly; red is for what needs the person.
     let refused = matches!(s.model.link, Some(Link::Refused(_)));
     let ink = if refused {
@@ -57,10 +72,14 @@ pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
     } else {
         k.c.text_muted
     };
-    if let Some(trouble) = trouble {
-        let said = text(trouble).font(k.ty.small).color(ink).wrap().w_full();
-        bar = bar.child(row().key("connection-trouble").w_full().child(said));
-    }
+    let said = text(trouble).font(k.ty.small).color(ink).wrap().w_full();
+    let mut bar = col()
+        .key("connection-bar")
+        .w_full()
+        .px(SP_4)
+        .pb(SP_2)
+        .gap(SP_2)
+        .child(row().key("connection-trouble").w_full().child(said));
     if refused {
         bar = bar.children(way_out(s, k, "connection-retry", "connection-retry"));
     }
@@ -79,17 +98,4 @@ fn way_out(s: &State, k: &Kit, id: &str, key: &str) -> Option<El> {
         .disabled(why.is_some())
         .on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx));
     Some(row().child(button(k, key, look)))
-}
-
-fn pick(s: &State, k: &Kit, at: usize) -> El {
-    let look = ListRow {
-        title: s.connections[at].name.clone(),
-        selected: s.model.connection == at,
-        ..ListRow::default()
-    };
-    list_row(k, "connections", &format!("connection-{at}"), look).on_press(
-        move |s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::Connect(at));
-        },
-    )
 }

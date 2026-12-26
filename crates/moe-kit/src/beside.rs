@@ -268,27 +268,30 @@ pub fn share(value: f64, total: f64) -> f32 {
 
 // ---- a bar of buttons over what a pane shows ----
 
-pub fn bar(k: &Kit, key: &str, all: Vec<El>) -> El {
+pub fn bar(key: &str, all: Vec<El>) -> El {
     row()
         .key(key.to_string())
         .w_full()
         .min_h(ROW_MAIN)
-        .px(SP_4)
+        .px(SP_2)
         .py(SP_1)
-        .gap(SP_1)
+        .gap(SP_2)
         .items_center()
         .flex_wrap()
-        .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted)
         .children(all)
 }
 
-/// A field of that bar, over the room the buttons leave.
-pub fn typed(key: String, field: El) -> El {
+/// A field of that bar, over the room the buttons leave: a filled pill, as the search is.
+pub fn typed(k: &Kit, key: String, field: El) -> El {
     row()
         .key(key)
         .min_w(ADDRESS_W)
+        .h(ROW_MAIN)
         .grow(1.0)
         .shrink()
+        .items_center()
+        .radius(ROW_MAIN / 2.0)
+        .fill(roles(k).container_highest)
         .child(field.w_full())
 }
 

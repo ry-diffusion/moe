@@ -1,7 +1,7 @@
 //! What the page calls to start.
 
 use moe_i18n::Lang;
-use moe_rune::app::{Connection, State, app};
+use moe_rune::app::{Connect, Connection, State, app};
 use wasm_bindgen::prelude::*;
 
 /// Whether the back of this browser is the gesture of an iPhone or an iPad (which says it is a Mac, with fingers).
@@ -17,14 +17,17 @@ fn is_iphone() -> bool {
 /// Fills the page with the interface, reading the daemon at `url` (`wss://host/v1`).
 #[wasm_bindgen]
 pub fn start(url: String) {
-    let name = url.split('/').nth(2).unwrap_or("Moe").to_string();
-    let connect = move |waker| {
-        let client = crate::socket::connect(url.clone(), waker);
-        Box::new(client) as Box<dyn moe_proto::client::Client + Send>
+    // `dev` of `dev.example.com`; an address of numbers is said whole.
+    let host = url.split('/').nth(2).unwrap_or("Moe");
+    let first = host.split(['.', ':']).next().unwrap_or(host);
+    let name = if first.parse::<u8>().is_ok() { host } else { first };
+    let name = name.to_string();
+    let to = |url: String| -> Connect {
+        Box::new(move |waker| Box::new(crate::socket::connect(url.clone(), waker)))
     };
     let here = Connection {
         name,
-        connect: Box::new(connect),
+        connect: to(url.clone()),
         open_host: None,
     };
     let language = web_sys::window().and_then(|w| w.navigator().language());
@@ -33,6 +36,7 @@ pub fn start(url: String) {
         _ => Lang::PtBr,
     };
     let mut state = State::new(lang, vec![here]);
+    state.goes_through(Box::new(move |id| to(format!("{url}/to/{id}"))));
     state.swipe.history = !is_iphone();
     app(state).run();
 }

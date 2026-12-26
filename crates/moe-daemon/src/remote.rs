@@ -18,6 +18,7 @@ use crate::ask::Ask as _;
 use crate::audit::{AuditEntry, AuditResult};
 use crate::auth::{Actor, AdminError, Auth, DeviceView};
 use crate::cli::PairingWindow;
+use crate::links::{Links, Offer};
 use crate::net::{self, Config, Role, RootsFn, Server};
 use crate::policy::Scope;
 
@@ -45,13 +46,19 @@ fn open_listener(remote: &Arc<Remote>, port: u16, streams: crate::streams::Strea
     if remote.auth.device_count() == 0 {
         return Err(Refusal::NoDevice);
     }
-    let mut cfg = Config::new(remote.auth.clone(), Role::Main);
+    let mut cfg = config(remote);
     cfg.streams = streams;
-    cfg.project_roots = Some(remote.roots.clone());
     cfg.bundle = bundle;
     cfg.web = crate::browser::configured(remote.data_dir.clone());
-    cfg.remote = Arc::downgrade(remote);
     net::start(remote.hub.clone(), port, cfg).map_err(|e| Refusal::Bind(e.to_string()))
+}
+
+/// What a connection of a device needs of this Moe.
+pub(crate) fn config(remote: &Arc<Remote>) -> Config {
+    let mut cfg = Config::new(remote.auth.clone(), Role::Main);
+    cfg.project_roots = Some(remote.roots.clone());
+    cfg.remote = Arc::downgrade(remote);
+    cfg
 }
 
 /// The project folders of the Host, asked on the Host's thread each time a remote command names a working directory (ADR 0064 item 2). It
@@ -105,6 +112,9 @@ pub struct Remote {
     data_dir: PathBuf,
     /// The program that reaches the machines that run tasks.
     ssh: Mutex<String>,
+    /// The Moes that are opened through this one, and the one this Moe is opened through (ADR 0192).
+    links: Links,
+    offer: Mutex<Option<Offer>>,
 }
 
 impl Remote {
@@ -114,7 +124,7 @@ impl Remote {
         let data_dir = moe_host::settings::data_dir();
         // A test reaches no machine: it gives a script of its own.
         let ssh = if moe_host::IN_MEMORY_STORE { "/nonexistent/ssh" } else { "ssh" };
-        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None), pairing: Mutex::new(None), data_dir, ssh: Mutex::new(ssh.into()) })
+        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None), pairing: Mutex::new(None), data_dir, ssh: Mutex::new(ssh.into()), links: Links::default(), offer: Mutex::new(None) })
     }
 
     /// The one of a Moe with no window: the prompt is of the desktop, so only [`Remote::listen`] opens the listener (ADR 0049 section 7.1).
@@ -138,8 +148,73 @@ impl Remote {
 
     /// Closes the listener because the process ends: nobody turned it off.
     pub fn stop(&self) {
+        self.withdraw();
         let server = self.slot().take();
         drop(server);
+    }
+
+    pub fn links(&self) -> &Links {
+        &self.links
+    }
+
+    fn offer_slot(&self) -> std::sync::MutexGuard<'_, Option<Offer>> {
+        self.offer.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Lets the devices of the Moe at `machine` open this one through it, once the person here confirms. It lasts until it is turned off or
+    /// this Moe closes, like the listener. Blocks while the prompt is up.
+    pub fn offer(self: &Arc<Self>, machine: &str, reach: crate::links::Reach) -> Result<(), EnableError> {
+        let _one_at_a_time = self.enabling.try_lock().map_err(|_| EnableError::AlreadyOn)?;
+        if !self.available {
+            return Err(EnableError::Unavailable);
+        }
+        self.confirmed("Let the devices of another computer's Moe open this one", "offer_through")?;
+        self.withdraw();
+        let offer = Offer::start(Arc::downgrade(self), machine.into(), reach).map_err(|e| EnableError::Bind(e.to_string()))?;
+        *self.offer_slot() = Some(offer);
+        self.audit("offer_through", AuditResult::Ok, Some(machine.into()));
+        Ok(())
+    }
+
+    /// Hangs up, and closes what came through. No prompt, as with the listener.
+    pub fn withdraw(&self) {
+        let offer = self.offer_slot().take();
+        if offer.is_some() {
+            drop(offer);
+            self.audit("offer_through", AuditResult::Ok, Some("off".into()));
+        }
+    }
+
+    /// The Moe this one is opened through, for the window here to open it.
+    pub fn hub_of_offer(&self) -> Option<moe_host::ws_client::WsConfig> {
+        self.offer_slot().as_ref().and_then(Offer::hub)
+    }
+
+    /// Who `by` can open from here. A device of another Moe is not told of that one: it came from there.
+    pub(crate) fn peers(&self, by: &Actor) -> Vec<moe_proto::Peer> {
+        let hub = matches!(by, Actor::Local).then(|| self.offer_slot().as_ref().and_then(Offer::as_peer)).flatten();
+        hub.into_iter().chain(self.links.peers()).collect()
+    }
+
+    pub fn through(&self) -> Option<moe_proto::Through> {
+        self.offer_slot().as_ref().map(Offer::through)
+    }
+
+    /// The person's word at the system's prompt; what they were asked for `what` is in the log.
+    fn confirmed(&self, reason: &str, what: &'static str) -> Result<(), EnableError> {
+        match self.local.confirm(reason) {
+            LocalAuthResult::Approved => Ok(()),
+            LocalAuthResult::Cancelled => {
+                tracing::info!(what, "local authentication cancelled; nothing opens");
+                self.audit(what, AuditResult::Denied, Some("local auth cancelled".into()));
+                Err(EnableError::Cancelled)
+            }
+            LocalAuthResult::Failed(why) => {
+                tracing::warn!(what, %why, "local authentication failed; nothing opens");
+                self.audit(what, AuditResult::Denied, Some("local auth failed".into()));
+                Err(EnableError::AuthFailed(why))
+            }
+        }
     }
 
     pub fn auth(&self) -> &Arc<Auth> {
@@ -215,19 +290,7 @@ impl Remote {
             return Err(EnableError::NoDevice);
         }
         tracing::info!("asking the system to confirm turning the remote listener on");
-        match self.local.confirm("Turn on remote access to Moe") {
-            LocalAuthResult::Approved => {}
-            LocalAuthResult::Cancelled => {
-                tracing::info!("local authentication cancelled; the listener stays off");
-                self.audit("remote_enable", AuditResult::Denied, Some("local auth cancelled".into()));
-                return Err(EnableError::Cancelled);
-            }
-            LocalAuthResult::Failed(why) => {
-                tracing::warn!(%why, "local authentication failed; the listener stays off");
-                self.audit("remote_enable", AuditResult::Denied, Some("local auth failed".into()));
-                return Err(EnableError::AuthFailed(why));
-            }
-        }
+        self.confirmed("Turn on remote access to Moe", "remote_enable")?;
         // `open_listener` checks the devices again: the prompt can take a while and a device may have been revoked meanwhile.
         match self.listen(self.port, crate::streams::StreamsConfig::default(), crate::web::of_this_app()) {
             Ok(addr) => {

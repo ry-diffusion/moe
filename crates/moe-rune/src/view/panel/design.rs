@@ -104,7 +104,7 @@ fn bar(s: &State, k: &Kit, d: &Design) -> El {
         tool(s, k, again, None, |s, tx| act::refresh(s, tx.clock())),
         tool(s, k, play, why, |s, tx| act::preview(s, tx.clock())),
     ]);
-    look::bar(k, "design-bar", all)
+    look::bar("design-bar", all)
 }
 
 fn page(s: &State, k: &Kit, d: &Design) -> El {

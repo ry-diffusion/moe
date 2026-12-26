@@ -29,7 +29,11 @@
       ],
       "fixed_hosts": [
         "other.example.com"
-      ]
+      ],
+      "through": {
+        "machine": "box",
+        "linked": true
+      }
     }
   }
 }

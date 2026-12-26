@@ -56,7 +56,7 @@ pub(super) fn plan(idea: &str, parent: Option<&str>) -> ProjectPlan {
         parent: parent.unwrap_or("/exemplo").into(),
         steps: vec![
             "Criar a pasta do projeto, com o que o jogo precisa para começar.".into(),
-            "Abrir os primeiros cards no quadro.".into(),
+            "Abrir as primeiras issues.".into(),
             "Chamar o orquestrador com a sua ideia.".into(),
         ],
         cards: vec![card("Criar o mapa"), card("Ligar os botões")],

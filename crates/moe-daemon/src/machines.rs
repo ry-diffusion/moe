@@ -87,7 +87,7 @@ true"#
 }
 
 /// The address the user's list has for a machine: only what is on it is ever connected to.
-fn address(name: &str) -> Result<String, ProtoError> {
+pub(crate) fn address(name: &str) -> Result<String, ProtoError> {
     let hosts = remote::hosts().map_err(|e| refuse(ErrorCode::Conflict, Reason::FileUnreadable, e))?;
     hosts.get(name).cloned().ok_or_else(|| refuse(ErrorCode::NotFound, Reason::MachineNotFound, "no such machine"))
 }

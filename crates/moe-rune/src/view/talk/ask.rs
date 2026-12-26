@@ -253,11 +253,13 @@ fn form(t: Talk<'_>, at: usize, p: &Permission) -> El {
         });
     }
     let skip = button(t, "ask-skip", i.t("ask-skip"), false, off, Reply::Skip);
-    let hint = i.t(if q.multi {
-        "ask-hint-multi"
-    } else {
-        "ask-hint"
-    });
+    // It is about keys, and a phone has none.
+    let phone = moe_kit::width(k) == moe_kit::Width::Compact;
+    let hint = match (phone, q.multi) {
+        (true, _) => String::new(),
+        (_, true) => i.t("ask-hint-multi"),
+        _ => i.t("ask-hint"),
+    };
     look::form(
         k,
         FORM.into(),

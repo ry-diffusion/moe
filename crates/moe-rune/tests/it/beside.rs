@@ -771,6 +771,10 @@ fn the_notice_of_a_server_and_its_line_in_the_browser_open_its_page() {
 struct Driven {
     went: RefCell<Vec<String>>,
     loaded: Cell<bool>,
+    /// What the scripts of the actions and waits answer, and what they were asked.
+    says: RefCell<String>,
+    ran: RefCell<Vec<String>>,
+    taken: Cell<bool>,
 }
 
 struct Agents(Rc<Driven>);
@@ -786,15 +790,124 @@ impl AgentPage for Agents {
         None
     }
     fn run(&self, body: &str, done: Box<dyn FnOnce(String)>) {
-        done(if body.contains("innerWidth") {
-            r#"{"url":"http://localhost:3000/","title":"T","width":800,"height":600}"#.into()
-        } else {
-            r#"{"url":"http://localhost:3000/","title":"T","lines":["button \"Save\" [ref=e1]"],"truncated":false}"#.into()
-        });
+        self.0
+            .ran
+            .borrow_mut()
+            .push(body.lines().next().unwrap_or_default().into());
+        done(
+            if body.starts_with("const arg") && !body.contains(r#""op":"snapshot""#) {
+                self.0.says.borrow().clone()
+            } else if body.contains("innerWidth") && !body.starts_with("const arg") {
+                r#"{"url":"http://localhost:3000/","title":"T","width":800,"height":600}"#.into()
+            } else {
+                r#"{"url":"http://localhost:3000/","title":"T","lines":["button \"Save\" [ref=e1]"],"truncated":false}"#.into()
+            },
+        );
     }
     fn console(&self) -> Vec<(String, String)> {
         vec![("log".into(), "hi".into()), ("error".into(), "a\nb".into())]
     }
+    fn taken(&self) -> bool {
+        self.0.taken.get()
+    }
+    fn give_back(&self) {
+        self.0.taken.set(false);
+    }
+}
+
+/// A conversation whose agent has a page open and loaded.
+fn driving() -> (Bare, Rc<Driven>) {
+    let (_, mut w) = opened(Scenario::Beside);
+    let driven = Rc::new(Driven::default());
+    driven.loaded.set(true);
+    let made = driven.clone();
+    w.browser.agent.opens = Some(Rc::new(move |_, _, _| {
+        Ok(Some(Box::new(Agents(made.clone())) as Box<dyn AgentPage>))
+    }));
+    let open = asked(&mut w, "browser_open", json!({"url": "localhost:3000"}));
+    w.turn();
+    heard(&open).unwrap();
+    (w, driven)
+}
+
+#[test]
+fn an_action_says_what_it_did_or_why_not() {
+    let (mut w, driven) = driving();
+    let save = json!({"target": {"role": "button", "name": "Save"}});
+    *driven.says.borrow_mut() =
+        r#"{"used":{"role":"button","name":"Save","nth":0},"url":"u"}"#.into();
+    let click = asked(&mut w, "browser_click", save.clone());
+    let click = heard(&click).unwrap();
+    assert!(
+        click.starts_with("[untrusted") && click.contains(r#""name":"Save""#),
+        "{click}"
+    );
+    let ran = driven.ran.borrow().last().cloned().unwrap();
+    assert!(ran.contains(r#""op":"click""#), "{ran}");
+
+    *driven.says.borrow_mut() = r#"{"error":"the element is disabled"}"#.into();
+    let no = asked(&mut w, "browser_click", save.clone());
+    assert!(heard(&no).unwrap_err().contains("disabled"));
+    *driven.says.borrow_mut() = String::new();
+    let lost = asked(&mut w, "browser_click", save);
+    assert!(heard(&lost).unwrap_err().contains("may have happened"));
+
+    let ran = driven.ran.borrow().len();
+    for (tool, args) in [
+        ("browser_click", json!({"target": {"role": "button"}})),
+        ("browser_type", json!({"target": {"ref": "e1"}})),
+        ("browser_press", json!({"key": "F5"})),
+        (
+            "browser_select",
+            json!({"target": {"ref": "e1"}, "values": [1]}),
+        ),
+        ("browser_wait", json!({"text": "a", "url": "b"})),
+        ("browser_wait", json!({})),
+    ] {
+        let bad = asked(&mut w, tool, args);
+        assert!(heard(&bad).is_err(), "{tool}");
+    }
+    assert_eq!(driven.ran.borrow().len(), ran, "a bad call reaches no page");
+}
+
+#[test]
+fn a_wait_ends_when_it_is_met_or_late() {
+    let (mut w, driven) = driving();
+    *driven.says.borrow_mut() = r#"{"met":false,"url":"u"}"#.into();
+    let wait = asked(&mut w, "browser_wait", json!({"text": "Saved"}));
+    w.turn();
+    assert!(wait.lock().unwrap().is_none());
+    *driven.says.borrow_mut() = r#"{"met":true,"url":"u"}"#.into();
+    w.wait(1.0);
+    assert!(heard(&wait).unwrap().contains("met: true"));
+
+    *driven.says.borrow_mut() = r#"{"met":false,"url":"u"}"#.into();
+    let late = asked(
+        &mut w,
+        "browser_wait",
+        json!({"text": "Never", "timeout_ms": 2000}),
+    );
+    w.wait(40.0);
+    assert!(heard(&late).unwrap().contains("met: false"));
+}
+
+#[test]
+fn a_page_the_person_took_over_is_only_read() {
+    let (mut w, driven) = driving();
+    w.act("panel-browser");
+    *driven.says.borrow_mut() = r#"{"did":"moved the focus","url":"u"}"#.into();
+    driven.taken.set(true);
+    let tab = json!({"key": "Tab"});
+    let held = asked(&mut w, "browser_press", tab.clone());
+    assert!(heard(&held).unwrap_err().contains("took over"));
+    let open = asked(&mut w, "browser_open", json!({"url": "localhost:1"}));
+    assert!(heard(&open).unwrap_err().contains("took over"));
+    let tree = asked(&mut w, "browser_snapshot", json!({}));
+    assert!(heard(&tree).is_ok());
+
+    driven.taken.set(false);
+    let free = asked(&mut w, "browser_press", tab);
+    assert!(heard(&free).unwrap().contains("moved the focus"));
 }
 
 type Said = Arc<Mutex<Option<Result<String, String>>>>;
@@ -862,6 +975,37 @@ fn an_agent_drives_a_page_of_its_own() {
     let slow = asked(&mut w, "browser_open", json!({"url": "localhost:1"}));
     w.wait(16.0);
     assert!(heard(&slow).unwrap().contains("loaded: false"));
+}
+
+#[test]
+fn the_pane_of_the_agent_gives_back_and_closes() {
+    let host = TestHost::new(Scenario::Beside).at_rest();
+    let driven = Rc::new(Driven::default());
+    let made = driven.clone();
+    let mut state = window(vec![host.named("a")]);
+    state.browser.agent.opens = Some(Rc::new(move |_, _, _| {
+        Ok(Some(Box::new(Agents(made.clone())) as Box<dyn AgentPage>))
+    }));
+    let mut rt = app(state).headless_runtime(WINDOW, Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    rt.click("session-s0");
+    run(&mut rt, 0.5);
+    rt.update(|s, tx| {
+        let open = json!({"url": "localhost:3000"});
+        agent_browser::call(s, tx, "s0", "browser_open", &open, Box::new(|_| {}));
+        show(s, Pane::Browser);
+    });
+    driven.taken.set(true);
+    run(&mut rt, 0.5);
+    let found = broken(&rt, part);
+    assert!(found.is_empty(), "{found:#?}");
+    rt.click("web-give");
+    run(&mut rt, 0.5);
+    assert!(!driven.taken.get());
+    rt.click("web-close");
+    run(&mut rt, 0.5);
+    let gone = rt.elements();
+    assert!(gone.iter().all(|e| e.key.as_deref() != Some("web-close")));
 }
 
 #[test]

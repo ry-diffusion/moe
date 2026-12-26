@@ -4,7 +4,8 @@ use moe_kit::button::{button, small};
 use moe_kit::create as look;
 use moe_kit::feedback::{loader, skeleton};
 use moe_kit::motion::still;
-use moe_kit::{BAR_H, IDEA_LINES, SP_2};
+use moe_kit::settings::{group, line};
+use moe_kit::{BAR_H, IDEA_LINES};
 use moe_proto::{ProjectPlan, ProjectStep};
 use rune::{El, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea};
@@ -63,27 +64,18 @@ pub(super) fn screen(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .pt(BAR_H).scroll_margin(BAR_H)
+        .pt(BAR_H)
+        .scroll_margin(BAR_H)
         .scroll(ScrollSpec::default())
         .child(look::page(k, s.i18n.t(title), parts).key(stage));
     framed(s, k, "create-page", bar, page)
 }
 
-/// Where the project goes, when that is known, and the way to change it.
-fn place(s: &State, k: &Kit, parent: Option<&str>) -> El {
-    let said = parent.map(|p| format!("{}: {p}", s.i18n.t("create-where")));
-    let said = said.map(|w| look::said(k, w));
-    let change = quiet(
-        k,
-        "idea-folder",
-        s.i18n.t("create-change"),
-        create::change_folder,
-    );
-    col()
-        .w_full()
-        .gap(SP_2)
-        .children(said)
-        .child(look::line(vec![change]))
+/// The way to change where the project goes.
+fn folder(s: &State, k: &Kit) -> El {
+    small(k, "idea-folder", s.i18n.t("create-change"), |b| {
+        b.on_press(create::change_folder)
+    })
 }
 
 fn idea(s: &State, k: &Kit) -> Vec<El> {
@@ -108,19 +100,20 @@ fn idea(s: &State, k: &Kit) -> Vec<El> {
         .variant(ButtonVariant::Submit)
         .disabled(empty)
         .on_press(create::see_plan);
-    let own = quiet(k, "idea-own-folder", i.t("create-advanced"), |s, tx| {
-        if let Some(add) = crate::actions::find("project-add") {
-            add.press(s, tx);
-        }
+    let own = small(k, "idea-own-folder", i.t("create-advanced"), |b| {
+        b.on_press(|s: &mut State, tx: &mut Tx| {
+            if let Some(add) = crate::actions::find("project-add") {
+                add.press(s, tx);
+            }
+        })
     });
-    let mut parts = vec![
-        look::said(k, i.t("create-sub")),
-        look::boxed(k, area.build(k).key("idea").w_full()),
-        look::said(k, i.t("create-examples")),
-        look::line(examples.collect()),
-        place(s, k, s.model.create.parent.as_deref()),
-        look::line(vec![button(k, "idea-plan", go)]),
-    ];
+    let area = area.build(k).key("idea").w_full();
+    let foot = vec![folder(s, k), button(k, "idea-plan", go)];
+    let mut parts = vec![look::said(k, i.t("create-sub")), look::boxed(k, area, foot)];
+    let parent = s.model.create.parent.as_deref();
+    parts.extend(parent.map(|p| look::said(k, format!("{}: {p}", i.t("create-where")))));
+    parts.push(look::said(k, i.t("create-examples")));
+    parts.push(look::line(examples.collect()));
     parts.push(look::line(vec![own]));
     parts.extend(offline(s, k));
     parts
@@ -128,17 +121,19 @@ fn idea(s: &State, k: &Kit) -> Vec<El> {
 
 fn planned(s: &State, k: &Kit, plan: &ProjectPlan) -> Vec<El> {
     let i = &s.i18n;
-    // Two sentences with no full stop of their own: a line each.
+    let steps = plan.steps.iter().enumerate();
+    let mut lines: Vec<El> = steps
+        .map(|(at, step)| look::numbered(k, at + 1, step.clone()))
+        .collect();
+    let at = format!("{}/{}", plan.parent, plan.name);
+    lines.push(line(k, i.t("create-where"), Some(at), Some(folder(s, k))));
+    let (title, hint) = (i.t("create-plan-title"), i.t("create-plan-sub"));
     let mut parts = vec![
         look::said(k, s.model.create.of.clone()).color(k.c.text_base),
-        look::said(k, i.t("create-plan-title")),
-        look::said(k, i.t("create-plan-sub")),
+        group(k, "idea-steps", title, Some(hint), lines),
     ];
-    let steps = plan.steps.iter().enumerate();
-    parts.extend(steps.map(|(at, step)| look::numbered(k, at + 1, step.clone())));
-    let folder = format!("{}/{}", plan.parent, plan.name);
-    parts.push(place(s, k, Some(&folder)));
     let go = Button::new(i.t("create-go"))
+        .variant(ButtonVariant::Submit)
         .disabled(s.model.cut_off())
         .on_press(create::confirm);
     let edit = quiet(k, "idea-edit", i.t("create-edit"), |s, tx| {
@@ -263,7 +258,7 @@ fn step(s: &State, k: &Kit, at: usize, step: &ProjectStep) -> El {
     } else {
         step.title.clone()
     };
-    look::step(k, format!("setup-step-{at}"), title, done, parts)
+    look::step(k, format!("setup-step-{at}"), (at + 1, title), done, parts)
 }
 
 /// What is left to the person, after the project was made.

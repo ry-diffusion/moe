@@ -176,6 +176,7 @@ pub(crate) fn is_about(surface: Surface) -> bool {
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     let mut changed = false;
     s.model.set.watches = s.settings.page == Some(Page::Machines);
+    s.model.set.watches_line = s.settings.page == Some(Page::Remote);
     let ended = |id: u64, s: &State| !s.model.pending.iter().any(|p| p.id == id);
     let (over, sent) = std::mem::take(&mut s.settings.sent)
         .into_iter()

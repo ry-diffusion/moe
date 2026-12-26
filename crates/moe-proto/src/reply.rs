@@ -9,7 +9,7 @@ use crate::board::{
     Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, GithubPreview,
     GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, Symbols, Watchers, Worktrees,
 };
-use crate::devices::{Connections, DeviceHistory, PairingCode, RemoteAccess};
+use crate::devices::{Connections, DeviceHistory, PairingCode, Peers, RemoteAccess};
 use crate::group::{Group, ProjectCreated, ProjectPlan, ProjectSetup};
 use crate::machines::{MachineSetup, MachineTest, Machines, PluginCreated, Plugins};
 use crate::panels::{BlastRadius, Changes, Design, DesignComments, DesignImage, DesignLayers, DiskSizes, FileDiff, MachineUse, PluginActed, PluginUi, PluginView, ProcessEnded, ProjectTasksReply, PullRequestPage, SideChat, TaskStarted, TermScreen, TermTabs};
@@ -101,6 +101,7 @@ pub enum Reply {
     PairingCode(PairingCode),
     DeviceHistory(DeviceHistory),
     Connections(Connections),
+    Peers(Peers),
     Machines(Machines),
     MachineTest(MachineTest),
     MachineSetup(MachineSetup),
@@ -196,6 +197,7 @@ impl Reply {
         "pairing_code",
         "device_history",
         "connections",
+        "peers",
         "machines",
         "machine_test",
         "machine_setup",
@@ -289,6 +291,7 @@ impl Reply {
             Reply::PairingCode(_) => "pairing_code",
             Reply::DeviceHistory(_) => "device_history",
             Reply::Connections(_) => "connections",
+            Reply::Peers(_) => "peers",
             Reply::Machines(_) => "machines",
             Reply::MachineTest(_) => "machine_test",
             Reply::MachineSetup(_) => "machine_setup",
@@ -411,6 +414,7 @@ responses! {
     PairingCode(PairingCode) = "pairing_code",
     DeviceHistory(DeviceHistory) = "device_history",
     Connections(Connections) = "connections",
+    Peers(Peers) = "peers",
     Machines(Machines) = "machines",
     MachineTest(MachineTest) = "machine_test",
     MachineSetup(MachineSetup) = "machine_setup",

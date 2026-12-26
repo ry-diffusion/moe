@@ -87,6 +87,7 @@ pub fn group(k: &Kit, key: &str, title: String, hint: Option<String>, lines: Vec
     let last = lines.len().saturating_sub(1);
     let lines = lines.into_iter().enumerate().map(|(n, line)| {
         row()
+            .key(format!("line-{n}-of-{key}"))
             .w_full()
             .min_h(SET_LINE_H)
             .items_center()
@@ -134,24 +135,18 @@ pub fn marked(
         .gap(SP_1)
         .child(title.wrap().wrap_anywhere().w_full())
         .children(hint.map(|h| said(k, h, k.c.text_muted)));
-    let start = row()
-        .grow(1.0)
-        .shrink()
-        .min_w(SET_WORDS_MIN)
-        .gap(SP_3)
-        .items_center()
-        .children(mark)
-        .child(words);
+    let start = row().gap(SP_3).items_center().children(mark).child(words);
     if width(k) == Width::Compact {
-        // One under the other, each is as high as what is in it, and a control wider than the screen scrolls inside of its own line.
-        let still = |e: El| e.grow(0.0).shrink_by(0.0);
-        let control = control.map(|c| still(row().w_full().min_w(0.0).child(c)));
+        // One under the other, each as high as what is in it: nothing here grows, for in a column that is its height. A control wider than
+        // the screen scrolls inside of its own line.
+        let control = control.map(|c| row().w_full().min_w(0.0).child(c));
         return col()
             .w_full()
             .gap(SP_2)
-            .child(still(start.w_full()))
+            .child(start.w_full())
             .children(control);
     }
+    let start = start.grow(1.0).shrink().min_w(SET_WORDS_MIN);
     row()
         .w_full()
         .flex_wrap()

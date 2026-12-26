@@ -11,7 +11,7 @@ use super::{
     Ask, State, To, copies, doubts, faint, flag, form, input, press, save, sends, shown, stale,
     warns, write,
 };
-use crate::settings::{Code, Paired};
+use crate::settings::{Code, OTHER_MOES, Paired};
 use crate::tree::unix_now;
 
 const CONTROL: &str = "control";
@@ -43,6 +43,7 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
     out.push(access(s, k, of));
     out.push(pairing(s, k, of));
     out.push(paired(s, k, of, devices));
+    out.extend(OTHER_MOES.then(|| through(s, k, of)));
     out.push(phone(s, k, of));
     out.push(web(s, k, of));
     out.extend(history(s, k));
@@ -84,6 +85,55 @@ fn access(s: &State, k: &Kit, of: &RemoteAccess) -> El {
     ];
     let hint = Some(i.t("set-remote-hint"));
     group(k, "set-remote", i.t("set-remote-conn"), hint, lines)
+}
+
+/// The machine whose Moe opens this one for its own devices (ADR 0192). One at a time: another takes its place.
+fn through(s: &State, k: &Kit, of: &RemoteAccess) -> El {
+    let i = &s.i18n;
+    let now = of.through.as_ref();
+    let leaves = |command: &Command| s.model.any_leaves(|c| c == command);
+    let all = s.model.set.machines.shown().map(|m| &m.machines[..]);
+    let all = all.unwrap_or_default();
+    let mut lines: Vec<El> = Vec::new();
+    for m in all {
+        let on = now.is_some_and(|t| t.machine == m.name);
+        let command = Command::OfferThrough {
+            machine: (!on).then(|| m.name.clone()),
+        };
+        let state = match now.filter(|_| on) {
+            None if leaves(&command) => i.t("set-remote-asking"),
+            None => i.t("set-through-off"),
+            Some(t) if t.linked => i.t("set-through-on"),
+            Some(t) => match &t.problem {
+                None => i.t("set-through-trying"),
+                Some(why) => {
+                    let id = if t.stopped {
+                        "set-through-stopped"
+                    } else {
+                        "set-through-problem"
+                    };
+                    i.ta(id, &[("why", why.as_str().into())])
+                }
+            },
+        };
+        let off = !s.model.local || !of.available || leaves(&command);
+        let look = Switch::new(on)
+            .label(m.name.clone())
+            .hide_label()
+            .disabled(off)
+            .on_toggle_tx(move |s: &mut State, tx: &mut Tx| {
+                write(s, tx.clock(), command.clone());
+            });
+        let control = switch(k, &format!("set-through-{}", m.name), look);
+        lines.push(line(k, m.name.clone(), Some(state), Some(control)));
+    }
+    lines.push(if all.is_empty() {
+        faint(k, i.t("set-through-none"))
+    } else {
+        warns(k, i.t("set-through-warning"))
+    });
+    let hint = Some(i.t("set-through-hint"));
+    group(k, "set-through", i.t("set-through"), hint, lines)
 }
 
 /// The address a phone opens, once the person said it.

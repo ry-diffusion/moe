@@ -72,6 +72,8 @@ pub fn need(c: &Command) -> Need {
         | Command::GetGithubBoard { .. }
         // Card MOE-1175.
         | Command::ListMachineWorkers
+        // Card MOE-1293: the names of the Moes that offer themselves here; opening one takes the scope the device has.
+        | Command::ListPeers
         // Card MOE-1219: names of engines and models only.
         | Command::ListEngines
         | Command::Ping => Need::Read,
@@ -187,7 +189,7 @@ pub fn need(c: &Command) -> Need {
         // Card MOE-1224: writing them (ADR 0049 section 7.12).
         Command::SetPreference { .. } | Command::EditAccounts { .. } | Command::EditBots { .. } | Command::EditPermissions { .. } | Command::SetRuleFile { .. } => Need::LocalOnly,
         // Card MOE-1224: opening the door, and who may come in. A device still takes another off, or itself, with `RevokeDevice` (ADR 0064).
-        Command::SetRemoteAccess { .. } | Command::PairDevice { .. } | Command::StopPairing | Command::RevokeAllDevices | Command::SetWebAccess { .. } | Command::EditConnections { .. } | Command::TestConnection { .. } => Need::LocalOnly,
+        Command::SetRemoteAccess { .. } | Command::PairDevice { .. } | Command::StopPairing | Command::RevokeAllDevices | Command::SetWebAccess { .. } | Command::EditConnections { .. } | Command::TestConnection { .. } | Command::OfferThrough { .. } => Need::LocalOnly,
         // Card MOE-1224: a machine of the list gets the user's code, and a plugin runs with what it was given (ADR 0049 section 7.12).
         Command::EditMachines { .. } | Command::SetMachineSlots { .. } | Command::TestMachine { .. } | Command::GetMachineSetup { .. } => Need::LocalOnly,
         Command::SetPluginEnabled { .. } | Command::OpenPluginsFolder | Command::CreatePlugin { .. } => Need::LocalOnly,

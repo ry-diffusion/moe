@@ -168,16 +168,15 @@ pub fn remark(k: &Kit, said: String) -> El {
 }
 
 /// The tabs of the terminal, with what is done to them at the end.
-pub fn strip(k: &Kit, tabs: El, ends: Vec<El>) -> El {
+pub fn strip(tabs: El, ends: El) -> El {
     row()
         .w_full()
         .px(SP_2)
         .py(SP_1)
-        .gap(SP_1)
+        .gap(SP_2)
         .items_center()
-        .fill(k.c.bg_deep)
         .child(tabs.grow(1.0).shrink().min_w(0.0))
-        .children(ends)
+        .child(ends)
 }
 
 /// One of them: a name of the shell's, crossed out once it ended.

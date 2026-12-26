@@ -46,7 +46,7 @@ pub(super) fn composer(
     let running = s.model.running();
     let field = TextArea::new(&draft.text)
         .label(i.t("composer-label"))
-        .placeholder(placeholder(s, id, wide))
+        .placeholder(placeholder(s, id, (wide, width(k) == Width::Compact)))
         .on_edit_opt(|s: &mut State| s.model.draft_mut().map(|d: &mut Draft| &mut d.text))
         .on_submit(|s: &mut State, tx: &mut Tx| submit(s, tx, false))
         .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| typed(s, ev, tx))
@@ -349,13 +349,19 @@ pub(super) fn map(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     );
 }
 
-fn placeholder(s: &State, id: &str, wide: bool) -> String {
+fn placeholder(s: &State, id: &str, (wide, phone): (bool, bool)) -> String {
     let title = s.model.session(id).filter(|_| wide);
     title.map_or_else(
         || {
             let example = s.i18n.t("suggest-example");
             let said = s.model.suggested(&example).map(str::to_string);
-            said.unwrap_or_else(|| s.i18n.t("composer-placeholder"))
+            // One line, on a phone too.
+            let words = if phone {
+                "composer-placeholder-short"
+            } else {
+                "composer-placeholder"
+            };
+            said.unwrap_or_else(|| s.i18n.t(words))
         },
         |i| {
             let name = i.title.as_str().into();

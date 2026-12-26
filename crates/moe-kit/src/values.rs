@@ -241,6 +241,11 @@ pub const AGENT_PAGE: (f32, f32) = (1280.0, 800.0);
 pub const OUT_OF_SIGHT: f32 = -10_000.0;
 /// The seconds an agent waits for a page to load.
 pub const AGENT_PAGE_WAIT: f64 = 15.0;
+/// `browser_wait`, in seconds: how long with no `timeout_ms`, the longest it takes, and how often the page is asked.
+pub const AGENT_WAIT: f64 = 10.0;
+pub const AGENT_WAIT_MAX: f64 = 30.0;
+pub const AGENT_POLL: f64 = 0.1;
+pub const MS_PER_SECOND: f64 = 1000.0;
 /// The column of members at the right of a group chat (`group_view.rs`).
 pub const MEMBERS_W: f32 = z(248.0);
 /// The least the conversation keeps beside that column; with less, the column comes over it when asked for.

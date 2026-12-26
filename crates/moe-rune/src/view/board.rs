@@ -61,7 +61,8 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(side)
-        .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+        .pt(BAR_H + SP_2)
+        .scroll_margin(BAR_H)
         .pb(room)
         .gap(SP_3)
         .scroll(ScrollSpec::default())
@@ -297,7 +298,7 @@ fn orchestrator(s: &State, k: &Kit) -> El {
     let ask = ask.unwrap_or_default();
     let field = TextInput::new(&s.board.ask)
         .label(ask.clone())
-        .placeholder(s.i18n.t("board-ask-hint"))
+        .placeholder(s.i18n.t(board::ask_hint(k)))
         .width(None)
         .on_edit(|s: &mut State| &mut s.board.ask)
         .on_submit(|s: &mut State, tx: &mut Tx| {

@@ -541,7 +541,7 @@ mod tests {
     /// ADR 0190: the browser is for the agents of a project, never for a bot or a caller nobody proved.
     #[test]
     fn only_project_agents_use_the_browser() {
-        for tool in ["browser_open", "browser_snapshot", "browser_console"] {
+        for tool in ["browser_open", "browser_snapshot", "browser_console", "browser_click", "browser_type", "browser_press", "browser_select", "browser_wait"] {
             for role in [BOT, BOT_BOARD, UNTRUSTED, "something-new"] {
                 assert!(tool_allowed(role, tool, None, None).is_err(), "{role} {tool}");
             }

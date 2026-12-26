@@ -3,8 +3,10 @@
 use moe_kit::beside as look;
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::check::CUT;
+use moe_kit::floating::toolbar;
 use moe_kit::icons;
-use rune::{El, Icon, Tx, col};
+use moe_kit::nav::tight;
+use rune::{El, Icon, Tx, col, text};
 use rune_kit::{IconButton, Kit, TextInput};
 
 use crate::agent_browser as agents;
@@ -24,6 +26,8 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
     let words = TextInput::new(&b.address)
         .label(i.t("web-address"))
         .placeholder(i.t("web-address"))
+        .width(None)
+        .plain()
         .on_edit(|s: &mut State| &mut s.browser.address)
         .on_submit(|s: &mut State, tx: &mut Tx| act::go(s, tx.clock()));
     let picks = if b.picking {
@@ -38,22 +42,43 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
     };
     let outside = act::outside(s).is_none();
     let agent = agents::of_open(s);
-    let turn = agent.map(|(_, own)| {
-        let name = if own { "web-agent" } else { "web-own" };
+    let turn = agent.as_ref().map(|a| {
+        let name = if a.own { "web-agent" } else { "web-own" };
         tool("web-agent", &icons::LAPTOP, name, false, |s, _| {
             agents::switch(s)
         })
     });
-    if let Some((slot, false)) = agent {
-        let bar = look::bar(k, "web-bar", turn.into_iter().collect());
+    if let Some(a) = agent.filter(|a| !a.own) {
+        let said = match &a.last {
+            Some((words, what)) => i.ta(words, &[("what", what.as_str().into())]),
+            None => String::new(),
+        };
+        let said = text(said).font(k.ty.small).color(k.c.text_faint);
+        let mut bar: Vec<El> = turn.into_iter().collect();
+        bar.push(said.truncate().grow(1.0).shrink().trace_name(CUT));
+        if a.taken {
+            bar.push(small(k, "web-give", i.t("web-give"), |b| {
+                b.on_press(|s: &mut State, _: &mut Tx| agents::give_back(s))
+            }));
+        }
+        bar.push(tool(
+            "web-close",
+            &icons::X,
+            "web-close-page",
+            false,
+            |s, _| agents::close(s),
+        ));
+        let bar = look::bar("web-bar", bar);
+        let taken = a.taken.then(|| look::note(k, i.t("web-taken")));
         return col()
             .w_full()
             .h_full()
             .min_h(0.0)
             .child(bar)
-            .child(look::page(slot));
+            .children(taken)
+            .child(look::page(a.slot));
     }
-    let mut bar = vec![
+    let ways = vec![
         tool("web-back", &icons::CARET_LEFT, "web-back", none, |s, _| {
             act::turn(s, Go::Back)
         }),
@@ -75,21 +100,28 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
                 act::turn(s, Go::Reload);
             },
         ),
-        // A long address goes along as it is typed in.
-        look::typed(format!("web-address-{key}"), words.build(k)).trace_name(CUT),
-        tool("web-pick", picking, picks, none, |s, _| act::pick(s)),
-        tool(
-            "web-outside",
-            &icons::ARROW_SQUARE_OUT,
-            "web-outside",
-            outside,
-            |s, tx| {
-                act::open_outside(s, tx.clock());
-            },
-        ),
     ];
-    bar.extend(turn);
-    let bar = look::bar(k, "web-bar", bar);
+    // With no room for both, the one that needs a page on the screen waits for it.
+    let pick =
+        (!none || !tight(k)).then(|| tool("web-pick", picking, picks, none, |s, _| act::pick(s)));
+    let open = tool(
+        "web-outside",
+        &icons::ARROW_SQUARE_OUT,
+        "web-outside",
+        outside,
+        |s, tx| {
+            act::open_outside(s, tx.clock());
+        },
+    );
+    let does: Vec<El> = pick.into_iter().chain([open]).chain(turn).collect();
+    let name = i.t("web-address");
+    let bar = vec![
+        toolbar(k, "web-ways", name.clone(), ways),
+        // A long address goes along as it is typed in.
+        look::typed(k, format!("web-address-{key}"), words.build(k)).trace_name(CUT),
+        toolbar(k, "web-tools", name, does),
+    ];
+    let bar = look::bar("web-bar", bar);
     let under = match b.slot() {
         Some(slot) => look::page(slot),
         None => look::scrolls(&format!("web-start-{key}"), start(s, k)),

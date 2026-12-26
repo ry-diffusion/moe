@@ -13,11 +13,13 @@ use moe_app::launch::{self, Claim};
 use moe_app::local_auth::NativeAuth;
 use moe_core::last_view::ScrollMark;
 use moe_daemon::owner::{As, Running, start};
+use moe_daemon::remote::Remote;
 use moe_host::actor::HostHandle;
 use moe_host::orchestra::state::WindowQuiet;
 use moe_host::store;
+use moe_host::ws_client::{Secret, WsClient, WsConfig};
 use moe_i18n::{I18n, Lang};
-use moe_rune::app::{Connection, State, app, limit_pictures, see_through};
+use moe_rune::app::{Connect, Connection, State, app, limit_pictures, see_through};
 use moe_rune::watch::{Place, Seen};
 
 /// Owns the store and shows it.
@@ -246,6 +248,7 @@ pub fn run(args: &[String]) -> Result<()> {
     )?;
     let host = running.handle();
     let connect = running.clients();
+    let remote = running.remote().as_ref().ok().cloned();
     *RUNNING.lock().unwrap_or_else(PoisonError::into_inner) = Some(running);
     desk.serves(host.clone());
     #[cfg(unix)]
@@ -273,6 +276,10 @@ pub fn run(args: &[String]) -> Result<()> {
         open_host: Some(Box::new(|| ())),
     };
     let mut state = State::new(lang, vec![here]);
+    if let Some(remote) = remote {
+        // Only the hub of this Moe's own line can be opened from this window (ADR 0192).
+        state.goes_through(Box::new(move |_| through(remote.clone())));
+    }
     state.disk = disk(open);
     state.browser.opens = pages();
     state.browser.agent.opens = agent_pages();
@@ -334,4 +341,13 @@ mod tests {
             }
         }
     }
+}
+
+/// What reaches the Moe this one is on the line of. While there is no way to it, it is as a Moe that does not answer.
+fn through(remote: Arc<Remote>) -> Connect {
+    Box::new(move |waker| {
+        let nowhere = || WsConfig::new("127.0.0.1:1", Secret::new(""));
+        let cfg = remote.hub_of_offer().unwrap_or_else(nowhere);
+        Box::new(WsClient::connect(cfg, Some(waker)))
+    })
 }

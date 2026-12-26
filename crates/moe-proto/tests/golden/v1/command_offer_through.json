@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "offer_through",
+  "data": {
+    "machine": "box"
+  }
+}

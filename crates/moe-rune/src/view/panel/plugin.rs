@@ -71,7 +71,7 @@ fn tabs(s: &State, k: &Kit) -> Option<El> {
             let look = pick(k, format!("plugin-tab-{n}"), v.title.clone(), on);
             look.on_press(move |s: &mut State| plugins::show(s, plugin.clone(), id.clone()))
         });
-        look::bar(k, "plugin-tabs", one.collect())
+        look::bar("plugin-tabs", one.collect())
     })
 }
 

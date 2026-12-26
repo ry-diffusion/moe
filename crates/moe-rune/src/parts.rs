@@ -98,6 +98,10 @@ const OTHERS: &[Part] = &[
     Part::new("web-reload"),
     Part::new("web-pick"),
     Part::new("web-outside"),
+    // The page of an agent.
+    Part::new("web-agent"),
+    Part::new("web-give"),
+    Part::new("web-close"),
     // The plugins.
     Part::theirs("agent-band-line"),
     // The manager.
@@ -337,6 +341,7 @@ const MANY: &[Part] = &[
     Part::theirs("file-in-"),
     Part::theirs("folder-in-"),
     Part::new("tb-progress"),
+    Part::new("tb-slow-io"),
     Part::theirs("tb-progress-x-"),
     Part::new("setup-copy-"),
     Part::new("setup-ok-"),

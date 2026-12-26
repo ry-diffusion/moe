@@ -56,6 +56,8 @@ use crate::{create, group};
 /// Makes a client. It is called on the interface's thread, so it must return at once: a connector starts its own thread and calls the waker when
 /// something arrived or the link changed. It is called again each time the person comes back to the connection.
 pub type Connect = Box<dyn Fn(Waker) -> Box<dyn Client + Send>>;
+/// Makes what reaches the Moe of this id through the first connection (ADR 0192).
+pub type Through = Box<dyn Fn(&str) -> Connect>;
 
 /// A Host this window can show. How to reach it (address, pairing, token) is known only to `connect` (ADR 0138 item 4).
 pub struct Connection {
@@ -279,6 +281,7 @@ pub struct State {
     /// The surface of what floats over the conversation (ADR 0176). `Solid` here takes the glass out of the whole app.
     pub glass: Glass,
     pub(crate) connections: Vec<Connection>,
+    through: Option<Through>,
     pub(crate) open_first: Option<String>,
     /// The column of who works on the project was turned away.
     pub team_hidden: bool,
@@ -357,6 +360,12 @@ fn fit(decoder: &ImageCache, img: &Img, most: [f32; 2]) -> Image {
 type Told = (&'static str, Result<(), String>);
 
 impl State {
+    /// The other Moes that are on the line of the first connection are connections too.
+    pub fn goes_through(&mut self, through: Through) {
+        self.model.goes_through = true;
+        self.through = Some(through);
+    }
+
     /// The window starts on the first connection.
     pub fn new(lang: Lang, connections: Vec<Connection>) -> Self {
         Self {
@@ -409,6 +418,7 @@ impl State {
             reduce_motion: false,
             glass: Glass::Frosted,
             connections,
+            through: None,
             open_first: None,
             team_hidden: false,
             inbox: false,
@@ -646,6 +656,19 @@ impl State {
                         tracing::error!(to, "there is no such connection");
                     }
                 }
+                Effect::Peers => {
+                    let Some(through) = &self.through else {
+                        continue;
+                    };
+                    // They are asked for while the first one is in use, so nobody is on one of those that go.
+                    self.connections.truncate(1);
+                    let peers = self.model.peers.shown().into_iter().flatten();
+                    self.connections.extend(peers.map(|p| Connection {
+                        name: p.name.clone(),
+                        connect: through(&p.id),
+                        open_host: None,
+                    }));
+                }
                 Effect::Decode(picture, img) => {
                     if let Some(image) = self.decode(&picture, &img) {
                         self.images.insert(picture.clone(), image);
@@ -778,6 +801,7 @@ pub fn app(state: State) -> App<State> {
         families: icons::FAMILIES,
         scenes: &[
             ("ready", |s| fixture::scene(s, Scenario::Ready, false)),
+            ("computers", fixture::computers),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
             ("card", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| {

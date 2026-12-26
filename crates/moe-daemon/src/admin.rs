@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use moe_host::token_store::StoreError;
 use moe_host::ws_client::{Link, Refusal as LinkRefusal, Secret, WsClient, WsConfig};
-use moe_proto::{Command, ConnectionEdit, ConnectionInfo, Connections, DeviceAction, DeviceHistory, ErrorCode, PairingCode, ProtoError, Reason, RemoteAccess, Reply, WebAccess};
+use moe_proto::{Command, ConnectionEdit, ConnectionInfo, Connections, DeviceAction, DeviceHistory, ErrorCode, PairingCode, Peers, ProtoError, Reason, RemoteAccess, Reply, WebAccess};
 
 use crate::auth::{Actor, AdminError};
 use crate::browser::{self, WebPolicy};
@@ -34,6 +34,8 @@ pub(crate) fn is_admin_command(cmd: &Command) -> bool {
             | Command::ListConnections
             | Command::EditConnections { .. }
             | Command::TestConnection { .. }
+            | Command::ListPeers
+            | Command::OfferThrough { .. }
     ) || crate::machines::is_machine_command(cmd)
 }
 
@@ -60,12 +62,19 @@ pub fn answer(remote: &std::sync::Arc<Remote>, by: &Actor, cmd: &Command) -> Res
         Command::SetRemoteAccess { on: true } => match remote.enable() {
             Ok(_) => Ok(Reply::Ack),
             Err(EnableError::AlreadyOn) if remote.addr().is_some() => Ok(Reply::Ack),
-            Err(EnableError::AlreadyOn) => Err(ProtoError::new(ErrorCode::Busy, "the computer is already asking for the confirmation")),
-            Err(EnableError::Unavailable) => Err(refuse(ErrorCode::NotAvailable, Reason::RemoteUnavailable, "this Moe opens remote access only when it is started with --listen")),
-            Err(EnableError::NoDevice) => Err(refuse(ErrorCode::Conflict, Reason::NoDevicePaired, "no device is paired; pair one first")),
-            Err(EnableError::Cancelled | EnableError::AuthFailed(_)) => Err(refuse(ErrorCode::Forbidden, Reason::NotConfirmed, "the person at the computer did not confirm")),
-            Err(EnableError::Bind(e)) => Err(failed(e)),
+            Err(e) => Err(not_enabled(e)),
         },
+        Command::ListPeers => Ok(Peers { peers: remote.peers(by) }.into()),
+        Command::OfferThrough { machine: None } => {
+            remote.withdraw();
+            Ok(Reply::Ack)
+        }
+        Command::OfferThrough { machine: Some(machine) } => {
+            may_connect()?;
+            let host = crate::machines::address(machine)?;
+            let reach = crate::links::by_ssh(&std::sync::Arc::downgrade(remote), host);
+            remote.offer(machine, reach).map(|()| Reply::Ack).map_err(not_enabled)
+        }
         Command::PairDevice { scope } => {
             let scope = Scope::parse(scope).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::ValueInvalid, "the scope is read or control"))?;
             let p = remote.pair(scope).map_err(failed)?;
@@ -154,6 +163,16 @@ pub(crate) fn admin_error(e: AdminError) -> ProtoError {
     }
 }
 
+fn not_enabled(e: EnableError) -> ProtoError {
+    match e {
+        EnableError::AlreadyOn => ProtoError::new(ErrorCode::Busy, "the computer is already asking for the confirmation"),
+        EnableError::Unavailable => refuse(ErrorCode::NotAvailable, Reason::RemoteUnavailable, "this Moe opens remote access only when it is started with --listen"),
+        EnableError::NoDevice => refuse(ErrorCode::Conflict, Reason::NoDevicePaired, "no device is paired; pair one first"),
+        EnableError::Cancelled | EnableError::AuthFailed(_) => refuse(ErrorCode::Forbidden, Reason::NotConfirmed, "the person at the computer did not confirm"),
+        EnableError::Bind(e) => failed(e),
+    }
+}
+
 fn access(remote: &Remote) -> RemoteAccess {
     let env = |name: &str| std::env::var(name).ok();
     let fixed = WebPolicy::read(env("MOE_WEB_ORIGINS").as_deref(), env("MOE_WEB_HOSTS").as_deref(), None);
@@ -166,6 +185,7 @@ fn access(remote: &Remote) -> RemoteAccess {
         web: WebAccess { enabled: !file.disabled, origins: file.origins, hosts: file.hosts },
         fixed_origins: fixed.origins,
         fixed_hosts: fixed.hosts,
+        through: remote.through(),
     }
 }
 

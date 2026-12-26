@@ -51,6 +51,11 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let gear = width(k) == Width::Compact;
     let gear = gear.then(|| action_button(s, k, "settings", &icons::GEAR_SIX));
     let gear = gear.flatten();
+    // The list beside it has them already.
+    let computers = width(k) == Width::Compact;
+    let computers = computers
+        .then(|| crate::connection::computers(s, k))
+        .flatten();
     let ways = [
         ("session-new", true),
         ("board-orchestrator", false),
@@ -76,6 +81,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(
             look::column()
                 .child(row().w_full().items_start().child(hello).children(gear))
+                .children(computers)
                 .children(asks(s, k))
                 .child(row().w_full().flex_wrap().gap(SP_2).children(ways))
                 .children(calling(s, k, &all))
@@ -94,7 +100,7 @@ fn asks(s: &State, k: &Kit) -> Option<El> {
     let name = i.t("hub-ask");
     let field = TextInput::new(&s.board.ask)
         .label(name.clone())
-        .placeholder(i.t("board-ask-hint"))
+        .placeholder(i.t(crate::board::ask_hint(k)))
         .width(None)
         .plain()
         .on_edit(|s: &mut State| &mut s.board.ask)

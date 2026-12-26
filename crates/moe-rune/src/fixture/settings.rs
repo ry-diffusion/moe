@@ -8,7 +8,7 @@ use moe_proto::{
     Connections, DeviceAction, DeviceHistory, DeviceInfo, DevicesReply, EngineAccounts, ErrorCode,
     MachineEdit, MachineInfo, MachineSetup, MachineTest, Machines, PairingCode, PluginCreated,
     PluginInfo, Plugins, Preference, Preferences, ProtoError, Reason, RemoteAccess, Reply,
-    RuleFileInfo, RuleFileText, RuleFiles, SetupStep, ThisComputer,
+    RuleFileInfo, RuleFileText, RuleFiles, SetupStep, ThisComputer, Through,
 };
 
 use crate::app::State;
@@ -318,6 +318,14 @@ impl Kept {
                 }
                 self.remote.address = on.then(|| "127.0.0.1:7777".into());
             }
+            Command::OfferThrough { machine } => {
+                self.remote.through = machine.map(|machine| Through {
+                    machine,
+                    linked: true,
+                    problem: None,
+                    stopped: false,
+                });
+            }
             Command::PairDevice { scope } => {
                 return Some(Ok(PairingCode {
                     code: CODE.into(),
@@ -430,7 +438,7 @@ fn no(code: ErrorCode, reason: Reason) -> ProtoError {
 pub(super) fn refusal(cmd: &Command) -> Option<Reason> {
     Some(match cmd {
         Command::SetRuleFile { .. } => Reason::FileTooLarge,
-        Command::SetRemoteAccess { .. } => Reason::NotConfirmed,
+        Command::SetRemoteAccess { .. } | Command::OfferThrough { .. } => Reason::NotConfirmed,
         Command::TestMachine { .. } => Reason::HostKeyNew,
         Command::TestConnection { .. } => Reason::TokenRefused,
         Command::EditMachines { .. } => Reason::NameTaken,

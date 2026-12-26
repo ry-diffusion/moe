@@ -888,7 +888,11 @@ pub fn run_head(
                 .min_w(0.0)
                 .shrink(),
         )
-        .children(time.map(|t| text(t).font(k.ty.small).color(k.c.text_faint)))
+        // On a phone it gives way before the buttons after it do.
+        .children(time.map(|t| {
+            let time = text(t).font(k.ty.small).color(k.c.text_faint);
+            time.truncate().min_w(0.0).shrink()
+        }))
 }
 
 /// What a run is doing and how far it is. `done` is `None` when nobody knows: a piece crosses the bar.

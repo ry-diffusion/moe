@@ -80,7 +80,7 @@ pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) 
     let head = head.into_iter().chain(others(s, k, layer, a));
     let head = head.chain(versions_of(s, k, layer, a));
     let head = head.chain(browser.flatten()).chain([copy]);
-    let head = beside::bar(k, "artifact-bar", head.collect());
+    let head = beside::bar("artifact-bar", head.collect());
     // Another artifact starts at its top.
     let place = format!("{place}-{}-{}", a.id, a.version);
     let body = beside::lines(vec![inside(t, a)]).px(SP_4);

@@ -7,12 +7,14 @@ use std::collections::{HashMap, HashSet};
 use moe_core::bundle::{MAX_MEMBERS, default_bundle_title};
 use moe_core::code;
 use moe_core::consequences::{GATE_AT, Report};
+use moe_kit::{Width, width};
 use moe_proto::lanes::{
     BundleOp, DONE_LANE_MAX, Dragged, drawn_bundles, drop_member_on_bundle, drop_on_bundle,
     drop_out_on_lane, joinable_selection, lane_cards, queue_drop, queue_sorted,
 };
 use moe_proto::{CardLogEntry, Command, DesignRef, Lane};
 use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
+use rune_kit::Kit;
 
 use crate::app::{State, Surface};
 use crate::cards::Card;
@@ -20,6 +22,15 @@ use crate::model::{Event, Fetch, Read};
 use crate::project;
 use crate::sheets;
 use crate::writes::{self, End};
+
+/// What the box where work is asked for says before anything is typed: whole, on a phone too.
+pub(crate) fn ask_hint(k: &Kit) -> &'static str {
+    if width(k) == Width::Compact {
+        "board-ask-hint-short"
+    } else {
+        "board-ask-hint"
+    }
+}
 
 /// A lane, the cards it draws and how many it has.
 #[derive(Clone, Debug, PartialEq, Eq)]

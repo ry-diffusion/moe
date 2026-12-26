@@ -10,9 +10,9 @@ use moe_proto::client::{Client, Link};
 use moe_proto::{
     BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Delivered, Draft, Envelope,
     ErrorCode, Event, FoundItems, GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item,
-    Lane, LayoutOp, Markdown, Mentions, MessageReply, Notice, NoticesReply, PROTOCOL, Places,
-    PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reason, Reply,
-    RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace,
+    Lane, LayoutOp, Markdown, Mentions, MessageReply, Notice, NoticesReply, PROTOCOL, Peer, Peers,
+    Places, PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reason,
+    Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace,
     SessionStarted, SessionStatus, SessionsReply, SidebarLayout, TaskOutput, TranscriptPage, Watch,
 };
 use rune::Waker;
@@ -645,6 +645,14 @@ fn scene_on(s: &mut State, host: &TestHost, open: bool) {
     s.open_first = open.then(|| session_key(0));
 }
 
+/// A Moe with two others on its line.
+pub(crate) fn computers(s: &mut State) {
+    let host = TestHost::new(Scenario::Ready);
+    host.on_the_line(&[("d-1", "Notebook"), ("d-2", "Oficina")]);
+    scene_on(s, &host, false);
+    s.goes_through(Box::new(move |_| host.named("").connect));
+}
+
 /// The names of a person and of a project that are longer than the sidebar.
 pub(crate) fn long_names(s: &mut State) {
     let host = TestHost::new(Scenario::Ready);
@@ -737,6 +745,7 @@ struct Inner {
     machine: Option<String>,
     /// The pull requests every session waits for.
     watches: Vec<Watch>,
+    peers: Vec<Peer>,
     /// The last thing an agent asked, and where.
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
@@ -834,6 +843,7 @@ impl TestHost {
             },
             composer: kinds::composer(scenario == Scenario::Asleep),
             machine: None,
+            peers: Vec::new(),
             watches: if scenario == Scenario::Cards {
                 vec![Watch {
                     id: "w1".into(),
@@ -892,6 +902,16 @@ impl TestHost {
             }
         });
         self
+    }
+
+    /// Moes on the line of this one, each with its id and its name.
+    pub fn on_the_line(&self, all: &[(&str, &str)]) {
+        let peer = |(id, name): &(&str, &str)| Peer {
+            id: (*id).into(),
+            name: (*name).into(),
+            since: 0,
+        };
+        self.with(|h| h.peers = all.iter().map(peer).collect());
     }
 
     pub fn named(&self, name: &str) -> Connection {
@@ -1129,6 +1149,10 @@ impl Inner {
             .into()),
             Command::ListNotices => Ok(NoticesReply {
                 notices: self.notices.clone(),
+            }
+            .into()),
+            Command::ListPeers => Ok(Peers {
+                peers: self.peers.clone(),
             }
             .into()),
             Command::GetComposer { .. } => Ok(Composer {

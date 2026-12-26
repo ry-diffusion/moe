@@ -128,6 +128,12 @@ impl Setup {
         })
     }
 
+    /// To pair with a Moe that is already there and reach it: it installs nothing.
+    pub fn to_reach(ssh: &str, host: &str, tokens: Arc<TokenStore>, state_dir: PathBuf) -> Result<Self, Error> {
+        let nothing = Artifact { path: PathBuf::new(), sha256: String::new(), signature: None };
+        Ok(Self { ssh: ssh.into(), tokens, ..Self::new(host, nothing, state_dir, &this_computer())? })
+    }
+
     fn base(&self) -> Vec<String> {
         ["-o", "BatchMode=yes"].map(String::from).to_vec()
     }
@@ -321,26 +327,40 @@ pub fn run(setup: &Setup, _confirmed: &Confirmed) -> Result<Added, Error> {
     ssh_output(setup, "install --listen", &format!("{REMOTE_BIN} install --listen {}", setup.listen_port), None)?;
 
     // 5. the tunnel, and the projects through it
-    let local_port = match setup.tunnel_local_port {
-        Some(p) => p,
-        None => free_port()?,
-    };
-    let child = Command::new(&setup.ssh)
-        .args(setup.tunnel_args(local_port, setup.listen_port, None))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| Error::Ssh { step: "tunnel", detail: e.to_string() })?;
-    let tunnel = Tunnel { child, local_port };
-    let projects = list_projects(local_port, &token, Duration::from_secs(10)).unwrap_or_else(|e| {
+    let tunnel = open_tunnel(setup, None)?;
+    let projects = list_projects(tunnel.local_port, &token, Duration::from_secs(10)).unwrap_or_else(|e| {
         tracing::warn!(host = %setup.host, error = %e, "the devbox paired but did not list its projects through the tunnel");
         Vec::new()
     });
     Ok(Added { stored_in, scope, tunnel, projects })
 }
 
-fn pair(setup: &Setup) -> Result<(String, String), Error> {
+/// The `ssh` the client talks through. With `held`, a command that ends with its input, it ends with this process however that ends: the
+/// input is a pipe this process holds.
+pub fn open_tunnel(setup: &Setup, held: Option<&str>) -> Result<Tunnel, Error> {
+    let local_port = match setup.tunnel_local_port {
+        Some(p) => p,
+        None => free_port()?,
+    };
+    let child = Command::new(&setup.ssh)
+        .args(setup.tunnel_args(local_port, setup.listen_port, held))
+        .stdin(if held.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| Error::Ssh { step: "tunnel", detail: e.to_string() })?;
+    Ok(Tunnel { child, local_port })
+}
+
+/// The name this Moe has among the devices of another one.
+fn this_computer() -> String {
+    let out = Command::new("hostname").stdin(Stdio::null()).stderr(Stdio::null()).output();
+    let name = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_end_matches(".local").chars().take(60).collect::<String>()).unwrap_or_default();
+    if name.is_empty() { "Moe".into() } else { name }
+}
+
+/// Pairs this computer with the Moe at the other end: the code comes out of the `ssh` session that carries the forward.
+pub fn pair(setup: &Setup) -> Result<(String, String), Error> {
     let remote_port = match setup.pair_remote_port {
         Some(p) => p,
         None => random_remote_port()?,

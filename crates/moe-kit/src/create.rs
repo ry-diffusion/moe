@@ -1,8 +1,9 @@
 //! "What do you want to create?" (`moe-ui`: `create.rs`): one column in the middle, the idea, the plan, and the steps left to the person.
 
-use rune::{El, TextStyle, col, row, text};
+use rune::{El, TextStyle, col, icon, row, text};
 use rune_kit::Kit;
 
+use crate::icons;
 use crate::values::*;
 
 /// The screen: a column that scrolls, under the window's bar.
@@ -36,16 +37,17 @@ pub fn said(k: &Kit, words: String) -> El {
         .w_full()
 }
 
-/// The box of the idea.
-pub fn boxed(k: &Kit, area: El) -> El {
+/// The box of the idea, with what is done with it at its foot.
+pub fn boxed(k: &Kit, area: El, foot: Vec<El>) -> El {
     col()
         .key("idea-box")
         .w_full()
         .padding(SP_3)
-        .radius(RAD_LG)
-        .fill(k.c.layer_01)
-        .border(LINE, k.c.border_base)
+        .gap(SP_2)
+        .radius(ROW_MAIN / 2.0)
+        .fill(roles(k).container_high)
         .child(area)
+        .child(line(foot).justify_between())
 }
 
 /// Buttons side by side, going to the next line when they do not fit.
@@ -58,36 +60,58 @@ pub fn line(parts: Vec<El>) -> El {
         .children(parts)
 }
 
+/// The place of a step in its order.
+fn mark(k: &Kit, n: usize) -> El {
+    let r = roles(k);
+    let number = text(n.to_string()).font(k.ty.ui_medium);
+    row()
+        .size(GLYPH_LG, GLYPH_LG)
+        .radius(GLYPH_LG / 2.0)
+        .items_center()
+        .justify_center()
+        .fill(r.secondary_container)
+        .child(number.color(r.on_secondary_container).nowrap())
+}
+
 /// One step of the plan.
 pub fn numbered(k: &Kit, n: usize, words: String) -> El {
-    let number = text(format!("{n}."))
-        .font(k.ty.ui_medium)
-        .color(k.c.text_accent)
-        .nowrap();
     row()
         .w_full()
         .gap(SP_3)
-        .items_start()
-        .child(row().w(SP_5).child(number))
+        .items_center()
+        .child(mark(k, n))
         .child(said(k, words).color(k.c.text_base).grow(1.0).shrink())
 }
 
-/// One thing left to the person: its name, with a mark, and what there is to do about it.
-pub fn step(k: &Kit, key: String, title: String, done: bool, parts: Vec<El>) -> El {
-    let edge = if done {
-        k.c.success.fg
+/// One thing left to the person: its number, or a mark once it is done, its name, and what there is to do about it.
+pub fn step(k: &Kit, key: String, (n, title): (usize, String), done: bool, parts: Vec<El>) -> El {
+    let lead = if done {
+        row()
+            .size(GLYPH_LG, GLYPH_LG)
+            .items_center()
+            .justify_center()
+            .child(icon(&icons::CHECK_CIRCLE, GLYPH_MD).color(k.c.success.fg))
+            .a11y_hidden()
     } else {
-        k.c.border_base
+        mark(k, n)
     };
-    let mark = if done { "✓" } else { "•" };
+    let ink = if done { k.c.text_muted } else { k.c.text_base };
+    let name = said(k, title).font(k.ty.ui_medium).color(ink);
+    let head = row()
+        .w_full()
+        .gap(SP_3)
+        .items_center()
+        .child(lead)
+        .child(name.grow(1.0).shrink());
+    let inside =
+        (!parts.is_empty()).then(|| col().w_full().pl(GLYPH_LG + SP_3).gap(SP_2).children(parts));
     col()
         .key(key)
         .w_full()
         .padding(SP_3)
         .gap(SP_2)
-        .radius(RAD_MD)
-        .fill(k.c.layer_01)
-        .border(LINE, edge)
-        .child(said(k, format!("{mark} {title}")).color(k.c.text_base))
-        .children(parts)
+        .radius(RAD_LG)
+        .fill(roles(k).container)
+        .child(head)
+        .children(inside)
 }

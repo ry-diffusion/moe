@@ -1,0 +1,23 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Peers(
+            Peers {
+                peers: [
+                    Peer {
+                        id: "d-1",
+                        name: "Laptop",
+                        since: 1780000000,
+                    },
+                ],
+            },
+        ),
+    },
+}

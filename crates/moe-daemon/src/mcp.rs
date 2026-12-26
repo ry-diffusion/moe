@@ -90,7 +90,7 @@ fn app_tool(h: &HostHandle, app: &Arc<dyn App>, req: &moe_mcp::Request) -> Resul
             let _ = tx.send(said);
         }));
         return answered
-            .recv_timeout(Duration::from_secs(25))
+            .recv_timeout(Duration::from_secs(35))
             .unwrap_or_else(|_| Err("the browser did not answer (is Moe's window open, and the page loaded?)".into()));
     }
     let (terms, cwd, title) = h

@@ -107,7 +107,7 @@ pub(super) fn frame(
     ];
     let bar = bar_of(s, k, layer, said, Vec::new());
     // With no list beside it the frame says it.
-    let trouble = (!super::alone(s, k)).then(|| crate::connection::bar(s, k));
+    let trouble = (!super::alone(s, k)).then(|| crate::connection::trouble(s, k));
     let about = look::said(k, about, k.c.text_muted);
     let body = trouble.flatten().into_iter().chain([about]).chain(body);
     framed(s, k, "set-side", bar, look::column(key, body.collect()))

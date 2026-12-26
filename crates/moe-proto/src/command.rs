@@ -714,6 +714,14 @@ pub enum Command {
     EditConnections { edit: ConnectionEdit },
     /// Connects to one of them and hangs up; a token it refuses is forgotten.
     TestConnection { address: String },
+    /// The Moes that can be opened through this one (ADR 0192).
+    ListPeers,
+    /// Lets the devices of the Moe at a machine of the list open this one through it, once the person at this computer confirms. Without
+    /// `machine`, no more.
+    OfferThrough {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+    },
 
     // The machines that run tasks, and the plugins (card MOE-1224). The daemon answers for the machines, the Host for the plugins.
     /// The user's list, how many tasks a project may have on each, and what this computer runs at once.
@@ -787,7 +795,7 @@ impl Command {
         "get_machine_use", "measure_disk", "end_process", "remove_worktree",
         "get_design", "render_design", "get_design_layers", "pick_design_layer", "add_design_comment", "reply_design_comment", "resolve_design_comment", "preview_design", "get_plugin_ui", "get_plugin_view", "run_plugin_action", "press_agent_band", "get_side_chat", "send_side_chat",
         "get_preferences", "set_preference", "list_accounts", "edit_accounts", "edit_bots", "edit_permissions", "list_rule_files", "get_rule_file", "set_rule_file",
-        "get_remote_access", "set_remote_access", "pair_device", "stop_pairing", "revoke_all_devices", "list_device_history", "set_web_access", "list_connections", "edit_connections", "test_connection",
+        "get_remote_access", "set_remote_access", "pair_device", "stop_pairing", "revoke_all_devices", "list_device_history", "set_web_access", "list_connections", "edit_connections", "test_connection", "list_peers", "offer_through",
         "list_machines", "edit_machines", "set_machine_slots", "test_machine", "get_machine_setup", "list_plugins", "set_plugin_enabled", "open_plugins_folder", "create_plugin",
         "get_group", "reply_in_group", "start_chat", "plan_project", "create_project", "get_project_setup",
     ];
@@ -969,6 +977,8 @@ impl Command {
             Command::ListConnections => "list_connections",
             Command::EditConnections { .. } => "edit_connections",
             Command::TestConnection { .. } => "test_connection",
+            Command::ListPeers => "list_peers",
+            Command::OfferThrough { .. } => "offer_through",
             Command::ListMachines => "list_machines",
             Command::EditMachines { .. } => "edit_machines",
             Command::SetMachineSlots { .. } => "set_machine_slots",

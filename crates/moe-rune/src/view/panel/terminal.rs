@@ -2,6 +2,7 @@
 
 use moe_kit::button::{button, quiet_icon};
 use moe_kit::containers::empty;
+use moe_kit::floating::toolbar;
 use moe_kit::terminal as look;
 use moe_kit::{icons, panel};
 use rune::{Drag, El, KeyEvent, Phase, Tx, col};
@@ -88,10 +89,11 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
     let copy = action_button(s, k, "term-copy", &icons::COPY_SIMPLE);
     let new = action_button(s, k, "term-new", &icons::PLUS);
     let ends = [close, new, copy].into_iter().flatten().collect();
+    let ends = toolbar(k, "term-tools", i.t("term-tabs"), ends);
     let words = ("term-failed", "term-wait");
     let ask = Read::Panel(Ask::Screen(on.tab.clone(), None));
     let trouble = trouble.or_else(|| lacks(s, k, &panes.screen, words, ask));
-    all.child(look::strip(k, strip, ends))
+    all.child(look::strip(strip, ends))
         .children(trouble)
         .child(screen(s, k, on.running))
 }

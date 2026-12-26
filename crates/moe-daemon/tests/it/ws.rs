@@ -354,6 +354,8 @@ fn every_route_needs_auth_or_is_the_pairing_handshake() {
     assert!(net::ROUTES.iter().any(|r| r.access == net::Access::Token), "the protocol route has a token");
 
     for route in net::ROUTES {
+        // An hour later: this address guessed wrong too often for the next one otherwise.
+        rig.now.fetch_add(3_600_000, Ordering::SeqCst);
         for token in [None, Some("not-a-token"), Some("A".repeat(43)).as_deref()] {
             let err = rig.try_connect(route.path, token).err().unwrap_or_else(|| panic!("{} upgraded without a valid token", route.path));
             let want = if route.access == net::Access::Token { 401 } else { 404 };

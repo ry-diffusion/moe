@@ -1,4 +1,9 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; overscroll-behavior: none; }
+.inset { position: fixed; top: 0; height: env(safe-area-inset-top); visibility: hidden; }
+/* See `whole` in boot.js. The last are what Rune draws on, and what it measures the height with. */
+html.short { height: var(--full); overflow: visible; }
+html.short body { height: var(--full); }
+html.short canvas, html.short [style*="100lvh"] { height: var(--full) !important; }
 /* Until the interface draws: a shape that turns, as its own loader. */
 #wait { position: fixed; inset: 0; display: grid; place-items: center; }
 #wait span { width: 40px; height: 40px; border-radius: 12px; background: #0353e9; animation: turn 1.6s cubic-bezier(.5, .2, 0, .8) infinite; }

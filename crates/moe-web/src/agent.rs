@@ -16,6 +16,12 @@ use wry::{NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder, WebViewExtM
 
 use crate::{Rect, Result};
 
+const TOUCHED: &str = "moe-touch";
+/// Input of the person is `isTrusted`; what a script sends is not. A page can post this itself, which only holds the agent back.
+const TOUCH_JS: &str = r"(function(){
+['pointerdown','keydown'].forEach(function(kind){window.addEventListener(kind,function(e){
+if(e.isTrusted){try{window.webkit.messageHandlers.ipc.postMessage('moe-touch')}catch(x){}}},true)});
+})();";
 const LOG_PREFIX: &str = "moe-log\x1e";
 /// How many console entries are kept, and how long each may be.
 const KEPT: usize = 200;
@@ -63,18 +69,22 @@ pub struct AgentWeb {
     loaded: Arc<AtomicBool>,
     refused: Arc<Mutex<Option<String>>>,
     log: Arc<Log>,
+    taken: Arc<AtomicBool>,
 }
 
 impl AgentWeb {
-    /// Must be called on the main thread, with a parent that is in a window. `news` is called when a load ends.
+    /// Must be called on the main thread, with a parent that is in a window. `news` is called when a load ends and when the person
+    /// takes over.
     pub fn new(
         parent: &impl HasWindowHandle,
         url: &str,
-        news: impl Fn() + 'static,
+        news: impl Fn() + Clone + 'static,
     ) -> Result<Self> {
         let loaded = Arc::new(AtomicBool::new(false));
         let refused = Arc::new(Mutex::new(None));
         let log = Arc::new(Log::default());
+        let taken = Arc::new(AtomicBool::new(false));
+        let (touched, told) = (taken.clone(), news.clone());
         let (ended, no, heard) = (loaded.clone(), refused.clone(), log.clone());
         let view = WebViewBuilder::new()
             .with_bounds(Rect::SMALL.into())
@@ -92,7 +102,14 @@ impl AgentWeb {
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_download_started_handler(|_, _| false)
             .with_initialization_script(CONSOLE_JS)
-            .with_ipc_handler(move |req| keep(&heard, req.body()))
+            .with_initialization_script_for_main_only(TOUCH_JS, false)
+            .with_ipc_handler(move |req| {
+                if req.body() != TOUCHED {
+                    keep(&heard, req.body());
+                } else if !touched.swap(true, Ordering::Relaxed) {
+                    told();
+                }
+            })
             .with_on_page_load_handler(move |event, _| {
                 if matches!(event, PageLoadEvent::Finished) {
                     ended.store(true, Ordering::Relaxed);
@@ -106,6 +123,7 @@ impl AgentWeb {
             loaded,
             refused,
             log,
+            taken,
         })
     }
 
@@ -128,6 +146,15 @@ impl AgentWeb {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Whether the person clicked or typed in the page since [`Self::give_back`].
+    pub fn taken(&self) -> bool {
+        self.taken.load(Ordering::Relaxed)
+    }
+
+    pub fn give_back(&self) {
+        self.taken.store(false, Ordering::Relaxed);
     }
 
     pub fn console(&self) -> Vec<(String, String)> {

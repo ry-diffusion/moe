@@ -5,7 +5,23 @@
 if (!document.cookie.includes("moe_csrf=")) location.replace("/pair");
 else await open();
 
+// An icon that was installed when the status bar was see-through keeps it, and then an iPhone gives the page the height of the screen without that
+// bar, while the page starts at the very top: a strip is left at the foot. The height is then the one of the screen.
+function whole() {
+  const root = document.documentElement;
+  const probe = document.body.appendChild(document.createElement("div"));
+  probe.className = "inset";
+  const inset = probe.offsetHeight;
+  probe.remove();
+  const lacks = screen.height - innerHeight;
+  const short = navigator.standalone === true && innerHeight > innerWidth && inset > 0 && Math.abs(lacks - inset) < 4;
+  root.style.setProperty("--full", `${screen.height}px`);
+  root.classList.toggle("short", short);
+}
+
 async function open() {
+  whole();
+  addEventListener("resize", whole);
   const { default: init, start } = await import("/assets/__GLUE__");
   // The entries of a page that was loaded before are not of this one.
   history.replaceState(null, "", location.pathname);

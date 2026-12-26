@@ -398,7 +398,7 @@ impl Auth {
         let _ = self.db().touch_device(&device.id, i64::try_from(now / 1000).unwrap_or(0), &addr.to_string());
         e.target = Some("connect".into());
         self.audit(e);
-        Ok(Session { auth: self.clone(), device_id: device.id, name: device.name, addr: Some(addr), closed })
+        Ok(Session { auth: self.clone(), device_id: device.id, name: device.name, addr: Some(addr), closed, guest: None })
     }
 
     /// A session of the host's own user on the local channel (ADR 0139). Only the code that checked the peer's uid may ask for one: no token,
@@ -407,8 +407,18 @@ impl Auth {
     pub(crate) fn local_session(self: &Arc<Self>) -> Session {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let device_id = format!("local-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-        let s = Session { auth: self.clone(), device_id, name: "local app".into(), addr: None, closed: Arc::default() };
+        let s = Session { auth: self.clone(), device_id, name: "local app".into(), addr: None, closed: Arc::default(), guest: None };
         self.audit_for(&s, "local", AuditResult::Ok, Some("connect".into()), None);
+        s
+    }
+
+    /// A device of the Moe this one offers itself through (ADR 0192), which says who it is and what it may do. It is not in this store: it is
+    /// here while that line is up, with the limits of a device and never as the local user.
+    pub(crate) fn guest_session(self: &Arc<Self>, id: &str, name: &str, scope: Scope) -> Session {
+        let id: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
+        let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+        let s = Session { auth: self.clone(), device_id: format!("through-{id}"), name, addr: Some(std::net::Ipv4Addr::LOCALHOST.into()), closed: Arc::default(), guest: Some(scope) };
+        self.audit_for(&s, "auth", AuditResult::Ok, Some("connect_through".into()), None);
         s
     }
 
@@ -528,6 +538,8 @@ pub struct Session {
     /// `None` on the local channel, which has no address.
     pub addr: Option<IpAddr>,
     closed: Arc<AtomicBool>,
+    /// What a device that came through another Moe may do; it has no row in the store.
+    guest: Option<Scope>,
 }
 
 /// The device is gone, or revoked: close the connection.
@@ -559,6 +571,9 @@ impl Session {
         }
         if self.is_local() {
             return Ok(Scope::Control);
+        }
+        if let Some(scope) = self.guest {
+            return Ok(scope);
         }
         match self.auth.db().device(&self.device_id) {
             Ok(Some(d)) => Ok(Scope::parse(&d.scope).unwrap_or(Scope::Read)),

@@ -165,6 +165,7 @@ impl Page {
             Page::Engines | Page::Bots => &[Ask::Preferences, Ask::Accounts],
             Page::Rules => &[Ask::Rules],
             Page::Plugins => &[Ask::Plugins],
+            Page::Remote if OTHER_MOES => &[Ask::Remote, Ask::Devices, Ask::History, Ask::Machines],
             Page::Remote => &[Ask::Remote, Ask::Devices, Ask::History],
             Page::Connections if OTHER_MOES => &[Ask::Preferences, Ask::Connections],
             Page::Connections => &[Ask::Preferences],
@@ -282,6 +283,9 @@ pub struct Known {
     /// The page of the machines is open: what runs on them changes with no event that tells.
     pub(crate) watches: bool,
     workers_at: Option<f64>,
+    /// The page of the remote access is open: the line to the other Moe comes up and falls with no event that tells.
+    pub(crate) watches_line: bool,
+    line_at: Option<f64>,
     /// What a write whose answer was lost may have changed.
     unsure: Vec<Ask>,
 }
@@ -342,7 +346,12 @@ impl Known {
             Ask::Rules => self.rules.load.finish(attempt, answer.and_then(decode)),
             Ask::Rule(_) => self.rule.load.finish(attempt, answer.and_then(decode)),
             Ask::Plugins => self.plugins.load.finish(attempt, answer.and_then(decode)),
-            Ask::Remote => self.remote.load.finish(attempt, answer.and_then(decode)),
+            Ask::Remote => {
+                let taken = self.remote.load.finish(attempt, answer.and_then(decode));
+                let line = self.remote.shown().and_then(|r| r.through.as_ref());
+                self.line_at = line.filter(|l| !l.stopped).map(|_| now + DEVICES_AFTER);
+                taken
+            }
             Ask::History => self.history.load.finish(attempt, answer.and_then(decode)),
             Ask::Connections => {
                 let all = answer.and_then(decode);
@@ -406,6 +415,7 @@ impl Known {
             sooner(self.devices_at);
         }
         sooner(self.workers_at.filter(|_| self.watches));
+        sooner(self.line_at.filter(|_| self.watches_line));
         soonest
     }
 
@@ -427,6 +437,9 @@ impl Known {
         }
         if self.watches && self.workers_at.take_if(|at| now >= *at).is_some() {
             again.push(Ask::Workers);
+        }
+        if self.watches_line && self.line_at.take_if(|at| now >= *at).is_some() {
+            again.push(Ask::Remote);
         }
         // Without a connection both are read when it is back.
         if !up {
@@ -563,6 +576,7 @@ pub(crate) fn changes(command: &Command, rule: Option<&str>) -> Vec<Ask> {
         | Command::RevokeAllDevices
         | Command::GrantScope { .. } => vec![Ask::Remote, Ask::Devices, Ask::History],
         Command::SetWebAccess { .. } => vec![Ask::Remote],
+        Command::OfferThrough { .. } => vec![Ask::Remote, Ask::History],
         // A token the other one refuses is forgotten.
         Command::EditConnections { .. } | Command::TestConnection { .. } => vec![Ask::Connections],
         Command::SetMachineWorkerLimit { .. }
@@ -682,6 +696,8 @@ pub(crate) fn what(command: &Command) -> Option<&'static str> {
         Command::SetRuleFile { .. } => "write-rule-file",
         Command::SetRemoteAccess { on: true } => "write-remote-on",
         Command::SetRemoteAccess { on: false } => "write-remote-off",
+        Command::OfferThrough { machine: Some(_) } => "write-through-on",
+        Command::OfferThrough { machine: None } => "write-through-off",
         Command::PairDevice { .. } => "write-pair",
         Command::StopPairing => "write-pair-stop",
         Command::RevokeDevice { .. } => "write-revoke",

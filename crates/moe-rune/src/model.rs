@@ -13,11 +13,11 @@ use moe_proto::{
     BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
     Command, Composer, DesignFrames, Draft, Envelope, ErrorCode, Event as Wire, FoundItems,
     GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp, Markdown, Mentions,
-    Notice as HostNotice, NoticesReply, Places, PluginEffect, Preferences, ProcessEnded,
-    ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError, PullRequestPage,
-    QueuedAction, QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest,
-    SessionInfo, SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply,
-    TermOpened, TranscriptPage, Watch,
+    Notice as HostNotice, NoticesReply, Peer, Peers, Places, PluginEffect, Preferences,
+    ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError,
+    PullRequestPage, QueuedAction, QueuedMessage, Reply, RequestId, Response, SearchHit,
+    SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus, SessionsReply,
+    StartState, TaskOutput, TasksReply, TermOpened, TranscriptPage, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -65,6 +65,8 @@ pub const QUEUE_AFTER: f64 = 2.0;
 /// The notices are read again this long after the last answer while a progress is shown in the title bar, and after other news of the
 /// Host: no event tells of one. A window with neither does not wake for them.
 pub const NOTICES_AFTER: f64 = 3.0;
+/// How long after the list of the other Moes came it is asked for again.
+pub const PEERS_AFTER: f64 = 20.0;
 /// The pace of the current interface for the manager and what plugins draw, and for a design.
 pub const USE_AFTER: f64 = 2.0;
 pub const DESIGN_AFTER: f64 = 5.0;
@@ -93,6 +95,8 @@ const NOTICES: usize = 3;
 pub enum Read {
     /// The notices again, for the progress of the title bar. Apart from the list of them, which shows its own wait.
     Progress,
+    /// The Moes that are opened through this one (ADR 0192).
+    Peers,
     Sessions,
     Projects,
     Conversation(String),
@@ -202,6 +206,7 @@ impl Read {
                 session_id: key.clone(),
             },
             Read::Notices | Read::Progress => Command::ListNotices,
+            Read::Peers => Command::ListPeers,
             Read::Digest(key) => Command::GetSessionDigest {
                 session_id: key.clone(),
             },
@@ -472,6 +477,10 @@ pub struct Model {
     progress: Fetch<Vec<HostNotice>>,
     progress_at: Option<f64>,
     progress_news: bool,
+    /// The Moes that are opened through the first connection, and when they may be asked for again. Only a client that can go through it asks.
+    pub(crate) peers: Fetch<Vec<Peer>>,
+    peers_at: Option<f64>,
+    pub(crate) goes_through: bool,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
     pub conversations: HashMap<String, Fetch<Conversation>>,
     /// The page above each of them, while it is on its way or when it did not come.
@@ -607,6 +616,9 @@ impl Default for Model {
             progress: Fetch::default(),
             progress_at: None,
             progress_news: true,
+            peers: Fetch::default(),
+            peers_at: None,
+            goes_through: false,
             conversations: HashMap::new(),
             older: HashMap::new(),
             marks: HashMap::new(),
@@ -779,6 +791,8 @@ pub enum Event {
 pub enum Effect {
     /// Close the client in use and make the one of this connection.
     Connect(usize),
+    /// The Moes that are opened through the first connection are others.
+    Peers,
     OpenHost,
     Ask {
         read: Read,
@@ -1100,6 +1114,7 @@ impl Model {
             search,
             self.told.due(),
             self.progress_due(),
+            self.peers_due(),
             self.github.due(),
             self.dry_run.due(),
             self.cards.due().filter(|_| self.board.is_some()),
@@ -1225,6 +1240,10 @@ impl Model {
             Read::Progress => {
                 self.progress_news = false;
                 self.progress.begin(attempt, now, Patience::Quiet);
+                return Effects::one(Effect::Ask { read, attempt });
+            }
+            Read::Peers => {
+                self.peers.begin(attempt, now, Patience::Quiet);
                 return Effects::one(Effect::Ask { read, attempt });
             }
             Read::Cards => self.cards.begin(attempt, now, Patience::Quiet),
@@ -1372,6 +1391,21 @@ impl Model {
     fn ask_progress(&mut self, now: f64) -> Effects<Effect> {
         match self.progress_due() {
             Some(at) if now >= at => self.ask(now, Read::Progress),
+            _ => Effects::none(),
+        }
+    }
+
+    fn peers_due(&self) -> Option<f64> {
+        let asks = self.goes_through
+            && self.connection == 0
+            && !self.cut_off()
+            && self.peers.load.waiting_for().is_none();
+        asks.then(|| self.peers_at.unwrap_or(0.0))
+    }
+
+    fn ask_peers(&mut self, now: f64) -> Effects<Effect> {
+        match self.peers_due() {
+            Some(at) if now >= at => self.ask(now, Read::Peers),
             _ => Effects::none(),
         }
     }
@@ -1890,6 +1924,19 @@ impl Model {
                     self.output_at = Some(now + TASKS_AFTER);
                 }
                 taken
+            }
+            Read::Peers => {
+                let peers = answer.and_then(decode::<Peers>).map(|p| p.peers);
+                // A Moe from before the mesh does not know the question.
+                self.goes_through &= !matches!(peers, Err(LoadError::Refused(_)));
+                let was = self.peers.shown().cloned();
+                let taken = self.peers.load.finish(attempt, peers);
+                self.peers_at = Some(now + PEERS_AFTER);
+                return if taken && was.as_ref() != self.peers.shown() {
+                    Effects::two(Effect::Peers, Effect::Redraw)
+                } else {
+                    Effects::none()
+                };
             }
             Read::Panel(ask) => {
                 let changed = self.panes.finish(now, ask, attempt, answer);
@@ -3283,6 +3330,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects.extend(m.ask_group(now));
             effects.extend(m.ask_setup(now));
             effects.extend(m.ask_progress(now));
+            effects.extend(m.ask_peers(now));
             if machines {
                 effects.extend(m.ask(now, Read::Machines));
             }
