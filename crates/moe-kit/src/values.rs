@@ -463,6 +463,9 @@ pub const QR_QUIET: f32 = 4.0;
 pub const HANDLE: (f32, f32) = (32.0, 4.0);
 pub const HANDLE_INK: f32 = 0.4;
 
+/// Less than this is no keyboard: none of a phone is so low.
+pub const KEYBOARD_MIN: f32 = 120.0;
+
 /// The bar at the foot of a phone: its height, the pill of the place in use, the dot of what waits and its words ("label medium").
 pub const NAV_BAR_H: f32 = 72.0;
 pub const NAV_PILL: (f32, f32) = (56.0, 32.0);

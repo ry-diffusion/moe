@@ -9,7 +9,7 @@ use moe_kit::motion::{self, Moves};
 use moe_kit::nav::Room;
 use moe_kit::swipe::EDGE;
 use moe_kit::tree::summary;
-use moe_kit::{SP_2, SP_4, Width, width};
+use moe_kit::{KEYBOARD_MIN, SP_2, SP_4, Width, width};
 use moe_proto::{PlanStatus, Reason, SessionInfo};
 use rune::{Cx, El, SwipeEdge, Tx, col, el, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
@@ -83,6 +83,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let [above, _, under, _] = cx.safe_area();
     // What a keyboard of glass covers: all there is stands over it.
     let typing = cx.keyboard_inset();
+    // An installed page on an iPhone always lacks as much as its clock takes (62 of 874): that is no keyboard, and taken for one it hid the
+    // places and left a strip at the foot.
+    let typing = if wide == Width::Compact && typing < KEYBOARD_MIN {
+        0.0
+    } else {
+        typing
+    };
     let under = if typing > 0.0 { 0.0 } else { under };
     let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
     let float = conversation::Float {
