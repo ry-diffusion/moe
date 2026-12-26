@@ -402,7 +402,7 @@ fn every_state_is_drawn(of: &str) {
         ("picture", "3", "picture-copy + tela.svg"),
         ("cards-open", "3", "run-8"),
         ("things", "3", "item-18"),
-        ("things-open", "3", "Compactando"),
+        ("things-open", "3", "Guardando tudo o que importa"),
         ("thinking", "3", "thinking"),
         ("thinking-long", "3", "\"thinking\" + 1h01m"),
         ("starting", "3", "Iniciando Claude Code… + 1h01m"),

@@ -159,7 +159,7 @@ fn everything_else_says_what_it_says_today() {
         &rt,
         &["Limite de uso atingido", "resets 9pm", "Erro de conexão"],
     );
-    says(&rt, &["Compactando sessão…"]);
+    says(&rt, &["Guardando tudo o que importa para o Codex continuar…"]);
     // A picture that did not come is a card like the other files.
     says(&rt, &["sumiu.png"]);
     says_none(&rt, &["Com calma.", "E em outro.", "Conferir tudo"]);
