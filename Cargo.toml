@@ -108,6 +108,13 @@ debug = "line-tables-only"
 debug = false
 opt-level = 1
 
+# What reads and writes the conversations: at level 0 the ones of this Mac took 3 to 13 s at each start (MOE-1341).
+[profile.dev.package.moe-core]
+opt-level = 2
+[profile.dev.package.serde_json]
+opt-level = 3
+debug = false
+
 # What draws a frame of the new interface: at level 1 one that only moves took about 17 ms on the main thread (MOE-1253).
 [profile.dev.package.rune-runtime]
 opt-level = 3

@@ -1832,20 +1832,8 @@ mod tests {
     fn bench_cold_load() {
         let Ok(path) = std::env::var("MOE_BENCH_DB") else { return };
         let db = Db::open_read_only(std::path::Path::new(&path)).unwrap();
-        let t = std::time::Instant::now();
-        let rows = db.sessions().unwrap();
-        let chunks = db.all_chunks().unwrap();
-        let old_sync_db = t.elapsed();
-        println!("before: sessions+all_chunks {old_sync_db:?} ({} rows, {} sessions with slices)", rows.len(), chunks.len());
-        drop((rows, chunks));
-        let t = std::time::Instant::now();
-        let keys_all: Vec<String> = db.session_rows().unwrap().into_iter().map(|r| r.key).collect();
-        println!("after step 1, synchronous part (session_rows): {:?}", t.elapsed());
-        let t = std::time::Instant::now();
-        let all = load_transcripts(&db, &keys_all).unwrap();
-        println!("transcripts parse+blobs for all {} sessions (was synchronous, now background): {:?}", all.len(), t.elapsed());
-        let t = std::time::Instant::now();
         let live: Vec<String> = db.session_rows().unwrap().into_iter().filter(|r| !r.archived).map(|r| r.key).collect();
+        let t = std::time::Instant::now();
         let some = load_transcripts(&db, &live).unwrap();
         println!("background load of non-archived only ({}): {:?}", some.len(), t.elapsed());
     }
