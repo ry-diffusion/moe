@@ -110,6 +110,13 @@ pub fn read_hold_reasons(report: Option<&Report>) -> Vec<String> {
 /// The marker of the structured decision: `leu o diff <card>: <what was decided>`.
 pub const READ_MARK: &str = "leu o diff";
 
+/// Whether a decision asks to keep the card out of the base branch: it begins with this word.
+pub fn asks_to_hold(text: &str) -> bool {
+    const HOLD: &str = "segurar";
+    let t = text.trim_start();
+    t.get(..HOLD.len()).is_some_and(|h| h.eq_ignore_ascii_case(HOLD)) && !t[HOLD.len()..].starts_with(char::is_alphanumeric)
+}
+
 /// The text to log with `board_decide` for the card written `code` (the decision after the colon).
 pub fn read_record(code: &str, decision: &str) -> String {
     format!("{READ_MARK} {code}: {}", decision.trim())

@@ -8,11 +8,27 @@ pub const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recompu
 
 /// The pure half of [`Host::read_hold`]: the reasons from the report's rules, unless the log has the orchestrator's `leu o diff #<card>: ...`
 /// decision made after the card last moved (a card sent back and made ready again needs a new one).
+///
+/// Only that decision lets a held card go. The report is written again each time the base moves, and the model that writes it may give the same
+/// diff a lower score: that let a card go that nobody had read (MOE-1323). A decision that begins with `segurar` holds any card, also one that
+/// was let go before it.
 pub fn read_hold_for(report: Option<&moe_core::consequences::Report>, events: &[moe_db::CardEvent], id: i64) -> Vec<String> {
-    let why = moe_core::consequences::read_hold_reasons(report);
     let moved = events.iter().filter(|e| e.kind == "move").map(|e| e.id).max().unwrap_or(0);
-    let decided = events.iter().any(|e| e.id > moved && e.kind == "decision" && moe_core::consequences::parse_read_record(&e.text).is_some_and(|(card, _)| card.id == id));
-    if decided { vec![] } else { why }
+    let since = || events.iter().filter(|e| e.id > moved);
+    let last = |of: &dyn Fn(&moe_db::CardEvent) -> bool| since().filter(|e| of(e)).map(|e| e.id).max();
+    let read = last(&|e| e.kind == "decision" && moe_core::consequences::parse_read_record(&e.text).is_some_and(|(card, _)| card.id == id));
+    let asked = last(&|e| e.kind == "decision" && moe_core::consequences::asks_to_hold(&e.text));
+    if asked > read {
+        return vec!["the log asks to hold it".into()];
+    }
+    if read.is_some() {
+        return vec![];
+    }
+    let mut why = moe_core::consequences::read_hold_reasons(report);
+    if why.is_empty() && since().any(|e| e.kind == "note" && e.text.starts_with(super::autopilot::READ_HOLD_NOTE)) {
+        why.push("an earlier report of this diff held it, and nobody has read it since".into());
+    }
+    why
 }
 
 /// Resolves trivial conflicts, then assesses the updated branch before retrying.
@@ -390,8 +406,11 @@ impl Host {
     /// Autopilot and the `integrate` tool both pass, on the desktop and in the daemon alike.
     pub fn read_hold(&self, card: &Card) -> Vec<String> {
         let report = self.consequences.resolved.get(&card.id).and_then(|rev| super::consequences::load(card.id, "diff").filter(|(key, _)| *key == rev.key())).map(|(_, r)| r);
-        let events = crate::store::read("events", |db| db.events(card.id));
-        read_hold_for(report.as_ref(), events.as_deref().unwrap_or_default(), card.id)
+        // A log that can not be read says nothing of what holds the card.
+        match crate::store::read("events", |db| db.events(card.id)) {
+            Some(events) => read_hold_for(report.as_ref(), &events, card.id),
+            None => vec!["the card's log could not be read".into()],
+        }
     }
 
     /// Applies an integrate's end to the host: the merge lock is released, the autopilot's disk watch is updated and
@@ -1355,5 +1374,25 @@ mod tests {
         assert_eq!(read_hold_for(Some(&flagged), &events, 3), Vec::<String>::new());
         assert_eq!(read_hold_for(Some(&common_report()), &[], 3), Vec::<String>::new(), "a common card needs no record");
         assert_eq!(read_hold_for(None, &events[..1], 3), ["there is no consequences report"], "no report: fail closed");
+
+        // MOE-1323: the base moved, the report was written again and found the same diff common.
+        let held = format!("{}: review 4/5", super::super::autopilot::READ_HOLD_NOTE);
+        let mut events = vec![ev(1, "move", "validating → ready"), ev(2, "note", &held)];
+        assert!(!read_hold_for(Some(&common_report()), &events, 3).is_empty(), "a better score is not a reading");
+        // What only talks of the reading is not the record of one.
+        events.push(ev(3, "decision", "Orquestrador: o diff já foi lido e está bom, falta um ok"));
+        events.push(ev(4, "decision", "CONTINUA SEGURO: leu o diff #3: bom"));
+        assert!(!read_hold_for(Some(&common_report()), &events, 3).is_empty());
+        events.push(ev(5, "decision", "leu o diff #3: ok"));
+        assert_eq!(read_hold_for(Some(&flagged), &events, 3), Vec::<String>::new());
+        // Asked to hold after it was let go, and let go again.
+        events.push(ev(6, "decision", "SEGURAR: falta o ok no texto novo"));
+        assert_eq!(read_hold_for(Some(&common_report()), &events, 3), ["the log asks to hold it"]);
+        events.push(ev(7, "decision", "leu o diff #3: ok, texto aprovado"));
+        assert_eq!(read_hold_for(Some(&common_report()), &events, 3), Vec::<String>::new());
+        // Sent back and made ready again: what was said of the diff before does not count.
+        events.extend([ev(8, "move", "ready → building"), ev(9, "move", "building → ready")]);
+        assert_eq!(read_hold_for(Some(&common_report()), &events, 3), Vec::<String>::new());
+        assert_eq!(read_hold_for(Some(&common_report()), &[ev(1, "decision", "segurar até amanhã")], 3), ["the log asks to hold it"], "also a common card");
     }
 }
