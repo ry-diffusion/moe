@@ -22,20 +22,20 @@ fn at(b: &Bare, pane: Pane) -> Placement {
 #[test]
 fn a_pane_opens_comes_in_sight_and_closes_with_the_same_action() {
     let mut b = opened();
-    b.act("panel-terminal");
+    b.act("panel-side");
     b.act("panel-activity");
-    assert!(is_visible(&b, Pane::Activity) && !is_visible(&b, Pane::Terminal));
-    b.act("panel-terminal");
-    assert!(is_visible(&b, Pane::Terminal), "its tab comes in sight");
-    b.act("panel-terminal");
-    assert_eq!(at(&b, Pane::Terminal), Placement::Closed);
+    assert!(is_visible(&b, Pane::Activity) && !is_visible(&b, Pane::Side));
+    b.act("panel-side");
+    assert!(is_visible(&b, Pane::Side), "its tab comes in sight");
+    b.act("panel-side");
+    assert_eq!(at(&b, Pane::Side), Placement::Closed);
     assert!(is_visible(&b, Pane::Activity));
 }
 
 #[test]
 fn a_pane_goes_where_it_is_told_and_back() {
     let mut b = opened();
-    b.act("panel-terminal");
+    b.act("panel-side");
     b.act("panel-activity");
     for (id, to) in [
         ("panel-popup", Placement::Popup),
@@ -44,14 +44,14 @@ fn a_pane_goes_where_it_is_told_and_back() {
     ] {
         b.act(id);
         assert_eq!(at(&b, Pane::Activity), to, "{id}: the one touched last");
-        assert_eq!(at(&b, Pane::Terminal), Placement::Dock, "{id}");
+        assert_eq!(at(&b, Pane::Side), Placement::Dock, "{id}");
     }
     b.act("panel-split");
-    assert!(is_visible(&b, Pane::Activity) && is_visible(&b, Pane::Terminal));
+    assert!(is_visible(&b, Pane::Activity) && is_visible(&b, Pane::Side));
     b.act("panel-hide");
-    assert!(!is_visible(&b, Pane::Activity) && !is_visible(&b, Pane::Terminal));
+    assert!(!is_visible(&b, Pane::Activity) && !is_visible(&b, Pane::Side));
     b.act("panel-hide");
-    assert!(is_visible(&b, Pane::Activity) && is_visible(&b, Pane::Terminal));
+    assert!(is_visible(&b, Pane::Activity) && is_visible(&b, Pane::Side));
     b.act("panel-close");
     assert_eq!(at(&b, Pane::Activity), Placement::Closed);
 }
@@ -59,34 +59,34 @@ fn a_pane_goes_where_it_is_told_and_back() {
 #[test]
 fn a_page_takes_the_place_of_the_conversation_and_leaves_its_panes_as_they_were() {
     let mut b = opened();
-    b.act("panel-terminal");
+    b.act("panel-side");
     b.act("panel-changes");
-    assert!(is_visible(&b, Pane::Changes) && !is_visible(&b, Pane::Terminal));
+    assert!(is_visible(&b, Pane::Changes) && !is_visible(&b, Pane::Side));
     b.act("panel-tasks");
     assert!(is_visible(&b, Pane::Tasks) && !is_visible(&b, Pane::Changes));
     b.act("nav-back");
-    assert!(!is_visible(&b, Pane::Tasks) && is_visible(&b, Pane::Terminal));
+    assert!(!is_visible(&b, Pane::Tasks) && is_visible(&b, Pane::Side));
     b.act("panel-changes");
     // What is asked for elsewhere is what is seen.
     b.send(Event::Open("s0".into()));
-    assert!(!is_visible(&b, Pane::Changes) && is_visible(&b, Pane::Terminal));
+    assert!(!is_visible(&b, Pane::Changes) && is_visible(&b, Pane::Side));
 }
 
 #[test]
 fn each_conversation_keeps_its_own_panes() {
     let mut b = opened();
-    b.act("panel-terminal");
+    b.act("panel-side");
     b.send(Event::Open("s1".into()));
-    assert!(!is_visible(&b, Pane::Terminal));
+    assert!(!is_visible(&b, Pane::Side));
     b.send(Event::Open("s0".into()));
-    assert!(is_visible(&b, Pane::Terminal));
+    assert!(is_visible(&b, Pane::Side));
 }
 
 #[test]
 fn with_no_room_for_both_only_the_pane_in_use_is_there() {
     let mut l = Layout::default();
     assert_eq!(columns(&l, None, 422.0), [0]);
-    l.toggle(Pane::Terminal, 0.8);
+    l.toggle(Pane::Side, 0.8);
     l.toggle(Pane::Tasks, 0.8);
     l.make_tile(Pane::Tasks, 0.8);
     assert_eq!(columns(&l, None, 1200.0), [0, 1, 2]);
@@ -130,36 +130,36 @@ fn run(rt: &mut Runtime<State>) {
 
 #[test]
 fn the_box_of_the_message_is_there_with_a_pane_beside_it_and_gives_way_in_the_smallest_window() {
-    let opens = |s: &mut State| show(s, Pane::Terminal);
+    let opens = |s: &mut State| show(s, Pane::Side);
     let rt = drawn(WINDOW, opens);
-    assert!(get(&rt, "composer").is_some() && get(&rt, "panel-close-terminal").is_some());
+    assert!(get(&rt, "composer").is_some() && get(&rt, "panel-close-side").is_some());
     let mut rt = drawn(WINDOW_MIN, opens);
-    assert!(get(&rt, "composer").is_none() && get(&rt, "panel-close-terminal").is_some());
-    rt.click("panel-close-terminal");
+    assert!(get(&rt, "composer").is_none() && get(&rt, "panel-close-side").is_some());
+    rt.click("panel-close-side");
     run(&mut rt);
     assert!(get(&rt, "composer").is_some());
 }
 
 #[test]
 fn a_pane_and_the_members_of_a_group_chat_do_not_share_a_place() {
-    let rt = drawn_in(Scenario::Group, WINDOW, |s| show(s, Pane::Terminal));
+    let rt = drawn_in(Scenario::Group, WINDOW, |s| show(s, Pane::Side));
     let members = get(&rt, "members").expect("the members").rect;
-    let pane = get(&rt, "panel-terminal-s0").expect("the pane").rect;
+    let pane = get(&rt, "panel-side-s0").expect("the pane").rect;
     assert!(
         pane[0] + pane[2] <= members[0] + 1.0,
         "{pane:?} {members:?}"
     );
     assert!(members[0] + members[2] <= WINDOW.0 + 1.0, "{members:?}");
-    assert!(get(&rt, "panel-close-terminal").is_some());
+    assert!(get(&rt, "panel-close-side").is_some());
 }
 
 #[test]
 fn a_floating_pane_goes_with_its_head_and_never_out_of_the_window() {
     let mut rt = drawn(WINDOW, |s| {
-        show(s, Pane::Terminal);
-        moe_rune::panel::place(s, Pane::Terminal, Placement::Popup);
+        show(s, Pane::Side);
+        moe_rune::panel::place(s, Pane::Side, Placement::Popup);
     });
-    let place = |rt: &Runtime<State>| get(rt, "panel-terminal-s0").unwrap().rect;
+    let place = |rt: &Runtime<State>| get(rt, "panel-side-s0").unwrap().rect;
     let [x, y, w, _] = place(&rt);
     let (px, py) = (x + w / 2.0, y + 20.0);
     let drag = |rt: &mut Runtime<State>, to: (f32, f32)| {

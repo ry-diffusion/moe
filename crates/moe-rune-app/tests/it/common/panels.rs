@@ -50,7 +50,7 @@ pub(super) fn panels(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
 }
 
 fn places(p: &mut Person) {
-    p.starts("panel-terminal");
+    p.starts("panel-side");
     p.starts("panel-activity");
     for id in ["panel-tile", "panel-popup", "panel-dock", "panel-split"] {
         p.starts(id);
@@ -87,7 +87,7 @@ fn terminal(p: &mut Person) {
     p.starts("term-close");
     p.w.yes();
     p.taken("term-close");
-    p.starts("panel-close");
+    p.starts("panel-terminal");
 }
 
 fn changes(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {

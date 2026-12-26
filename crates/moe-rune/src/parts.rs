@@ -8,6 +8,8 @@ use crate::actions::ACTIONS;
 /// Buttons that answer what is open, or do to one row what an action does to another. The whole key.
 const OTHERS: &[Part] = &[
     Part::new("card-close"),
+    Part::new("card-issues"),
+    Part::new("card-state"),
     // The X of every dialog.
     Part::new("close"),
     // The questions and the dialogs.
@@ -190,7 +192,12 @@ const MANY: &[Part] = &[
     Part::new("open-"),
     Part::new("lane-to-"),
     Part::new("page-close"),
-    Part::new("places"),
+    Part::new("project-set-up"),
+    Part::new("project-back"),
+    // The names of the parts of the list of a project.
+    Part::new("part-"),
+    Part::new("project-work"),
+    Part::new("project-about"),
     // The parts of the list of issues.
     Part::new("issues-"),
     Part::new("panel-tab-"),

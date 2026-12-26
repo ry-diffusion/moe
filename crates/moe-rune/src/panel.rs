@@ -44,7 +44,10 @@ pub struct Panels {
 
 /// These are about the project as a whole, so each is a page and not a pane.
 fn is_page(pane: Pane) -> bool {
-    matches!(pane, Pane::Changes | Pane::Tasks)
+    matches!(
+        pane,
+        Pane::Changes | Pane::Tasks | Pane::Terminal | Pane::Browser
+    )
 }
 
 /// The page over the conversation.
@@ -77,7 +80,7 @@ pub(crate) fn slug(pane: Pane) -> &'static str {
 
 /// The board or the settings are in the place of the conversation and its panes.
 pub(crate) fn covered(s: &State) -> bool {
-    s.model.board.is_some() || s.settings.page.is_some()
+    s.model.board.is_some() || s.settings.page.is_some() || crate::board::page(s).is_some()
 }
 
 /// The panes of the conversation on screen, when it is there.
@@ -100,6 +103,7 @@ pub fn is_visible(s: &State, pane: Pane) -> bool {
 pub fn show(s: &mut State, pane: Pane) {
     if is_page(pane) {
         s.panels.page = Some(pane);
+        s.panels.fresh = Some(pane);
         return;
     }
     s.panels.page = None;

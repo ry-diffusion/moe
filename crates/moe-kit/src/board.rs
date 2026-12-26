@@ -1,11 +1,11 @@
 //! The board (`moe-ui`, `board_view.rs`): its lanes, its cards, what a card says of itself and the report of the consequences. The caller brings
 //! the words and what a press does.
 
-use rune::{Color, El, Icon, TextStyle, col, el, icon, row, text};
+use rune::{El, Icon, TextStyle, col, el, icon, row, text};
 use rune_kit::{Kit, State};
 
 use crate::button::pressable;
-use crate::check::{CUT, LINE_OF_LIST};
+use crate::check::LINE_OF_LIST;
 use crate::controls::{Tone, ink};
 use crate::icons;
 use crate::motion::{fade, moves};
@@ -13,9 +13,9 @@ use crate::talk::part_name;
 use crate::tree::caret;
 use crate::values::{
     BUNDLE_EDGE, CARD_NOTE_INK, DOT, DRAG_W, DROP_LINE, EMPTY_LINE, GLYPH, GLYPH_LG, HEAD_FILL,
-    IC_CARET, IC_SM, ISSUE_H, ISSUE_WORDS, LANE_FILL, LANE_W, LEAD_SM, LINE, PAUSED_W, PICKED_FILL,
-    RAD_LG, RAD_MD, RAD_SM, RESET_ICON, ROW_MAIN, RULE, SP_1, SP_2, SP_3, SP_4, SP_5, TINT_LINE,
-    TXT_HEAD, URGENT_LINE,
+    Hue, IC_CARET, IC_SM, ISSUE_H, ISSUE_WORDS, LANE_FILL, LANE_W, LEAD_SM, LINE, PAUSED_W,
+    PICKED_FILL, RAD_LG, RAD_MD, RAD_SM, RESET_ICON, ROW_MAIN, RULE, SP_1, SP_2, SP_3, SP_4, SP_5,
+    TINT_LINE, TXT_HEAD, URGENT_LINE, hue,
 };
 
 fn strong(font: TextStyle) -> TextStyle {
@@ -66,6 +66,8 @@ pub struct Lane {
     pub name: String,
     pub count: usize,
     pub tone: Tone,
+    /// The colour of its mark; one that rests has none.
+    pub hue: Option<Hue>,
     /// It waits for the person: the head and the edge are amber.
     pub calls: bool,
     /// Its count is in its tone, not faint.
@@ -81,8 +83,8 @@ pub struct Lane {
 }
 
 /// What says the state of a card before its words.
-fn state_mark(k: &Kit, tone: Tone, ended: bool) -> El {
-    let ink = ink(k, tone);
+pub fn lane_mark(k: &Kit, h: Option<Hue>, ended: bool) -> El {
+    let ink = h.map_or(k.c.text_faint, |h| hue(k.dark, h));
     if ended {
         icon(&icons::CHECK, IC_SM).color(ink)
     } else {
@@ -94,7 +96,7 @@ fn state_mark(k: &Kit, tone: Tone, ended: bool) -> El {
 pub fn lane_head(k: &Kit, key: &str, l: &Lane) -> El {
     let folded = l.folded == Some(true);
     let strip = folded && !l.flat;
-    let mark = state_mark(k, l.tone, l.ended);
+    let mark = lane_mark(k, l.hue, l.ended);
     let named = if l.count > 0 {
         k.c.text_base
     } else {
@@ -380,12 +382,12 @@ pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
 }
 
 /// A card in one line of a list; the ones of a bundle go under it. What the line has no room for is in the open card. Add `on_press`.
-pub fn issue(k: &Kit, key: &str, (tone, ended): (Tone, bool), c: Card) -> El {
+pub fn issue(k: &Kit, key: &str, (mark, ended): (Option<Hue>, bool), c: Card) -> El {
     let small = |said: String, ink| text(said).font(k.ty.small).color(ink);
-    let mark = row()
+    let state = row()
         .w(IC_SM)
         .justify_center()
-        .child(state_mark(k, tone, ended).a11y_hidden());
+        .child(lane_mark(k, mark, ended).a11y_hidden());
     let bundle = c.bundle.map(|(_, done, whole)| {
         let tone = if whole { Tone::Success } else { Tone::Accent };
         chip(k, Some(&icons::PACKAGE), done, tone)
@@ -457,7 +459,7 @@ pub fn issue(k: &Kit, key: &str, (tone, ended): (Tone, bool), c: Card) -> El {
         .justify_end()
         .gap(SP_2)
         .items_center()
-        .child(mark)
+        .child(state)
         .child(small(c.code, k.c.text_faint).nowrap())
         .child(words)
         .child(ends);
@@ -610,17 +612,6 @@ pub fn carried(k: &Kit, code: String, title: String) -> El {
     k.elevate(card, &k.elevation.raised)
 }
 
-/// One line of the project in plain words: two lines of it at most, for the lanes under it have every card.
-pub fn plain_line(k: &Kit, said: String, ink: Color) -> El {
-    text(said)
-        .font(k.ty.ui)
-        .color(ink)
-        .wrap()
-        .max_lines(2)
-        .w_full()
-        .trace_name(CUT)
-}
-
 /// A part of the open card: its name and what is in it.
 pub fn part(k: &Kit, key: &str, name: String, body: impl IntoIterator<Item = El>) -> El {
     col()
@@ -652,6 +643,17 @@ pub fn axis(k: &Kit, name: String, level: u8, why: String) -> El {
         .wrap()
         .w_full();
     col().w_full().child(head).child(why)
+}
+
+/// Something that was said of a card, whole.
+pub fn remark(k: &Kit, when: String, who: String, words: El) -> El {
+    let small = |said: String, ink| text(said).font(k.ty.small).color(ink);
+    let head = row()
+        .w_full()
+        .gap(SP_2)
+        .child(small(who, k.c.text_base).font(k.ty.small_medium))
+        .child(small(when, k.c.text_faint));
+    crate::containers::card(k, col().w_full().gap(SP_2).child(head).child(words))
 }
 
 /// A line of the card's log: when, what kind of thing and the words.

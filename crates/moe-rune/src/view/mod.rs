@@ -63,7 +63,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
     let mut layer = Vec::new();
     let page = s.settings.page;
-    let side = (!s.sidebar_hidden && page.is_none()).then(|| sidebar::sidebar(s, &k, &mut layer));
+    let set = s.model.board.as_deref().zip(s.board.settings);
+    let set = set.filter(|_| page.is_none() && crate::board::page(s).is_none());
+    let side = (!s.sidebar_hidden && page.is_none() && set.is_none())
+        .then(|| sidebar::sidebar(s, &k, &mut layer));
     let column = page.is_none().then(|| sidebar::rail(s, &k)).flatten();
     let base = row()
         .key("window")
@@ -74,6 +77,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(side)
         .child(if let Some(page) = page {
             settings::settings(s, &k, &mut layer, page)
+        } else if let Some((of, on)) = set {
+            sheets::project_settings(s, &k, &mut layer, of, on)
+        } else if let Some(page) = card::page(s, &k, &mut layer, cx.window_size()) {
+            page
         } else if s.model.create.shown {
             create::screen(s, &k, &mut layer)
         } else if s.model.board.is_some() {

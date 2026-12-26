@@ -91,10 +91,11 @@ pub fn list_row(k: &Kit, list: &str, key: &str, r: ListRow) -> El {
     let base = k.overlay_state(base, r.state, r.state == State::Hover, enabled);
     let base = base
         .children(mark)
-        .children(
-            r.icon
-                .map(|i| icon(i, IC_MD).color(k.c.icon_muted).a11y_hidden()),
-        )
+        .children(r.icon.map(|i| {
+            icon(i, IC_MD)
+                .color(crate::values::hue(k.dark, crate::values::Hue::Cyan))
+                .a11y_hidden()
+        }))
         .children(r.dot.map(|c| el().size(DOT, DOT).radius(DOT / 2.0).fill(c)))
         .child(words);
     pressable(key, k.disabled_dim(base, !enabled))

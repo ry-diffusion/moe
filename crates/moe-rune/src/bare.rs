@@ -11,7 +11,7 @@ use crate::commands;
 use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
 use crate::{board, changes, create, group, manager, project, session, sheets, side, tasks, term};
-use moe_proto::{MigrateScope, Slot};
+use moe_proto::{Command, MigrateScope, Slot};
 
 pub struct Bare(Runtime<State>);
 
@@ -147,8 +147,10 @@ impl Bare {
             Some(Surface::CommitBase) => changes::commit_on_base(s, tx),
             Some(Surface::RunTask) => tasks::run_approved(s, tx),
             Some(Surface::CloseTab) => term::close_running(s, tx),
-            Some(Surface::Rules) => sheets::save_rules(s, tx.clock()),
-            Some(Surface::Watch) => sheets::watch(s, tx.clock()),
+            None if s.board.settings == Some(board::Section::Rules) => {
+                sheets::save_rules(s, tx.clock());
+            }
+            None if s.board.settings == Some(board::Section::Watch) => sheets::watch(s, tx.clock()),
             Some(Surface::Migrate) => sheets::migrate(s, tx.clock()),
             other => panic!("{other:?} asks nothing"),
         });
@@ -495,13 +497,20 @@ impl Bare {
         differ
     }
 
-    /// A limit picked in the sheet of the queue: of the project, or of this machine.
-    pub fn limit(&mut self, machine: Option<&str>, limit: u32) {
-        self.0.update(|s, tx| match machine {
-            Some(machine) => sheets::limit_of(s, tx.clock(), machine, limit),
-            None => sheets::limit(s, tx.clock(), limit),
-        });
+    /// The X of the page of a card.
+    pub fn leave_card(&mut self) {
+        self.0.update(|s, _| _ = board::leave(s));
         self.turn();
+    }
+
+    /// A limit that was typed: of the project whose board is open, or of this machine.
+    pub fn limit(&mut self, machine: Option<&str>, limit: u32) {
+        let project = self.model.board.clone().unwrap_or_default();
+        let machine = machine.map(String::from);
+        self.send(Event::Write(match machine {
+            Some(machine) => Command::SetMachineWorkerLimit { machine, limit },
+            None => Command::SetWorkerLimit { project, limit },
+        }));
     }
 
     /// Who does this role, of the team or of the council.
@@ -520,7 +529,7 @@ impl Bare {
     /// Opens this decision of the project.
     pub fn adr(&mut self, number: u32) {
         self.0
-            .update(|s, tx| sheets::show(s, tx.clock(), Surface::Adr(number)));
+            .update(|s, tx| sheets::show_adr(s, tx.clock(), number));
         self.turn();
     }
 

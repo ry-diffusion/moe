@@ -93,22 +93,27 @@ pub(crate) fn of_project(project: &str) -> String {
 
 /// Goes to the limit the card waits for, where it is changed.
 pub(crate) fn go_to_limit(s: &mut State, tx: &mut Tx) {
-    let Some(field) = board::card(s).and_then(|c| {
+    let Some((field, project)) = board::card(s).and_then(|c| {
         let (machine, hold) = holds(s, c)?;
         Some(match hold {
-            Hold::Project { project, .. } => of_project(&project),
-            Hold::Machine { .. } => of_machine(&machine.machine),
+            Hold::Project { project, .. } => (of_project(&project), Some(project)),
+            Hold::Machine { .. } => (of_machine(&machine.machine), None),
         })
     }) else {
         return;
     };
-    form::open(s, tx.clock(), Some(Page::Machines));
+    match project {
+        Some(project) => board::set_up(s, tx.clock(), &project),
+        None => form::open(s, tx.clock(), Some(Page::Machines)),
+    }
     s.settings.machines.goes = Some(field);
 }
 
 /// The page that was asked for is there: the keyboard goes to its field.
 pub(crate) fn follow(s: &mut State, tx: &mut Tx) -> bool {
-    if s.settings.page != Some(Page::Machines) {
+    let project =
+        s.settings.page.is_none() && s.model.board.is_some() && s.board.settings.is_some();
+    if s.settings.page != Some(Page::Machines) && !project {
         s.settings.machines.goes = None;
         return false;
     }

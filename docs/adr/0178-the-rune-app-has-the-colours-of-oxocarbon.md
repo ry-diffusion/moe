@@ -16,6 +16,9 @@ not reach 4.5:1 on the surfaces text is drawn on, a darker or lighter step of th
 
 The bar of the conversation is a surface of ADR 0176: the words pass under it, blurred. Whatever scrolls there starts below it.
 
+The hues tell things apart (`Hue`): the names of parts are purple, the icons of a list and the states of a card have one each, and the mark of the
+open row is pink.
+
 ## Consequences
 
 The two interfaces no longer look the same. Only the hues of the projects' initials are still held equal by a test.

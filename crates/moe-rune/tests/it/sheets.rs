@@ -5,6 +5,7 @@ use moe_proto::client::Link;
 use moe_proto::{Command, Event as Wire, MigrateScope, SettingsValues};
 use moe_rune::app::Surface;
 use moe_rune::bare::Bare;
+use moe_rune::board::Section;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::load::Load;
 use moe_rune::model::{Event, Read};
@@ -43,7 +44,7 @@ fn the_count_of_done_cards_is_singular_for_one() {
 fn each_switch_and_limit_changes_at_once_and_is_undone() {
     let (host, mut w) = board(Scenario::Board);
     w.act("board-queue");
-    assert_eq!(w.surface, Some(Surface::Queue));
+    assert!(w.board.settings.is_some() && w.surface.is_none());
     w.act("board-queue-toggle");
     w.limit(None, 7);
     w.limit(Some("oficina"), 3);
@@ -68,17 +69,11 @@ fn each_switch_and_limit_changes_at_once_and_is_undone() {
     );
     w.act("undo");
     assert_eq!(w.model.machines()[1].limit, 0, "the last one is undone");
-    // What is picked already sends nothing.
-    let sent = host.wrote().len();
-    w.limit(None, 7);
-    w.limit(Some("oficina"), 65);
-    assert_eq!(host.wrote().len(), sent);
 }
 
 #[test]
 fn a_choice_that_was_refused_goes_back_and_says_why() {
     let (_, mut w) = board(Scenario::Refuses);
-    w.act("board-autopilot");
     w.act("board-autopilot-toggle");
     assert!(!w.model.board_settings().unwrap().autopilot);
     w.act("board-gate");
@@ -158,8 +153,6 @@ fn from_another_computer_all_is_read_and_what_is_only_there_is_off() {
         assert_eq!(why, Some(w.i18n.t("act-only-here")), "{id}");
     }
     w.act("board-queue");
-    w.limit(None, 7);
-    w.limit(Some("local"), 7);
     w.pick("worker", Some("codex"), None);
     w.base("ajuste/lista");
     w.act("board-rules");
@@ -175,7 +168,7 @@ fn from_another_computer_all_is_read_and_what_is_only_there_is_off() {
 }
 
 #[test]
-fn refused_rules_stay_in_the_box_and_the_taken_ones_close_the_sheet() {
+fn refused_rules_stay_in_the_box() {
     let (host, mut w) = board(Scenario::Refuses);
     w.act("board-rules");
     let was = w.sheets.rules.text.text.clone();
@@ -185,12 +178,11 @@ fn refused_rules_stay_in_the_box_and_the_taken_ones_close_the_sheet() {
     let new = format!("{was}# mais\n");
     w.sheets.rules.text = rune::TextEdit::new(&new);
     w.yes();
-    assert_eq!(w.surface, Some(Surface::Rules));
+    assert_eq!(w.board.settings, Some(Section::Rules));
     assert_eq!(w.sheets.rules.text.text, new);
     assert_eq!(w.told(&w.i18n.t("write-rules-failed")), 1);
     // Closed and opened again, it is still there.
-    w.surface = None;
-    w.turn();
+    w.act("board-queue");
     w.act("board-rules");
     assert_eq!(w.sheets.rules.text.text, new);
     host.set(Scenario::Board);
@@ -266,7 +258,7 @@ fn the_base_branch_is_picked_and_the_sheet_closes() {
 fn a_decision_of_the_council_is_overturned_here_or_elsewhere() {
     let (host, mut w) = board(Scenario::Board);
     w.act("board-decisions");
-    assert_eq!(w.surface, Some(Surface::Decisions));
+    assert_eq!(w.board.settings, Some(Section::Decisions));
     let over = |w: &Bare| {
         let all = w.model.sheets.council.shown().unwrap();
         all.iter().map(|d| (d.id, d.overturned)).collect::<Vec<_>>()
@@ -375,7 +367,11 @@ fn what_is_typed_while_the_rules_are_on_their_way_is_not_taken_as_saved() {
     host.set(Scenario::Board);
     host.release(false);
     w.turn();
-    assert_eq!(w.surface, Some(Surface::Rules), "not all of it was saved");
+    assert_eq!(
+        w.board.settings,
+        Some(Section::Rules),
+        "not all of it was saved"
+    );
     assert_eq!(w.sheets.rules.text.text, more);
     assert_eq!(w.model.sheets.rules.shown(), Some(&sent));
     w.yes();

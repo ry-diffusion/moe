@@ -71,6 +71,8 @@ fn a_limit_nobody_uses_says_that_it_changes_nothing() {
     ));
     types(&mut rt, "workers-oficina/", "8");
     assert!(says(&rt, "Começa mais 1 worker."));
+    click(&mut rt, "set-open-oficina-/exemplo/proj-a");
+    assert_eq!(rt.state.settings.page, None, "it is of the project");
     types(&mut rt, "limit-/exemplo/proj-a/", "6");
     assert!(says(
         &rt,
@@ -92,10 +94,11 @@ fn a_project_with_nothing_going_on_is_folded() {
 }
 
 #[test]
-fn a_project_changes_machine_in_two_clicks_and_asks_when_workers_are_at_work() {
+fn a_project_changes_machine_on_its_own_settings_and_asks_when_workers_are_at_work() {
     let (host, mut rt) = on_page(Scenario::MachinesFull);
     let place = |p: &str| format!("set-of-place-oficina-/exemplo/{p}");
     // The first of the menu is this computer.
+    click(&mut rt, "set-open-oficina-/exemplo/proj-a");
     click(&mut rt, &place("proj-a"));
     click(&mut rt, "set-pick-0");
     assert_eq!(host.wrote(), [], "it asks first");
@@ -106,10 +109,14 @@ fn a_project_changes_machine_in_two_clicks_and_asks_when_workers_are_at_work() {
         machine: None,
     };
     assert_eq!(host.wrote(), [home(A)]);
+    click(&mut rt, "project-back");
+    click(&mut rt, "settings-open");
+    click(&mut rt, Page::Machines.key());
     assert!(get(&rt, "set-project-local-/exemplo/proj-a").is_some());
     assert!(says(&rt, "Com vaga: 3 workers, o limite é 6."));
 
     click(&mut rt, "set-others-oficina");
+    click(&mut rt, "set-open-oficina-/exemplo/proj-c");
     click(&mut rt, &place("proj-c"));
     click(&mut rt, "set-pick-0");
     let wrote = host.wrote();
@@ -126,7 +133,7 @@ fn a_card_that_waits_says_which_limit_holds_it_and_leads_there() {
     ));
     click(&mut rt, "card-limit-40");
     run(&mut rt, 0.5);
-    assert_eq!(rt.state.settings.page, Some(Page::Machines));
+    assert!(rt.state.settings.page.is_none() && rt.state.board.settings.is_some());
     let all = rt.elements();
     let on: Vec<_> = all.iter().filter(|e| e.focused).map(|e| &*e.path).collect();
     let field = "set-in-limit-%2Fexemplo%2Fproj-a%2F/";
@@ -142,4 +149,19 @@ fn a_card_with_room_says_nothing_of_a_limit() {
     click(&mut rt, "board-in-/exemplo/proj-a");
     assert!(get(&rt, "card-at-40").is_some());
     assert!(!says(&rt, "Espera vaga"));
+}
+
+#[test]
+fn how_many_builds_of_a_project_run_at_once_is_set_on_the_project() {
+    let (host, mut rt) = opened(Scenario::MachinesFull);
+    click(&mut rt, "board-in-/exemplo/proj-a");
+    click(&mut rt, "board-queue");
+    types(&mut rt, "slots-oficina-/exemplo/proj-a/", "3");
+    click(&mut rt, "set-save-slots-oficina-/exemplo/proj-a/");
+    let slots = Command::SetMachineSlots {
+        project: A.into(),
+        machine: "oficina".into(),
+        slots: 3,
+    };
+    assert_eq!(host.wrote(), [slots]);
 }

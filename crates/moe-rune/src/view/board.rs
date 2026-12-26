@@ -12,8 +12,8 @@ use moe_kit::controls::{Tone, tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::menu::Anchor;
 use moe_kit::motion::still;
-use moe_kit::{CARD_H, GLYPH_MD, ISSUE_H, LANE_W, LANES_H, SP_1, SP_2, SP_3, SP_4, SP_5, icons};
-use moe_proto::lanes::{lane_older, summary};
+use moe_kit::{CARD_H, GLYPH_MD, Hue, ISSUE_H, LANE_W, LANES_H, SP_2, SP_3, SP_4, SP_5, icons};
+use moe_proto::lanes::lane_older;
 use moe_proto::{Lane, PlanStatus, SessionInfo};
 use rune::{
     DragPayload, El, GrowthSpec, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, row,
@@ -41,7 +41,7 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let name = project::name(s, &project);
     let words = |s: String, ink| text(s).font(k.ty.ui).color(ink).truncate();
     let said = vec![
-        words(name.clone(), k.c.text_muted).shrink(),
+        words(name, k.c.text_muted).shrink(),
         words("/".into(), k.c.text_faint),
         words(s.i18n.t("board-title"), k.c.text_base),
     ];
@@ -58,7 +58,7 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .py(SP_4)
         .gap(SP_3)
         .scroll(ScrollSpec::default())
-        .child(head(s, k, name))
+        .child(head(s, k))
         .children(body(s, k));
     col()
         .key("board-page")
@@ -103,17 +103,6 @@ pub(super) fn board_in(s: &State, k: &Kit, project: &str) -> Option<El> {
     Some(button.help_keys(a.keycaps(KeyPlatform::current())))
 }
 
-/// The sheets, each about one subject.
-const SHEETS: [&str; 7] = [
-    "board-queue",
-    "board-team",
-    "board-autopilot",
-    "board-rules",
-    "board-base",
-    "board-watch",
-    "board-decisions",
-];
-
 /// The cards in a list or in columns.
 fn pages(s: &State, k: &Kit) -> El {
     let labels = [s.i18n.t("issues-list"), s.i18n.t("issues-columns")];
@@ -133,9 +122,8 @@ fn search(s: &State, k: &Kit) -> El {
     field.build(k).key("issues-search")
 }
 
-fn head(s: &State, k: &Kit, name: String) -> El {
+fn head(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
-    let name = look::title(k, name);
     let limits = s.model.board_settings().filter(|_| s.board.details);
     let limits = limits.map(|of| {
         let cards = board::cards(s);
@@ -158,22 +146,23 @@ fn head(s: &State, k: &Kit, name: String) -> El {
     } else {
         "plain-details"
     });
-    let line = || row().w_full().flex_wrap().items_center();
-    let sheets = SHEETS.iter().filter_map(|id| {
-        let words = actions::find(id)?.name(i);
-        worded(s, k, id, words)
-    });
-    let sheets = line().children(sheets);
-    // What shows more of the title line is on it: with the sheets it did not fit and went alone to a line of its own.
-    let details =
-        worded(s, k, "board-details", details).map(|b| row().grow(1.0).justify_end().child(b));
-    let name = line().gap(SP_2).child(name).child(pages(s, k));
-    let name = name.child(search(s, k));
-    col()
+    let ends = [
+        actions::find("board-queue").and_then(|a| worded(s, k, a.id, a.name(i))),
+        worded(s, k, "board-details", details),
+    ];
+    let ends = row()
+        .grow(1.0)
+        .justify_end()
+        .children(ends.into_iter().flatten());
+    row()
         .w_full()
-        .gap(SP_1)
-        .child(name.children(limits).children(details))
-        .child(sheets)
+        .flex_wrap()
+        .items_center()
+        .gap(SP_2)
+        .child(pages(s, k))
+        .child(search(s, k))
+        .children(limits)
+        .child(ends)
 }
 
 /// What is under the head: the lanes, or why there are none yet.
@@ -210,8 +199,6 @@ fn body(s: &State, k: &Kit) -> Vec<El> {
             .align(rune::Align::Center);
         let words = s.i18n.t("board-empty");
         out.push(empty(k, "board-empty", &icons::COLUMNS, words, Some(hint)));
-    } else if s.board.columns {
-        out.push(plain(s, k, &all));
     }
     out.push(orchestrator(s, k));
     out.push(if s.board.columns {
@@ -233,34 +220,6 @@ fn bones(k: &Kit) -> El {
         .w_full()
         .gap(SP_4)
         .children((0..3).map(|_| one()))
-}
-
-fn plain(s: &State, k: &Kit, all: &[Card]) -> El {
-    let i = &s.i18n;
-    let sum = summary(all);
-    let line = |key: &str, titles: &[String], ink| {
-        (!titles.is_empty()).then(|| {
-            let said = [
-                ("n", titles.len().into()),
-                ("what", titles.join(" · ").into()),
-            ];
-            look::plain_line(k, i.ta(key, &said), ink)
-        })
-    };
-    let idle = sum.doing.is_empty() && sum.ready.is_empty() && sum.need_you.is_empty();
-    let small = |said: String| text(said).font(k.ty.text_small).color(k.c.text_muted);
-    col()
-        .key("board-plain")
-        .w_full()
-        .gap(SP_1)
-        .children(line("plain-doing", &sum.doing, k.c.text_base))
-        .children(line("plain-ready", &sum.ready, k.c.success.fg))
-        .children(line("plain-need-you", &sum.need_you, k.c.warning.fg))
-        .children(idle.then(|| look::plain_line(k, i.t("plain-idle"), k.c.text_muted)))
-        .children((sum.done > 0).then(|| {
-            let said = i.ta("plain-done", &[("n", sum.done.into())]);
-            small(said)
-        }))
 }
 
 /// Where work is asked for: a line for the orchestrator of the project, and its conversation.
@@ -299,6 +258,19 @@ fn tone(lane: Lane) -> Tone {
     }
 }
 
+/// Each state has a colour of its own, but for what was put aside.
+pub(super) fn hue(lane: Lane) -> Option<Hue> {
+    Some(match lane {
+        Lane::Inbox => Hue::Cyan,
+        Lane::Building => Hue::Blue,
+        Lane::Validating => Hue::Purple,
+        Lane::NeedsYou => Hue::Orange,
+        Lane::Ready => Hue::Teal,
+        Lane::Done => Hue::Green,
+        Lane::Paused => return None,
+    })
+}
+
 pub(super) fn lane_name(s: &State, lane: Lane) -> String {
     s.i18n.t(&format!("lane-{}", lane.code()))
 }
@@ -325,6 +297,7 @@ fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
         name: lane_name(s, lane),
         count: of.count,
         tone: tone(lane),
+        hue: hue(lane),
         calls: some && lane == Lane::NeedsYou,
         lit: some && !quiet,
         ended: lane == Lane::Done,
@@ -367,6 +340,7 @@ fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {
         name: lane_name(s, lane),
         count,
         tone: tone(lane),
+        hue: hue(lane),
         calls: some && lane == Lane::NeedsYou,
         lit: some && !matches!(lane, Lane::Inbox | Lane::Paused | Lane::Done),
         ended: lane == Lane::Done,
@@ -418,7 +392,7 @@ fn issue(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
     let mut look = look_of(s, k, lane, c, true);
     let members = std::mem::take(&mut look.members);
     let id = c.id;
-    let line = look::issue(k, &key_of(id), (tone(lane), lane == Lane::Done), look);
+    let line = look::issue(k, &key_of(id), (hue(lane), lane == Lane::Done), look);
     let line = takes(
         wired(k, line, c),
         move |s, from| board::card_takes(s, from, id),

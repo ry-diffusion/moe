@@ -12,10 +12,10 @@ use crate::icons;
 use crate::motion::{fade, grow_last, moves};
 use crate::values::{
     AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GCOL_DOT, GCOL_GLYPH,
-    GCOL_LOGO, GCOL_RING, GCOL_TILE, GLYPH, GLYPH_MD, IC_CARET, IC_XS, LINE, MARK_LEFT, MARK_W,
-    PAD_AGENT, PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD, PULSE_STEPS,
-    RAD_MD, RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST, SECTION_H, SP_1,
-    SP_2, SP_3, SP_4, SP_5, SUMMARY_W, initial_fill,
+    GCOL_LOGO, GCOL_RING, GCOL_TILE, GLYPH, GLYPH_MD, Hue, IC_CARET, IC_XS, LINE, MARK_LEFT,
+    MARK_W, PAD_AGENT, PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD,
+    PULSE_STEPS, RAD_MD, RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST,
+    SECTION_H, SP_1, SP_2, SP_3, SP_4, SP_5, SUMMARY_W, hue, initial_fill,
 };
 
 /// What a row says at a glance. Only the dot of what is at work moves, so a still window asks for no frame.
@@ -272,6 +272,18 @@ pub fn off_hover(e: El) -> El {
     e.group_opacity(1.0, 0.0)
 }
 
+fn of_icon(file: &str) -> Hue {
+    match file {
+        "git-branch" => Hue::Pink,
+        "terminal-window" => Hue::Green,
+        "globe-simple" => Hue::Teal,
+        "laptop" => Hue::Blue,
+        "tree-structure" => Hue::Purple,
+        "clock" => Hue::Orange,
+        _ => Hue::Cyan,
+    }
+}
+
 /// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one; what can give
 /// way to the title is a part of its own there. `fold` is a project's
 /// [`caret_button`]. Add `on_press` to what this returns.
@@ -290,7 +302,7 @@ pub fn tree_row(
             .pin(Some(MARK_LEFT), Some(SP_2), None, Some(SP_2))
             .w(MARK_W)
             .radius(MARK_W / 2.0)
-            .fill(k.c.text_accent);
+            .fill(hue(k.dark, Hue::Pink));
         el().key("mark")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(RAD_ROW)
@@ -303,7 +315,10 @@ pub fn tree_row(
     });
     // How it is at rest, and with the pointer on the row.
     let (font, rest, lit) = match r.of {
-        Of::Section => (k.ty.small, k.c.text_faint, k.c.text_muted),
+        Of::Section => {
+            let ink = hue(k.dark, Hue::Purple);
+            (k.ty.small_medium, ink, ink)
+        }
         Of::Project(_) => (k.ty.ui, k.c.text_base, k.c.text_base),
         Of::More => (k.ty.ui, k.c.text_faint, k.c.text_base),
         _ if r.selected || r.picked => (k.ty.ui_medium, k.c.text_base, k.c.text_base),
@@ -334,7 +349,11 @@ pub fn tree_row(
         Of::More => (ROW_LIST, PAD_MORE, None),
         Of::Place(file) => {
             let drawn = icons::ALL.iter().find(|(name, _)| name == file);
-            let drawn = drawn.map(|(_, i)| icon(i, GLYPH).color(k.c.icon_muted).a11y_hidden());
+            let drawn = drawn.map(|(_, i)| {
+                icon(i, GLYPH)
+                    .color(hue(k.dark, of_icon(file)))
+                    .a11y_hidden()
+            });
             (ROW_LIST, SP_2, drawn.map(slot))
         }
     };

@@ -2,18 +2,24 @@
 
 use moe_core::consequences::{AXES, Report};
 use moe_kit::board as look;
-use moe_kit::button::{button, quiet, small};
+use moe_kit::button::{button, quiet, quiet_icon, small};
 use moe_kit::containers::{ListRow, list_row};
 use moe_kit::controls::{Tone, field};
 use moe_kit::dialog::dialog;
 use moe_kit::feedback::skeleton;
+use moe_kit::menu::{Anchor, Choice, pick_one};
+use moe_kit::settings::{line, picker};
 use moe_kit::talk::said;
-use moe_kit::{DECISION_LINES, DIALOG_CARD_W, SP_1, SP_2, SP_4, SPEC_LINES, icons};
+use moe_kit::{
+    DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LINE, SET_MENU_W, SP_1, SP_2, SP_3,
+    SP_4, SP_5, SPEC_LINES, TALK_W, icons,
+};
 use moe_proto::{CardLogEntry, DesignRef, Lane};
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextArea, TextInput};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, TextArea, TextInput};
 
 use super::board::{about, chips, lane_name, members, worker_of};
+use super::conversation::bar_of;
 use super::project::{ago, ends, of_read};
 use super::session::{Ask, question};
 use super::{failure, waiting};
@@ -22,44 +28,91 @@ use crate::app::{State, Surface};
 use crate::cards::Card;
 use crate::load::{Load, LoadError};
 use crate::model::{Fetch, Patience, Read};
+use crate::project::name as project_name;
 use crate::talk::agent_name;
-use crate::tree::folder;
 
-pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
-    let id = match s.surface {
-        Some(Surface::Card(id)) => Some(id),
-        _ => None,
-    };
-    let card = id.and_then(|id| s.model.card_of(id));
-    let title = card.map_or("", |c| c.title.as_str());
-    dialog(k, layer, window, "card", title, card.is_some(), |d| {
-        let shut = |s: &mut State| s.surface = None;
-        let shut_label = s.i18n.t("act-close");
-        let close = Button::new(shut_label.clone()).on_press(shut);
-        let line = card.map(|c| {
-            let who = c.person.as_deref().map(|who| {
-                let who = s.i18n.ta("card-person", &[("who", who.into())]);
-                format!(" · {who}")
-            });
-            let (who, lane) = (who.unwrap_or_default(), lane_name(s, c.lane));
-            format!("{} · {lane}{who} · {}", c.code, folder(&c.project))
-        });
-        let back = id.map_or_else(String::new, crate::board::key);
-        d.width(DIALOG_CARD_W)
-            .description(line.unwrap_or_default())
-            .body_padded(true)
-            .body_scrollable(true)
-            .child(
-                col()
-                    .w_full()
-                    .gap(SP_4)
-                    .children(card.map(|c| body(s, k, c)).into_iter().flatten()),
-            )
-            .footer(button(k, "card-close", close))
-            .focus_return(back)
-            .close_label(shut_label)
-            .on_close(shut)
+/// The card in the place of what was there: what it is about and what was said of it, with what it is set to beside that.
+pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) -> Option<El> {
+    let c = s.model.card_of(crate::board::page(s)?)?;
+    let i = &s.i18n;
+    let words = |s: String, ink| text(s).font(k.ty.ui).color(ink).truncate();
+    let issues = Button::new(i.t("board-title")).on_press({
+        let of = c.project.clone();
+        move |s: &mut State, tx: &mut Tx| {
+            if s.model.board.as_ref() == Some(&of) {
+                crate::board::leave(s);
+            } else {
+                crate::board::open(s, tx.clock(), of.clone());
+            }
+        }
     });
+    let said = vec![
+        words(project_name(s, &c.project), k.c.text_muted).shrink(),
+        words("/".into(), k.c.text_faint),
+        quiet(k, "card-issues", issues).px(SP_1),
+        words("/".into(), k.c.text_faint),
+        words(c.code.clone(), k.c.text_base),
+    ];
+    let name = i.t("act-close");
+    let close = IconButton::new(&icons::X)
+        .label(name.clone())
+        .on_press(|s: &mut State| _ = crate::board::leave(s));
+    let close = quiet_icon(k, "card-close", close).help(name);
+    let bar = bar_of(s, k, layer, said, vec![close]);
+    let title = look::title(k, c.title.clone()).wrap().w_full();
+    let (words, props) = body(s, k, layer, c);
+    let main = col().w_full().max_w(TALK_W).gap(SP_4).child(title);
+    let side = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
+    let scrolls = |e: El| e.h_full().min_h(0.0).scroll(ScrollSpec::default());
+    let inside = if side {
+        let props = col()
+            .w(ISSUE_SIDE)
+            .padding(SP_4)
+            .gap(SP_4)
+            .child(moe_kit::talk::part_name(k, i.t("card-props")))
+            .children(props);
+        let props = scrolls(props.key("card-side"));
+        let props = props.border_sides([0.0, 0.0, 0.0, LINE], k.c.border_muted);
+        let main = main.children(words);
+        let main = col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .padding(SP_5)
+            .items_center()
+            .child(main);
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(scrolls(main.key("card-main")))
+            .child(props)
+    } else {
+        let main = main.children(props).children(words);
+        let main = col().w_full().padding(SP_4).items_center().child(main);
+        scrolls(main.key("card-main")).grow(1.0)
+    };
+    let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
+    let page = col()
+        .key("card")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(bar)
+        .children(trouble.flatten())
+        .child(inside)
+        .on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
+            ev.key == Key::Escape
+                && s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
+                && crate::board::leave(s)
+        });
+    Some(page)
+}
+
+/// The form and the questions about a card.
+pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     edit(s, k, layer, window);
     frames(s, k, layer, window);
     questions(s, k, layer, window);
@@ -267,24 +320,60 @@ fn frames(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     });
 }
 
-/// Where the card can go: what dragging it does, without the pointer.
-fn lanes(s: &State, k: &Kit, c: &Card) -> El {
+/// Where the card is, and the menu of where it can go: what dragging it does, without the pointer.
+fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
     let i = &s.i18n;
-    let others = Lane::ALL.into_iter().filter(|l| *l != c.lane);
-    let to = others.map(|lane| {
-        let look = Button::new(lane_name(s, lane)).on_press(move |s: &mut State, tx: &mut Tx| {
-            crate::board::go(s, tx.clock(), lane);
-        });
-        quiet(k, &format!("lane-to-{}", lane.code()), look)
+    let title = i.t("card-state");
+    let words = lane_name(s, c.lane);
+    let inside = crate::board::is_inside(s, c);
+    let is_open =
+        s.surface == Some(Surface::Choose) && s.settings.picking.as_deref() == Some(STATE);
+    let trigger = picker(k, STATE, format!("{title}: {words}"), words, |b| {
+        b.disabled(inside).on_press(|s: &mut State| {
+            s.settings.picking = Some(STATE.into());
+            s.surface = Some(Surface::Choose);
+        })
     });
-    let body = if crate::board::is_inside(s, c) {
+    let choices = Lane::ALL.map(|lane| Choice {
+        key: format!("lane-to-{}", lane.code()),
+        label: lane_name(s, lane),
+        lead: Some(look::lane_mark(
+            k,
+            super::board::hue(lane),
+            lane == Lane::Done,
+        )),
+        on: Some(lane == c.lane),
+        ..Choice::default()
+    });
+    let menu = pick_one(
+        k,
+        layer,
+        "card-state-menu",
+        Anchor::Trigger(trigger),
+        SET_MENU_W,
+        is_open,
+        choices.into(),
+        |s: &mut State, at, tx: &mut Tx| {
+            s.surface = None;
+            let to = Lane::ALL[at];
+            if crate::board::card(s).is_some_and(|c| c.lane != to) {
+                crate::board::go(s, tx.clock(), to);
+            }
+        },
+        |s: &mut State| s.surface = None,
+    );
+    let why = inside.then(|| {
         let said = text(i.t("why-card-bundled")).font(k.ty.small);
         said.color(k.c.text_faint).wrap().w_full()
-    } else {
-        row().w_full().flex_wrap().gap(SP_1).children(to)
-    };
-    look::part(k, "card-lanes", i.t("card-move"), [body])
+    });
+    col()
+        .w_full()
+        .gap(SP_1)
+        .child(line(k, title, None, Some(menu)))
+        .children(why)
 }
+
+const STATE: &str = "card-state";
 
 /// The box of a decision.
 fn decision(s: &State, k: &Kit) -> El {
@@ -382,7 +471,8 @@ fn trouble<T>(
     }
 }
 
-fn body(s: &State, k: &Kit, lean: &Card) -> Vec<El> {
+/// What is read of it, and what it is set to.
+fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<El>) {
     let i = &s.i18n;
     let open = s.model.card.as_ref().filter(|o| o.id == lean.id);
     let full = open.and_then(|o| o.full.shown());
@@ -393,26 +483,24 @@ fn body(s: &State, k: &Kit, lean: &Card) -> Vec<El> {
             .wrap()
             .w_full()
     };
-    let mut out = Vec::new();
+    let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean)]);
     let signs: Vec<El> = chips(s, k, lean)
         .into_iter()
         .chain(about(s, k, lean))
         .collect();
     if !signs.is_empty() {
-        out.push(row().w_full().flex_wrap().gap(SP_1).children(signs));
+        props.push(row().w_full().flex_wrap().gap(SP_1).children(signs));
     }
     let acts: Vec<El> = ACTS.iter().filter_map(|id| act(s, k, id)).collect();
     if !acts.is_empty() {
-        out.push(row().w_full().flex_wrap().gap(SP_2).children(acts));
+        props.push(row().w_full().flex_wrap().gap(SP_2).children(acts));
     }
     if let Some(held) = super::board::held(s, lean) {
-        out.push(quiet(held).key("card-held"));
+        props.push(quiet(held).key("card-held"));
     }
     if let Some(info) = worker_of(s, lean) {
-        out.push(quiet(super::state_of(s, info)).key("card-worker"));
+        props.push(quiet(super::state_of(s, info)).key("card-worker"));
     }
-
-    out.push(lanes(s, k, lean));
 
     // The list has only the start of the words. They are shown while the rest comes.
     let spec = full.map_or(&lean.spec, |c| &c.spec);
@@ -426,7 +514,15 @@ fn body(s: &State, k: &Kit, lean: &Card) -> Vec<El> {
         let words = ("rune-failed-card", "rune-wait-card");
         trouble(s, k, &o.full, keys, words, Read::Card(lean.id))
     });
-    out.push(look::part(k, "card-spec", i.t("card-spec"), [asked]).children(slow));
+    // The title is over it, and says what it is.
+    out.push(
+        col()
+            .key("card-spec")
+            .w_full()
+            .gap(SP_2)
+            .child(asked)
+            .children(slow),
+    );
 
     let note = full.map_or(&lean.note, |c| &c.note);
     if !note.trim().is_empty() {
@@ -449,7 +545,7 @@ fn body(s: &State, k: &Kit, lean: &Card) -> Vec<El> {
             row().child(open)
         });
         let body = names.chain([row().w_full().flex_wrap().gap(SP_2).children(design)]);
-        out.push(look::part(k, "card-frames", i.t("panel-design"), body));
+        props.push(look::part(k, "card-frames", i.t("panel-design"), body));
     }
     if let Some(r) = &lean.consequences {
         out.push(consequences(s, k, r));
@@ -457,7 +553,7 @@ fn body(s: &State, k: &Kit, lean: &Card) -> Vec<El> {
     if let Some(open) = open {
         out.extend(log(s, k, lean.id, &open.log));
     }
-    out
+    (out, props)
 }
 
 fn consequences(s: &State, k: &Kit, r: &Report) -> El {
@@ -489,30 +585,23 @@ fn consequences(s: &State, k: &Kit, r: &Report) -> El {
     look::part(k, "card-consequences", i.t("consequences-title"), body)
 }
 
-/// Which part of the card a line of its log is in.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Checks,
-    Decisions,
-    History,
+/// The words of a line of the log. A move has the codes of two lanes, which a person knows by their names.
+fn moved(s: &State, e: &CardLogEntry) -> String {
+    let name = |code: &str| {
+        let lane = Lane::ALL.into_iter().find(|l| l.code() == code.trim());
+        lane.map(|l| lane_name(s, l))
+    };
+    let both = e.text.split_once('→').filter(|_| e.kind == "move");
+    let both = both.and_then(|(from, to)| Some(format!("{} → {}", name(from)?, name(to)?)));
+    both.unwrap_or_else(|| e.text.clone())
 }
 
-const PARTS: [(Part, &str, &str); 3] = [
-    (Part::Decisions, "card-decisions", "card-no-decisions"),
-    (Part::Checks, "card-checks", "card-no-checks"),
-    (Part::History, "card-history", "card-no-history"),
-];
-
-/// The instructions a worker got (`brief`) are not something that happened to the card.
-fn part_of(e: &CardLogEntry) -> Option<Part> {
-    match e.kind.as_str() {
-        "gate" | "pass" | "error" => Some(Part::Checks),
-        "decision" | "council" | "ack" => Some(Part::Decisions),
-        "brief" => None,
-        _ => Some(Part::History),
-    }
+/// What somebody said, and not only what happened.
+fn is_said(e: &CardLogEntry) -> bool {
+    matches!(e.kind.as_str(), "decision" | "council" | "ack")
 }
 
+/// Everything that happened to the card in its order, with what was said whole, and the box for more under it.
 fn log(s: &State, k: &Kit, id: i64, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     let i = &s.i18n;
     let keys = ("card-log-failed", "card-log-waiting");
@@ -541,37 +630,35 @@ fn log(s: &State, k: &Kit, id: i64, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
         ))
     };
     let council = s.model.sheets.council.shown().into_iter().flatten();
-    let council: Vec<_> = council.filter(|d| d.card == Some(id)).collect();
-    let parts = PARTS.map(|(part, name, none)| {
-        // The last thing that happened is the one that is looked for.
-        let lines: Vec<El> = all
-            .iter()
-            .rev()
-            .filter(|e| part_of(e) == Some(part))
-            // The council's own are whole, and can be overturned.
-            .filter(|e| council.is_empty() || e.kind != "council")
-            .map(|e| {
-                let failed = e.kind == "error" || e.text.contains("failed");
-                let failed = part == Part::Checks && failed;
-                look::logged(k, ago(s, e.at), kind(e), e.text.clone(), failed)
-            })
-            .collect();
-        let whole = council.iter().filter(|_| part == Part::Decisions);
-        let whole = whole.map(|d| super::sheets::decided(s, k, d));
-        let lines: Vec<El> = whole.chain(lines).collect();
-        let none = lines.is_empty().then(|| {
-            let none = text(i.t(none)).font(k.ty.small);
-            none.color(k.c.text_faint).wrap().w_full()
+    let mut council: Vec<_> = council.filter(|d| d.card == Some(id)).collect();
+    council.sort_by_key(|d| d.at);
+    let mut council = council.into_iter().peekable();
+    // The council's own are whole, and can be overturned.
+    let whole = council.peek().is_some();
+    let mut lines: Vec<El> = Vec::new();
+    for e in all {
+        // The instructions a worker got are not something that happened to the card.
+        if e.kind == "brief" || (whole && e.kind == "council") {
+            continue;
+        }
+        while let Some(d) = council.next_if(|d| d.at <= e.at) {
+            lines.push(super::sheets::decided(s, k, d));
+        }
+        let when = ago(s, e.at);
+        lines.push(if is_said(e) {
+            let words = said(k, Markdown::new(e.text.clone()), false);
+            look::remark(k, when, kind(e), words)
+        } else {
+            let checks = ["gate", "pass", "error"].contains(&e.kind.as_str());
+            let failed = checks && (e.kind == "error" || e.text.contains("failed"));
+            look::logged(k, when, kind(e), moved(s, e), failed)
         });
-        // What answers a part is with it.
-        let answer = match part {
-            Part::Checks => act(s, k, "card-retry").map(|b| row().child(b)),
-            Part::Decisions => Some(decision(s, k)),
-            Part::History => None,
-        };
-        look::part(k, name, i.t(name), lines)
-            .children(none)
-            .children(answer)
-    });
-    slow.into_iter().chain(parts).collect()
+    }
+    lines.extend(council.map(|d| super::sheets::decided(s, k, d)));
+    let retry = act(s, k, "card-retry").map(|b| row().child(b));
+    let part = look::part(k, "card-activity", i.t("card-activity"), lines)
+        .gap(SP_3)
+        .children(retry)
+        .child(decision(s, k));
+    slow.into_iter().chain([part]).collect()
 }

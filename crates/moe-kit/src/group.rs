@@ -115,6 +115,30 @@ pub fn teammate(
     pressable(key, k.focus_ring(line, LINE, 0.0))
 }
 
+/// One line of what a machine has to do: what it is for, and how it is. Add `on_press`.
+pub fn job(k: &Kit, key: &str, of: String, does: String, dot: El) -> El {
+    let label = format!("{of}, {does}");
+    let of = text(of).font(k.ty.small).color(k.c.text_base).truncate();
+    let does = text(does).font(k.ty.small).color(k.c.text_faint).truncate();
+    let line = row()
+        .w_full()
+        .min_h(LEAD_MD)
+        .pl(SP_5 + SP_2)
+        .pr(SP_2)
+        .gap(SP_2)
+        .items_center()
+        .radius(RAD_SM)
+        .label(label)
+        .role("button")
+        .hover_fill(k.c.hover)
+        .focusable(true)
+        .press_on_return()
+        .child(of.shrink())
+        .child(does.grow(1.0).shrink().align(rune::Align::End))
+        .child(dot);
+    pressable(key, k.focus_ring(line, LINE, 0.0))
+}
+
 /// The name of a part of the column, after the first.
 pub fn part(k: &Kit, title: String) -> El {
     let words = text(title).font(k.ty.text_small).color(k.c.text_faint);

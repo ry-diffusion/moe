@@ -2,32 +2,33 @@
 
 use moe_core::code;
 use moe_kit::board::{chip, part};
-use moe_kit::button::{button, quiet, quiet_icon, small};
+use moe_kit::button::{button, quiet, small};
 use moe_kit::containers::{ListRow, card, list_row};
 use moe_kit::controls::{Tone, field, switch, tabs, tabs_off, tag};
 use moe_kit::dialog::dialog;
+use moe_kit::settings as look;
 use moe_kit::talk::said;
 use moe_kit::tree::tree_note;
 use moe_kit::{
-    DIALOG_CARD_W, LINE, PALETTE_W, RULES_LINES, SP_1, SP_2, SP_3, SP_4, SPEC_LINES, icons,
+    BAR_H, DIALOG_CARD_W, IC_SM, LINE, PALETTE_W, RULES_LINES, SP_1, SP_2, SP_3, SP_4, SPEC_LINES,
+    icons,
 };
 use moe_proto::{
-    AdrInfo, BoardSettings, Command, CouncilDecisionView, Engine, MachineWorkers, MigrateScope,
-    TeamPick, WatcherView,
+    AdrInfo, BoardSettings, Command, CouncilDecisionView, Engine, MigrateScope, TeamPick,
+    WatcherView,
 };
 use rune::{El, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, Switch, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, Markdown, Switch, TextArea, TextInput};
 
 use super::project::{ago, of_read};
 use crate::actions;
 use crate::app::{State, Surface};
+use crate::board::Section;
 use crate::model::{Event, Read};
 use crate::project;
-use crate::sheets::{self, COUNCIL, MACHINE_MAX, PROJECT_MAX, TEAM, TRIGGERS};
+use crate::sheets::{self, COUNCIL, TEAM, TRIGGERS};
 use crate::talk::agent_name;
 
-/// The limits of a machine that are one click away; the buttons beside them reach the others.
-const LIMITS: [u32; 9] = [0, 1, 2, 3, 4, 6, 8, 12, 16];
 /// The engines the council may use (`moe_host`).
 const COUNCIL_ENGINES: [&str; 2] = ["claude", "codex"];
 const ENGINES: [&str; 3] = ["claude", "codex", "agy"];
@@ -50,59 +51,6 @@ fn name(s: &State, id: &str) -> String {
 }
 
 pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
-    let board = s.model.board.as_deref();
-    let mut sheet = |key: &str, open, wide: f32, id: &str, body: &dyn Fn(&str) -> El| {
-        let there = board.filter(|_| s.surface == Some(open));
-        dialog(k, layer, window, key, &name(s, id), there.is_some(), |d| {
-            let of = there.unwrap_or_default();
-            d.width(wide)
-                .description(project::name(s, of))
-                .body_padded(true)
-                .body_scrollable(true)
-                .child(body(of))
-                .focus_return(id)
-                .close_label(s.i18n.t("act-close"))
-                .on_close(|s: &mut State| s.surface = None)
-        });
-    };
-    let wide = DIALOG_CARD_W;
-    sheet("queue-sheet", Surface::Queue, wide, "board-queue", &|of| {
-        queue(s, k, of)
-    });
-    sheet("team-sheet", Surface::Team, wide, "board-team", &|of| {
-        team(s, k, of)
-    });
-    sheet(
-        "autopilot-sheet",
-        Surface::Autopilot,
-        PALETTE_W,
-        "board-autopilot",
-        &|of| settings(s, k, of, |is| autopilot(s, k, is)),
-    );
-    sheet("rules-sheet", Surface::Rules, wide, "board-rules", &|of| {
-        rules(s, k, of)
-    });
-    sheet(
-        "base-sheet",
-        Surface::Base,
-        PALETTE_W,
-        "board-base",
-        &|of| base(s, k, of),
-    );
-    sheet(
-        "watch-sheet",
-        Surface::Watch,
-        PALETTE_W,
-        "board-watch",
-        &|of| watch(s, k, of),
-    );
-    sheet(
-        "decisions-sheet",
-        Surface::Decisions,
-        wide,
-        "board-decisions",
-        &|of| decisions(s, k, of),
-    );
     decision(s, k, layer, window);
     migrate(s, k, layer, window);
 }
@@ -165,90 +113,114 @@ fn choice(
     }
 }
 
-fn queue(s: &State, k: &Kit, of: &str) -> El {
+/// What the project is set to, as the settings of the app: its parts in the place of the sidebar, and the one that is open.
+pub(super) fn project_settings(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    of: &str,
+    on: Section,
+) -> El {
     let i = &s.i18n;
-    let project = settings(s, k, of, |is| {
-        let all: Vec<String> = (1..=PROJECT_MAX).map(|n| n.to_string()).collect();
-        let on = is.worker_limit.clamp(1, PROJECT_MAX) as usize - 1;
-        let limit = choice(s, k, "project-limit", &all, on, |s, at, tx| {
-            sheets::limit(s, tx.clock(), at as u32 + 1);
-        });
-        let limit = part(k, "queue-project", i.t("orch-wip"), [limit]);
-        whole(
-            switched(s, k, "board-queue-toggle", is.queue, None)
-                .into_iter()
-                .chain([limit]),
+    let named = |id: &str| actions::find(id).map_or_else(|| i.t(id), |a| a.name(i));
+    let parts = SECTIONS.iter().map(|(to, id, icon)| {
+        let to = *to;
+        look::nav_row(k, id, icon, named(id), on == to).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                crate::board::turn_settings(s, tx.clock(), Some(to));
+            },
         )
     });
-    let words = ("rune-machines-failed", "rune-machines-wait");
-    let asked = Some(&s.model.sheets.machines);
-    let machines = of_read(s, k, asked, words, Read::Machines, |_| {
-        let all = s.model.machines();
-        let all = all.iter().map(|m| machine(s, k, m));
-        col().w_full().gap(SP_3).children(all)
-    });
-    let later = faint(k, i.t("rune-machines-later"));
-    let machines = part(k, "queue-machines", i.t("rune-machines"), [later, machines]);
-    whole([project, machines])
+    let back = Button::new(i.t("set-back"))
+        .leading(rune::icon(&icons::CARET_LEFT, IC_SM).color(k.c.icon_muted))
+        .on_press(|s: &mut State, tx: &mut Tx| crate::board::turn_settings(s, tx.clock(), None));
+    let name = moe_kit::board::title(k, project::name(s, of));
+    let head = col()
+        .w_full()
+        .gap(SP_2)
+        .pb(SP_2)
+        .child(row().w_full().h(BAR_H).window_drag())
+        .child(row().px(SP_2).child(quiet(k, "project-back", back)))
+        .child(row().w_full().px(SP_3).child(name));
+    let nav = look::nav(k, i.t("act-board-queue"), head, parts.collect());
+    let body = match on {
+        Section::Work => work(s, k, layer, of),
+        Section::Team => team(s, k, of),
+        Section::Rules => rules(s, k, of),
+        Section::Base => base(s, k, of),
+        Section::Watch => watch(s, k, of),
+        Section::Decisions => decisions(s, k, of),
+        Section::About => about(s, k, of),
+    };
+    let id = SECTIONS.iter().find(|p| p.0 == on).map_or("", |p| p.1);
+    let side = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(row().key("bar").w_full().h(BAR_H).window_drag())
+        .children(crate::connection::bar(s, k))
+        .child(look::page(k, id, named(id), vec![body]));
+    row()
+        .key("project-settings")
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .child(nav)
+        .child(side)
 }
 
-fn machine(s: &State, k: &Kit, m: &MachineWorkers) -> El {
-    let i = &s.i18n;
-    let title = match m.machine.as_str() {
-        "local" => i.t("this-computer"),
-        name => name.to_string(),
-    };
-    let mut all = LIMITS.to_vec();
-    if let Err(at) = all.binary_search(&m.limit) {
-        all.insert(at, m.limit);
-    }
-    let labels: Vec<String> = all
-        .iter()
-        .map(|n| match n {
-            0 => i.t("set-machines-no-limit"),
-            n => n.to_string(),
-        })
-        .collect();
-    let on = all.iter().position(|n| *n == m.limit).unwrap_or(0);
-    let of = m.machine.clone();
-    let picks = choice(
-        s,
-        k,
-        &format!("machine-limit-{of}"),
-        &labels,
-        on,
-        move |s, at, tx| sheets::limit_of(s, tx.clock(), &of, all[at]),
-    );
-    let step = |key: &str, words: &str, look, to: Option<u32>| {
-        let label = i.ta(words, &[("machine", title.as_str().into())]);
-        let of = m.machine.clone();
-        let look = IconButton::new(look)
-            .label(label.clone())
-            .disabled(!s.model.local || to.is_none())
-            .on_press(move |s: &mut State, tx: &mut Tx| {
-                if let Some(to) = to {
-                    sheets::limit_of(s, tx.clock(), &of, to);
-                }
+const SECTIONS: [(Section, &str, &rune::Icon); 7] = [
+    (Section::Work, "project-work", &icons::PLAY),
+    (Section::Team, "board-team", &icons::TREE_STRUCTURE),
+    (Section::Rules, "board-rules", &icons::FILE_TEXT),
+    (Section::Base, "board-base", &icons::GIT_BRANCH),
+    (Section::Watch, "board-watch", &icons::GIT_MERGE),
+    (Section::Decisions, "board-decisions", &icons::CHECK_CIRCLE),
+    (Section::About, "project-about", &icons::FOLDER_SIMPLE),
+];
+
+fn work(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
+    let starts = settings(s, k, of, |is| {
+        let queue = switched(s, k, "board-queue-toggle", is.queue, None);
+        whole(queue.into_iter().chain([autopilot(s, k, is)]))
+    });
+    let place = super::settings::of_project(s, k, layer, of);
+    whole([
+        starts,
+        part(k, "project-place", s.i18n.t("project-place"), place),
+    ])
+}
+
+/// What is done to the project as a whole, each with what it does.
+fn about(s: &State, k: &Kit, of: &str) -> El {
+    let github = {
+        let of = of.to_string();
+        let look =
+            Button::new(s.i18n.t("gh-set-setup")).on_press(move |s: &mut State, tx: &mut Tx| {
+                s.open_github(tx.clock(), of.clone());
             });
-        quiet_icon(k, &format!("machine-{key}-{}", m.machine), look).help(label)
+        let said = faint(k, s.i18n.t("gh-set-hint"));
+        doing(quiet(k, "project-github", look), said)
     };
-    let less = m.limit.checked_sub(1);
-    let more = Some(m.limit + 1).filter(|n| *n <= MACHINE_MAX);
-    let running = i.ta("set-machines-workers", &[("n", m.running.into())]);
-    let line = row()
-        .w_full()
-        .flex_wrap()
-        .gap(SP_1)
-        .items_center()
-        .child(step("less", "rune-machine-less", &icons::MINUS, less))
-        .child(picks)
-        .child(step("more", "rune-machine-more", &icons::PLUS, more));
+    let all = ["project-edit", "project-migrate", "project-remove"];
+    let all = all.iter().filter_map(|id| {
+        let a = actions::find(id)?;
+        let open = super::board::worded(s, k, id, a.name(&s.i18n))?;
+        Some(doing(open, faint(k, a.help(&s.i18n))))
+    });
+    let mut all: Vec<El> = all.collect();
+    all.insert(all.len().min(1), github);
+    whole(all)
+}
+
+fn doing(open: El, said: El) -> El {
     col()
         .w_full()
         .gap(SP_1)
-        .child(strong(k, title.clone()))
-        .child(faint(k, running))
-        .child(line)
+        .child(row().child(open))
+        .child(said)
 }
 
 fn team(s: &State, k: &Kit, of: &str) -> El {
@@ -701,7 +673,7 @@ fn decisions(s: &State, k: &Kit, of: &str) -> El {
                 let number = a.number;
                 list_row(k, "adrs", &format!("adr-{number}"), look).on_press(
                     move |s: &mut State, tx: &mut Tx| {
-                        sheets::show(s, tx.clock(), Surface::Adr(number));
+                        sheets::show_adr(s, tx.clock(), number);
                     },
                 )
             });
@@ -794,7 +766,6 @@ fn decision(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             .child(col().w_full().children(body))
             .focus_return(back)
             .close_label(s.i18n.t("act-close"))
-            // It was opened from the list of all of them.
-            .on_close(|s: &mut State| s.surface = Some(Surface::Decisions))
+            .on_close(|s: &mut State| s.surface = None)
     });
 }

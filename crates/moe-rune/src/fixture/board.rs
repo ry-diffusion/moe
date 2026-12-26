@@ -627,7 +627,7 @@ pub(crate) fn asks(s: &mut crate::app::State, now: f64, card: i64, open: crate::
 
 /// Rules with something wrong in them were sent.
 pub(crate) fn rules_sent(s: &mut crate::app::State, now: f64) {
-    sheet(s, now, crate::app::Surface::Rules);
+    section(s, now, crate::board::Section::Rules);
     let was = Sheets::new(Scenario::Board).rules;
     s.sheets.rules.text = rune::TextEdit::new(format!("{was}orders = \"meia frase\n"));
     s.sheets.rules.was = Some(was);
@@ -636,12 +636,16 @@ pub(crate) fn rules_sent(s: &mut crate::app::State, now: f64) {
 
 /// The decisions are over the board.
 pub(crate) fn decisions(s: &mut crate::app::State, now: f64) {
-    opens(s, now);
-    crate::sheets::show(s, now, crate::app::Surface::Decisions);
+    section(s, now, crate::board::Section::Decisions);
 }
 
-/// A sheet of the board is open over it, as when its button was pressed.
-pub(crate) fn sheet(s: &mut crate::app::State, now: f64, open: crate::app::Surface) {
+/// What the project is set to, in the place of its cards.
+pub(crate) fn settings(s: &mut crate::app::State, now: f64) {
+    section(s, now, crate::board::Section::Work);
+}
+
+/// This part of what the project is set to, as when its name was pressed.
+pub(crate) fn section(s: &mut crate::app::State, now: f64, to: crate::board::Section) {
     opens(s, now);
-    crate::sheets::show(s, now, open);
+    crate::board::turn_settings(s, now, Some(to));
 }

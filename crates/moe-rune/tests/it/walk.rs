@@ -9,13 +9,12 @@ use moe_rune::parts::part;
 use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
 
 const FRAME: f64 = 1.0 / 30.0;
-const SHEETS: [&str; 6] = [
-    "board-queue",
+const SHEETS: [&str; 5] = [
     "board-team",
-    "board-autopilot",
     "board-rules",
     "board-base",
     "board-watch",
+    "board-decisions",
 ];
 
 fn get(rt: &Runtime<State>, is: impl Fn(&ElementInfo) -> bool) -> Option<ElementInfo> {
@@ -88,14 +87,12 @@ fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
                     assert!(!is_open(&rt), "{at} stays open");
                 }
                 click(&mut rt, "board-in-/exemplo/proj-a", "the board");
+                click(&mut rt, "board-queue", "the settings of the project");
                 for key in SHEETS {
                     let at = format!("{key}, dark: {dark}");
                     click(&mut rt, key, &at);
-                    assert!(is_open(&rt), "{at} opened nothing");
-                    rt.key(KeyEvent::from(Key::Escape));
-                    stop(&mut rt, &format!("{at}, closed"));
-                    assert!(!is_open(&rt), "{at} stays open");
                 }
+                click(&mut rt, "project-back", "the cards again");
                 for path in [
                     ["settings-open", "set-keep-awake"],
                     ["set-page-remote", "set-revoke-d1"],

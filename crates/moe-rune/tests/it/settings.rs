@@ -415,15 +415,6 @@ fn all(page: Page) -> Vec<One> {
                 },
             ),
             (
-                &[("slots-oficina-/exemplo/proj-a/", "3")],
-                &["set-save-slots-oficina-/exemplo/proj-a/"],
-                Command::SetMachineSlots {
-                    project: PROJECT.into(),
-                    machine: machine(),
-                    slots: 3,
-                },
-            ),
-            (
                 &[],
                 &["set-test-machine-oficina"],
                 Command::TestMachine { machine: machine() },
@@ -588,7 +579,9 @@ fn on_another_computer_everything_is_there_and_off_with_one_reason() {
             // A list that opens is read, and changes nothing.
             .filter(|e| {
                 let key = e.key.as_deref().unwrap_or_default();
-                !key.starts_with("set-others-") && !key.starts_with("set-tasks-")
+                !key.starts_with("set-others-")
+                    && !key.starts_with("set-tasks-")
+                    && !key.starts_with("set-open-")
             })
             .collect();
         assert!(on.is_empty(), "{page:?}: {on:#?}");

@@ -15,7 +15,7 @@ use crate::acts;
 use crate::app::{State, Surface};
 use crate::artifacts;
 use crate::attach;
-use crate::board;
+use crate::board::{self, Section};
 use crate::cards::Card;
 use crate::changes;
 use crate::machines;
@@ -111,7 +111,7 @@ const GITHUB_HERE: Need = Need {
     shown: true,
 };
 const BEFORE: Need = Need {
-    met: |s| !s.model.back.is_empty() || panel::page(s).is_some(),
+    met: |s| !s.model.back.is_empty() || panel::page(s).is_some() || board::page(s).is_some(),
     why: "act-no-back",
     shown: false,
 };
@@ -1005,18 +1005,23 @@ pub static ACTIONS: &[Action] = &[
         "board-decisions",
         Group::Board,
         "",
-        &["board-decisions"],
+        &["board-queue", "board-decisions"],
         &[BOARD],
-        |s, tx| sheets::show(s, tx.clock(), Surface::Decisions),
-    ),
+        |s, tx| board::turn_settings(s, tx.clock(), Some(Section::Decisions)),
+    )
+    .on(|s| s.board.settings == Some(Section::Decisions)),
     act(
         "board-queue",
         Group::Board,
         "",
         &["board-queue"],
         &[BOARD],
-        |s, tx| sheets::show(s, tx.clock(), Surface::Queue),
-    ),
+        |s, tx| {
+            let to = s.board.settings.is_none().then_some(Section::Work);
+            board::turn_settings(s, tx.clock(), to);
+        },
+    )
+    .on(|s| s.board.settings.is_some()),
     act(
         "board-queue-toggle",
         Group::Board,
@@ -1030,23 +1035,16 @@ pub static ACTIONS: &[Action] = &[
         "board-team",
         Group::Board,
         "",
-        &["board-team"],
+        &["board-queue", "board-team"],
         &[BOARD],
-        |s, tx| sheets::show(s, tx.clock(), Surface::Team),
-    ),
-    act(
-        "board-autopilot",
-        Group::Board,
-        "",
-        &["board-autopilot"],
-        &[BOARD],
-        |s, tx| sheets::show(s, tx.clock(), Surface::Autopilot),
-    ),
+        |s, tx| board::turn_settings(s, tx.clock(), Some(Section::Team)),
+    )
+    .on(|s| s.board.settings == Some(Section::Team)),
     act(
         "board-autopilot-toggle",
         Group::Board,
         "",
-        &["board-autopilot", "autopilot-switch"],
+        &["board-queue", "autopilot-switch"],
         &[BOARD, SETTINGS, THIS_COMPUTER],
         |s, tx| sheets::turn_autopilot(s, tx.clock()),
     )
@@ -1055,7 +1053,7 @@ pub static ACTIONS: &[Action] = &[
         "board-gate",
         Group::Board,
         "",
-        &["board-autopilot", "gate-switch"],
+        &["board-queue", "gate-switch"],
         &[BOARD, SETTINGS, THIS_COMPUTER],
         |s, tx| sheets::turn_gate(s, tx.clock()),
     )
@@ -1064,7 +1062,7 @@ pub static ACTIONS: &[Action] = &[
         "board-council",
         Group::Board,
         "",
-        &["board-autopilot", "council-switch"],
+        &["board-queue", "council-switch"],
         &[BOARD, SETTINGS, THIS_COMPUTER, AUTOPILOT_ON],
         |s, tx| sheets::turn_council(s, tx.clock()),
     )
@@ -1073,26 +1071,29 @@ pub static ACTIONS: &[Action] = &[
         "board-rules",
         Group::Board,
         "",
-        &["board-rules"],
+        &["board-queue", "board-rules"],
         &[BOARD],
-        |s, tx| sheets::show(s, tx.clock(), Surface::Rules),
-    ),
+        |s, tx| board::turn_settings(s, tx.clock(), Some(Section::Rules)),
+    )
+    .on(|s| s.board.settings == Some(Section::Rules)),
     act(
         "board-base",
         Group::Board,
         "",
-        &["board-base"],
+        &["board-queue", "board-base"],
         &[BOARD],
-        |s, tx| sheets::show(s, tx.clock(), Surface::Base),
-    ),
+        |s, tx| board::turn_settings(s, tx.clock(), Some(Section::Base)),
+    )
+    .on(|s| s.board.settings == Some(Section::Base)),
     act(
         "board-watch",
         Group::Board,
         "",
-        &["board-watch"],
+        &["board-queue", "board-watch"],
         &[BOARD],
-        |s, tx| sheets::show(s, tx.clock(), Surface::Watch),
-    ),
+        |s, tx| board::turn_settings(s, tx.clock(), Some(Section::Watch)),
+    )
+    .on(|s| s.board.settings == Some(Section::Watch)),
     act(
         "card-open",
         Group::Board,
@@ -1921,7 +1922,7 @@ pub static ACTIONS: &[Action] = &[
         &["back"],
         &[BEFORE],
         |s, tx| {
-            if !panel::leave_page(s) {
+            if !board::leave(s) && !panel::leave_page(s) {
                 s.send(tx.clock(), Event::Back);
             }
         },

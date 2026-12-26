@@ -35,6 +35,8 @@ mod remote;
 mod rules;
 mod work;
 
+pub(super) use machines::of_project;
+
 /// Whether the window is dark: the system decides unless the person did.
 pub(super) fn dark(s: &State, system: bool) -> bool {
     // The settings of another computer say nothing of this window.
@@ -56,7 +58,7 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> E
         Page::Plugins => plugins::page(s, k),
         Page::Remote => remote::page(s, k),
         Page::Connections => connections::page(s, k),
-        Page::Machines => machines::page(s, k, layer),
+        Page::Machines => machines::page(s, k),
         Page::Permissions => permissions::page(s, k),
         Page::Advanced => advanced::page(s, k),
     };

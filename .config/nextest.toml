@@ -6,7 +6,8 @@
 [profile.default]
 # `cargo nextest run` with no profile = the whole suite, like `full`.
 fail-fast = false
-status-level = "fail"
+# A line for each test: the progress of a run counts them (`moe_core::tasks::progress`).
+status-level = "pass"
 final-status-level = "flaky"
 
 # Headless GPUI tests (characterization::*, the render goldens) open a window each and fight over the main thread

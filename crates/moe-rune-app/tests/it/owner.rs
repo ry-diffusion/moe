@@ -279,7 +279,9 @@ fn window_and_autopilot() {
     });
     assert!(quiet().typed_text);
     let kept = moe_host::store::setting("last_view");
-    assert_eq!(kept, Some(format!("s\t{}", talks[1])));
+    // The project the list is of is kept with it.
+    let screen = kept.as_deref().and_then(|k| k.lines().next());
+    assert_eq!(screen, Some(&*format!("s\t{}", talks[1])));
     rt.click(&format!("session-{first}"));
     frames(&mut rt, "back again", &|s| {
         s.model.open.as_ref() == Some(first)

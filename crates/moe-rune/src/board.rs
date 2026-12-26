@@ -82,6 +82,10 @@ pub struct Form {
     pub details: bool,
     /// The lane of what was put aside is open.
     pub paused_open: bool,
+    /// The card in the place of what was on the screen.
+    page: Option<i64>,
+    /// What the project is set to is in the place of its cards: this part of it.
+    pub settings: Option<Section>,
     /// The cards are in columns, not in a list.
     pub columns: bool,
     /// The parts of the list that are not as they start: only what is done starts folded.
@@ -143,6 +147,37 @@ pub fn is_folded(s: &State, lane: Lane) -> bool {
         Lane::Paused => !s.board.paused_open,
         _ => (lane == Lane::Done) != s.board.turned.contains(&lane),
     }
+}
+
+/// The parts of what a project is set to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    /// Whether its work starts by itself, where it runs and how much of it.
+    Work,
+    Team,
+    Rules,
+    Base,
+    Watch,
+    Decisions,
+    /// Its name, its icon and its code, its GitHub, and what is done to all of it.
+    About,
+}
+
+/// This part of the settings of the project, or its cards again.
+pub(crate) fn turn_settings(s: &mut State, now: f64, to: Option<Section>) {
+    s.board.settings = to;
+    let Some(to) = to else { return };
+    if to == Section::About {
+        s.at_row = s.model.board.as_deref().map(crate::tree::project_key);
+    }
+    sheets::read(s, now, to);
+}
+
+/// The settings of this project, from wherever they are asked for.
+pub(crate) fn set_up(s: &mut State, now: f64, project: &str) {
+    crate::settings::form::close(s);
+    open(s, now, project.to_string());
+    turn_settings(s, now, Some(Section::Work));
 }
 
 pub(crate) fn fold(s: &mut State, lane: Lane) {
@@ -209,9 +244,25 @@ pub(crate) fn card(s: &State) -> Option<&Card> {
     let id = match s.surface {
         Some(Surface::Card(id)) => Some(id),
         Some(open) if asks(open) => s.board.at,
-        _ => s.board.at.filter(|_| s.model.board.is_some()),
+        _ => page(s).or(s.board.at.filter(|_| s.model.board.is_some())),
     };
     s.model.card_of(id?)
+}
+
+/// The card whose page is on the screen. A menu or a question over it leaves it there.
+pub fn page(s: &State) -> Option<i64> {
+    match s.surface {
+        Some(Surface::Card(id)) => Some(id),
+        _ => s.board.page,
+    }
+}
+
+/// What was there before the card comes back. Whether there was a card.
+pub(crate) fn leave(s: &mut State) -> bool {
+    let was = page(s).is_some();
+    s.board.page = None;
+    s.surface.take_if(|open| matches!(open, Surface::Card(_)));
+    was
 }
 
 /// Whether this is about a card of the connection in use.
@@ -242,10 +293,10 @@ pub(crate) fn open(s: &mut State, now: f64, project: String) {
 
 /// Asks for the card that is open and forgets the one that closed, whatever opened or closed it: the board, the words of a conversation, a key.
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
+    s.board.page = page(s);
     let is = match s.surface {
-        Some(Surface::Card(id)) => Some(id),
         Some(open) if asks(open) => s.board.at,
-        _ => None,
+        _ => s.board.page,
     };
     let mut changed = false;
     if s.model.card.as_ref().map(|c| c.id) != is {
@@ -265,7 +316,7 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
             s.send(now, Event::Again(Read::Council(project)));
         }
     }
-    s.board.deciding &= matches!(s.surface, Some(Surface::Card(_)));
+    s.board.deciding &= s.board.page.is_some();
     let ended = |(_, write): &(i64, u64)| !s.model.pending.iter().any(|p| p.id == *write);
     if let Some((_, write)) = s.board.decided.filter(ended) {
         s.board.decided = None;
@@ -292,7 +343,7 @@ pub(crate) fn show(s: &mut State, open: Surface) {
     let Some(id) = card(s).map(|c| c.id) else {
         return;
     };
-    s.board.back = matches!(s.surface, Some(Surface::Card(_)));
+    s.board.back = page(s).is_some();
     let same = s.board.at == Some(id);
     s.board.at = Some(id);
     // What the Host did not take is not typed again.
@@ -412,7 +463,7 @@ pub(crate) fn decide(s: &mut State, tx: &mut Tx) {
     let Some(id) = card(s).map(|c| c.id) else {
         return;
     };
-    let open = s.surface == Some(Surface::Card(id));
+    let open = page(s) == Some(id);
     if !open || text.is_empty() {
         s.surface = Some(Surface::Card(id));
         s.board.deciding = true;

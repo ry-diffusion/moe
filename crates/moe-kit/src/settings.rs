@@ -38,7 +38,9 @@ pub fn nav(k: &Kit, label: String, head: El, body: Vec<El>) -> El {
 
 /// The name of a part of the menu.
 pub fn nav_head(k: &Kit, words: String) -> El {
-    let words = text(words).font(k.ty.small).color(k.c.text_muted);
+    let words = text(words)
+        .font(k.ty.small_medium)
+        .color(crate::values::hue(k.dark, crate::values::Hue::Purple));
     row().w_full().px(SP_2).pt(SP_3).child(words.truncate())
 }
 

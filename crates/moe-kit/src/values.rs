@@ -380,6 +380,8 @@ pub const CARD_NOTE_INK: f32 = 0.55;
 pub const CARD_H: f32 = z(120.0);
 /// A card in one line of the list, and the least its title and its note have there.
 pub const ISSUE_H: f32 = z(36.0);
+/// What a card is set to, beside its page.
+pub const ISSUE_SIDE: f32 = z(248.0);
 pub const ISSUE_WORDS: f32 = z(160.0);
 /// The open card.
 pub const DIALOG_CARD_W: f32 = z(640.0);
@@ -491,6 +493,24 @@ const INKS: [(u32, u32); PROJECT_INKS] = [
     (0x82CFFF, 0x00539A),
 ];
 pub const PROJECT_INKS: usize = 8;
+
+/// The same colours by name, for what tells one thing from another: the parts of a list, its icons and the states of a card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Hue {
+    Blue,
+    Green,
+    Orange,
+    Purple,
+    Pink,
+    Teal,
+    Red,
+    Cyan,
+}
+
+pub fn hue(dark: bool, h: Hue) -> Color {
+    let (d, l) = INKS[h as usize];
+    Color::srgb(if dark { d } else { l })
+}
 
 /// The chip a card's code is drawn as in running text. `i` is one of [`PROJECT_INKS`].
 pub fn code_pill(dark: bool, i: usize) -> PillStyle {

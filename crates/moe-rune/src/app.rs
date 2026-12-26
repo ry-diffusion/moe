@@ -84,8 +84,6 @@ impl Drop for InUse {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Filter,
-    /// The places of the project the list is of.
-    Places,
     /// The menu of the actions that have no button.
     More,
     /// The menu of the open conversation.
@@ -132,15 +130,6 @@ pub enum Surface {
     CardAccept,
     CardStop,
     CardIntegrate,
-    /// The sheets of the board, and a decision on record by its number.
-    Queue,
-    Team,
-    Autopilot,
-    Rules,
-    Base,
-    Watch,
-    /// What the council and the project decided, of every card.
-    Decisions,
     Adr(u32),
     /// Where all the sessions of a project go.
     Migrate,
@@ -455,6 +444,14 @@ impl State {
         if create || matches!(event, Event::Open(_) | Event::Board(_)) {
             crate::panel::leave_page(self);
         }
+        if create
+            || matches!(
+                event,
+                Event::Open(_) | Event::Board(_) | Event::Focus(_) | Event::Tab(_)
+            )
+        {
+            board::leave(self);
+        }
         // Its items have other places now.
         let reset = matches!(&event, Event::Arrived(env) if matches!(&env.event,
             Wire::TranscriptReset { session_id, .. } if Some(session_id) == open.as_ref()));
@@ -612,6 +609,7 @@ impl State {
                             || settings::form::is_about(*open)
                             || sheets::is_about(*open)
                     });
+                    board::leave(self);
                     // Only a connection to this computer can open its Host.
                     let here = self.connections.get(to);
                     self.model.local = here.is_some_and(|c| c.open_host.is_some());
@@ -1233,13 +1231,13 @@ pub fn app(state: State) -> App<State> {
             }),
             ("panels", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| {
-                    panel::show(s, Pane::Terminal);
+                    panel::show(s, Pane::Side);
                     panel::show(s, Pane::Activity);
                 });
             }),
             ("panels-apart", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| {
-                    panel::show(s, Pane::Terminal);
+                    panel::show(s, Pane::Resources);
                     panel::show(s, Pane::Side);
                     panel::place(s, Pane::Activity, Placement::Popup);
                     if let Some(l) = panel::layout_mut(s) {
@@ -1249,8 +1247,8 @@ pub fn app(state: State) -> App<State> {
             }),
             ("panels-menu", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| {
-                    panel::show(s, Pane::Terminal);
-                    s.surface = Some(Surface::PanelPlace(Pane::Terminal));
+                    panel::show(s, Pane::Side);
+                    s.surface = Some(Surface::PanelPlace(Pane::Side));
                 });
             }),
             ("terminal", |s| {
@@ -1632,32 +1630,32 @@ pub fn app(state: State) -> App<State> {
             }),
             ("sheet-queue", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Queue);
+                    fixture::board::settings(s, now);
                 });
             }),
             ("sheet-queue-remote", |s| {
                 fixture::act(s, false, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Queue);
+                    fixture::board::settings(s, now);
                 });
             }),
             ("sheet-no-answer", |s| {
                 fixture::talk(s, Scenario::SheetsNoAnswer, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Queue);
+                    fixture::board::settings(s, now);
                 });
             }),
             ("sheet-failed", |s| {
                 fixture::talk(s, Scenario::SheetsFail, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Queue);
+                    fixture::board::settings(s, now);
                 });
             }),
             ("sheet-offline", |s| {
                 fixture::talk(s, Scenario::LosesLink, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Queue);
+                    fixture::board::settings(s, now);
                 });
             }),
             ("sheet-team", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Team);
+                    fixture::board::section(s, now, board::Section::Team);
                     s.send(
                         now,
                         Event::Write(moe_proto::Command::SetTeamPick {
@@ -1671,32 +1669,22 @@ pub fn app(state: State) -> App<State> {
             }),
             ("sheet-team-remote", |s| {
                 fixture::act(s, false, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Team);
+                    fixture::board::section(s, now, board::Section::Team);
                 });
             }),
             ("sheet-team-failed", |s| {
                 fixture::talk(s, Scenario::SheetsFail, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Team);
-                });
-            }),
-            ("sheet-autopilot", |s| {
-                fixture::talk(s, Scenario::Board, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Autopilot);
-                });
-            }),
-            ("sheet-autopilot-remote", |s| {
-                fixture::act(s, false, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Autopilot);
+                    fixture::board::section(s, now, board::Section::Team);
                 });
             }),
             ("sheet-rules", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Rules);
+                    fixture::board::section(s, now, board::Section::Rules);
                 });
             }),
             ("sheet-rules-empty", |s| {
                 fixture::talk(s, Scenario::SheetsEmpty, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Rules);
+                    fixture::board::section(s, now, board::Section::Rules);
                 });
             }),
             ("sheet-rules-refused", |s| {
@@ -1704,32 +1692,32 @@ pub fn app(state: State) -> App<State> {
             }),
             ("sheet-rules-remote", |s| {
                 fixture::act(s, false, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Rules);
+                    fixture::board::section(s, now, board::Section::Rules);
                 });
             }),
             ("sheet-base", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Base);
+                    fixture::board::section(s, now, board::Section::Base);
                 });
             }),
             ("sheet-base-empty", |s| {
                 fixture::talk(s, Scenario::SheetsEmpty, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Base);
+                    fixture::board::section(s, now, board::Section::Base);
                 });
             }),
             ("sheet-watch", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Watch);
+                    fixture::board::section(s, now, board::Section::Watch);
                 });
             }),
             ("sheet-watch-empty", |s| {
                 fixture::talk(s, Scenario::SheetsEmpty, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Watch);
+                    fixture::board::section(s, now, board::Section::Watch);
                 });
             }),
             ("sheet-watch-no-answer", |s| {
                 fixture::talk(s, Scenario::SheetsNoAnswer, |s, now| {
-                    fixture::board::sheet(s, now, Surface::Watch);
+                    fixture::board::section(s, now, board::Section::Watch);
                 });
             }),
             ("decisions", |s| {
@@ -1747,7 +1735,7 @@ pub fn app(state: State) -> App<State> {
             ("decision", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     fixture::board::decisions(s, now);
-                    sheets::show(s, now, Surface::Adr(2));
+                    sheets::show_adr(s, now, 2);
                 });
             }),
             ("migrate", |s| {

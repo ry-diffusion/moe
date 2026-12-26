@@ -13,10 +13,11 @@ use rune::TextEdit;
 use rune::machine::Attempt;
 
 use crate::app::{State, Surface};
-use crate::board::{refused, write};
+use crate::board::{Section, refused, write};
 use crate::load::LoadError;
 use crate::model::{Event, Fetch, Model, Patience, Read, decode};
 use crate::project;
+use crate::settings::Ask;
 use crate::writes::Pending;
 
 /// The roles of a project's team, and the ones of its council, as the protocol names them.
@@ -24,9 +25,8 @@ pub const TEAM: [&str; 3] = ["orchestrator", "worker", "reviewer"];
 pub const COUNCIL: [&str; 3] = moe_core::council::ROLES;
 /// What ends the wait for a pull request.
 pub const TRIGGERS: [&str; 4] = ["checks_finished", "checks_failed", "review", "closed"];
-/// The most workers of a project, and of a machine (`moe_host`).
+/// The most workers of a project (`moe_host`).
 pub const PROJECT_MAX: u32 = 10;
-pub const MACHINE_MAX: u32 = 64;
 
 /// What was read for the sheets, of one project. No event tells of most of it, so it is read again each time its sheet opens.
 #[derive(Debug, Default)]
@@ -427,44 +427,46 @@ impl Default for Migrate {
 
 /// Whether it is about the board of the connection in use.
 pub(crate) fn is_about(open: Surface) -> bool {
-    use Surface::{Adr, Autopilot, Base, Queue, Rules, Team, Watch};
-    matches!(
-        open,
-        Queue | Team | Autopilot | Rules | Base | Watch | Adr(_)
-    )
+    matches!(open, Surface::Adr(_))
 }
 
-/// Reads again what this sheet shows.
-fn read(s: &mut State, now: f64, open: Surface) {
-    let Some(of) = s.model.board.clone() else {
+/// Reads again what this part of the settings of the project shows.
+pub(crate) fn read(s: &mut State, now: f64, of: Section) {
+    let Some(project) = s.model.board.clone() else {
         return;
     };
-    let settings = Read::Board(of.clone());
-    let all = match open {
-        Surface::Queue => vec![settings, Read::Machines],
-        Surface::Team => vec![settings, Read::Engines],
-        Surface::Autopilot => vec![settings],
-        Surface::Base => vec![settings, Read::Branches(of)],
-        Surface::Rules => vec![Read::Rules(of)],
-        Surface::Watch => vec![Read::Watchers(of)],
-        Surface::Decisions => vec![Read::Council(of.clone()), Read::Adrs(of)],
-        Surface::Adr(number) => vec![Read::Adr(of, number)],
-        _ => vec![],
+    if of == Section::Rules && s.sheets.rules.of != s.model.board {
+        s.sheets.rules = Rules {
+            of: s.model.board.clone(),
+            ..Rules::default()
+        };
+    }
+    let settings = Read::Board(project.clone());
+    let all = match of {
+        Section::Work => vec![
+            settings,
+            Read::Machines,
+            Read::Settings(Ask::Machines),
+            Read::Settings(Ask::Workers),
+        ],
+        Section::Team => vec![settings, Read::Engines],
+        Section::Base => vec![settings, Read::Branches(project)],
+        Section::Rules => vec![Read::Rules(project)],
+        Section::Watch => vec![Read::Watchers(project)],
+        Section::Decisions => vec![Read::Council(project.clone()), Read::Adrs(project)],
+        Section::About => vec![],
     };
     for read in all {
         s.send(now, Event::Again(read));
     }
 }
 
-pub(crate) fn show(s: &mut State, now: f64, open: Surface) {
-    if open == Surface::Rules && s.sheets.rules.of != s.model.board {
-        s.sheets.rules = Rules {
-            of: s.model.board.clone(),
-            ..Rules::default()
-        };
+/// A decision of the project, whole.
+pub(crate) fn show_adr(s: &mut State, now: f64, number: u32) {
+    s.surface = Some(Surface::Adr(number));
+    if let Some(of) = s.model.board.clone() {
+        s.send(now, Event::Again(Read::Adr(of, number)));
     }
-    s.surface = Some(open);
-    read(s, now, open);
 }
 
 /// What the sheets do when an answer comes: the rules go in their box, and what was sent and taken leaves its own.
@@ -482,10 +484,6 @@ pub(crate) fn follow(s: &mut State) -> bool {
     let gone = |sent: &mut (u64, String)| ended(&sent.0, &s.model.pending);
     if let Some((id, text)) = s.sheets.rules.sent.take_if(gone) {
         if !refused(s, id) {
-            // What was typed meanwhile is not saved: the sheet stays with it.
-            if s.sheets.rules.text.text == text {
-                s.surface.take_if(|open| *open == Surface::Rules);
-            }
             s.sheets.rules.was = Some(text);
         }
         changed = true;
@@ -571,19 +569,11 @@ pub(crate) fn turn_council(s: &mut State, now: f64) {
     });
 }
 
-pub(crate) fn limit(s: &mut State, now: f64, limit: u32) {
-    set(s, now, |project, _| Command::SetWorkerLimit {
-        project,
-        limit,
-    });
-}
-
 pub(crate) fn base(s: &mut State, now: f64, branch: String) {
     set(s, now, |project, _| Command::SetBaseBranch {
         project,
         branch,
     });
-    s.surface = None;
 }
 
 /// The engine and the model of a role, of the team or of the council.
@@ -607,15 +597,6 @@ pub(crate) fn pick(s: &mut State, now: f64, role: &str, agent: Option<&str>, mod
             }
         }
     });
-}
-
-pub(crate) fn limit_of(s: &mut State, now: f64, machine: &str, limit: u32) {
-    let all = s.model.machines();
-    let other = all.iter().any(|m| m.machine == machine && m.limit != limit);
-    if s.model.local && other && limit <= MACHINE_MAX {
-        let machine = machine.to_string();
-        write(s, now, Command::SetMachineWorkerLimit { machine, limit });
-    }
 }
 
 /// Why the pull request cannot be watched yet, by its message.

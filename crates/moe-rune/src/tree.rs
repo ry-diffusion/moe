@@ -46,6 +46,10 @@ pub enum Tab {
 pub enum Part {
     /// What waits for the person.
     Waiting,
+    /// [`Tool::CODE`].
+    Code,
+    /// [`Tool::PROJECT`].
+    Project,
     /// Who works for it, and its other conversations.
     Talks,
 }
@@ -55,23 +59,27 @@ pub enum Part {
 pub enum Tool {
     Board,
     Team,
+    Machines,
     Pane(Pane),
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    /// What is done with its code.
+    pub const CODE: &[Tool] = &[
         Tool::Board,
         Tool::Pane(Pane::Changes),
         Tool::Pane(Pane::Tasks),
         Tool::Pane(Pane::Terminal),
         Tool::Pane(Pane::Browser),
-        Tool::Team,
     ];
+    /// Who works on it, and where.
+    pub const PROJECT: &[Tool] = &[Tool::Team, Tool::Machines];
 
     pub fn slug(self) -> &'static str {
         match self {
             Tool::Board => "board",
             Tool::Team => "team",
+            Tool::Machines => "machines",
             Tool::Pane(pane) => crate::panel::slug(pane),
         }
     }
@@ -80,7 +88,11 @@ impl Tool {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
     /// The name of a part of the list of one project.
-    Part { part: Part, project: String },
+    Part {
+        part: Part,
+        project: String,
+        folded: bool,
+    },
     /// `waits` is how many of its things wait for the person.
     Tool {
         tool: Tool,
@@ -207,6 +219,8 @@ impl Row {
             Row::Nothing { of } => format!("nothing-{of}"),
             Row::Part { part, .. } => match part {
                 Part::Waiting => "part-waiting".into(),
+                Part::Code => "part-code".into(),
+                Part::Project => "part-project".into(),
                 Part::Talks => "part-talks".into(),
             },
             Row::Tool { tool, .. } => format!("{TOOL}{}", tool.slug()),
@@ -218,9 +232,10 @@ impl Row {
         match self {
             Row::Project { alone: true, .. } => None,
             Row::Section { folded, .. }
+            | Row::Part { folded, .. }
             | Row::Project { folded, .. }
             | Row::Workers { folded, .. } => Some(*folded),
-            Row::Session { .. } | Row::Nothing { .. } | Row::Part { .. } | Row::Tool { .. } => None,
+            Row::Session { .. } | Row::Nothing { .. } | Row::Tool { .. } => None,
         }
     }
 }
@@ -461,17 +476,26 @@ struct Under {
     recent: bool,
 }
 
-/// The list of one project: its issues, what waits for the person, its orchestrator, and who works for it with the other conversations. Its
-/// other places are in the menu of its name.
+/// The list of one project: its orchestrator, what waits for the person, its places, and who works for it with the other conversations.
 fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
     let everything = look.filter == Filter::All;
     let nothing = under.sessions.is_empty() && under.workers.is_empty();
     if !everything && nothing && under.orchestrator.is_none() {
         return Vec::new();
     }
-    let part = |part| Row::Part {
-        part,
-        project: path.into(),
+    // A name of a part, and whether what is under it is drawn.
+    let part = |out: &mut Vec<Row>, part| {
+        let mut row = Row::Part {
+            part,
+            project: path.into(),
+            folded: false,
+        };
+        let is = everything && look.folds.get(&row.key()).copied().unwrap_or(false);
+        if let Row::Part { folded, .. } = &mut row {
+            *folded = is;
+        }
+        out.push(row);
+        !is
     };
     let calls = |r: &mut Row| {
         matches!(
@@ -488,32 +512,33 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
         .map(|w| w.2)
         .collect();
     waiting.extend(under.sessions.extract_if(.., calls));
-    let mut out = Vec::new();
-    if everything {
-        let calls = |c: &&Card| c.lane == Lane::NeedsYou && c.project == path;
-        let cards = look
-            .cards
-            .map_or(0, |all| all.values().filter(calls).count());
-        out.push(Row::Tool {
-            tool: Tool::Board,
-            project: path.into(),
-            waits: cards,
-        });
-    }
-    if !waiting.is_empty() {
-        out.push(part(Part::Waiting));
-        out.extend(waiting);
-    }
     let (sessions, workers) = (
         std::mem::take(&mut under.sessions),
         std::mem::take(&mut under.workers),
     );
     let layout = look.projects.and_then(|p| p.layout.as_ref());
     let slot = layout.map_or(Slot::Ungrouped, |l| l.slot_of(path));
-    out.push(project_row(look, Some(slot), path, &mut under, false, true));
+    let mut out = vec![project_row(look, Some(slot), path, &mut under, false, true)];
+    if !waiting.is_empty() && part(&mut out, Part::Waiting) {
+        out.extend(waiting);
+    }
+    let calls = |c: &&Card| c.lane == Lane::NeedsYou && c.project == path;
+    let cards = || {
+        let all = look.cards.map(|all| all.values().filter(calls).count());
+        all.unwrap_or_default()
+    };
+    for (name, tools) in [(Part::Code, Tool::CODE), (Part::Project, Tool::PROJECT)] {
+        if everything && part(&mut out, name) {
+            out.extend(tools.iter().map(|tool| Row::Tool {
+                tool: *tool,
+                project: path.into(),
+                waits: if *tool == Tool::Board { cards() } else { 0 },
+            }));
+        }
+    }
     // The last, because it is the one that grows.
-    if everything || !sessions.is_empty() || !workers.is_empty() {
-        out.push(part(Part::Talks));
+    let some = !sessions.is_empty() || !workers.is_empty();
+    if (everything || some) && part(&mut out, Part::Talks) {
         push_workers(look, &mut out, path.into(), workers);
         out.extend(sessions);
     }

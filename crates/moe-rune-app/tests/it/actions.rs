@@ -632,7 +632,6 @@ fn a_run_ends(p: &mut Person, run: &Record) {
         let tab = w.model.panes.tab();
         tab.is_some_and(|t| t.task.as_deref() == Some(id.as_str()))
     });
-    p.starts("panel-close");
     p.starts("panel-tasks");
     p.w.log(&run.id);
     p.until("the end of the log", |w| {
@@ -1069,7 +1068,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
         let open = w.model.card.as_ref();
         open.is_some_and(|c| c.full.shown().is_some() && c.log.shown().is_some())
     });
-    p.w.surface = None;
+    p.w.leave_card();
     p.starts("card-decide");
     assert_eq!(p.w.surface, Some(Surface::Card(one)));
     p.w.board.decision.replace_text("Sem biblioteca nova");
@@ -1089,7 +1088,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     p.taken("card-edit");
     assert_eq!(stored(one).title, "Outro título");
     reported(one, &calm);
-    p.w.surface = None;
+    p.w.leave_card();
     p.w.turn();
 
     p.w.board.at = Some(last);
@@ -1100,7 +1099,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     assert_eq!(stored(last).lane, "paused");
     p.w.go(Lane::Inbox);
     p.taken("back in the first lane");
-    p.w.surface = None;
+    p.w.leave_card();
     p.w.turn();
     p.w.board.at = Some(last);
     p.does("card-last");
@@ -1138,8 +1137,8 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     let held = moe_rune::actions::find("card-limit").unwrap();
     p.until("what holds it", |w| held.blocked(w).is_none());
     p.starts("card-limit");
-    assert_eq!(p.w.settings.page, Some(moe_rune::settings::Page::Machines));
-    p.w.settings(|s, _| moe_rune::settings::form::close(s));
+    assert_eq!(p.w.board.settings, Some(moe_rune::board::Section::Work));
+    p.starts("board-queue");
     p.w.limit(None, 3);
     p.taken("three places");
     p.w.board.at = Some(one);
@@ -1183,7 +1182,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     let there = dir.join("novo.txt");
     p.until("the branch on the base", |_| there.is_file());
 
-    p.w.surface = None;
+    p.w.leave_card();
     p.until("its orchestrator", |w| {
         let ask = moe_rune::actions::find("board-ask").unwrap();
         ask.blocked(w).is_none()
@@ -1240,9 +1239,6 @@ fn sheets(p: &mut Person, dir: &Path) {
     p.does("board-council");
     p.does("board-autopilot-toggle");
     p.until("as it was", |w| of(w) == first);
-    p.starts("board-autopilot");
-    assert_eq!(p.w.surface, Some(Surface::Autopilot));
-
     p.starts("board-team");
     p.until("the engines", |w| w.model.sheets.engines.shown().is_some());
     p.w.pick("worker", Some("codex"), None);
@@ -1282,7 +1278,7 @@ fn sheets(p: &mut Person, dir: &Path) {
     p.w.sheets.rules.text = rune::TextEdit::new("gates = ");
     p.w.yes();
     assert_eq!(p.refused("rules in pieces"), Some(Reason::RulesInvalid));
-    assert_eq!(p.w.surface, Some(Surface::Rules));
+    assert_eq!(p.w.board.settings, Some(moe_rune::board::Section::Rules));
     let new = format!("{rules}# mais\n");
     p.w.sheets.rules.text = rune::TextEdit::new(&new);
     p.w.yes();
@@ -1391,7 +1387,7 @@ fn panels(p: &mut Person, one: &str) {
         answered(w, &Ask::Design(of, None))
     });
     p.starts("panel-browser");
-    p.starts("panel-close");
+    p.starts("panel-browser");
 }
 
 /// There may be no program of designs here: the frames are read or the reason is said, and one is linked by its number.

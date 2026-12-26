@@ -881,7 +881,7 @@ fn the_column_of_projects_goes_to_one_and_back_to_all() {
         "its orchestrator"
     );
     assert!(get(&rt, B).is_none(), "only one project");
-    for key in [A, "go-board", "places", "team", "team-s1"] {
+    for key in [A, "go-board", "go-changes", "team", "team-s1"] {
         assert!(get(&rt, key).is_some(), "no {key}");
     }
     // Its row and the column say who it is, not the name of the project again.
@@ -893,20 +893,16 @@ fn the_column_of_projects_goes_to_one_and_back_to_all() {
             .starts_with("Orquestrador")
     );
     // Turned away and back.
-    click(&mut rt, "places");
     click(&mut rt, "go-team");
     assert!(get(&rt, "team").is_none());
-    click(&mut rt, "places");
     click(&mut rt, "go-team");
     // The changes are a page: the column stays, and the same item brings the conversation back.
-    click(&mut rt, "places");
     click(&mut rt, "go-changes");
     assert!(moe_rune::panel::is_visible(
         &rt.state,
         moe_core::tiles::Pane::Changes
     ));
     assert!(get(&rt, "project-page").is_some() && get(&rt, "team").is_some());
-    click(&mut rt, "places");
     click(&mut rt, "go-changes");
     assert!(get(&rt, "project-page").is_none());
     // The board of the project, and back to the conversation.
@@ -940,4 +936,22 @@ fn the_menu_of_a_project_opens_from_the_column() {
     right_click(&mut rt, "rail-/exemplo/proj-b");
     assert_eq!(rt.state.surface, Some(Surface::Project));
     assert!(get(&rt, "project-edit").is_some());
+}
+
+#[test]
+fn the_list_of_the_product_is_of_one_project_from_the_start() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut state = window(vec![host.named("a")]);
+    state.model.narrow = true;
+    let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+    run(&mut rt, 1.0);
+    assert!(rt.state.model.focused().is_some());
+    // All of them are still a press away, and what is opened there takes the list to its project.
+    click(&mut rt, "rail-home");
+    assert_eq!(rt.state.model.focused(), None);
+    rt.update(|s, tx| {
+        assert!(s.go(tx.clock(), moe_rune::watch::Place::Session("s8".into())));
+    });
+    run(&mut rt, 0.5);
+    assert_eq!(rt.state.model.focused(), Some("/exemplo/proj-b"));
 }

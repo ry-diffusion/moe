@@ -96,8 +96,13 @@ fn an_open_card_is_read_with_its_log_and_again_when_it_changes() {
     host.emit(Wire::CardChanged { card: other });
     w.turn();
     assert_eq!(w.model.card_of(13).unwrap().title, "Outro nome");
-    // However it closes, it is forgotten.
+    // What is opened over it leaves it there; closed, it is forgotten.
+    w.surface = Some(Surface::Search);
+    w.turn();
     w.surface = None;
+    w.turn();
+    assert!(w.model.card.is_some());
+    w.act("nav-back");
     w.turn();
     assert!(w.model.card.is_none());
 }
@@ -512,7 +517,8 @@ fn a_member_let_go_over_the_wrong_lane_says_why_and_over_the_first_leaves_the_bu
 fn picked_cards_go_in_a_new_bundle_or_in_one_that_waits_and_come_out() {
     let (host, mut w) = on_board(Scenario::Board);
     at(&mut w, 12, "card-open");
-    w.surface = None;
+    w.turn();
+    w.act("nav-back");
     let pick = moe_rune::actions::find("card-pick").unwrap();
     assert!(pick.blocked(&w).is_some(), "it has a worker");
     at(&mut w, 40, "card-pick");
@@ -610,22 +616,4 @@ fn a_part_of_the_list_folds_and_a_search_finds_what_is_folded() {
     rt.update(|s, _| s.board.query = rune::TextEdit::new(code));
     run(&mut rt, 0.5);
     assert!(there(&rt, "card-at-41") && !there(&rt, "card-at-12"));
-}
-
-#[test]
-fn in_the_normal_window_the_sheets_of_the_head_are_on_one_line() {
-    let scenes = app(window(Vec::new())).spec.scenes;
-    let mut state = moe_rune::fixture::state(Scenario::Ready);
-    scenes.iter().find(|s| s.0 == "board").unwrap().1(&mut state);
-    let mut rt = app(state).headless_runtime(moe_kit::WINDOW, Env::default());
-    run(&mut rt, 3.0);
-    let y = |key: &str| {
-        let all = rt.elements();
-        let one = all.iter().find(|e| e.key.as_deref() == Some(key));
-        one.unwrap_or_else(|| panic!("no {key}")).rect[1]
-    };
-    let sheets = ["queue", "team", "autopilot", "rules", "base", "watch"];
-    let lines = sheets.map(|s| y(&format!("board-{s}")));
-    assert!(lines.iter().all(|at| *at == lines[0]), "{lines:?}");
-    assert!(y("board-details") < lines[0]);
 }

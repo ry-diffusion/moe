@@ -95,16 +95,12 @@ fn told(t: Talk<'_>, at: usize, kind: &str, said: &str) -> El {
     if is_note && let Some(notes) = notes(said) {
         let lines = notes.iter().map(|n| {
             let (icon, words) = note_line(i, n);
-            debug_assert_eq!(
-                icon == StateIcon::Spinner,
-                going_of(n.state) == Going::Running
-            );
-            look::remark(
-                k,
-                Some(look::run_mark(k, going_of(n.state))),
-                words,
-                k.c.text_faint,
-            )
+            // One that started is told once, and does not go on turning.
+            let going = match icon {
+                StateIcon::Clock => Going::Queued,
+                _ => going_of(n.state),
+            };
+            look::remark(k, Some(look::run_mark(k, going)), words, k.c.text_faint)
         });
         return col().w_full().gap(SP_1).children(lines);
     }

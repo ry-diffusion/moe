@@ -6,16 +6,15 @@ use moe_core::code;
 use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
-use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::motion::still;
 use moe_kit::tree::{
-    Drop, Glyph, Of, Sign, Tile, TreeRow, caret, caret_button, group_tile, off_hover, on_hover,
+    Drop, Glyph, Of, Sign, Tile, TreeRow, caret_button, group_tile, off_hover, on_hover,
     project_mark, tree_note, tree_row, working_dot,
 };
 use moe_kit::{
     BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_LG, GLYPH_MD, IC_MD,
-    LEAD_MD, LINE, PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4,
-    code_pill, icons,
+    LINE, PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, code_pill,
+    icons,
 };
 use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
@@ -34,7 +33,7 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{Filter, Mark, Part, Row, TOOL, Tab, Times, Tool, drop_on, folder, unix_now};
+use crate::tree::{Filter, Mark, Part, Row, Tab, Times, Tool, drop_on, folder, unix_now};
 
 const FILTER: &str = "filter";
 const TREE: &str = "sessions";
@@ -277,35 +276,28 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(only) = only {
         words = format!("{words} · {}", i.t(only));
     }
-    let (font, kit) = (k.ty.text_small, k.clone());
-    let plain = text(words.clone())
-        .font(font)
-        .color(k.c.text_muted)
+    let title = text(words)
+        .font(if of.is_some() {
+            k.ty.ui_medium
+        } else {
+            k.ty.text_small
+        })
+        .color(if of.is_some() {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        })
         .truncate()
         .shrink()
         .px(SP_1);
-    let look = Button::new(words.clone())
-        .label_with(move |_, ink| {
-            row()
-                .gap(SP_1)
-                .items_center()
-                .min_w(0.0)
-                .child(text(words).font(font).color(ink).truncate().shrink())
-                .child(caret(&kit, false))
-        })
-        .on_press(|s: &mut State| s.toggle(Surface::Places));
-    let title = match of {
-        None => plain,
-        Some(path) => {
-            let trigger = quiet(k, "places", look)
-                .h(LEAD_MD)
-                .px(SP_1)
-                .min_w(0.0)
-                .shrink();
-            let trigger = trigger.help(i.t("rune-places"));
-            places(s, k, layer, path, trigger)
-        }
-    };
+    let set = of.map(|path| {
+        let (of, name) = (path.to_string(), i.t("project-set-up"));
+        let look = IconButton::new(&icons::GEAR_SIX)
+            .label(name.clone())
+            .on_press(move |s: &mut State, tx: &mut Tx| crate::board::set_up(s, tx.clock(), &of));
+        let look = quiet_icon(k, "project-set-up", look);
+        look.size(GLYPH_MD, GLYPH_MD).help(name)
+    });
     let filter = IconButton::new(&icons::DOTS_THREE)
         .label(i.t("rune-filter"))
         .on_press(|s: &mut State| s.toggle(Surface::Filter));
@@ -334,6 +326,7 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(el().grow(1.0))
         .children(at_work)
         .child(action_menu(s, k, layer, Surface::Filter, FILTER, filter))
+        .children(set)
 }
 
 fn help(s: &State, k: &Kit) -> Option<El> {
@@ -440,7 +433,11 @@ fn rows(s: &State, k: &Kit) -> El {
             move |_: &State, i| Cow::Owned(keys[i].key()),
             move |s: &State, i| tree_line(s, &kit, &rows[i]),
         )
-        .virtual_rows_version(s.model.rows_rev)
+        .virtual_rows_version((
+            s.model.rows_rev,
+            crate::panel::page(s).map(crate::panel::slug),
+            crate::panel::covered(s),
+        ))
         .virtual_selected_row(open.as_deref());
     col()
         .key(TREE)
@@ -490,7 +487,11 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
     };
     let look = (
         line,
-        shows.is_some() && s.model.open.as_ref() == shows,
+        // A page of the project is over the conversation, and has a row of its own.
+        shows.is_some()
+            && s.model.open.as_ref() == shows
+            && crate::panel::page(s).is_none()
+            && !crate::panel::covered(s),
         saving,
         drop,
         matches!(line, Row::Session { id, .. } if s.picked.contains(id)),
@@ -505,7 +506,8 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
         matches!(line, Row::Tool { tool, .. } if shows_tool(s, *tool)),
     );
     let (open_here, picked) = (look.1 || look.11, look.4);
-    let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code());
+    let alone = s.model.focused().is_some();
+    let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code(), alone);
     memo(format!("memo-{key}"), (look, theme), || {
         built();
         let drawn = draw(s, k, line, (open_here, picked), saving, drop, &said, logo);
@@ -520,6 +522,7 @@ fn tool_name(s: &State, tool: Tool) -> String {
     match tool {
         Tool::Board => s.i18n.t("board-title"),
         Tool::Team => s.i18n.t("act-board-team"),
+        Tool::Machines => s.i18n.t("set-machines-page"),
         Tool::Pane(pane) => {
             let name = crate::panel::about_pane(pane).map(|a| a.0.name(&s.i18n));
             name.unwrap_or_default()
@@ -527,44 +530,27 @@ fn tool_name(s: &State, tool: Tool) -> String {
     }
 }
 
-/// Everything there is of a project besides its conversations, under its name.
-fn places(s: &State, k: &Kit, layer: &mut Vec<El>, project: &str, trigger: El) -> El {
-    let choice = |tool: Tool| {
-        let icon = match tool {
-            Tool::Board => &icons::LIST_CHECKS,
-            Tool::Team => &icons::LAPTOP,
-            Tool::Pane(pane) => crate::panel::about_pane(pane).map_or(&icons::COLUMNS, |a| a.1),
-        };
-        Choice {
-            key: format!("{TOOL}{}", tool.slug()),
-            label: tool_name(s, tool),
-            lead: Some(rune::icon(icon, IC_MD).color(k.c.icon_muted)),
-            on: Some(shows_tool(s, tool)),
-            ..Choice::default()
+fn tool_icon(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Board => "check-circle",
+        Tool::Team => "tree-structure",
+        Tool::Machines => "laptop",
+        Tool::Pane(pane) => {
+            let icon = crate::panel::about_pane(pane).map(|a| a.1);
+            let mut all = icons::ALL.iter();
+            let of = all.find(|(_, i)| icon.is_some_and(|icon| std::ptr::eq(*i, icon)));
+            of.map_or("file-text", |(name, _)| name)
         }
-    };
-    let project = project.to_string();
-    pick_one(
-        k,
-        layer,
-        "places-menu",
-        Anchor::Trigger(trigger),
-        0.0,
-        s.surface == Some(Surface::Places),
-        Tool::ALL.map(choice).into(),
-        move |s: &mut State, at, tx: &mut Tx| {
-            s.surface = None;
-            go_to(s, tx, Tool::ALL[at], &project);
-        },
-        |s: &mut State| s.surface = None,
-    )
+    }
 }
 
 /// Whether what this row goes to is on screen.
 fn shows_tool(s: &State, tool: Tool) -> bool {
     match tool {
         Tool::Board => s.model.board.is_some(),
-        Tool::Team => !s.team_hidden,
+        // It is beside what is on screen, and one row is the one on screen.
+        Tool::Team => false,
+        Tool::Machines => false,
         Tool::Pane(pane) => crate::panel::is_visible(s, pane),
     }
 }
@@ -572,11 +558,17 @@ fn shows_tool(s: &State, tool: Tool) -> bool {
 /// Goes to a place of this project. A pane is beside a conversation: without one on screen, the orchestrator comes first.
 fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
     match tool {
+        // Its card is over it.
+        Tool::Board if s.model.board.is_some() && crate::board::leave(s) => {}
         Tool::Board if s.model.board.is_some() => {
             s.send(tx.clock(), Event::Back);
         }
         Tool::Board => crate::board::open(s, tx.clock(), project.into()),
         Tool::Team => s.team_hidden = !s.team_hidden,
+        Tool::Machines => {
+            let page = crate::settings::Page::Machines;
+            crate::settings::form::open(s, tx.clock(), Some(page));
+        }
         Tool::Pane(pane) => {
             if s.model.open.is_none() || crate::panel::covered(s) {
                 project::open(s, tx.clock(), project);
@@ -637,18 +629,20 @@ fn draw(
     let (mut end, mut fold) = (Vec::new(), None);
     let mut said = Vec::new();
     let mut look = match line {
-        Row::Part { part, project } => {
-            let (words, more) = match part {
-                Part::Waiting => ("needs-you-toast", None),
-                Part::Talks => ("side-talks", new_in(s, k, project)),
+        Row::Part { part, project, .. } => {
+            let words = match part {
+                Part::Waiting => "needs-you-toast",
+                Part::Code => "side-code",
+                Part::Project => "side-tools",
+                Part::Talks => "side-talks",
             };
-            let look = TreeRow::new(Of::Section, i.t(words));
-            // It is only a name: there is nothing to do to it.
-            return tree_row(k, TREE, &key, &look, None, None, more.into_iter().collect())
-                .focusable(false);
+            if *part == Part::Talks {
+                end.extend(new_in(s, k, project));
+            }
+            TreeRow::new(Of::Section, i.t(words))
         }
         Row::Tool { tool, waits, .. } => {
-            let (words, icon) = (tool_name(s, *tool), "list-checks");
+            let (words, icon) = (tool_name(s, *tool), tool_icon(*tool));
             TreeRow {
                 calls: (*waits > 0).then(|| waits.to_string()),
                 ..TreeRow::new(Of::Place(icon), words)
@@ -808,7 +802,8 @@ fn draw(
             // The second line of a card's agent writes only what asks for an action, as the current one does; the dot says the rest,
             // and the name read out keeps the word.
             let failed = *worker && times.failed && !matches!(mark, Mark::Working | Mark::Waiting);
-            let calls = waits
+            // In the list of one project the part it is in says so already.
+            let calls = (waits && s.model.focused().is_none())
                 .then_some(words)
                 .or_else(|| failed.then(|| i.t("rune-failed-mark")));
             TreeRow {
@@ -856,6 +851,13 @@ fn wired(e: El, line: &Row, key: String) -> El {
         let (tool, project) = (*tool, project.clone());
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
         return e.on_press(move |s: &mut State, tx: &mut Tx| go_to(s, tx, tool, &project));
+    }
+    if let Row::Part { .. } = line {
+        let of = key.clone();
+        let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
+        return e.on_press(move |s: &mut State, tx: &mut Tx| {
+            s.send(tx.clock(), Event::Fold(of.clone()));
+        });
     }
     let (at, keyed, hovered, dropped) = (key.clone(), key.clone(), key.clone(), key.clone());
     let left = key.clone();

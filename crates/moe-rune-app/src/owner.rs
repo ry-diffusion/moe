@@ -121,6 +121,7 @@ pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
         state.reading.back_at(key.clone(), mark);
     }
     state.model.focus = last.as_deref().and_then(focus_of);
+    state.model.narrow = true;
     let kept = RefCell::new(None);
     state.watch = Some(Box::new(move |seen: &Seen| {
         looks.at(seen.place.as_ref());

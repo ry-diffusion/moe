@@ -276,7 +276,7 @@ fn the_code_of_a_card_that_exists_is_a_chip_with_its_title_and_no_other_is() {
 fn a_chip_opens_its_card_with_the_pointer_and_with_the_keyboard() {
     let mut rt = opened(Scenario::Ready);
     run(&mut rt, 0.5);
-    let about = "EXA-12 · Fazendo · proj-a";
+    let about = "Comentários e atividade";
     rt.click("card:12");
     run(&mut rt, 0.5);
     assert!(has(&rt, about), "{}", dump(&rt));

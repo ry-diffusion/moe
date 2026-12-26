@@ -546,6 +546,10 @@ pub struct Model {
     pub tab: Tab,
     /// The project the list is narrowed to, while it is one of the list; `None` is all of them.
     pub focus: Option<String>,
+    /// The list is of one project from the start, and of the one of whatever is opened. The program of the product says so.
+    pub narrow: bool,
+    /// It was made to be of one already: the person may have asked for all of them since.
+    narrowed: bool,
     /// What goes on in each project ([`tree::activity`]).
     pub activity: HashMap<String, (usize, bool)>,
     /// The Host is on this computer, the only place where the order of the sidebar can be changed.
@@ -640,6 +644,8 @@ impl Default for Model {
             filter: Filter::All,
             tab: Tab::default(),
             focus: None,
+            narrow: false,
+            narrowed: false,
             activity: HashMap::new(),
             local: false,
             page: PAGE,
@@ -963,7 +969,7 @@ impl Model {
 
     /// A list of one project goes after what is on screen, which may be of another.
     fn follow(&mut self, project: Option<String>) {
-        if self.focus.is_none() {
+        if self.focus.is_none() && !self.narrow {
             return;
         }
         self.tab = if project.is_some() {
@@ -972,6 +978,21 @@ impl Model {
             Tab::Chats
         };
         self.focus = project.or(self.focus.take());
+    }
+
+    /// Once, when the projects came: the list is of the one on screen, or of the first.
+    fn start_narrow(&mut self) {
+        if !self.narrow || self.narrowed {
+            return;
+        }
+        let Some(all) = self.grouped().map(|p| p.projects.clone()) else {
+            return;
+        };
+        self.narrowed = true;
+        if self.focus.is_none() {
+            let here = self.project_here();
+            self.focus = here.or_else(|| all.into_iter().next());
+        }
     }
 
     fn look(&self) -> Look<'_> {
@@ -1004,6 +1025,7 @@ impl Model {
             self.ahead = Some((projects, sessions));
         }
         self.refresh_board();
+        self.start_narrow();
         let look = self.look();
         let rows = tree::build(&look);
         let waiting = [Tab::Chats, Tab::Code].map(|tab| tree::waiting(&look, tab));

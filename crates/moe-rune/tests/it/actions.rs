@@ -188,7 +188,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         .iter()
         .any(|w| id == format!("panel-{w}"))
     {
-        for pane in [Pane::Terminal, Pane::Activity] {
+        for pane in [Pane::Side, Pane::Activity] {
             panel::show(&mut rt.state, pane);
         }
         run(&mut rt, 0.5);

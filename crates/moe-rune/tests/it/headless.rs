@@ -210,7 +210,7 @@ fn every_state_is_drawn(of: &str) {
     let states = [
         ("ready", "3", "session-s0"),
         ("conversation", "3", "item-4999"),
-        ("card", "3", "EXA-12 · Fazendo · proj-a"),
+        ("card", "3", "card-state + Comentários e atividade"),
         ("no-answer", "1", "sessions-skeleton"),
         ("no-answer", "11", "sessions-waiting"),
         ("failed", "3", "sessions-failed"),
@@ -419,7 +419,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "board-card",
             "3",
-            "EXA-13 · Verificando · proj-a + 1 teste não passou",
+            "card-state + Entrada → Fazendo + 1 teste não passou",
         ),
         (
             "board-consequences",
@@ -448,11 +448,11 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "O card não foi movido + A coluna em que o card está",
         ),
-        ("panels", "3", "panel-tab-terminal + panel-close-activity"),
+        ("panels", "3", "panel-tab-side + panel-close-activity"),
         (
             "panels-apart",
             "3",
-            "panel-close-terminal + panel-close-side + panel-close-activity",
+            "panel-close-manager + panel-close-side + panel-close-activity",
         ),
         ("panels-menu", "3", "Em coluna própria + panel-popup"),
         ("terminal", "3", "term-rows + term-new + term-close"),
@@ -620,7 +620,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "machines-full-open",
             "3",
-            "Esperando para rodar: build EXA-28 + Limite de workers do proj-d",
+            "Esperando para rodar: build EXA-28 + Configurar",
         ),
         (
             "machines-unused-limit",
@@ -649,20 +649,16 @@ fn every_state_is_drawn(of: &str) {
         (
             "sheet-queue",
             "3",
-            "project-limit + machine-limit-oficina + Começar cards sozinho + 2 ",
+            "queue-switch + autopilot-switch + council-switch + Ligue o Autopilot também + set-in-limit- + board-team",
         ),
-        ("sheet-queue-remote", "3", "only-here + machine-limit-local"),
-        (
-            "sheet-no-answer",
-            "11",
-            "Lendo as configurações do quadro + Lendo os limites das máquinas",
-        ),
+        ("sheet-queue-remote", "3", "only-here + gate-switch"),
+        ("sheet-no-answer", "11", "Lendo as configurações do quadro"),
         (
             "sheet-failed",
             "3",
             "As configurações do quadro não foram lidas + falha de exemplo",
         ),
-        ("sheet-offline", "3", "queue-sheet + Sem conexão"),
+        ("sheet-offline", "3", "project-settings + Sem conexão"),
         (
             "sheet-team",
             "3",
@@ -674,12 +670,6 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "As configurações do quadro não foram lidas",
         ),
-        (
-            "sheet-autopilot",
-            "3",
-            "autopilot-switch + gate-switch + council-switch + Ligue o Autopilot também",
-        ),
-        ("sheet-autopilot-remote", "3", "only-here + gate-switch"),
         ("sheet-rules", "3", "rules-text + min_free_gb + rules-save"),
         (
             "sheet-rules-empty",
