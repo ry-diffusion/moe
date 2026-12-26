@@ -13,9 +13,10 @@ use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, Kit};
 
 use super::{
-    Ask, Sheet, State, To, copies, doubts, faint, form, input, menu, number, press, projects,
-    sends, shown, stale, warns,
+    Ask, Sheet, State, To, copies, doubts, faint, form, input, number, press, projects, sends,
+    shown, stale, warns,
 };
+use super::{main_press, picks};
 use crate::machines::{self, HERE};
 use crate::sheets::PROJECT_MAX;
 
@@ -413,7 +414,7 @@ fn place(
             To::Write(command)
         }
     };
-    Some(menu(s, k, layer, &key, title, &now, all, to))
+    Some(picks(s, k, layer, &key, title, &now, all, to))
 }
 
 /// The machine a project is on, and how many workers it has there now.
@@ -488,7 +489,7 @@ fn fields(s: &State, k: &Kit, from: Option<&MachineAddress>) -> Sheet {
     let leaves = |c: &Command| matches!(c, Command::EditMachines { .. });
     let off = blank("name", name) || blank("address", address) || s.model.any_leaves(leaves);
     let old = from.cloned();
-    let keep = press(
+    let keep = main_press(
         s,
         k,
         &format!("set-save-{start}"),

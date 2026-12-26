@@ -4,8 +4,8 @@
 use rune::{Color, PillStyle, Shadow, TextStyle};
 use rune_kit::{
     BadgeMetrics, ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics,
-    KeybindMetrics, Kit, KitExt, PopoverMetrics, PopupRowMetrics, ProgressMetrics, SegmentedLook,
-    SegmentedMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, over,
+    KeybindMetrics, Kit, KitExt, MenuMetrics, PopoverMetrics, PopupRowMetrics, ProgressMetrics,
+    SegmentedLook, SegmentedMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, over,
 };
 
 use crate::icons;
@@ -236,6 +236,11 @@ pub const QUEUED_INK: f32 = 0.60;
 /// How much of the theme's colour is over the system's glass, dark and light: with less, the quiet words are under 4.5:1 over the brightest
 /// (or, in light, the darkest) picture behind the window.
 pub const FILM: (f32, f32) = (0.55, 0.7);
+/// The page an agent drives while its pane is not on screen: laid out as a common window, where nobody sees it.
+pub const AGENT_PAGE: (f32, f32) = (1280.0, 800.0);
+pub const OUT_OF_SIGHT: f32 = -10_000.0;
+/// The seconds an agent waits for a page to load.
+pub const AGENT_PAGE_WAIT: f64 = 15.0;
 /// The column of members at the right of a group chat (`group_view.rs`).
 pub const MEMBERS_W: f32 = z(248.0);
 /// The least the conversation keeps beside that column; with less, the column comes over it when asked for.
@@ -360,6 +365,15 @@ pub const SPLIT_HIT: f32 = 10.0;
 pub const PANE_SHARE: f32 = 0.8;
 
 // The changes: `changes.rs`.
+/// The list of the files, beside the lines of the open one; and the least width that has both (list and detail of Material 3).
+pub const LIST_W: f32 = z(360.0);
+/// How much sooner the folder of a file gives way than its name.
+pub const FOLDER_GIVES: f32 = 100.0;
+/// The least the name of a conversation keeps in the bar, and the width of a conversation under which the bar and the row under the box keep only
+/// what cannot be found elsewhere.
+pub const BAR_NAME_MIN: f32 = z(110.0);
+pub const TIGHT_W: f32 = z(480.0);
+pub const LIST_DETAIL_W: f32 = z(800.0);
 /// The colour behind a line that came or left, and behind words that say what is missing.
 pub const ACT_LINE: f32 = 0.08;
 pub const TINT: f32 = 0.10;
@@ -384,15 +398,10 @@ pub const PAUSED_W: f32 = z(72.0);
 /// In a low window the board scrolls instead of leaving its lanes no room for a card.
 pub const LANES_H: f32 = z(320.0);
 pub const DRAG_W: f32 = z(248.0);
-/// How much of the sidebar's colour a lane has over the window's: dark, light.
-pub const LANE_FILL: [f32; 2] = [0.62, 0.72];
 pub const HEAD_FILL: f32 = 0.08;
-pub const EMPTY_LINE: f32 = 0.65;
-/// The edge of what is under the pointer or calls, and the one of an urgent card or a bundle.
+/// The edge of what is carried over the board.
 pub const TINT_LINE: f32 = 0.65;
-pub const URGENT_LINE: f32 = 0.45;
 pub const PICKED_FILL: f32 = 0.14;
-pub const BUNDLE_EDGE: f32 = 4.0;
 pub const CARD_NOTE_INK: f32 = 0.55;
 /// A guess for a card not measured yet.
 pub const CARD_H: f32 = z(120.0);
@@ -403,7 +412,7 @@ pub const ISSUE_H: f32 = z(40.0);
 /// What a card is set to, beside its page.
 pub const ISSUE_SIDE: f32 = z(248.0);
 /// The name of a property, before what it is.
-pub const PROP_W: f32 = z(72.0);
+pub const PROP_W: f32 = z(56.0);
 pub const ISSUE_WORDS: f32 = z(160.0);
 /// The open card.
 pub const DIALOG_CARD_W: f32 = z(640.0);
@@ -412,6 +421,9 @@ pub const SPEC_LINES: usize = 10;
 pub const DECISION_LINES: usize = 3;
 /// The box of the rules of a project, which is a whole file.
 pub const RULES_LINES: usize = 18;
+/// The places of a line of the list that are the same on all of them: the code, and who is on it.
+pub const CODE_W: f32 = z(64.0);
+pub const WHO_W: f32 = z(72.0);
 
 /// A guess for a row not measured yet; Rune corrects it when the row is laid out.
 pub const MESSAGE_H: f32 = z(60.0);
@@ -434,6 +446,8 @@ pub const SET_NUMBER_W: f32 = z(72.0);
 /// The box of a file of rules, or of a bot's instructions, and the menu of a field at its smallest.
 pub const SET_TEXT_ROWS: [usize; 2] = [4, 16];
 pub const SET_MENU_W: f32 = z(200.0);
+/// Every line of a group is at least this tall, with a control or without.
+pub const SET_LINE_H: f32 = z(60.0);
 /// One module of a pairing code's QR, and the quiet band around it, in modules.
 pub const QR_MODULE: f32 = 4.0;
 pub const QR_QUIET: f32 = 4.0;
@@ -495,6 +509,8 @@ pub struct Roles {
     pub on_secondary_container: Color,
     pub tertiary_container: Color,
     pub on_tertiary_container: Color,
+    /// Under what the person said in a conversation.
+    pub said: Color,
 }
 
 pub fn roles(k: &Kit) -> Roles {
@@ -503,31 +519,35 @@ pub fn roles(k: &Kit) -> Roles {
 
 pub fn colours(dark: bool) -> Colours {
     let c = |d: u32, l: u32| Color::srgb(if dark { d } else { l });
+    // Oxocarbon (MIT, nyoom-engineering), which is IBM Carbon: greys with no tint, and what is picked is grey with teal words, as in the menus of
+    // that theme. Its blue is what is pressed, its pink what went wrong, its green what went well. The pink and the light inks are moved
+    // just enough to be read over their own tints.
     Colours {
-        chrome: c(0x1F1F1F, 0xECEFF6),
+        chrome: c(0x1F1F1F, 0xF2F4F8),
         content: c(0x161616, 0xFFFFFF),
-        card: c(0x282828, 0xF2F4F8),
+        card: c(0x262626, 0xF2F4F8),
         text: c(0xF2F4F8, 0x161616),
-        muted: c(0xA2A9B0, 0x4D5358),
-        subtle: c(0xA2A9B0, 0x5B6268),
+        muted: c(0xB0B5BB, 0x4D5358),
+        subtle: c(0xA2A9B0, 0x565C61),
         acc: c(0x78A9FF, 0x0353E9),
         ink: c(0xFFFFFF, 0x000000),
         red: c(0xF2609F, 0xC92368),
         amber: c(0xFF832B, 0xB34A00),
         green: c(0x42BE65, 0x177A35),
-        bubble: c(0x282828, 0xF2F4F8),
+        bubble: c(0x262626, 0xF2F4F8),
         button_ink: c(0x161616, 0xFFFFFF),
         m3: Roles {
-            container_low: c(0x1C1C1C, 0xF6F8FC),
-            container: c(0x1F1F1F, 0xECEFF6),
-            container_high: c(0x282828, 0xE6EAF2),
+            container_low: c(0x1C1C1C, 0xF8F9FB),
+            container: c(0x1F1F1F, 0xF2F4F8),
+            container_high: c(0x262626, 0xEBEEF2),
             container_highest: c(0x333333, 0xDDE1E6),
-            primary_container: c(0x0A3A8C, 0xD0E2FF),
+            primary_container: c(0x354561, 0xD0E2FF),
             on_primary_container: c(0xD0E2FF, 0x001D6C),
-            secondary_container: c(0x2B3A55, 0xD6E4FF),
-            on_secondary_container: c(0xD0E2FF, 0x002D6C),
-            tertiary_container: c(0x4A2A63, 0xE8DAFF),
+            secondary_container: c(0x393939, 0xCFF3F3),
+            on_secondary_container: c(0x3DDBD9, 0x004F4F),
+            tertiary_container: c(0x483C5C, 0xE8DAFF),
             on_tertiary_container: c(0xE8DAFF, 0x31135E),
+            said: c(0x283040, 0xE3EDFF),
         },
     }
 }
@@ -862,6 +882,7 @@ fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
         ..PopoverMetrics::kit(&k)
     });
 
+    let menu = MenuMetrics::kit(&k);
     // One size of each control, whatever size a `rune-kit` part asks for.
     let m = &mut k.metrics;
     m.button = Some(every(ButtonMetrics {
@@ -941,8 +962,21 @@ fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
         border_color: Some(border),
         close_button_size: None,
     });
+    // The menu of Material Expressive: on a tone of its own, over what it covers, with room around its lines.
+    m.menu = Some(MenuMetrics {
+        padding: SP_1,
+        separator_above: SP_1,
+        separator_below: SP_1,
+        fill: Some(if dark {
+            p.m3.container_highest
+        } else {
+            p.m3.container
+        }),
+        selected_fill: Some(p.m3.secondary_container),
+        ..menu
+    });
     m.popup_row = Some(PopupRowMetrics {
-        height: ROW_LIST,
+        height: ROW_MAIN,
         radius: RAD_BASE,
         selected_fill: Some(p.m3.secondary_container),
     });

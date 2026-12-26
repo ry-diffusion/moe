@@ -83,6 +83,16 @@ fn app_tool(h: &HostHandle, app: &Arc<dyn App>, req: &moe_mcp::Request) -> Resul
         return crate::restart::ask(h, app, prep.auth.session);
     }
     let sid = prep.auth.session.ok_or(terminals::NO_SESSION)?;
+    if req.tool.starts_with("browser_") {
+        let key = h.read("browser_tool", move |host| host.session(sid).map(|s| s.key.clone())).flatten().ok_or("no such session")?;
+        let (tx, answered) = std::sync::mpsc::channel();
+        app.browser(key, req.tool.clone(), req.args.clone(), Box::new(move |said| {
+            let _ = tx.send(said);
+        }));
+        return answered
+            .recv_timeout(Duration::from_secs(25))
+            .unwrap_or_else(|_| Err("the browser did not answer (is Moe's window open, and the page loaded?)".into()));
+    }
     let (terms, cwd, title) = h
         .read("terminal_tool", move |host| (host.terminals.clone(), host.session(sid).map_or_else(|| host.new_session.cwd.clone(), |s| s.cwd.clone()), host.i18n.t("panel-terminal")))
         .ok_or("moe is closing")?;

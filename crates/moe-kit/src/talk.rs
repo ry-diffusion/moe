@@ -612,7 +612,7 @@ pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
             RAD_XS,
             look.bubble_radius,
         ])
-        .fill(roles(k).secondary_container)
+        .fill(roles(k).said)
         .child(said)
         .children(more.map(|m| m.pt(SP_3)))
 }

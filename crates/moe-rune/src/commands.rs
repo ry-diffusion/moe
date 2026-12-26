@@ -5,10 +5,12 @@ use moe_kit::check::CUT;
 use moe_kit::commands::{Command, Line, command_list, described, section};
 use moe_kit::dialog::{dialog, from_the_middle};
 use moe_kit::menu::{Anchor, Choice, pick_one};
-use moe_kit::tree::{avatar, caret};
-use moe_kit::{FOOTER_ROW_H, MENU_NEW_W, MENU_SESSION_W, PALETTE_H, PALETTE_W, SP_1, SP_2, SP_3};
+use moe_kit::tree::avatar;
+use moe_kit::{
+    FOOTER_ROW_H, IC_SM, MENU_NEW_W, MENU_SESSION_W, PALETTE_H, PALETTE_W, SP_2, SP_3, icons,
+};
 use moe_proto::SessionInfo;
-use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, col, row, text};
+use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, col, icon, row, text};
 use rune_kit::{Button, IconButton, Kit, TextInput};
 
 use crate::actions::{self, ACTIONS, Action, Group};
@@ -17,7 +19,7 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::session;
 use crate::tree::{
-    Mark, archived, hidden, in_chats, mark, project_key, project_name, project_of, session_key,
+    Mark, archived, hidden, mark, project_key, project_name, project_of, session_key,
 };
 use crate::view::state_of;
 
@@ -164,35 +166,15 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let i = &s.i18n;
     let person = s.model.grouped().and_then(|p| p.person.clone());
     let name = person.unwrap_or_else(|| i.t("sb-account-fallback"));
-    let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
-    let of = s.model.grouped();
-    let project = open
-        .filter(|o| !in_chats(o))
-        .map(|o| project_name(&project_of(o, of), of));
-    let (small, faded, kit) = (k.ty.text_small, k.c.text_muted, k.clone());
-    // Both names are the person's and can be longer than the sidebar: each ends in an ellipsis, and the tip says them whole.
-    let whole = [Some(name.as_str()), project.as_deref()];
-    let whole = whole.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let tip = format!("{}: {whole}", i.t("act-more"));
+    let kit = k.clone();
+    // The name can be longer than the sidebar: it ends in an ellipsis, and the tip says it whole.
+    let tip = format!("{}: {name}", i.t("act-more"));
     let look = Button::new(i.t("act-more"))
         .label_with(move |font, _| {
-            let word = |s: String, font, ink| text(s).font(font).color(ink);
-            let context = project.map(|p| {
-                let context = word(p, small, faded).truncate().shrink();
-                [word("·".into(), font, faded), context]
-            });
-            let who = row()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(SP_1)
-                .items_center()
-                .trace_name(CUT)
-                .child(
-                    word(name.clone(), font, kit.c.text_base)
-                        .truncate()
-                        .shrink(),
-                )
-                .children(context.into_iter().flatten());
+            let who = text(name.clone()).font(font).color(kit.c.text_base);
+            let who = who.truncate().grow(1.0).shrink().min_w(0.0);
+            let who = row().grow(1.0).min_w(0.0).trace_name(CUT).child(who);
+            let up = icon(&icons::CARET_UP, IC_SM).color(kit.c.text_faint);
             row()
                 .grow(1.0)
                 .min_w(0.0)
@@ -200,7 +182,7 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .items_center()
                 .child(avatar(&kit, &name))
                 .child(who)
-                .child(caret(&kit, false))
+                .child(up.a11y_hidden())
         })
         .on_press(|s: &mut State| s.toggle(Surface::More));
     let button = quiet(k, "more", look).w_full().h(FOOTER_ROW_H).px(SP_2);

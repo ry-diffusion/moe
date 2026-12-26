@@ -1,13 +1,13 @@
 //! The files with the rules and the memory of the agents, as plain text.
 
 use moe_kit::containers::empty;
-use moe_kit::settings::{ends, group};
+use moe_kit::settings::{ends, group, line};
 use moe_kit::{SET_TEXT_ROWS, SP_2, SP_3, icons};
 use moe_proto::{Command, RuleFileInfo, RuleFileText};
 use rune::{El, Tx, col};
 use rune_kit::{Kit, TextArea};
 
-use super::{Ask, State, To, choice, faint, form, press, scope, shown, stale, warns};
+use super::{Ask, State, To, faint, form, menu, press, scope, shown, stale, warns};
 
 pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let i = &s.i18n;
@@ -31,16 +31,9 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     };
     let all = files.iter().map(|f| (f.path.clone(), name(f))).collect();
     let now = s.model.set.rule_of.clone().unwrap_or_default();
-    let pick = choice(
-        s,
-        k,
-        layer,
-        "set-rules-file",
-        (i.t("set-rules-file"), Some(now.clone())),
-        &now,
-        all,
-        To::File,
-    );
+    let title = i.t("set-rules-file");
+    let files = menu(s, k, layer, "set-rules-file", &title, &now, all, To::File);
+    let pick = line(k, title, Some(now.clone()), Some(files));
     let mut lines = vec![pick];
     match shown(s, k, &s.model.set.rule, Ask::Rule(now.clone())) {
         Ok(file) => lines.push(text(s, k, file)),

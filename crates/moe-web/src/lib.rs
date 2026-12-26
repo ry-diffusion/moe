@@ -9,6 +9,11 @@ use raw_window_handle::HasWindowHandle;
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{WebView, WebViewBuilder};
 
+#[cfg(target_os = "macos")]
+mod agent;
+#[cfg(target_os = "macos")]
+pub use agent::AgentWeb;
+
 pub const PICK_PREFIX: &str = "moe-pick:v1\x1e";
 pub const PICK_CANCEL: &str = "moe-pick:cancel";
 

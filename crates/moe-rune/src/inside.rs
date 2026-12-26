@@ -7,7 +7,6 @@ use rune::{TextEdit, Tx};
 
 use crate::app::{State, Surface};
 use crate::beside::Ask;
-use crate::browser;
 use crate::design;
 use crate::manager;
 use crate::model::{Event, Model};
@@ -15,6 +14,7 @@ use crate::panel::is_visible;
 use crate::plugins;
 use crate::side;
 use crate::writes::End;
+use crate::{agent_browser, browser};
 
 #[derive(Default)]
 pub struct Inside {
@@ -126,6 +126,7 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= design::follow(s, &mut asks);
     changed |= browser::follow(s, tx);
+    changed |= agent_browser::follow(s, tx);
     plugins::follow(s, now, &mut asks);
     s.model.beside.show(now, asks);
     changed

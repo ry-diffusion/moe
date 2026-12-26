@@ -244,6 +244,7 @@ search-archived-ph = Search archived…
 lane-older = { $n } older issues are not shown here
 archived-n = Archived · { $n }
 bar-name = Open conversation
+bar-notices = What Moe has to say
 bar-tools = Tools of this page
 bar-plugins = Plugins
 changed-n = { $n ->
@@ -453,6 +454,9 @@ worker-starting = starting
 worker-working = working
 worker-working-for = working for { $m } min
 worker-idle = stopped
+worker-minutes = { $m } min
+worker-hours = { $h } h
+worker-days = { $d } d
 proj-branch = Switch branch
 proj-remove = Remove from list
 branch-switched = Now on { $branch }
@@ -589,7 +593,7 @@ sel-count = { $n ->
 sel-clear = Clear selection
 set-copy-cmd = Copy command
 set-perm-ui = UI
-set-perm-board = Board
+set-perm-board = Issues
 set-perm-copy = Clipboard
 set-perm-read = Read
 set-perm-mcp = MCP
@@ -1053,9 +1057,9 @@ set-pair-read = Read
 set-pair-read-d = only follows the sessions and the board
 set-pair-open = Point the phone's camera, or open the address, and type the code
 set-phone-title = On a phone
-set-phone-hint = It needs Tailscale, with the same account, on this computer and on the phone. Nobody outside of your network gets here.
+set-phone-hint = It needs Tailscale, with the same account, on this computer and on the phone. Nobody outside of your network gets here, and Tailscale encrypts the way.
 set-phone-1 = 1. In this computer's Terminal, only once:
-set-phone-2 = 2. Paste the https address it showed:
+set-phone-2 = 2. Paste the address it showed:
 set-phone-3 = 3. Pair a device, up here, and turn on "Accept connections". On the phone's page, "Add to Home Screen" makes Moe an app.
 set-phone-at = Address of this Moe on the phone
 set-phone-use = Use this address
@@ -1935,7 +1939,7 @@ private-word = a word of your private list
 card-person = with { $who }
 card-person-tip = This person took the issue on GitHub. No worker starts on it.
 card-public-spec = Public spec (goes to the issue)
-gh-set-title = Board on GitHub
+gh-set-title = Issues on GitHub
 gh-set-hint = The issues here become issues of GitHub and a GitHub Project shows the board, both ways. Off by default. Specs and notes stay here unless you mark the spec of one as public.
 gh-set-setup = Set up
 gh-set-repo = Repository (owner/repo)
@@ -2325,6 +2329,12 @@ changes-diff-wait = The lines are taking long.
 changes-diff-cut = This diff is longer: only its start is here.
 changes-cut = There are more files than these.
 changes-message = Commit message
+changes-many = { $n ->
+    [one] { $n } file
+   *[other] { $n } files
+}
+changes-line = Line { $n }
+changes-pick = Choose a file to see what changed in it.
 changes-stage = Put { $path } in the next commit
 changes-untracked = New file, which git does not follow yet
 ask-commit-base = Commit to { $branch }?
@@ -2459,6 +2469,8 @@ plugin-cut = The plugin has more than is shown here.
 act-panel-browser = Browser
 act-panel-browser-help = Open a page beside the conversation
 web-address = Address
+web-agent = See the agent's page
+web-own = Back to your page
 web-back = Back
 web-forward = Forward
 web-reload = Reload
@@ -2719,6 +2731,7 @@ team-agents = { $limit ->
         [one] { $n } agent
        *[other] { $n } agents
     }
+    [1] { $n } of 1 agent
    *[other] { $n } of { $limit } agents
 }
 team-more = { $n } more
@@ -2957,6 +2970,10 @@ side-tools = Project
 project-set-up = Settings of the project
 team-none = Nobody is working now
 team-free = Free
+team-tasks = { $n ->
+    [one] { $n } task running
+   *[other] { $n } tasks running
+}
 
 # The start of the app (MOE-1273).
 hub-hello = Home
@@ -3013,3 +3030,32 @@ servers-none = No MCP servers here
 servers-failed = How the servers are was not read
 servers-from = As they were in "{ $title }", the last conversation that used them.
 mcp-connected = connected
+
+# The settings in one look (MOE-1290)
+set-general-about = How Moe looks and what it does on the computer.
+set-work-about = What conversations show and how far Moe goes on its own.
+set-engines-about = Who works for you, and with which accounts.
+set-bots-page-about = Helpers you call by name in a conversation.
+set-rules-about = What agents read before they work.
+set-plugins-about = Extras that add to what Moe does.
+set-remote-page-about = Using this Moe from a phone or another device.
+set-connections-about = Where the issues and notices go.
+set-machines-page-about = Where the work runs and how much at once.
+set-permissions-page-about = What agents may do without asking.
+set-advanced-about = Tools, recovery from stumbles and notices.
+project-work-about = How much Moe does on its own, and where.
+project-about-about = Change it, move it to another agent or take it off the list.
+project-grp-how = How it works
+project-grp-code = Code
+project-grp-this = This project
+project-grp-start = On its own
+team-about-orchestrator = Takes your requests and splits the work.
+team-about-worker = Do each issue.
+team-about-reviewer = Check what was done before it gets in.
+team-about-product = Looks at whether it helps who uses it.
+team-about-engineering = Looks at whether it is well made.
+team-about-risk = Looks at what can go wrong.
+set-less = Decrease: { $name }
+set-more = Increase: { $name }
+gh-set-what = The issues here and the ones on GitHub stay together, both ways.
+gh-set-private = Specs and notes stay here unless you mark an issue's spec as public.

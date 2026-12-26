@@ -2,9 +2,9 @@
 
 use moe_core::code;
 use moe_kit::board::{chip, part};
-use moe_kit::button::{button, quiet, small};
+use moe_kit::button::{button, danger, quiet, small};
 use moe_kit::containers::{ListRow, card, list_row, sheet};
-use moe_kit::controls::{Tone, field, switch, tabs, tabs_off, tag};
+use moe_kit::controls::{Tone, field, switch, tabs, tag};
 use moe_kit::dialog::dialog;
 use moe_kit::settings as look;
 use moe_kit::tree::tree_note;
@@ -71,7 +71,7 @@ fn settings(s: &State, k: &Kit, of: &str, draw: impl FnOnce(&BoardSettings) -> E
     })
 }
 
-/// A switch that is an action of the registry, with what it does beside it.
+/// A line with a switch that is an action of the registry, with what it does.
 fn switched(s: &State, k: &Kit, id: &'static str, on: bool, more: Option<String>) -> Option<El> {
     let a = actions::find(id)?;
     let off = a.blocked(s);
@@ -81,32 +81,13 @@ fn switched(s: &State, k: &Kit, id: &'static str, on: bool, more: Option<String>
         .hide_label()
         .disabled(off.is_some())
         .on_toggle_tx(move |s: &mut State, tx: &mut Tx| a.press_over(s, tx));
-    let words = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .gap(SP_1)
-        .child(strong(k, title))
-        .child(faint(k, a.help(&s.i18n)))
-        .children(more.map(|m| faint(k, m)));
+    let help = a.help(&s.i18n);
+    let help = match more {
+        Some(more) => format!("{help} {more}"),
+        None => help,
+    };
     let look = switch(k, a.path.last()?, look);
-    Some(row().w_full().gap(SP_4).child(words).child(look))
-}
-
-/// Tabs that change nothing when the Host is elsewhere.
-fn choice(
-    s: &State,
-    k: &Kit,
-    key: &str,
-    labels: &[String],
-    on: usize,
-    pick: impl Fn(&mut State, usize, &mut Tx) + Clone + 'static,
-) -> El {
-    if s.model.local {
-        tabs(k, key, labels, on, pick)
-    } else {
-        tabs_off(k, key, labels, on)
-    }
+    Some(look::line(k, title, Some(help), Some(look)))
 }
 
 /// What the project is set to, as the settings of the app: its parts in the place of the sidebar, and the one that is open.
@@ -119,27 +100,26 @@ pub(super) fn project_settings(
 ) -> El {
     let i = &s.i18n;
     let named = |id: &str| actions::find(id).map_or_else(|| i.t(id), |a| a.name(i));
-    let parts = SECTIONS.iter().map(|(to, id, icon)| {
-        let to = *to;
-        look::nav_row(k, id, icon, named(id), on == to).on_press(
-            move |s: &mut State, tx: &mut Tx| {
-                crate::board::turn_settings(s, tx.clock(), Some(to));
-                s.settings.inside = true;
-            },
-        )
+    let parts = SECTIONS.iter().flat_map(|(head, all)| {
+        let rows = all.iter().map(|(to, id, icon)| {
+            let to = *to;
+            look::nav_row(k, id, icon, named(id), on == to).on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    crate::board::turn_settings(s, tx.clock(), Some(to));
+                    s.settings.inside = true;
+                },
+            )
+        });
+        std::iter::once(look::nav_head(k, i.t(head))).chain(rows)
     });
+    let parts = parts.collect();
     let back = Button::new(i.t("set-back"))
         .leading(rune::icon(&icons::CARET_LEFT, IC_SM).color(k.c.icon_muted))
         .on_press(|s: &mut State, tx: &mut Tx| crate::board::turn_settings(s, tx.clock(), None));
-    let name = moe_kit::board::title(k, project::name(s, of));
-    let head = col()
-        .w_full()
-        .gap(SP_2)
-        .pb(SP_2)
-        .child(look::nav_top(k))
-        .child(row().px(SP_2).child(quiet(k, "project-back", back)))
-        .child(row().w_full().px(SP_3).child(name));
-    let nav = look::nav(k, i.t("act-board-queue"), head, parts.collect());
+    let title = moe_kit::board::title(k, project::name(s, of));
+    let title = row().w_full().px(SP_3).child(title);
+    let head = super::settings::menu_head(k, quiet(k, "project-back", back), title);
+    let nav = look::nav(k, i.t("act-board-queue"), head, parts);
     let body = match on {
         Section::Work => work(s, k, layer, of),
         Section::Team => team(s, k, of),
@@ -149,16 +129,11 @@ pub(super) fn project_settings(
         Section::Decisions => decisions(s, k, of),
         Section::About => about(s, k, of),
     };
-    let id = SECTIONS.iter().find(|p| p.0 == on).map_or("", |p| p.1);
-    let side = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .child(super::phone::head(s, k))
-        .children(crate::connection::bar(s, k))
-        .child(look::page(k, id, named(id), vec![body]));
+    let all = SECTIONS.iter().flat_map(|(_, all)| all.iter());
+    let id = all.into_iter().find(|p| p.0 == on).map_or("", |p| p.1);
+    let help = actions::find(id).map_or_else(|| i.t(&format!("{id}-about")), |a| a.help(i));
+    let said = (project::name(s, of), named(id));
+    let side = super::settings::frame(s, k, layer, id, said, help, vec![body]);
     if width(k) == Width::Compact {
         let whole = sheet(k, false, side);
         return if s.settings.inside { whole } else { nav };
@@ -172,56 +147,91 @@ pub(super) fn project_settings(
         .child(sheet(k, false, side))
 }
 
-const SECTIONS: [(Section, &str, &rune::Icon); 7] = [
-    (Section::Work, "project-work", &icons::PLAY),
-    (Section::Team, "board-team", &icons::TREE_STRUCTURE),
-    (Section::Rules, "board-rules", &icons::FILE_TEXT),
-    (Section::Base, "board-base", &icons::GIT_BRANCH),
-    (Section::Watch, "board-watch", &icons::GIT_MERGE),
-    (Section::Decisions, "board-decisions", &icons::CHECK_CIRCLE),
-    (Section::About, "project-about", &icons::FOLDER_SIMPLE),
+type Page = (Section, &'static str, &'static rune::Icon);
+
+/// The pages of a project, under the names of their parts of the menu.
+const SECTIONS: [(&str, &[Page]); 3] = [
+    (
+        "project-grp-how",
+        &[
+            (Section::Work, "project-work", &icons::PLAY),
+            (Section::Team, "board-team", &icons::TREE_STRUCTURE),
+            (Section::Decisions, "board-decisions", &icons::CHECK_CIRCLE),
+        ],
+    ),
+    (
+        "project-grp-code",
+        &[
+            (Section::Rules, "board-rules", &icons::FILE_TEXT),
+            (Section::Base, "board-base", &icons::GIT_BRANCH),
+            (Section::Watch, "board-watch", &icons::GIT_MERGE),
+        ],
+    ),
+    (
+        "project-grp-this",
+        &[(Section::About, "project-about", &icons::FOLDER_SIMPLE)],
+    ),
 ];
 
 fn work(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
+    let i = &s.i18n;
     let starts = settings(s, k, of, |is| {
         let queue = switched(s, k, "board-queue-toggle", is.queue, None);
-        whole(queue.into_iter().chain([autopilot(s, k, is)]))
+        let lines = queue.into_iter().chain(autopilot(s, k, is)).collect();
+        look::group(k, "project-start", i.t("project-grp-start"), None, lines)
     });
     let place = super::settings::of_project(s, k, layer, of);
-    whole([
-        starts,
-        part(k, "project-place", s.i18n.t("project-place"), place),
-    ])
+    let title = i.t("project-place");
+    whole([starts, look::group(k, "project-place", title, None, place)])
 }
 
 /// What is done to the project as a whole, each with what it does.
 fn about(s: &State, k: &Kit, of: &str) -> El {
+    let i = &s.i18n;
     let github = {
         let of = of.to_string();
-        let look =
-            Button::new(s.i18n.t("gh-set-setup")).on_press(move |s: &mut State, tx: &mut Tx| {
-                s.open_github(tx.clock(), of.clone());
-            });
-        let said = faint(k, s.i18n.t("gh-set-hint"));
-        doing(quiet(k, "project-github", look), said)
+        let title = i.t("gh-set-title");
+        let look = Button::new(i.t("gh-set-setup")).on_press(move |s: &mut State, tx: &mut Tx| {
+            s.open_github(tx.clock(), of.clone());
+        });
+        let open = quiet(k, "project-github", look).label(title.clone());
+        look::line(k, title, Some(i.t("gh-set-hint")), Some(open))
     };
-    let all = ["project-edit", "project-migrate", "project-remove"];
-    let all = all.iter().filter_map(|id| {
+    let all = [
+        ("project-edit", "set-permissions-edit"),
+        ("project-migrate", "rune-migrate-yes"),
+    ];
+    let all = all.into_iter().filter_map(|(id, words)| {
         let a = actions::find(id)?;
-        let open = super::board::worded(s, k, id, a.name(&s.i18n))?;
-        Some(doing(open, faint(k, a.help(&s.i18n))))
+        let open = super::board::worded(s, k, id, i.t(words))?.label(a.name(i));
+        Some(look::line(k, name(s, id), Some(a.help(i)), Some(open)))
     });
     let mut all: Vec<El> = all.collect();
     all.insert(all.len().min(1), github);
-    whole(all)
+    all.extend(remove(s, k));
+    look::group(k, "project-actions", i.t("project-about"), None, all)
 }
 
-fn doing(open: El, said: El) -> El {
-    col()
-        .w_full()
-        .gap(SP_1)
-        .child(row().child(open))
-        .child(said)
+/// Taking the project off the list, told by its tone.
+fn remove(s: &State, k: &Kit) -> Option<El> {
+    let a = actions::find("project-remove").filter(|a| a.is_listed(s))?;
+    let off = a.blocked(s);
+    let look = Button::new(s.i18n.t("set-permissions-remove"))
+        .disabled(off.is_some())
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.from_keys = false;
+            a.press(s, tx);
+        });
+    let open = danger(k, a.path.last()?, look)
+        .label(a.name(&s.i18n))
+        .help(off.unwrap_or_else(|| a.help(&s.i18n)));
+    let help = a.help(&s.i18n);
+    Some(look::line(
+        k,
+        name(s, "project-remove"),
+        Some(help),
+        Some(open),
+    ))
 }
 
 fn team(s: &State, k: &Kit, of: &str) -> El {
@@ -233,11 +243,11 @@ fn team(s: &State, k: &Kit, of: &str) -> El {
             let pick = picks.get(role).cloned().unwrap_or_default();
             member(s, k, role, &pick)
         };
-        let team = TEAM.map(|role| of(role, &is.team));
-        let council = COUNCIL.map(|role| of(role, &is.council));
+        let team = TEAM.map(|role| of(role, &is.team)).into();
+        let council = COUNCIL.map(|role| of(role, &is.council)).into();
         whole([
-            part(k, "team-roles", i.t("rune-team-roles"), team),
-            part(k, "team-council", i.t("council-members"), council),
+            look::group(k, "team-roles", i.t("rune-team-roles"), None, team),
+            look::group(k, "team-council", i.t("council-members"), None, council),
         ])
     });
     // Without the list there is still the engine to pick; only the models wait for it.
@@ -274,42 +284,61 @@ fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick) -> El {
         "reviewer" => Some("orch-reviewers-auto"),
         _ => None,
     };
-    let default = default.filter(|_| is.agent.is_none());
+    let does = i.t(&format!("team-about-{role}"));
+    let does = match default.filter(|_| is.agent.is_none()) {
+        Some(id) => format!("{does} {}: {}.", i.t("rune-team-default"), i.t(id)),
+        None => does,
+    };
     let all = engines(s, if council { &COUNCIL_ENGINES } else { &ENGINES });
     let labels: Vec<String> = std::iter::once(i.t("rune-team-default"))
         .chain(all.iter().map(|e| e.1.clone()))
         .collect();
     let at = all.iter().position(|e| Some(&e.0) == is.agent.as_ref());
+    let at = at.map_or(0, |at| at + 1);
     let codes: Vec<String> = all.into_iter().map(|e| e.0).collect();
-    let tabs = choice(
-        s,
+    let keys: Vec<String> = std::iter::once("default")
+        .chain(codes.iter().map(String::as_str))
+        .map(|code| format!("team-{role}-{code}"))
+        .collect();
+    let drawn = is.agent.as_deref().and_then(icons::engine);
+    let mark = look::mark(k, drawn.unwrap_or(&icons::CHAT_CIRCLE));
+    let control = look::segments(
         k,
         &format!("team-{role}"),
-        &labels,
-        at.map_or(0, |at| at + 1),
-        move |s, at, tx| {
-            let agent = at.checked_sub(1).map(|at| codes[at].as_str());
-            sheets::pick(s, tx.clock(), role, agent, None);
+        &title,
+        (&labels, &keys),
+        at,
+        !s.model.local,
+        move |s: &mut State, n: usize, tx: &mut Tx| {
+            if n != at {
+                let agent = n.checked_sub(1).map(|n| codes[n].as_str());
+                sheets::pick(s, tx.clock(), role, agent, None);
+            }
         },
     );
     let models = is.agent.as_ref().map(|agent| {
         let of = agent.clone();
         let key = format!("pick-{role}");
-        models(s, k, &key, agent, is.model.as_ref(), move |s, tx, model| {
+        let models = models(s, k, &key, agent, is.model.as_ref(), move |s, tx, model| {
             sheets::pick(s, tx.clock(), role, Some(&of), model.as_deref());
-        })
+        });
+        look::line(k, i.t("pick-model"), None, Some(models))
     });
     col()
         .key(format!("member-of-{role}"))
         .w_full()
-        .gap(SP_1)
-        .child(strong(k, title))
-        .child(tabs)
-        .children(default.map(|id| faint(k, i.t(id))))
+        .gap(SP_3)
+        .child(look::marked(
+            k,
+            Some(mark),
+            title,
+            Some(does),
+            Some(control),
+        ))
         .children(models)
 }
 
-/// The models of an engine, side by side, the engine's own choice first.
+/// The models of an engine, the engine's own choice first: side by side, or wrapped when they are many.
 fn models(
     s: &State,
     k: &Kit,
@@ -327,9 +356,29 @@ fn models(
     if let Some(is) = is.filter(|is| !all.iter().any(|m| m.0.as_ref() == Some(is))) {
         all.push((Some(is.clone()), is.clone()));
     }
+    let part = |id: &Option<String>| format!("{key}-{}", id.as_deref().unwrap_or("default"));
+    if all.len() <= 5 {
+        let on = all.iter().position(|m| m.0.as_ref() == is).unwrap_or(0);
+        let keys: Vec<String> = all.iter().map(|m| part(&m.0)).collect();
+        let (ids, labels): (Vec<_>, Vec<_>) = all.into_iter().unzip();
+        let name = s.i18n.t("pick-model");
+        return look::segments(
+            k,
+            key,
+            &name,
+            (&labels, &keys),
+            on,
+            !s.model.local,
+            move |s: &mut State, n: usize, tx: &mut Tx| {
+                if n != on {
+                    pick(s, tx, ids[n].clone());
+                }
+            },
+        );
+    }
     let buttons = all.into_iter().map(|(id, name)| {
         let on = id.as_ref() == is;
-        let part = format!("{key}-{}", id.as_deref().unwrap_or("default"));
+        let part = part(&id);
         let pick = pick.clone();
         small(k, &part, name, |b| {
             let look = if on {
@@ -346,7 +395,8 @@ fn models(
     row().w_full().flex_wrap().gap(SP_1).children(buttons)
 }
 
-fn autopilot(s: &State, k: &Kit, is: &BoardSettings) -> El {
+/// The lines of what Moe does without the person.
+fn autopilot(s: &State, k: &Kit, is: &BoardSettings) -> impl Iterator<Item = El> {
     let alone = s.model.local && !is.autopilot;
     let alone = alone.then(|| s.i18n.t("fsd-toast-needs-autopilot"));
     let all = [
@@ -354,7 +404,7 @@ fn autopilot(s: &State, k: &Kit, is: &BoardSettings) -> El {
         switched(s, k, "board-gate", is.gate, None),
         switched(s, k, "board-council", is.fsd, alone),
     ];
-    whole(all.into_iter().flatten())
+    all.into_iter().flatten()
 }
 
 fn rules(s: &State, k: &Kit, of: &str) -> El {
@@ -383,17 +433,18 @@ fn rules(s: &State, k: &Kit, of: &str) -> El {
             .variant(ButtonVariant::Submit)
             .disabled(!sheets::can_save_rules(s))
             .on_press(|s: &mut State, tx: &mut Tx| sheets::save_rules(s, tx.clock()));
-        whole(
-            only_here(s, k).into_iter().chain([
-                faint(k, i.t("rune-rules-hint")),
-                area.build(k).key("rules-text").w_full(),
-                col()
-                    .w_full()
-                    .gap(SP_3)
-                    .children(differ)
-                    .child(row().child(button(k, "rules-save", save))),
-            ]),
-        )
+        let lines = vec![
+            area.build(k).key("rules-text").w_full(),
+            col()
+                .w_full()
+                .gap(SP_3)
+                .children(differ)
+                .child(row().child(button(k, "rules-save", save))),
+        ];
+        let hint = Some(i.t("rune-rules-hint"));
+        let title = name(s, "board-rules");
+        let of = look::group(k, "project-rules", title, hint, lines);
+        whole(only_here(s, k).into_iter().chain([of]))
     })
 }
 
@@ -429,10 +480,9 @@ fn base(s: &State, k: &Kit, of: &str) -> El {
             });
             col().w_full().gap(LINE).children(rows)
         });
-        whole(
-            none.into_iter()
-                .chain([faint(k, i.t("rune-base-hint")), all]),
-        )
+        let lines = none.into_iter().chain([all]).collect();
+        let hint = Some(i.t("rune-base-hint"));
+        look::group(k, "project-base", name(s, "board-base"), hint, lines)
     })
 }
 
@@ -452,13 +502,8 @@ fn watch(s: &State, k: &Kit, of: &str) -> El {
             .label(label.clone())
             .hide_label()
             .on_toggle(move |s: &mut State| s.sheets.watch.on[n] = !s.sheets.watch.on[n]);
-        let words = text(label).font(k.ty.ui).color(k.c.text_base).wrap();
-        row()
-            .w_full()
-            .gap(SP_4)
-            .items_center()
-            .child(words.grow(1.0).shrink())
-            .child(switch(k, &format!("trigger-{code}"), look))
+        let look = switch(k, &format!("trigger-{code}"), look);
+        look::line(k, label, None, Some(look))
     });
     let off = sheets::cannot_watch(s);
     let add = Button::new(i.t("watcher-add"))
@@ -478,13 +523,15 @@ fn watch(s: &State, k: &Kit, of: &str) -> El {
             return faint(k, i.t("rune-watchers-none")).key("watchers-none");
         }
         let all = all.iter().map(|w| watched(s, k, w));
-        col().w_full().gap(SP_2).children(all)
+        col().w_full().gap(SP_4).children(all)
     });
+    let url = row().key("watch-url").w_full().child(url);
+    let lines = std::iter::once(url).chain(triggers).collect();
+    let title = i.t("watcher-triggers");
     whole([
-        row().key("watch-url").w_full().child(url),
-        part(k, "watch-triggers", i.t("watcher-triggers"), triggers),
+        look::group(k, "watch-triggers", title, None, lines),
         row().child(add),
-        part(k, "watch-all", i.t("rune-watchers"), [all]),
+        look::group(k, "watch-all", i.t("rune-watchers"), None, vec![all]),
     ])
 }
 
@@ -547,7 +594,7 @@ fn watched(s: &State, k: &Kit, w: &WatcherView) -> El {
         .child(head)
         .child(faint(k, on.join(" · ")))
         .children(session);
-    card(k, body).key(format!("watcher-{}", w.id))
+    body.key(format!("watcher-{}", w.id))
 }
 
 /// Where the sessions of a project go, all at once.

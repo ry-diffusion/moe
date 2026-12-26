@@ -6,8 +6,12 @@ use rune_kit::{
 };
 
 use crate::button::{is_down, pressable};
+use crate::icons;
 use crate::motion::{grow_last, shake};
-use crate::values::{DOT_ROW, IC_MD, LINE, SEG_H, SEG_ICON_W, SEG_RADIUS, TAB_GAP, TAB_PAD};
+use crate::values::{
+    DOT_ROW, GLYPH_MD, IC_MD, LINE, ROW_MAIN, SEG_H, SEG_ICON_W, SEG_RADIUS, TAB_GAP, TAB_PAD,
+    roles,
+};
 
 /// The knob slides on the kit's spring and gets longer while it is held.
 pub fn switch(k: &Kit, key: &str, s: Switch) -> El {
@@ -109,7 +113,7 @@ pub fn icon_tabs<S: 'static>(
 }
 
 /// The room for each tab to be as wide as its words, so that the mark stretches on its way (`rune-kit` makes them equal otherwise).
-fn tabs_width(k: &Kit, labels: &[String]) -> f32 {
+pub(crate) fn tabs_width(k: &Kit, labels: &[String]) -> f32 {
     let words = labels
         .iter()
         .map(|l| 2.0 * TAB_PAD + rune::text::measure(l, &[], k.ty.ui, None).0)
@@ -133,6 +137,22 @@ pub fn field(k: &Kit, label: &str, input: TextInput, error: Option<String>) -> E
         .error_opt(error)
         .control(if wrong { shake(k, line) } else { line })
         .build(k)
+}
+
+/// The search bar of Material, over the list it looks in: a filled pill with its lens.
+pub fn search(k: &Kit, key: &str, words: String, input: TextInput) -> El {
+    let input = input.label(words.clone()).placeholder(words).width(None);
+    let input = input
+        .plain()
+        .leading_icon(&icons::MAGNIFYING_GLASS)
+        .leading_icon_size(GLYPH_MD);
+    row()
+        .w_full()
+        .h(ROW_MAIN)
+        .items_center()
+        .radius(ROW_MAIN / 2.0)
+        .fill(roles(k).container_highest)
+        .child(input.build(k).key(key.to_string()).w_full())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

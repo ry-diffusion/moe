@@ -26,7 +26,8 @@ fn opened(scenario: Scenario) -> (TestHost, Runtime<State>) {
 
 fn on_page(scenario: Scenario) -> (TestHost, Runtime<State>) {
     let (host, mut rt) = opened(scenario);
-    click(&mut rt, "settings-open");
+    click(&mut rt, "more");
+    click(&mut rt, "more-settings");
     click(&mut rt, Page::Machines.key());
     (host, rt)
 }
@@ -97,10 +98,8 @@ fn a_project_with_nothing_going_on_is_folded() {
 fn a_project_changes_machine_on_its_own_settings_and_asks_when_workers_are_at_work() {
     let (host, mut rt) = on_page(Scenario::MachinesFull);
     let place = |p: &str| format!("set-of-place-oficina-/exemplo/{p}");
-    // The first of the menu is this computer.
     click(&mut rt, "set-open-oficina-/exemplo/proj-a");
-    click(&mut rt, &place("proj-a"));
-    click(&mut rt, "set-pick-0");
+    click(&mut rt, &format!("{}-local", place("proj-a")));
     assert_eq!(host.wrote(), [], "it asks first");
     assert!(says(&rt, "4 agentes estão trabalhando. Eles não param"));
     click(&mut rt, "set-sure-yes");
@@ -110,15 +109,15 @@ fn a_project_changes_machine_on_its_own_settings_and_asks_when_workers_are_at_wo
     };
     assert_eq!(host.wrote(), [home(A)]);
     click(&mut rt, "project-back");
-    click(&mut rt, "settings-open");
+    click(&mut rt, "more");
+    click(&mut rt, "more-settings");
     click(&mut rt, Page::Machines.key());
     assert!(get(&rt, "set-project-local-/exemplo/proj-a").is_some());
     assert!(says(&rt, "Com vaga: 3 agentes, o limite é 6."));
 
     click(&mut rt, "set-others-oficina");
     click(&mut rt, "set-open-oficina-/exemplo/proj-c");
-    click(&mut rt, &place("proj-c"));
-    click(&mut rt, "set-pick-0");
+    click(&mut rt, &format!("{}-local", place("proj-c")));
     let wrote = host.wrote();
     assert_eq!(wrote.last(), Some(&home("/exemplo/proj-c")), "nobody works");
 }

@@ -49,6 +49,8 @@ pub type Opens = Rc<dyn Fn(&NativeView, &str, Waker) -> Result<Option<Box<dyn Pa
 pub struct Browser {
     /// `None`: there is no web view on this system.
     pub opens: Option<Opens>,
+    /// The pages the agents drive.
+    pub agent: crate::agent_browser::Agents,
     pub address: TextEdit,
     pub picking: bool,
     /// Why there is no page.

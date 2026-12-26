@@ -106,6 +106,7 @@ cat > "$NEW/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSAppleEventsUsageDescription</key><string>Um agente do Moe pede para usar outro app do seu Mac, como o Mensagens. Nada acontece sem a sua permissão.</string>
 </dict></plist>
 EOF
 # A stable identity keeps macOS privacy grants (TCC) and keychain access across rebuilds;

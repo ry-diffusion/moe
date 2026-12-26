@@ -4,8 +4,9 @@ use moe_kit::button::button;
 use moe_kit::containers::failure as failed;
 use moe_kit::controls::Tone;
 use moe_kit::dialog::{Notice, notice_action, notice_body, notice_close, notices};
-use moe_kit::floating::Glass;
+use moe_kit::floating::{Glass, Over};
 use moe_kit::motion::{self, Moves};
+use moe_kit::nav::Room;
 use moe_kit::swipe::EDGE;
 use moe_kit::tree::summary;
 use moe_kit::{SP_2, SP_4, Width, width};
@@ -67,7 +68,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
     let wide = Width::of(cx.window_size().0);
     k.set_ext(wide);
-    k.set_ext(team::Fits(team::fits(s, cx.window_size())));
+    let window = cx.window_size();
+    k.set_ext(team::Fits(team::fits(s, window)));
+    let room = crate::panel::area(s, window).0 - group::column_w(s, window);
+    k.set_ext(Room(room));
     // A finger is wider than a pointer.
     if wide == Width::Compact {
         k = k.with_touch_controls(true);
@@ -79,6 +83,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         high: high(conversation::OVER),
         under: high(moe_kit::composer::UNDER),
     };
+    k.set_ext(Over(float.glass));
     cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
     let mut layer = Vec::new();
     let page = s.settings.page;
@@ -182,6 +187,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     team::over(s, &k, &mut layer, cx.window_size());
     group::ask(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
+    let in_pane = crate::panel::is_visible(s, moe_core::tiles::Pane::Browser);
+    crate::agent_browser::offstage(s, in_pane, &mut layer);
     let all = root(base, layer);
     // What is pasted over no text field comes to the root.
     if s.term.focused {

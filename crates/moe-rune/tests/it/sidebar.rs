@@ -310,7 +310,6 @@ fn the_smallest_window_keeps_every_row_and_button_inside_and_the_sidebar_can_go(
         "filter",
         "search",
         "tabs",
-        "help",
         "more",
     ];
     for key in parts.into_iter().map(String::from).chain(rows(&rt)) {

@@ -6,11 +6,12 @@ use moe_kit::button::{button, quiet};
 use moe_kit::chat_kit;
 use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
-use moe_kit::floating::{Glass, floating, floats, on_glass, toolbar};
+use moe_kit::floating::{Glass, floating, floats, on_glass, over_page, toolbar};
 use moe_kit::motion::still;
+use moe_kit::nav::tight;
 use moe_kit::{
-    BAR_H, BAR_PROJECT_W, LEAD_MD, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, Width, icons,
-    width,
+    BAR_H, BAR_NAME_MIN, BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, Width,
+    icons, width,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -68,26 +69,49 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .chain(talk_menu(s, k, layer))
         .collect();
     let ends = ways(s, k, layer).into_iter();
-    let wide = width(k) != Width::Compact;
+    let wide = width(k) != Width::Compact && !tight(k);
     let folder = wide.then(|| super::session::folder(s, k, layer));
     let ends = ends.chain(folder.flatten()).collect();
-    let plugins = wide.then(|| super::plugins::tools(s, k, layer));
-    bar_with(s, k, layer, said, (true, plugins.flatten()), ends)
+    let some = width(k) != Width::Compact;
+    let plugins = some.then(|| super::plugins::tools(s, k, layer));
+    bar_with(s, k, layer, said, plugins.flatten(), ends)
 }
 
-/// The bar over what is in the middle of the window: what it says, and what is at its end.
+/// The bar over a page of the app: what it says, and what is at its end.
 pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, ends: Vec<El>) -> El {
-    bar_with(s, k, layer, said, (false, None), ends)
+    bar_with(s, &over_page(k), layer, said, None, ends)
 }
 
-/// The app bar of Material: the name of what is on screen with what it is of under it, and what is done to it on toolbars. `over` what scrolls it
-/// has only pieces that float, and the name is one of them, in one line.
+/// A page of the app. It is as the conversation is: what it shows passes under a bar that is only the pieces that float over it. What scrolls in
+/// `inside` starts with [`BAR_H`] of room for it.
+pub(super) fn framed(s: &State, k: &Kit, key: &str, bar: El, inside: El) -> El {
+    // With no sidebar to say it, the trouble with the connection is said here.
+    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
+    let trouble = trouble.flatten().map(|t| t.pt(SP_2));
+    let head = col()
+        .key("head")
+        .pin(Some(0.0), Some(0.0), Some(0.0), None)
+        .child(bar)
+        .children(trouble);
+    col()
+        .key(key.to_string())
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(inside)
+        .child(head)
+}
+
+/// The bar of Material Expressive: the name of what is on screen, what the app has to say and what is done here, each on a toolbar of its own. It has
+/// no ground, and what is under it passes between them.
 fn bar_with(
     s: &State,
     k: &Kit,
     layer: &mut Vec<El>,
     mut said: Vec<El>,
-    (over, plugins): (bool, Option<El>),
+    plugins: Option<El>,
     mut ends: Vec<El>,
 ) -> El {
     let narrow = width(k) != Width::Expanded;
@@ -99,28 +123,20 @@ fn bar_with(
         0
     };
     said.drain(..way);
-    let (said, up) = if over {
-        let name = row().min_w(0.0).pl(SP_3).gap(SP_2).items_center();
-        let some = !said.is_empty();
-        let name = name.shrink().children(said);
-        let name = some.then(|| {
-            let named = s.i18n.t("bar-name");
-            toolbar(k, "bar-name", named, vec![name])
-                .min_w(0.0)
-                .shrink()
-        });
-        let up = up.map(|b| toolbar(k, "bar-up", s.i18n.t("nav-up"), vec![b]));
-        let said = row().grow(1.0).min_w(0.0).pl(SP_2).children(name);
-        (said, up)
-    } else {
-        // The first two are the project and the stroke after it.
-        let of = (said.len() > 2).then(|| said.drain(..2).next()).flatten();
-        let of = of.map(|e| e.font(k.ty.small).color(k.c.text_faint));
-        let name = row().min_w(0.0).gap(SP_2).items_center().children(said);
-        // As high as its words: a button beside them is higher, and would take the second line away from the first.
-        let name = if of.is_some() { name.h(LEAD_MD) } else { name };
-        let said = col().grow(1.0).min_w(0.0).px(SP_3).justify_center();
-        (said.child(name).children(of), up)
+    let some = !said.is_empty();
+    let name = row().min_w(0.0).px(SP_3).gap(SP_2).items_center();
+    let name = name.shrink().children(said);
+    let name = some.then(|| {
+        let named = s.i18n.t("bar-name");
+        toolbar(k, "bar-name", named, vec![name])
+            .min_w(BAR_NAME_MIN)
+            .shrink()
+    });
+    let up = up.map(|b| toolbar(k, "bar-up", s.i18n.t("nav-up"), vec![b]));
+    let said = row().grow(1.0).min_w(0.0).pl(SP_2).children(name);
+    // What the app has to say floats like the rest, or the words that pass under it would be read with its own.
+    let float = |chip: Option<El>, key| {
+        chip.map(|chip| toolbar(k, key, s.i18n.t("bar-notices"), vec![chip]))
     };
     let name = s.i18n.t("bar-tools");
     let aside = (width(k) != Width::Compact).then(|| super::team::turn(s, k));
@@ -137,8 +153,8 @@ fn bar_with(
         .children((super::alone(s, k) && !narrow).then(|| super::sidebar::controls(s, k, layer)))
         .children(up.map(|b| row().pl(SP_2).child(b)))
         .child(said)
-        .children(super::progress::chip(s, k, layer))
-        .children(super::slow_io::chip(s, k, layer))
+        .children(float(super::progress::chip(s, k, layer), "bar-progress"))
+        .children(float(super::slow_io::chip(s, k, layer), "bar-slow-io"))
         .children(plugins)
         .children(tools)
 }
@@ -165,6 +181,7 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         Button::new(s.i18n.t("detail-menu")).on_press(|s: &mut State| s.toggle(Surface::Detail));
     let look = quiet(k, "detail", look);
     let detail = action_menu(s, k, layer, Surface::Detail, "detail", look);
+    let tight = tight(k);
     let panels = menu_button(
         s,
         k,
@@ -182,8 +199,11 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         };
         super::board::worded(s, k, "group-members", words)
     });
+    // Both are in the menu of the title too.
+    let plan = plan.filter(|_| !tight);
+    let detail = (!tight).then_some(detail);
     let all = find.into_iter().chain(plan).chain(members.flatten());
-    all.chain([detail]).chain(panels).collect()
+    all.chain(detail).chain(panels).collect()
 }
 
 pub(super) fn conversation(
@@ -199,7 +219,8 @@ pub(super) fn conversation(
     if let Some(pane) = crate::panel::page(s)
         && let Some((key, _)) = s.model.conversation()
     {
-        return page(s, k, layer, key, pane).children(trouble);
+        let wide = crate::panel::area(s, window).0 - super::group::column_w(s, window);
+        return page(s, k, layer, key, (pane, wide));
     }
     // The bar has no ground: the words pass between its pieces, each of which floats over them.
     let glass = floats(k, float.glass);
@@ -250,7 +271,13 @@ pub(super) fn conversation(
 }
 
 /// A page of the project in the place of the conversation: the project, the page and its closing in the bar.
-fn page(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: moe_core::tiles::Pane) -> El {
+fn page(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    (pane, wide): (moe_core::tiles::Pane, f32),
+) -> El {
     let info = s.model.session(key);
     let of = s.model.grouped();
     let words = |s: String, ink| text(s).font(k.ty.ui).color(ink).truncate();
@@ -265,15 +292,9 @@ fn page(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: moe_core::tile
     let said = project.chain(name.map(|n| words(n, k.c.text_base)));
     let said = said.collect();
     let close = super::panel::page_close(s, k, pane);
-    col()
-        .key("project-page")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .child(bar_of(s, k, layer, said, vec![close]))
-        .child(super::panel::page(s, k, layer, key, pane))
+    let bar = bar_of(s, k, layer, said, vec![close]);
+    let inside = super::panel::page(s, k, layer, key, (pane, wide));
+    framed(s, k, "project-page", bar, inside)
 }
 
 /// The box with what is around it, and over that the way back to the end, which takes no place.

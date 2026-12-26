@@ -58,7 +58,8 @@ fn click(rt: &mut Runtime<State>, key: &str) {
 
 fn go(rt: &mut Runtime<State>, page: Page) {
     if rt.state.settings.page.is_none() {
-        click(rt, "settings-open");
+        click(rt, "more");
+        click(rt, "more-settings");
     }
     click(rt, page.key());
 }
@@ -109,17 +110,17 @@ fn all(page: Page) -> Vec<One> {
         Page::General => vec![
             (
                 &[],
-                &["set-appearance", "set-pick-1"],
+                &["set-appearance-light"],
                 set(Preference::Appearance("light".into())),
             ),
             (
                 &[],
-                &["set-chat-style", "set-pick-1"],
+                &["set-chat-style-antigravity"],
                 set(Preference::ChatStyle("antigravity".into())),
             ),
             (
                 &[],
-                &["set-keep-awake", "set-pick-2"],
+                &["set-keep-awake-always"],
                 set(Preference::KeepAwake("always".into())),
             ),
             (
@@ -134,19 +135,19 @@ fn all(page: Page) -> Vec<One> {
             ),
             (
                 &[],
-                &["set-language", "set-pick-0"],
+                &["set-language-en"],
                 set(Preference::Language("en".into())),
             ),
         ],
         Page::Work => vec![
             (
                 &[],
-                &["set-thinking-display", "set-pick-2"],
+                &["set-thinking-display-omitted"],
                 set(Preference::ThinkingDisplay("omitted".into())),
             ),
             (
                 &[],
-                &["set-orchestrator", "set-pick-1"],
+                &["set-orchestrator-lite"],
                 set(Preference::OrchestratorLevel("lite".into())),
             ),
             (&[], &["set-thinking"], set(Preference::Thinking(true))),
@@ -165,27 +166,23 @@ fn all(page: Page) -> Vec<One> {
         Page::Engines => vec![
             (
                 &[],
-                &["set-default-engine", "set-pick-1"],
+                &["set-default-engine-codex"],
                 set(Preference::DefaultAgent("codex".into())),
             ),
             (
                 &[],
-                &["set-orch-agent", "set-pick-1"],
+                &["set-orch-agent-claude"],
                 role("orchestrator", "claude"),
             ),
+            (&[], &["set-worker-agent-codex"], role("worker", "codex")),
             (
                 &[],
-                &["set-worker-agent", "set-pick-2"],
-                role("worker", "codex"),
-            ),
-            (
-                &[],
-                &["set-limit-mode", "set-pick-1"],
+                &["set-limit-mode-migrate"],
                 set(Preference::LimitMode("migrate".into())),
             ),
             (
                 &[],
-                &["set-sign-mode", "set-pick-1"],
+                &["set-sign-mode-agent"],
                 set(Preference::Signature {
                     project: None,
                     mode: Some("agent".into()),
@@ -193,7 +190,7 @@ fn all(page: Page) -> Vec<One> {
             ),
             (
                 &[],
-                &["set-of-sign-/exemplo/proj-a", "set-pick-3"],
+                &["set-of-sign-/exemplo/proj-a-custom"],
                 set(Preference::Signature {
                     project: Some(PROJECT.into()),
                     mode: Some("custom".into()),
@@ -336,11 +333,11 @@ fn all(page: Page) -> Vec<One> {
                     access: WebAccess {
                         enabled: true,
                         origins: vec![
-                            "https://mac.example.ts.net".into(),
+                            "http://mac.example.ts.net:47420".into(),
                             "https://example.com".into(),
                             "https://b.example.com".into(),
                         ],
-                        hosts: vec!["mac.example.ts.net".into()],
+                        hosts: vec!["mac.example.ts.net:47420".into()],
                     },
                 },
             ),

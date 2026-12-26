@@ -5,12 +5,12 @@ use moe_kit::board::{chip, notice, part};
 use moe_kit::button::{button, quiet, small};
 use moe_kit::controls::Tone;
 use moe_kit::hub as look;
-use moe_kit::{SP_1, SP_2, SP_5, Width, icons, width};
+use moe_kit::{BAR_H, SP_1, SP_2, SP_5, Width, icons, width};
 use moe_proto::{Lane, SessionInfo};
 use rune::{El, ScrollSpec, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
-use super::conversation::bar_of;
+use super::conversation::{bar_of, framed};
 use super::inbox::{Waits, waits};
 use super::sidebar::logo_of;
 use crate::actions;
@@ -65,6 +65,11 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(SP_5)
+        .pt(if width(k) == Width::Compact {
+            0.0
+        } else {
+            BAR_H
+        })
         .pb(SP_5)
         .items_center()
         .scroll(ScrollSpec::default())
@@ -79,20 +84,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .children(ended(s, k, &all))
                 .children(chats(s, k)),
         );
-    col()
-        .key("hub")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .children(bar)
-        .children(
-            super::alone(s, k)
-                .then(|| crate::connection::bar(s, k))
-                .flatten(),
-        )
-        .child(body)
+    framed(s, k, "hub", bar.unwrap_or_else(col), body)
 }
 
 /// Where anything is asked for: the words, and the project whose orchestrator makes issues of them.

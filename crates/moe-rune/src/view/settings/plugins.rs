@@ -8,6 +8,7 @@ use moe_proto::{Command, PluginInfo};
 use rune::{El, Tx, col};
 use rune_kit::{Kit, Switch};
 
+use super::main_press;
 use super::{Ask, Sheet, State, faint, input, press, save, sends, shown, stale, warns, write};
 use crate::settings::permission_kinds;
 
@@ -101,7 +102,7 @@ pub(super) fn sheet(s: &State, k: &Kit) -> Option<Sheet> {
     let bad = (!name.is_empty() && !fits(&name)).then(|| warns(k, i.t("set-plugin-name-bad")));
     let command = Command::CreatePlugin { name: name.clone() };
     let off = !fits(&name) || s.model.is_sending(&command);
-    let make = press(
+    let make = main_press(
         s,
         k,
         "set-plugin-create",

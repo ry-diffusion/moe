@@ -10,11 +10,12 @@ use moe_kit::button::{button, quiet, quiet_icon};
 use moe_kit::containers::empty;
 use moe_kit::controls::{Tone, tabs};
 use moe_kit::feedback::skeleton;
+use moe_kit::floating::over_page;
 use moe_kit::menu::Anchor;
 use moe_kit::motion::still;
 use moe_kit::{
-    CARD_H, GLYPH_MD, Hue, ISSUE_H, LANES_H, SEGMENT_GAP, SET_MENU_W, SP_2, SP_3, SP_4, SP_5,
-    Width, icons, width,
+    ASK_H, BAR_H, CARD_H, GLYPH_MD, Hue, ISSUE_H, LANES_H, SEGMENT_GAP, SET_MENU_W, SP_2, SP_3,
+    SP_4, SP_5, TALK_W, Width, icons, width,
 };
 use moe_proto::lanes::lane_older;
 use moe_proto::{Lane, PlanStatus, SessionInfo};
@@ -24,7 +25,7 @@ use rune::{
 };
 use rune_kit::{Button, IconButton, Kit, TextInput};
 
-use super::conversation::bar_of;
+use super::conversation::{bar_of, framed};
 use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
@@ -49,34 +50,36 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         words(s.i18n.t("board-title"), k.c.text_base),
     ];
     let bar = bar_of(s, k, layer, said, ends(s, k));
-    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
-    let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     menu(s, k, layer);
     let compact = width(k) == Width::Compact;
+    let (side, foot) = if compact { (SP_3, SP_2) } else { (SP_5, SP_3) };
+    // The box floats over the end of the page: the last line has room to come out from under it.
+    let room = ASK_H + foot + SP_4;
     let page = col()
         .key("board")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(if compact { SP_3 } else { SP_5 })
-        .py(if compact { SP_2 } else { SP_4 })
+        .px(side)
+        .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+        .pb(room)
         .gap(SP_3)
         .scroll(ScrollSpec::default())
-        .children((!compact).then(|| orchestrator(s, k)))
+        .scroll_margin(room)
         .child(head(s, k))
         .children(body(s, k));
-    col()
-        .key("board-page")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .child(bar)
-        .children(trouble)
-        .child(page)
-        // Where the thumb is.
-        .children(compact.then(|| row().w_full().px(SP_3).pb(SP_2).child(orchestrator(s, k))))
+    let ask = row().w_full().max_w(TALK_W);
+    let ask = ask.child(orchestrator(s, &over_page(k)));
+    let ask = row()
+        .key("board-foot")
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .px(side)
+        .pb(foot)
+        .justify_center()
+        .wheel_scrolls("board")
+        .child(ask);
+    let inside = col().w_full().grow(1.0).min_h(0.0).child(page).child(ask);
+    framed(s, k, "board-page", bar, inside)
 }
 
 /// A button that is its words, for an action of the registry. `None` when it does not fit what is on the screen.
@@ -161,12 +164,13 @@ fn only(s: &State, k: &Kit) -> El {
 
 fn search(s: &State, k: &Kit) -> El {
     let words = s.i18n.t("issues-search");
-    let field = TextInput::new(&s.board.query)
-        .label(words.clone())
-        .placeholder(words)
-        .width((width(k) != Width::Compact).then_some(SET_MENU_W))
-        .on_edit(|s: &mut State| &mut s.board.query);
-    field.build(k).key("issues-search")
+    let field = TextInput::new(&s.board.query).on_edit(|s: &mut State| &mut s.board.query);
+    let bar = moe_kit::controls::search(k, "issues-search", words, field);
+    if width(k) == Width::Compact {
+        bar
+    } else {
+        bar.w(SET_MENU_W)
+    }
 }
 
 fn head(s: &State, k: &Kit) -> El {
@@ -313,7 +317,7 @@ fn orchestrator(s: &State, k: &Kit) -> El {
         let button = moe_kit::button::send(k, a.path.last()?, look);
         Some(button.help(a.blocked(s).unwrap_or(ask)))
     });
-    look::ask(k, "board-orchestrator-line", field, send)
+    look::afloat(k, look::ask(k, "board-orchestrator-line", field, send))
 }
 
 fn tone(lane: Lane) -> Tone {
@@ -392,12 +396,14 @@ fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
 /// Every card in one list, under the name of its state.
 fn issues(s: &State, k: &Kit) -> El {
     let narrows = board::narrows(s);
-    let there = |of: &&LaneOf| !narrows || !board::found(s, of).is_empty();
-    let parts = s.model.lanes.iter().filter(there);
-    // With no issue at all, empty states would say nothing under the words that say it.
-    let some = narrows || s.model.lanes.iter().any(|of| of.count > 0);
-    let parts = parts.filter(|_| some);
+    // A state with nothing in it says nothing: it is left out.
+    let there = |of: &&LaneOf| match narrows {
+        true => !board::found(s, of).is_empty(),
+        false => of.count > 0,
+    };
+    let parts = board::in_list(s).filter(there);
     let parts: Vec<El> = parts.map(|of| issues_of(s, k, of)).collect();
+    let some = narrows || !parts.is_empty();
     let said = |id: &str| {
         let words = text(s.i18n.t(id)).font(k.ty.small);
         row()
@@ -407,7 +413,7 @@ fn issues(s: &State, k: &Kit) -> El {
             .child(words.color(k.c.text_faint).wrap().w_full())
     };
     // What hides them is said, and is one press from gone.
-    let none = (parts.is_empty() && some).then(|| {
+    let none = (parts.is_empty() && narrows).then(|| {
         let look = Button::new(s.i18n.t("issues-clear")).on_press(|s: &mut State| {
             s.board.only = Only::All;
             s.board.query = rune::TextEdit::default();
@@ -422,7 +428,7 @@ fn issues(s: &State, k: &Kit) -> El {
     col()
         .key("issues")
         .w_full()
-        .gap(SP_2)
+        .gap(SP_3)
         .children(parts)
         .children(none)
         .children((some && width(k) != Width::Compact).then(|| said("issues-keys")))
@@ -564,67 +570,85 @@ fn drawn_with(s: &State) -> impl std::hash::Hash + PartialEq + 'static {
     )
 }
 
-/// What a card says of itself in its first line, after its code.
+fn urgent(s: &State, k: &Kit) -> El {
+    look::chip(k, None, s.i18n.t("card-urgent"), Tone::Danger)
+}
+
+fn queued(s: &State, k: &Kit, place: u32) -> El {
+    let said = s.i18n.ta("card-queue-place", &[("n", place.into())]);
+    look::chip(k, None, said, Tone::Accent)
+}
+
+/// The cards it waits for.
+fn waits(s: &State, k: &Kit, c: &Card) -> Option<El> {
+    if c.blockers.is_empty() || c.lane == Lane::Done {
+        return None;
+    }
+    let deps: Vec<_> = c.blockers.iter().map(|b| code_of(s, b.id)).collect();
+    let said = s
+        .i18n
+        .ta("card-waits-for", &[("deps", deps.join(", ").into())]);
+    Some(look::chip(k, None, said, Tone::Warning))
+}
+
+fn risk(s: &State, k: &Kit, badge: Badge) -> El {
+    let tone = match badge {
+        Badge::Low => Tone::Success,
+        Badge::Medium => Tone::Warning,
+        Badge::High => Tone::Danger,
+    };
+    let level = s.i18n.t(&format!("consequences-{}", badge.code()));
+    look::chip(k, Some(&icons::WARNING_CIRCLE), level, tone)
+}
+
+/// What a line or a card says at a glance: only what the person acts on or decides by, and two at most.
+fn signs(s: &State, k: &Kit, c: &Card) -> Vec<El> {
+    let badge = c.consequences.as_ref().map(|r| r.badge());
+    let all = [
+        c.urgent.then(|| urgent(s, k)),
+        badge
+            .filter(|b| !matches!(b, Badge::Low))
+            .map(|b| risk(s, k, b)),
+        waits(s, k, c),
+        c.queue_place.map(|n| queued(s, k, n)),
+    ];
+    all.into_iter().flatten().take(2).collect()
+}
+
+/// All that a card says of itself, where there is room for it: its page.
 pub(super) fn chips(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     let i = &s.i18n;
     let mut out = Vec::new();
-    let mut say = |icon, said: String, tone| out.push(look::chip(k, icon, said, tone));
+    let say = |said: String, tone| look::chip(k, None, said, tone);
     if board::is_new(s, c) {
-        say(None, i.t("card-new"), Tone::Success);
+        out.push(say(i.t("card-new"), Tone::Success));
     }
-    let warning = Some(&icons::WARNING_CIRCLE);
     if let Some(n) = c.issue {
-        say(None, format!("GitHub #{n}"), Tone::Neutral);
+        out.push(say(format!("GitHub #{n}"), Tone::Neutral));
     }
     if c.urgent {
-        say(None, i.t("card-urgent"), Tone::Danger);
+        out.push(urgent(s, k));
     }
     if c.orchestrator {
-        say(None, i.t("card-orchestrator"), Tone::Accent);
+        out.push(say(i.t("card-orchestrator"), Tone::Accent));
     }
     if let Some(who) = c.person.as_deref() {
-        say(
-            None,
-            i.ta("card-person", &[("who", who.into())]),
-            Tone::Accent,
-        );
+        let said = i.ta("card-person", &[("who", who.into())]);
+        out.push(say(said, Tone::Accent));
     }
-    if let Some(n) = c.queue_place {
-        say(
-            None,
-            i.ta("card-queue-place", &[("n", n.into())]),
-            Tone::Accent,
-        );
-    }
+    out.extend(c.queue_place.map(|n| queued(s, k, n)));
     // It keeps its worker's place while it waits: said, or a full project looks stuck for no reason (card #1156).
     if c.lane == Lane::NeedsYou && c.in_wip() {
-        say(None, i.t("card-holds-slot"), Tone::Warning);
+        out.push(say(i.t("card-holds-slot"), Tone::Warning));
     }
-    if !c.blockers.is_empty() && c.lane != Lane::Done {
-        let deps: Vec<_> = c.blockers.iter().map(|b| code_of(s, b.id)).collect();
-        let deps = deps.join(", ");
-        say(
-            None,
-            i.ta("card-waits-for", &[("deps", deps.into())]),
-            Tone::Warning,
-        );
-    }
-    if let Some(r) = &c.consequences {
-        let badge = r.badge();
-        let tone = match badge {
-            Badge::Low => Tone::Success,
-            Badge::Medium => Tone::Warning,
-            Badge::High => Tone::Danger,
-        };
-        let level = i.t(&format!("consequences-{}", badge.code()));
-        say(warning, level, tone);
-    }
+    out.extend(waits(s, k, c));
+    out.extend(c.consequences.as_ref().map(|r| risk(s, k, r.badge())));
     if let Some(m) = c.model.as_deref().filter(|m| !m.is_empty()) {
-        say(None, model_label(m), Tone::Neutral);
+        out.push(say(model_label(m), Tone::Neutral));
     }
     if c.attempts > 1 {
         let n = i.ta("card-attempt", &[("n", c.attempts.into())]);
-        say(None, n, Tone::Neutral);
+        out.push(say(n, Tone::Neutral));
     }
     out
 }
@@ -655,9 +679,31 @@ pub(super) fn worker_of<'a>(s: &'a State, c: &Card) -> Option<&'a SessionInfo> {
     s.model.session(c.worker.as_deref()?)
 }
 
-pub(super) fn worker(s: &State, c: &Card) -> Option<look::Worker> {
+/// Who is on the card: a person, the agent at work on it, or the orchestrator with none.
+fn who(s: &State, c: &Card) -> Option<look::Who> {
     let i = &s.i18n;
-    let info = worker_of(s, c)?;
+    let nobody = |icon, short, help| look::Who {
+        icon,
+        short,
+        help,
+        name: None,
+        at_work: false,
+        asleep: false,
+        plan: None,
+        last: None,
+    };
+    if let Some(login) = c.person.as_deref() {
+        let help = i.ta("card-person", &[("who", login.into())]);
+        return Some(nobody(None, format!("@{login}"), help));
+    }
+    let orchestrator = c.orchestrator.then(|| i.t("card-orchestrator"));
+    // It keeps its worker's place while it waits (card #1156).
+    let holds = (c.lane == Lane::NeedsYou && c.in_wip()).then(|| i.t("card-holds-slot"));
+    let Some(info) = worker_of(s, c) else {
+        let icon = c.orchestrator.then_some(&icons::TREE_STRUCTURE);
+        let help: Vec<_> = orchestrator.into_iter().chain(holds).collect();
+        return (!help.is_empty()).then(|| nobody(icon, String::new(), help.join(" · ")));
+    };
     let place = info.place.as_ref();
     let now = unix_now();
     let asleep = place.and_then(|p| p.asleep_until).filter(|at| *at > now);
@@ -665,25 +711,43 @@ pub(super) fn worker(s: &State, c: &Card) -> Option<look::Worker> {
     let minutes = place
         .and_then(|p| p.turn_started)
         .map_or(0, |at| (now - at) / 60);
-    let state = match asleep {
-        Some(until) => {
-            let at = moe_core::sleep::clock(until, None);
-            i.ta("sleep-badge", &[("at", at.into())])
+    let clock = asleep.map(|until| moe_core::sleep::clock(until, None));
+    let (state, short) = match &clock {
+        Some(at) => {
+            let state = i.ta("sleep-badge", &[("at", at.clone().into())]);
+            (state, at.clone())
         }
-        None if info.status == moe_proto::SessionStatus::Connecting => i.t("worker-starting"),
-        None if at_work && minutes > 0 => i.ta("worker-working-for", &[("m", minutes.into())]),
-        None if at_work => i.t("worker-working"),
-        None => i.t("worker-idle"),
+        None if info.status == moe_proto::SessionStatus::Connecting => {
+            (i.t("worker-starting"), i.t("worker-starting"))
+        }
+        None if at_work => {
+            let state = match minutes {
+                ..=0 => i.t("worker-working"),
+                m => i.ta("worker-working-for", &[("m", m.into())]),
+            };
+            let short = match minutes {
+                ..60 => i.ta("worker-minutes", &[("m", minutes.max(1).into())]),
+                60..1440 => i.ta("worker-hours", &[("h", (minutes / 60).into())]),
+                _ => i.ta("worker-days", &[("d", (minutes / 1440).into())]),
+            };
+            (state, short)
+        }
+        None => (i.t("worker-idle"), i.t("worker-idle")),
     };
-    let state = match &c.persona {
-        Some(p) => format!("{} · {state}", p.name),
-        None => state,
-    };
+    let name = c.persona.as_ref().map(|p| p.name.clone());
+    let name = name.unwrap_or_else(|| crate::talk::agent_name(&info.agent).to_string());
+    let help: Vec<_> = orchestrator
+        .into_iter()
+        .chain([name.clone(), state])
+        .chain(holds)
+        .collect();
     let done = info.plan.iter().filter(|p| p.status == PlanStatus::Done);
     let (last, failed) = clean_status_line(info.last_message.as_deref().unwrap_or_default());
-    Some(look::Worker {
-        engine: info.agent.clone(),
-        state,
+    Some(look::Who {
+        icon: icons::engine(&info.agent),
+        short,
+        help: help.join(" · "),
+        name: Some(name),
         at_work,
         asleep: asleep.is_some(),
         plan: Some((done.count(), info.plan.len())),
@@ -738,23 +802,19 @@ fn look_of(s: &State, k: &Kit, lane: Lane, c: &Card, in_line: bool) -> look::Car
         s.model.pending.iter().any(|p| {
             p.patience != Patience::Quiet && crate::writes::card_of(&p.command) == Some(c.id)
         });
-    // A chip is one line that is cut: the limit is said where it can take two.
-    let mut chips = chips(s, k, c);
-    let mut note = Some(c.note.clone()).filter(|n| !n.is_empty());
-    if let Some(held) = held(s, c) {
-        if note.is_some() {
-            chips.push(look::chip(k, None, held, Tone::Neutral));
-        } else {
-            note = Some(held);
-        }
+    // The limit it waits for matters more than the note, and it is words: a chip would cut it.
+    let note = held(s, c).or_else(|| Some(c.note.clone()).filter(|n| !n.is_empty()));
+    let who = who(s, c);
+    let mut said = format!("{} {}, {}", c.code, c.title, lane_name(s, lane));
+    if let Some(w) = &who {
+        said = format!("{said}, {}", w.help);
     }
     look::Card {
         code: c.code.clone(),
         title: c.title.clone(),
         note,
-        chips,
-        about: about(s, k, c),
-        worker: worker(s, c),
+        chips: signs(s, k, c),
+        who,
         bundle,
         members: if c.bundle {
             members(s, k, c)
@@ -765,7 +825,7 @@ fn look_of(s: &State, k: &Kit, lane: Lane, c: &Card, in_line: bool) -> look::Car
         picked: s.board.picked.contains(&c.id),
         drop: dropped(s).filter(|(id, _)| *id == c.id).map(|d| d.1),
         saving,
-        said: format!("{} {}, {}", c.code, c.title, lane_name(s, lane)),
+        said,
         acts: acts(s, k, c, in_line),
         more: more(s, k, c.id),
         ..look::Card::default()

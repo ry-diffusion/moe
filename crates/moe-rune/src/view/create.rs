@@ -4,12 +4,12 @@ use moe_kit::button::{button, small};
 use moe_kit::create as look;
 use moe_kit::feedback::{loader, skeleton};
 use moe_kit::motion::still;
-use moe_kit::{IDEA_LINES, SP_2};
+use moe_kit::{BAR_H, IDEA_LINES, SP_2};
 use moe_proto::{ProjectPlan, ProjectStep};
 use rune::{El, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea};
 
-use super::conversation::bar_of;
+use super::conversation::{bar_of, framed};
 use super::{failure, waiting};
 use crate::app::State;
 use crate::create;
@@ -41,8 +41,6 @@ pub(super) fn screen(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .truncate(),
     ];
     let bar = bar_of(s, k, layer, said, Vec::new());
-    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
-    let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     let c = &s.model.create;
     // Each stage is a column of its own, so no part of one is taken for a part of another.
     let (stage, parts) = if c.done.is_some() {
@@ -65,18 +63,10 @@ pub(super) fn screen(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .pt(BAR_H).scroll_margin(BAR_H)
         .scroll(ScrollSpec::default())
         .child(look::page(k, s.i18n.t(title), parts).key(stage));
-    col()
-        .key("create-page")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .child(bar)
-        .children(trouble)
-        .child(page)
+    framed(s, k, "create-page", bar, page)
 }
 
 /// Where the project goes, when that is known, and the way to change it.
@@ -115,6 +105,7 @@ fn idea(s: &State, k: &Kit) -> Vec<El> {
     });
     let empty = s.create.idea.text.trim().is_empty();
     let go = Button::new(i.t("create-see-plan"))
+        .variant(ButtonVariant::Submit)
         .disabled(empty)
         .on_press(create::see_plan);
     let own = quiet(k, "idea-own-folder", i.t("create-advanced"), |s, tx| {

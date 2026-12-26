@@ -21,7 +21,11 @@ const HOSTS: &str = "web/hosts";
 const PHONE: &str = "web/phone";
 /// What brings a phone here through the person's own network. The ports are the server's and, after it, the pairing's (`service.rs`, `remote.rs`
 /// of moe-daemon).
-const TUNNEL: &str = "tailscale serve --bg 47421 && tailscale serve --bg --set-path /pair http://127.0.0.1:47422/pair";
+///
+/// With no HTTPS: a network of Headscale gives no certificates, and Tailscale encrypts the way there by itself (ADR 0191).
+const TUNNEL: &str = "tailscale serve --bg --http=47420 47421 && tailscale serve --bg --http=47420 --set-path /pair http://127.0.0.1:47422/pair";
+/// The port of the address that command makes.
+const AT: &str = ":47420";
 
 pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
     let set = &s.model.set;
@@ -91,10 +95,22 @@ fn at(of: &RemoteAccess) -> Option<&str> {
 /// `https://name` of what was typed: with or without the start, or with what comes after the name.
 fn origin(typed: &str) -> Option<(String, String)> {
     let typed = typed.trim().to_lowercase();
-    let name = typed.strip_prefix("https://").unwrap_or(&typed);
-    let name = name.split('/').next()?.to_string();
+    // With only a name, it is the address of the command above.
+    let (scheme, name) = typed.split_once("://").unwrap_or(("", &typed));
+    let mut name = name.split('/').next()?.to_string();
     let good = name.contains('.') && !name.contains([' ', ',', '@']);
-    good.then(|| (format!("https://{name}"), name))
+    let scheme = match scheme {
+        "https" => scheme,
+        "http" => scheme,
+        "" => {
+            if !name.contains(':') {
+                name.push_str(AT);
+            }
+            "http"
+        }
+        _ => return None,
+    };
+    good.then(|| (format!("{scheme}://{name}"), name))
 }
 
 /// The three steps that bring Moe to a phone. One address there is an origin and a host here.
@@ -134,7 +150,7 @@ fn phone(s: &State, k: &Kit, of: &RemoteAccess) -> El {
         PHONE,
         &i.t("set-phone-at"),
         at(of).unwrap_or_default(),
-        |t| t.placeholder("https://mac.example.ts.net"),
+        |t| t.placeholder("http://mac.example.ts.net:47420"),
     );
     let steps = [
         col().child(step("set-phone-1")).child(line),
@@ -433,18 +449,21 @@ mod tests {
 
     #[test]
     fn an_address_is_read_as_a_person_writes_it() {
-        let good = Some((
-            "https://mac.example.ts.net".into(),
-            "mac.example.ts.net".into(),
-        ));
+        let good = |origin: &str, host: &str| Some((origin.to_string(), host.to_string()));
+        let plain = good(
+            "http://mac.example.ts.net:47420",
+            "mac.example.ts.net:47420",
+        );
         for typed in [
             "mac.example.ts.net",
-            " https://Mac.example.ts.net/ ",
-            "https://mac.example.ts.net/pair",
+            " http://Mac.example.ts.net:47420/ ",
+            "http://mac.example.ts.net:47420/pair",
         ] {
-            assert_eq!(origin(typed), good, "{typed}");
+            assert_eq!(origin(typed), plain, "{typed}");
         }
-        for typed in ["", "mac", "http://mac.example.ts.net", "a.b, c.d", "eu@a.b"] {
+        let secure = good("https://mac.example.ts.net", "mac.example.ts.net");
+        assert_eq!(origin("https://mac.example.ts.net/pair"), secure);
+        for typed in ["", "mac", "ftp://mac.example.ts.net", "a.b, c.d", "eu@a.b"] {
             assert_eq!(origin(typed), None, "{typed}");
         }
     }

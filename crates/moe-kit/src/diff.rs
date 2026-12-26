@@ -7,8 +7,8 @@ use crate::button::pressable;
 use crate::icons;
 use crate::talk::ink_icon;
 use crate::values::{
-    ACT_LINE, GLYPH_MD, HIT_MIN, IC_SM, IC_XS, LEAD_SM, LINE, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2,
-    SP_3, SP_4, SP_5, TINT,
+    ACT_LINE, FOLDER_GIVES, GLYPH_MD, HIT_MIN, IC_SM, IC_XS, LEAD_SM, LINE, LIST_W, RAD_BASE,
+    RAD_LG, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_1, SP_2, SP_3, SP_4, SP_5, TINT, roles,
 };
 
 /// The branch, how many commits it is ahead and behind.
@@ -19,12 +19,12 @@ pub fn branch(k: &Kit, name: String, ahead: u64, behind: u64) -> El {
     row()
         .min_w(0.0)
         .shrink()
-        .px(SP_2)
-        .py(SP_1)
+        .h(SMALL_H)
+        .px(SP_3)
         .gap(SP_1)
         .items_center()
-        .radius(RAD_SM)
-        .fill(k.c.layer_03)
+        .radius(SMALL_H / 2.0)
+        .fill(roles(k).container_high)
         .child(ink_icon(&icons::GIT_BRANCH, k.c.text_faint))
         .child(
             text(name.clone())
@@ -78,38 +78,90 @@ pub fn counts(k: &Kit, added: u64, removed: u64) -> El {
         .child(one(format!("−{removed}"), k.c.danger.fg))
 }
 
-/// A changed file: `check` before its path and `end` after it. Add `on_press` to what this returns.
-pub fn file(k: &Kit, key: &str, path: String, on: bool, check: Option<El>, end: El) -> El {
-    let look = row()
-        .w_full()
-        .min_h(ROW_LIST)
-        .px(SP_2)
+/// One thing of a list: `mark` before its name and `end` after it. Add `on_press` to what this returns.
+pub fn file(k: &Kit, key: &str, name: String, on: bool, mark: Option<El>, end: El) -> El {
+    let words = text(name.clone()).font(k.ty.ui).color(ink_of(k, on));
+    let words = words.truncate().grow(1.0).min_w(0.0).shrink();
+    line_in(k, key, name, on, mark, words, end)
+}
+
+/// A changed file: its name, and the folder it is in after it, which gives way first.
+pub fn changed(k: &Kit, key: &str, path: String, on: bool, check: Option<El>, end: El) -> El {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let name = text(name.to_string()).font(k.ty.ui).color(ink_of(k, on));
+    let folder = text(folder.to_string()).font(k.ty.small);
+    let folder = folder.color(k.c.text_faint).truncate();
+    let words = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .shrink()
         .gap(SP_2)
         .items_center()
-        .radius(RAD_SM)
+        .child(name.truncate().min_w(0.0))
+        .child(folder.shrink_by(FOLDER_GIVES).min_w(0.0));
+    line_in(k, key, path, on, check, words, end)
+}
+
+fn ink_of(k: &Kit, on: bool) -> Color {
+    if on {
+        roles(k).on_secondary_container
+    } else {
+        k.c.text_base
+    }
+}
+
+fn line_in(k: &Kit, key: &str, said: String, on: bool, mark: Option<El>, words: El, end: El) -> El {
+    let look = row()
+        .w_full()
+        .min_h(ROW_MAIN)
+        .px(SP_3)
+        .gap(SP_2)
+        .items_center()
+        .radius(RAD_BASE)
         .role("button")
-        .label(path.clone())
+        .label(said.clone())
         .expanded(on)
         .focusable(true)
         .press_on_return()
-        .children(check)
-        .child(
-            text(path.clone())
-                .font(k.ty.ui)
-                .color(k.c.text_base)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0)
-                .shrink(),
-        )
+        .children(mark)
+        .child(words)
         .child(end)
-        .help(path);
+        .help(said);
     let look = if on {
-        look.fill(k.c.layer_03)
+        look.fill(roles(k).secondary_container)
     } else {
         look.hover_fill(k.c.hover)
     };
     pressable(key, look)
+}
+
+/// The list of what changed at the left, and the lines of the open one in a sheet of their own, which starts `under` the bar.
+pub fn list_and_detail(k: &Kit, list: El, detail: El, under: f32) -> El {
+    let detail = col()
+        .key("detail")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .radius(RAD_LG)
+        .clip_rounded(RAD_LG)
+        .fill(roles(k).container_low)
+        .child(detail);
+    let detail = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .pt(under)
+        .pb(SP_2)
+        .child(detail);
+    row()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .pr(SP_2)
+        .child(list.w(LIST_W))
+        .child(detail)
 }
 
 /// A word at the end of a file's row: git does not follow it yet.
@@ -208,9 +260,8 @@ pub fn boxed(k: &Kit, inside: Vec<El>) -> El {
         .w_full()
         .padding(SP_3)
         .gap(SP_2)
-        .radius(RAD_MD)
-        .border(LINE, k.c.border_base)
-        .fill(k.c.layer_01)
+        .radius(RAD_LG)
+        .fill(roles(k).container_high)
         .children(inside)
 }
 
@@ -266,7 +317,7 @@ pub fn part(k: &Kit, said: String, ends: Vec<El>) -> El {
     row()
         .w_full()
         .min_h(ROW_LIST)
-        .px(SP_1)
+        .px(SP_3)
         .gap(SP_2)
         .items_center()
         .child(
@@ -281,9 +332,16 @@ pub fn part(k: &Kit, said: String, ends: Vec<El>) -> El {
         .children(ends)
 }
 
-/// A line between two parts.
-pub fn rule(k: &Kit) -> El {
-    el().w_full().h(LINE).fill(k.c.border_muted)
+/// A part of a pane: its name, as [`part`] draws it, and what it has in a card. The card tells one part from the other, not a line.
+pub fn group(k: &Kit, title: El, inside: impl IntoIterator<Item = El>) -> El {
+    let card = col()
+        .w_full()
+        .padding(SP_2)
+        .gap(SP_1 / 2.0)
+        .radius(RAD_LG)
+        .fill(roles(k).container_high)
+        .children(inside);
+    col().w_full().gap(SP_1).child(title).child(card)
 }
 
 /// A fact: an icon and its words.
@@ -291,7 +349,7 @@ pub fn fact(k: &Kit, i: &'static rune::Icon, said: String) -> El {
     row()
         .w_full()
         .min_h(ROW_LIST)
-        .px(SP_1)
+        .px(SP_3)
         .gap(SP_2)
         .items_center()
         .child(icon(i, IC_SM).color(k.c.icon_muted).a11y_hidden())
@@ -325,7 +383,7 @@ pub fn said(k: &Kit, name: String, end: El) -> El {
     row()
         .w_full()
         .min_h(LEAD_SM)
-        .px(SP_1)
+        .px(SP_3)
         .gap(SP_2)
         .items_center()
         .child(

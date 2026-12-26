@@ -4,6 +4,7 @@ use rune::{El, Tx, Vec2, el};
 use rune_kit::{Keybind, Kit, Menu, MenuItem, Placement};
 
 use crate::motion::grow_last;
+use crate::values::RAD_MD;
 use crate::{Width, width};
 
 #[derive(Default)]
@@ -57,6 +58,8 @@ pub fn pick_one<S: 'static>(
         .iter()
         .any(|c| c.about.is_some() || c.head.is_some());
     let k = &mut k.clone();
+    // Its corners go around the ones of its lines.
+    k.radius.md = RAD_MD;
     k.c.text_faint = if explains {
         k.c.text_muted
     } else {

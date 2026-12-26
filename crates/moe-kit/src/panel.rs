@@ -7,8 +7,8 @@ use rune_kit::{Kit, SplitAxis, SplitPane};
 use crate::button::pressable;
 use crate::motion::{fade, moves};
 use crate::values::{
-    IC_SM, LINE, PANE_H_MIN, PANE_MIN, RAD_LG, RAD_MD, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4,
-    SPLIT_HIT, roles,
+    IC_SM, PANE_H_MIN, PANE_MIN, RAD_LG, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SPLIT_HIT,
+    roles,
 };
 
 /// A pane: its head, and what it shows under it, on a sheet of its own beside the one of the conversation (the supporting pane of Material).
@@ -186,10 +186,9 @@ pub fn floating<S: 'static>(
     let look = pane(k, key, head, body)
         .absolute(x, under + y)
         .size(w, h)
-        .radius(RAD_MD)
-        .clip_rounded(RAD_MD)
-        .fill(k.c.layer_01)
-        .border(LINE, k.c.border_base)
+        .radius(RAD_LG)
+        .clip_rounded(RAD_LG)
+        .fill(roles(k).container_high)
         .motion(moves(k).base())
         .child(drag(corner, true));
     k.elevate(look, &k.elevation.floating).hit()

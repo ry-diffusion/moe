@@ -21,6 +21,8 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
         // A bot never creates cards or touches sessions itself (ADR 0007: the orchestrator decides which cards exist). The one that may reach
         // the orchestrator (Moe) sends it the request with `send_message`; the others cannot even do that.
         BOT | BOT_BOARD if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_bundle" | "board_move" | "board_link_design" | "start_session" | "spawn_task" | "restart_app" | "stop_session" | "dismiss_task") => Err(format!("a bot cannot call {tool}; ask the orchestrator with send_message")),
+        // ADR 0190: nor do they drive a page of this computer.
+        BOT | BOT_BOARD | UNTRUSTED if tool.starts_with("browser_") => Err(format!("a {role} cannot use the browser")),
         // Card #824: a bot or an unproven caller runs no commands.
         BOT | BOT_BOARD | UNTRUSTED if tool == "run_task" => Err(format!("a {role} cannot run tasks")),
         BOT if tool == "send_message" => Err("this bot has no board tools and cannot send messages".into()),
@@ -534,6 +536,19 @@ mod tests {
         assert!(!needs_brief(false, &t.items, ran_before(&t)), "turns counted: delivered");
         let t = moe_core::Transcript { resume: Some("sid".into()), ..Default::default() };
         assert!(!needs_brief(false, &t.items, ran_before(&t)), "resume token: delivered");
+    }
+
+    /// ADR 0190: the browser is for the agents of a project, never for a bot or a caller nobody proved.
+    #[test]
+    fn only_project_agents_use_the_browser() {
+        for tool in ["browser_open", "browser_snapshot", "browser_console"] {
+            for role in [BOT, BOT_BOARD, UNTRUSTED, "something-new"] {
+                assert!(tool_allowed(role, tool, None, None).is_err(), "{role} {tool}");
+            }
+            for role in ["coordinator", "chat", "side", "worker", "reviewer"] {
+                assert!(tool_allowed(role, tool, None, None).is_ok(), "{role} {tool}");
+            }
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use moe_kit::button::{quiet_icon, small};
 use moe_kit::containers::empty;
 use moe_kit::controls::Tone;
 use moe_kit::diff::{self as look, Sort};
-use moe_kit::{DECISION_LINES, LEAD_SM, icons};
+use moe_kit::{BAR_H, DECISION_LINES, LEAD_SM, LIST_DETAIL_W, icons};
 use moe_proto::{ChangedFile, Changes, Command};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col};
 use rune_kit::{ButtonVariant, IconButton, Kit, TextArea};
@@ -40,6 +40,34 @@ pub(super) fn ask(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
 }
 
 pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
+    look::body(format!("changes-{key}"), all(s, k, key, false))
+}
+
+/// The whole page: with the room for it, the lines of the open file are beside the list.
+pub(super) fn page(s: &State, k: &Kit, key: &str, wide: f32) -> El {
+    let some = s.model.panes.changes.shown();
+    if wide < LIST_DETAIL_W || some.is_none_or(|c| c.files.is_empty()) {
+        return body(s, k, key).pt(BAR_H);
+    }
+    let list = look::body(format!("changes-{key}"), all(s, k, key, true)).pt(BAR_H);
+    let detail = match &s.model.panes.file {
+        Some(path) => {
+            let count = 1 + s.model.panes.lines.len();
+            let lines = rows(k, format!("diff-{path}"), count, |_, n| {
+                n.checked_sub(1).map_or(Row::Head(true), Row::Line)
+            });
+            look::body("detail-lines".into(), vec![lines])
+        }
+        None => {
+            let said = s.i18n.t("changes-pick");
+            empty(k, "changes-pick", &icons::FILE_TEXT, said, None)
+        }
+    };
+    look::list_and_detail(k, list, detail, BAR_H)
+}
+
+/// What is over the files and the files. `beside`: the lines of the open one are not under it.
+fn all(s: &State, k: &Kit, key: &str, beside: bool) -> Vec<El> {
     let i = &s.i18n;
     let panes = &s.model.panes;
     let read = Read::Panel(Ask::Changes(key.to_string()));
@@ -52,7 +80,7 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
     );
     let mut all: Vec<El> = trouble.into_iter().collect();
     let Some(c) = panes.changes.shown() else {
-        return look::body(format!("changes-{key}"), all);
+        return all;
     };
     all.push(head(s, k, c));
     all.extend(missing(s, k));
@@ -62,32 +90,42 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
     if c.files.is_empty() {
         let said = i.t("changes-none");
         all.push(empty(k, "changes-none", &icons::CHECK_CIRCLE, said, None));
-        return look::body(format!("changes-{key}"), all);
+        return all;
     }
     all.push(commit(s, k));
-    let sent = does::draft(s).map_or(0, |d| d.comments.len());
-    if sent > 0 {
-        let said = i.ta("changes-send-review", &[("n", sent.into())]);
-        let off = s
-            .model
-            .is_leaving(|c| matches!(c, Command::ReviewChanges { .. }));
-        let send = small(k, "changes-review", said, |b| {
-            let b = b.variant(ButtonVariant::Submit).disabled(off);
-            b.on_press(does::review)
-        });
-        all.push(look::line_of(vec![send]));
-    }
-    all.push(rows(
-        k,
-        key,
-        c.files.len(),
-        panes.lines.len(),
-        panes.file.is_some(),
-    ));
+    all.extend(review(s, k));
+    let many = i.ta("changes-many", &[("n", c.files.len().into())]);
+    let mark = act(s, k, "changes-stage-all", false);
+    all.push(look::part(k, many, mark.into_iter().collect()));
+    let count = if beside || panes.file.is_none() {
+        c.files.len()
+    } else {
+        c.files.len() + 1 + panes.lines.len()
+    };
+    let under = format!("change-rows-{key}");
+    all.push(if beside {
+        rows(k, under, count, |_, n| Row::File(n))
+    } else {
+        rows(k, under, count, at)
+    });
     if c.truncated {
         all.push(look::hint(k, i.t("changes-cut"), false));
     }
-    look::body(format!("changes-{key}"), all)
+    all
+}
+
+/// The comments that were written, on their way to the agent.
+fn review(s: &State, k: &Kit) -> Option<El> {
+    let written = does::draft(s).map_or(0, |d| d.comments.len());
+    let said = s.i18n.ta("changes-send-review", &[("n", written.into())]);
+    let off = s
+        .model
+        .is_leaving(|c| matches!(c, Command::ReviewChanges { .. }));
+    let send = small(k, "changes-review", said, |b| {
+        let b = b.variant(ButtonVariant::Submit).disabled(off);
+        b.on_press(does::review)
+    });
+    (written > 0).then(|| look::line_of(vec![send]))
 }
 
 /// What the last commit lacks.
@@ -124,18 +162,35 @@ fn commit(s: &State, k: &Kit) -> El {
     let ends = [
         act(s, k, "changes-commit", true),
         act(s, k, "changes-suggest", false),
-        Some(look::gap()),
-        act(s, k, "changes-stage-all", false),
     ];
     let ends = look::line_of(ends.into_iter().flatten().collect());
     look::boxed(k, vec![area.build(k).key("changes-message").w_full(), ends])
 }
 
-/// The files, and under the open one its lines. Only what is in sight is drawn: a diff may have thousands of lines.
-fn rows(k: &Kit, key: &str, files: usize, lines: usize, open: bool) -> El {
+enum Row {
+    File(usize),
+    /// What is done to all of the lines of the open file, with its name when the file is not right over it.
+    Head(bool),
+    Line(usize),
+}
+
+/// The files, and right under the open one its lines.
+fn at(s: &State, n: usize) -> Row {
+    let panes = &s.model.panes;
+    let open = panes.file.as_ref();
+    let open = open.and_then(|p| does::files(s).iter().position(|f| f.path == *p));
+    let lines = 1 + panes.lines.len();
+    match open {
+        Some(open) if n > open + lines => Row::File(n - lines),
+        Some(open) if n == open + 1 => Row::Head(false),
+        Some(open) if n > open => Row::Line(n - open - 2),
+        _ => Row::File(n),
+    }
+}
+
+/// Only what is in sight is drawn: a diff may have thousands of lines.
+fn rows(k: &Kit, key: String, count: usize, at: fn(&State, usize) -> Row) -> El {
     let kit = k.clone();
-    // After the files, one for the name of the open one and what is done to all of its lines.
-    let count = files + if open { 1 + lines } else { 0 };
     col()
         .w_full()
         .growth(GrowthSpec::default())
@@ -143,20 +198,22 @@ fn rows(k: &Kit, key: &str, files: usize, lines: usize, open: bool) -> El {
             count,
             LEAD_SM,
             move |s: &State, n| {
-                let file = does::files(s).get(n);
-                Cow::Owned(match file {
-                    Some(f) => format!("change-{}", f.path),
-                    None if n == files => "diff-head".into(),
-                    None => format!("diff-row-{}", n - files),
+                Cow::Owned(match at(s, n) {
+                    Row::File(n) => match does::files(s).get(n) {
+                        Some(f) => format!("change-{}", f.path),
+                        None => format!("change-{n}"),
+                    },
+                    Row::Head(_) => "diff-head".into(),
+                    Row::Line(n) => format!("diff-row-{n}"),
                 })
             },
-            move |s: &State, n| match does::files(s).get(n) {
-                Some(f) => file(s, &kit, f),
-                None if n == files => diff_head(s, &kit),
-                None => line(s, &kit, n - files - 1),
+            move |s: &State, n| match at(s, n) {
+                Row::File(n) => does::files(s).get(n).map_or_else(col, |f| file(s, &kit, f)),
+                Row::Head(named) => diff_head(s, &kit, named),
+                Row::Line(n) => line(s, &kit, n),
             },
         )
-        .key(format!("change-rows-{key}"))
+        .key(key)
 }
 
 fn file(s: &State, k: &Kit, f: &ChangedFile) -> El {
@@ -179,7 +236,7 @@ fn file(s: &State, k: &Kit, f: &ChangedFile) -> El {
         look::counts(k, f.added, f.removed)
     };
     let path = f.path.clone();
-    let row = look::file(
+    let row = look::changed(
         k,
         &format!("change-{path}"),
         path.clone(),
@@ -190,10 +247,11 @@ fn file(s: &State, k: &Kit, f: &ChangedFile) -> El {
     row.on_press(move |s: &mut State| does::open_file(s, (!on).then(|| path.clone())))
 }
 
-fn diff_head(s: &State, k: &Kit) -> El {
+fn diff_head(s: &State, k: &Kit, named: bool) -> El {
     let panes = &s.model.panes;
     let session = s.model.open.clone().unwrap_or_default();
     let path = panes.file.clone().unwrap_or_default();
+    let name = path.rsplit('/').next().unwrap_or_default().to_string();
     let read = Read::Panel(Ask::Diff(session, path));
     let words = ("changes-diff-failed", "changes-diff-wait");
     let trouble = lacks(s, k, &panes.diff, words, read);
@@ -201,7 +259,11 @@ fn diff_head(s: &State, k: &Kit) -> El {
     let cut = cut.then(|| look::hint(k, s.i18n.t("changes-diff-cut"), false));
     let acts = ["changes-select", "changes-copy"];
     let acts = acts.into_iter().filter_map(|id| act(s, k, id, false));
-    let head = look::line_of(std::iter::once(look::gap()).chain(acts).collect());
+    let head = if named {
+        look::part(k, name, acts.collect())
+    } else {
+        look::line_of(std::iter::once(look::gap()).chain(acts).collect())
+    };
     col().w_full().children(trouble).child(head).children(cut)
 }
 
@@ -211,6 +273,10 @@ fn line(s: &State, k: &Kit, n: usize) -> El {
     let (Some(l), Some(file)) = (panes.lines.get(n), &panes.file) else {
         return col();
     };
+    // The name of the file is over them already.
+    if l.kind == Kind::Header {
+        return col();
+    }
     let is = match l.kind {
         Kind::Add => Sort::Added,
         Kind::Del => Sort::Removed,
@@ -226,7 +292,19 @@ fn line(s: &State, k: &Kit, n: usize) -> El {
         );
         moe_kit::talk::on_hover(quiet_icon(k, &format!("comment-{n}"), b).help(name))
     });
-    let drawn = look::line(k, format!("diff-line-{n}"), is, &l.text, add);
+    let place = (l.kind == Kind::Hunk)
+        .then(|| does::place(&l.text))
+        .flatten();
+    let place = place.map(|(line, of)| {
+        let said = s.i18n.ta("changes-line", &[("n", line.into())]);
+        if of.is_empty() {
+            said
+        } else {
+            format!("{said} · {of}")
+        }
+    });
+    let words = place.as_deref().unwrap_or(&l.text);
+    let drawn = look::line(k, format!("diff-line-{n}"), is, words, add);
     let under = can.then(|| written(s, k, n, file, l)).flatten();
     col().w_full().child(drawn).children(under.map(look::under))
 }

@@ -170,7 +170,7 @@ fn keeps_the_rules(scene: &str, secs: f64) {
     }
 }
 
-/// The screens in four parts, each a test: they run at once, and what changed can be drawn alone.
+/// The screens in five parts, each a test: they run at once, and what changed can be drawn alone.
 fn part_of(scene: &str) -> &'static str {
     let starts = |all: &[&str]| all.iter().any(|w| scene.starts_with(w));
     if starts(&[
@@ -190,6 +190,35 @@ fn part_of(scene: &str) -> &'static str {
         "manager", "plugin", "artifact",
     ]) {
         "beside"
+    } else if starts(&[
+        "conversation",
+        "steps",
+        "cards",
+        "things",
+        "working",
+        "thinking",
+        "queue",
+        "group",
+        "bot",
+        "permission",
+        "question",
+        "attached",
+        "reply",
+        "mentions",
+        "map",
+        "step-",
+        "older",
+        "plan",
+        "detail",
+        "picture",
+        "rewind",
+        "find",
+        "context",
+        "commands",
+        "idea",
+        "setup",
+    ]) {
+        "talk"
     } else {
         "rest"
     }
@@ -229,6 +258,15 @@ fn every_state_is_drawn_beside() {
 )]
 fn every_state_is_drawn_rest() {
     every_state_is_drawn("rest");
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
+fn every_state_is_drawn_talk() {
+    every_state_is_drawn("talk");
 }
 
 fn every_state_is_drawn(of: &str) {
@@ -636,7 +674,6 @@ fn every_state_is_drawn(of: &str) {
         ("settings-no-answer", "11", "set-waiting"),
         ("settings-failed", "3", "set-failed"),
         ("settings-refused", "3", "set-notifications + notice"),
-        ("settings-menu", "3", "set-keep-awake-menu"),
         ("settings-pairing", "3", "set-pair-text + set-pair-cancel"),
         ("settings-revoke", "3", "set-sure-yes + Celular"),
         (

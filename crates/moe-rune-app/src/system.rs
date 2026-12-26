@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use moe_app::desk::{Desk, Face, Place, Question};
+use moe_daemon::owner::Answer;
 use moe_app::notify::Note;
 use moe_app::tray::{Entry, Model};
 use moe_core::notice::Notification;
@@ -134,6 +135,12 @@ impl Face for Window {
         };
         self.app.update(move |s, tx| {
             s.go(tx.clock(), place);
+        });
+    }
+
+    fn browser(&self, session: String, tool: String, args: serde_json::Value, answer: Answer) {
+        self.app.update(move |s, tx| {
+            moe_rune::agent_browser::call(s, tx, &session, &tool, &args, answer);
         });
     }
 

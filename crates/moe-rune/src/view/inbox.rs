@@ -4,12 +4,12 @@
 use moe_kit::board::{chip, part};
 use moe_kit::containers::empty;
 use moe_kit::controls::Tone;
-use moe_kit::{SP_4, SP_5, TALK_W, icons};
+use moe_kit::{BAR_H, SP_2, SP_4, SP_5, TALK_W, icons};
 use moe_proto::{Lane, SessionInfo};
 use rune::{El, ScrollSpec, Tx, col, text};
 use rune_kit::Kit;
 
-use super::conversation::bar_of;
+use super::conversation::{bar_of, framed};
 use crate::app::{State, Surface};
 use crate::cards::Card;
 use crate::model::Event;
@@ -128,24 +128,16 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
         .gap(SP_5)
         .children(parts)
         .children(none);
-    col()
-        .key("inbox")
+    let inside = col()
+        .key("inbox-body")
+        .w_full()
         .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
         .min_h(0.0)
-        .child(bar)
-        .child(
-            col()
-                .key("inbox-body")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .px(SP_5)
-                .py(SP_4)
-                .items_center()
-                .scroll(ScrollSpec::default())
-                .child(body),
-        )
+        .px(SP_5)
+        .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+        .pb(SP_4)
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .child(body);
+    framed(s, k, "inbox", bar, inside)
 }

@@ -7,7 +7,7 @@ use moe_kit::button::small;
 use moe_kit::composer::use_parts;
 use moe_kit::diff as look;
 use moe_kit::talk::{Going, going, sub_step};
-use moe_kit::{IC_SM, icons};
+use moe_kit::{IC_SM, SP_3, icons};
 use moe_proto::{IndexedTool, SessionDigest};
 use rune::{El, Icon, Tx, col};
 use rune_kit::Kit;
@@ -29,13 +29,12 @@ const FILES: usize = 12;
 
 pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
     let i = &s.i18n;
-    let mut all = vec![environment(s, k, key)];
+    let title = look::part(k, i.t("env"), vec![]);
+    let mut all = vec![look::group(k, title, [environment(s, k, key)])];
     if let Some(c) = s.model.offers().and_then(|of| of.context.clone()) {
-        all.push(look::rule(k));
-        all.extend(use_parts(k, usage(s, &c)));
+        all.push(col().w_full().px(SP_3).children(use_parts(k, usage(s, &c))));
     }
     all.extend(changed(s, k));
-    all.push(look::rule(k));
     let read = Read::Panel(Ask::Digest(key.to_string()));
     let fetch = &s.model.panes.digest;
     all.extend(lacks(
@@ -58,11 +57,7 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
         artifacts: vec![],
     };
     all.extend(subagents(s, k, key, fetch.shown().unwrap_or(&none)));
-    let said = look::part(k, i.t("env"), vec![]);
-    look::body(
-        format!("activity-{key}"),
-        std::iter::once(said).chain(all).collect(),
-    )
+    look::body(format!("activity-{key}"), all)
 }
 
 fn environment(s: &State, k: &Kit, key: &str) -> El {
@@ -86,11 +81,9 @@ fn environment(s: &State, k: &Kit, key: &str) -> El {
 }
 
 /// What the folder has that is not committed, and the pane that commits it.
-fn changed(s: &State, k: &Kit) -> Vec<El> {
+fn changed(s: &State, k: &Kit) -> Option<El> {
     let i = &s.i18n;
-    let Some(c) = s.model.panes.changes.shown() else {
-        return Vec::new();
-    };
+    let c = s.model.panes.changes.shown()?;
     let sum = |of: fn(&moe_proto::ChangedFile) -> u64| c.files.iter().map(of).sum();
     let counts = look::counts(k, sum(|f| f.added), sum(|f| f.removed));
     let n = look::hint_end(k, i.ta("files-n", &[("n", c.files.len().into())]));
@@ -101,7 +94,10 @@ fn changed(s: &State, k: &Kit) -> Vec<El> {
         });
         look::line_of(vec![b])
     });
-    [look::rule(k), title].into_iter().chain(open).collect()
+    Some(match open {
+        Some(open) => look::group(k, title, [open]),
+        None => title,
+    })
 }
 
 fn connectors(s: &State, k: &Kit, d: &SessionDigest) -> Vec<El> {
@@ -114,11 +110,8 @@ fn connectors(s: &State, k: &Kit, d: &SessionDigest) -> Vec<El> {
         i.ta("connectors-n", &[("n", n.into())])
     };
     let count = (n > 0).then(|| look::hint_end(k, count));
-    let mut all = vec![look::part(
-        k,
-        i.t("connectors"),
-        count.into_iter().collect(),
-    )];
+    let title = look::part(k, i.t("connectors"), count.into_iter().collect());
+    let mut all = Vec::new();
     if n == 0 {
         all.push(look::hint(k, i.t("connectors-none"), false));
     }
@@ -138,7 +131,7 @@ fn connectors(s: &State, k: &Kit, d: &SessionDigest) -> Vec<El> {
             None => line,
         }
     }));
-    all
+    vec![look::group(k, title, all)]
 }
 
 /// The last version of each; a press goes to it in the conversation, where it opens.
@@ -162,7 +155,7 @@ fn artifacts(s: &State, k: &Kit, d: &SessionDigest) -> Vec<El> {
         row.on_press(move |s: &mut State, tx: &mut Tx| acts::go_to(s, tx, at))
     };
     let rows = d.artifacts.iter().map(one);
-    [look::rule(k), title].into_iter().chain(rows).collect()
+    vec![look::group(k, title, rows)]
 }
 
 fn drawn(k: &Kit, i: &'static Icon) -> El {
@@ -186,8 +179,7 @@ fn files(s: &State, k: &Kit, d: &SessionDigest) -> Vec<El> {
     });
     let more = all.len().saturating_sub(FILES);
     let more = (more > 0).then(|| look::hint(k, i.ta("files-more", &[("n", more.into())]), false));
-    let head = [look::rule(k), title].into_iter();
-    head.chain(rows).chain(more).collect()
+    vec![look::group(k, title, rows.chain(more))]
 }
 
 /// The sessions this one started and the agents of its own agent, the ones at work first.
@@ -223,8 +215,7 @@ fn subagents(s: &State, k: &Kit, key: &str, d: &SessionDigest) -> Vec<El> {
     let shown = if open { n } else { SUBS };
     let rows = all.into_iter().take(shown).map(|(_, row)| row);
     let ends = ends.map(|b| look::line_of(vec![b]));
-    let head = [look::rule(k), title].into_iter();
-    head.chain(rows).chain(ends).collect()
+    vec![look::group(k, title, rows.chain(ends))]
 }
 
 /// One of its agents; a press shows its steps.

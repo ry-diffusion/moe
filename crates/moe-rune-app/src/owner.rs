@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::system::{self, Looks, Window};
-use crate::{disk, open, pages};
+use crate::{agent_pages, disk, open, pages};
 use color_eyre::eyre::{Result, bail, eyre};
 use moe_app::desk::{AtDesk, Desk, Face, Place as Goes, Question};
 use moe_app::launch::{self, Claim};
@@ -275,6 +275,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let mut state = State::new(lang, vec![here]);
     state.disk = disk(open);
     state.browser.opens = pages();
+    state.browser.agent.opens = agent_pages();
     state.fell = fell.map(clock);
     #[cfg(target_os = "macos")]
     {

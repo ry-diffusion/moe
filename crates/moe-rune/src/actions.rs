@@ -2016,16 +2016,26 @@ pub static ACTIONS: &[Action] = &[
         "settings",
         Group::Window,
         "mod+,",
-        &["settings-open"],
+        &["more", "more-settings"],
         &[],
         |s, tx| form::open(s, tx.clock(), None),
     ),
-    act("devices", Group::Window, "", &["devices"], &[], |s, tx| {
-        form::open(s, tx.clock(), Some(Page::Remote))
-    }),
-    act("help", Group::Window, "mod+/", &["help"], &[], |s, _| {
-        s.surface = Some(Surface::Help)
-    }),
+    act(
+        "devices",
+        Group::Window,
+        "",
+        &["more", "more-devices"],
+        &[],
+        |s, tx| form::open(s, tx.clock(), Some(Page::Remote)),
+    ),
+    act(
+        "help",
+        Group::Window,
+        "mod+/",
+        &["more", "more-help"],
+        &[],
+        |s, _| s.surface = Some(Surface::Help),
+    ),
 ];
 
 pub fn find(id: &str) -> Option<&'static Action> {

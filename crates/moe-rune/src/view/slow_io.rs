@@ -17,6 +17,8 @@ pub(super) fn chip(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     }
     let said = s.i18n.t("slow-io");
     let amber = k.c.warning.fg;
+    let words =
+        (!moe_kit::nav::tight(k)).then(|| text(said.clone()).font(k.ty.text_small).color(amber));
     let look = row()
         .key(CHIP)
         .h(moe_kit::ASK_BUTTON_H)
@@ -34,7 +36,8 @@ pub(super) fn chip(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                 .color(amber)
                 .a11y_hidden(),
         )
-        .child(text(said.clone()).font(k.ty.text_small).color(amber))
+        .children(words)
+        .help(said.clone())
         .on_press(|s: &mut State, _: &mut Tx| s.toggle(Surface::SlowIo));
     if s.surface == Some(Surface::SlowIo) {
         list(s, k, layer, slowest);

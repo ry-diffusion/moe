@@ -3,12 +3,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use moe_core::tiles::Pane;
 use moe_kit::check::broken;
 use moe_kit::{WINDOW, WINDOW_MIN};
 use moe_proto::client::Link;
 use moe_proto::{Command, Event as HostEvent};
+use moe_rune::agent_browser::{self, AgentPage};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::artifacts;
 use moe_rune::bare::Bare;
@@ -23,6 +25,7 @@ use moe_rune::parts::part;
 use moe_rune::plugins;
 use moe_rune::writes::End;
 use rune::{Env, Runtime};
+use serde_json::{Value, json};
 
 fn opened(scenario: Scenario) -> (TestHost, Bare) {
     let host = TestHost::new(scenario);
@@ -761,6 +764,104 @@ fn the_notice_of_a_server_and_its_line_in_the_browser_open_its_page() {
             assert_eq!(*made.went.borrow(), [to], "{key}, {size:?}");
         }
     }
+}
+
+/// An agent's page with nothing behind it: it says what a test puts in it.
+#[derive(Default)]
+struct Driven {
+    went: RefCell<Vec<String>>,
+    loaded: Cell<bool>,
+}
+
+struct Agents(Rc<Driven>);
+
+impl AgentPage for Agents {
+    fn go(&self, url: &str) {
+        self.0.went.borrow_mut().push(url.into());
+    }
+    fn loaded(&self) -> bool {
+        self.0.loaded.get()
+    }
+    fn refused(&self) -> Option<String> {
+        None
+    }
+    fn run(&self, body: &str, done: Box<dyn FnOnce(String)>) {
+        done(if body.contains("innerWidth") {
+            r#"{"url":"http://localhost:3000/","title":"T","width":800,"height":600}"#.into()
+        } else {
+            r#"{"url":"http://localhost:3000/","title":"T","lines":["button \"Save\" [ref=e1]"],"truncated":false}"#.into()
+        });
+    }
+    fn console(&self) -> Vec<(String, String)> {
+        vec![("log".into(), "hi".into()), ("error".into(), "a\nb".into())]
+    }
+}
+
+type Said = Arc<Mutex<Option<Result<String, String>>>>;
+
+fn asked(w: &mut Bare, tool: &'static str, args: Value) -> Said {
+    let said = Said::default();
+    let put = said.clone();
+    let answer: agent_browser::Answer = Box::new(move |r| *put.lock().unwrap() = Some(r));
+    w.with(|s, tx| agent_browser::call(s, tx, "s0", tool, &args, answer));
+    said
+}
+
+fn heard(said: &Said) -> Result<String, String> {
+    said.lock().unwrap().take().expect("no answer")
+}
+
+#[test]
+fn an_agent_drives_a_page_of_its_own() {
+    let (_, mut w) = opened(Scenario::Beside);
+    let driven = Rc::new(Driven::default());
+    let made = driven.clone();
+    w.browser.agent.opens = Some(Rc::new(move |_, url, _| {
+        let page = Agents(made.clone());
+        page.go(url);
+        Ok(Some(Box::new(page) as Box<dyn AgentPage>))
+    }));
+    let early = asked(&mut w, "browser_snapshot", json!({}));
+    assert!(heard(&early).unwrap_err().contains("browser_open"));
+    let far = asked(
+        &mut w,
+        "browser_open",
+        json!({"url": "https://example.com"}),
+    );
+    assert!(heard(&far).unwrap_err().contains("refused"));
+    assert!(driven.went.borrow().is_empty());
+
+    let open = asked(&mut w, "browser_open", json!({"url": "localhost:3000"}));
+    w.turn();
+    assert!(open.lock().unwrap().is_none(), "it waits for the load");
+    driven.loaded.set(true);
+    w.turn();
+    let open = heard(&open).unwrap();
+    assert!(
+        open.starts_with("[untrusted") && open.contains("viewport: 800x600"),
+        "{open}"
+    );
+    assert_eq!(*driven.went.borrow(), ["http://localhost:3000"]);
+
+    let tree = asked(&mut w, "browser_snapshot", json!({}));
+    let tree = heard(&tree).unwrap();
+    assert!(
+        tree.starts_with("[untrusted") && tree.contains("button \"Save\""),
+        "{tree}"
+    );
+    let errors = asked(&mut w, "browser_console", json!({"level": "error"}));
+    let errors = heard(&errors).unwrap();
+    assert!(errors.starts_with("[untrusted"), "{errors}");
+    assert!(
+        errors.ends_with(r#"error: "a\nb""#) && !errors.contains("hi"),
+        "{errors}"
+    );
+
+    // A load that never ends is answered all the same.
+    driven.loaded.set(false);
+    let slow = asked(&mut w, "browser_open", json!({"url": "localhost:1"}));
+    w.wait(16.0);
+    assert!(heard(&slow).unwrap().contains("loaded: false"));
 }
 
 #[test]

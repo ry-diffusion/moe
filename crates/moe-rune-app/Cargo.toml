@@ -21,6 +21,7 @@ moe-rune.workspace = true
 # Without `native-file-dialog` Rune refuses to open the system's own windows to pick a folder and to save a file.
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-notify.workspace = true
+serde_json.workspace = true
 tungstenite.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

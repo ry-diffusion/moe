@@ -167,7 +167,9 @@ pub(super) fn notices(s: &State, k: &Kit) -> Vec<El> {
     let mut all: Vec<El> = told.collect();
     if let Some(band) = ui.agent_band.as_deref().and_then(band) {
         let open = s.inside.plugins.open;
-        let words = moe_core::one_line(&band.lines.join(" · "));
+        let said = band.lines.iter().map(|l| l.trim());
+        let said: Vec<&str> = said.filter(|l| !l.is_empty()).collect();
+        let words = moe_core::one_line(&said.join(" · "));
         let head = look::notice_line(k, "agent-band-line", words, open)
             .on_press(|s: &mut State| s.inside.plugins.open = !s.inside.plugins.open);
         let ends = band.presses.into_iter().enumerate().map(|(n, p)| {

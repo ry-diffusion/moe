@@ -30,11 +30,18 @@ pub trait App: Send + Sync {
     fn lid(&self);
     /// An agent asked for a restart: saves, opens this program again and ends this one.
     fn restart(&self);
+    /// An agent's browser tool (ADR 0190), for the session with this key.
+    fn browser(&self, _session: String, _tool: String, _args: serde_json::Value, answer: Answer) {
+        answer(Err("this Moe has no window with a browser".into()));
+    }
     /// How long an agent's restart waits for a moment that interrupts nobody, before it is given up.
     fn restart_waits(&self) -> std::time::Duration {
         std::time::Duration::from_mins(10)
     }
 }
+
+/// The answer of a tool the window serves, called once, from any thread.
+pub type Answer = Box<dyn FnOnce(Result<String, String>) + Send>;
 
 /// Who is starting.
 pub enum As {

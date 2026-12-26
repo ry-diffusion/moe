@@ -21,7 +21,10 @@ use crate::values::*;
 const LINES: usize = 12;
 
 /// How much of the main colour the ground of the box takes while something goes on, and the least of it that is filled.
-const GOING_FILL: f32 = 0.45;
+const GOING_FILL: f32 = 0.3;
+/// The light that passes over it, and the seconds it takes.
+const GOING_LIGHT: f32 = 0.35;
+const GOING_SECS: f64 = 2.8;
 const GOING_LEAST: f32 = 0.03;
 
 /// How a button of the box is dressed.
@@ -158,44 +161,46 @@ pub fn frame(
     }
 }
 
-/// The ground of the box as a progress bar: filled up to where the work is, or with a light that passes when nobody knows how far that is.
+/// The ground of the box as a progress bar: filled up to where the work is, or all of it when nobody knows how far that is, with a light that
+/// passes over it while the work goes on.
 fn filled(k: &Kit, of: Option<f32>, radius: f32) -> El {
-    let ink = roles(k).primary_container.alpha(GOING_FILL);
-    let window = row()
+    let ink = roles(k).primary_container;
+    let light = ink.alpha(GOING_LIGHT);
+    let along = std::f32::consts::FRAC_PI_2;
+    let passes = (!moves(k).reduced).then(|| {
+        el().key("passes")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .linear_gradient(
+                along,
+                [(0.0, ink.alpha(0.0)), (0.5, light), (1.0, ink.alpha(0.0))],
+            )
+            .looping(
+                LoopSpec::slide(GOING_SECS, [-1.0, 0.0], [1.0, 0.0])
+                    .easing(Easing::EASE_IN_OUT)
+                    .fps(LOOP_RATE),
+            )
+    });
+    // It comes up to its colour little by little: the end is where the eye goes.
+    let ground = [
+        (0.0, ink.alpha(GOING_FILL / 2.0)),
+        (1.0, ink.alpha(GOING_FILL)),
+    ];
+    let far = row()
+        .key("far")
+        .h_full()
+        .w_frac(of.map_or(1.0, |of| of.clamp(GOING_LEAST, 1.0)))
+        .clip_rounded(radius)
+        .linear_gradient(along, ground)
+        .motion(moves(k).slow())
+        .children(passes);
+    row()
         .key("composer-going")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .clip_rounded(radius)
         .transition(fade())
         .inert()
-        .a11y_hidden();
-    match of {
-        Some(of) => window.child(
-            el().key("far")
-                .h_full()
-                .w_frac(of.clamp(GOING_LEAST, 1.0))
-                .radius(radius)
-                .fill(ink)
-                .motion(moves(k).slow()),
-        ),
-        None if moves(k).reduced => window.child(el().w_full().h_full().fill(ink)),
-        None => {
-            let clear = ink.alpha(0.0);
-            window.child(
-                el().key("passes")
-                    .w_full()
-                    .h_full()
-                    .linear_gradient(
-                        std::f32::consts::FRAC_PI_2,
-                        [(0.0, clear), (0.5, ink), (1.0, clear)],
-                    )
-                    .looping(
-                        LoopSpec::slide(2.4, [-1.0, 0.0], [1.0, 0.0])
-                            .easing(Easing::LINEAR)
-                            .fps(LOOP_RATE),
-                    ),
-            )
-        }
-    }
+        .a11y_hidden()
+        .child(far)
 }
 
 /// What is attached, over the words: the pictures and then the files.

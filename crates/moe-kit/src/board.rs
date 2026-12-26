@@ -8,15 +8,16 @@ use crate::button::pressable;
 use crate::check::LINE_OF_LIST;
 use crate::containers::segment;
 use crate::controls::{Tone, ink};
+use crate::floating::box_surface;
 use crate::icons;
 use crate::motion::{fade, moves};
 use crate::talk::part_name;
 use crate::tree::{caret, on_hover};
 use crate::values::{
-    ASK_H, BUNDLE_EDGE, CARD_NOTE_INK, DOT, DRAG_W, DROP_LINE, EMPTY_LINE, GLYPH, GLYPH_LG,
-    HEAD_FILL, Hue, IC_CARET, IC_SM, ISSUE_H, ISSUE_WORDS, LANE_FILL, LANE_W, LEAD_SM, LINE,
-    PAUSED_W, PICKED_FILL, RAD_BASE, RAD_LG, RAD_MD, RAD_SM, RESET_ICON, ROW_MAIN, RULE, SP_1,
-    SP_2, SP_3, SP_4, SP_5, TINT_LINE, TXT_HEAD, URGENT_LINE, hue, roles,
+    ASK_H, CARD_NOTE_INK, CODE_W, DOT, DRAG_W, DROP_LINE, GLYPH, GLYPH_LG, HEAD_FILL, Hue,
+    IC_CARET, IC_SM, ISSUE_H, ISSUE_WORDS, LANE_W, LEAD_SM, LINE, PAUSED_W, PICKED_FILL, RAD_BASE,
+    RAD_LG, RAD_MD, RAD_SM, RESET_ICON, ROW_MAIN, RULE, SP_1, SP_2, SP_3, SP_4, SP_5, TINT_LINE,
+    TXT_HEAD, WHO_W, chat_look, hue, roles,
 };
 
 fn strong(font: TextStyle) -> TextStyle {
@@ -158,18 +159,12 @@ pub fn lane_head(k: &Kit, key: &str, l: &Lane) -> El {
 
 /// The whole lane: `head` and what is under it. A folded one is a strip that is only its head.
 pub fn lane(k: &Kit, key: &str, l: &Lane, head: El, body: Option<El>) -> El {
-    let edge = if l.over {
-        k.c.text_accent.alpha(TINT_LINE)
-    } else if l.calls {
-        k.c.warning.fg.alpha(TINT_LINE / 2.0)
-    } else {
-        k.c.border_muted
-    };
+    // A surface told apart by its tone, with no line around it.
+    let ground = roles(k).container_low;
     let fill = if l.over {
-        k.c.pressed
+        rune_kit::over(k.c.pressed, ground)
     } else {
-        k.c.bg_deep
-            .alpha(if k.dark { LANE_FILL[0] } else { LANE_FILL[1] })
+        ground
     };
     let base = col()
         .key(key.to_string())
@@ -178,7 +173,6 @@ pub fn lane(k: &Kit, key: &str, l: &Lane, head: El, body: Option<El>) -> El {
         .radius(RAD_LG)
         .clip_rounded(RAD_LG)
         .fill(fill)
-        .border(LINE, edge)
         .motion(moves(k).base())
         .child(head)
         .children(body);
@@ -201,8 +195,6 @@ pub fn lane_empty(k: &Kit, said: String) -> El {
         .px(SP_3)
         .py(SP_4)
         .justify_center()
-        .radius(RAD_MD)
-        .border(LINE, k.c.border_muted.alpha(EMPTY_LINE))
         .child(words.shrink())
 }
 
@@ -212,11 +204,15 @@ pub fn lane_more(k: &Kit, said: String) -> El {
     row().w_full().py(SP_2).justify_center().child(words)
 }
 
-/// The agent at work on a card.
-pub struct Worker {
-    /// The engine's code.
-    pub engine: String,
-    pub state: String,
+/// Who is on a card: a mark and a few words that are never cut, and the rest said on request.
+pub struct Who {
+    pub icon: Option<&'static Icon>,
+    /// How long it has been at work, or why it is not.
+    pub short: String,
+    /// All of it: the help of the mark.
+    pub help: String,
+    /// The agent's name, when there is one at work.
+    pub name: Option<String>,
     pub at_work: bool,
     pub asleep: bool,
     /// How many steps of its plan are done, of how many.
@@ -244,9 +240,7 @@ pub struct Card {
     pub note: Option<String>,
     /// After the code, in the order they are drawn.
     pub chips: Vec<El>,
-    /// Under the words: its design and its branch.
-    pub about: Vec<El>,
-    pub worker: Option<Worker>,
+    pub who: Option<Who>,
     /// The name of a bundle's kind, its progress and whether all of it is done.
     pub bundle: Option<(String, String, bool)>,
     pub members: Vec<El>,
@@ -266,11 +260,7 @@ pub struct Card {
 /// A card in its lane. `tone` is the lane's. Add `on_press`.
 pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
     let small = |said: String, ink| text(said).font(k.ty.small).color(ink);
-    let code = small(c.code, k.c.text_faint).font(TextStyle {
-        size: k.ty.small.size,
-        line_height: k.ty.small.line_height,
-        ..k.ty.mono
-    });
+    let code = code_of(k, c.code);
     let bundle = c.bundle.map(|(name, done, whole)| {
         let mark = icon(&icons::PACKAGE, GLYPH).color(k.c.text_accent);
         let tone = if whole { Tone::Success } else { Tone::Accent };
@@ -314,15 +304,6 @@ pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
             .border_sides([0.0, 0.0, 0.0, RULE], ink(k, tone).alpha(CARD_NOTE_INK))
             .child(words)
     });
-    let edge = if c.picked {
-        k.c.text_accent
-    } else if c.urgent {
-        k.c.danger.fg.alpha(URGENT_LINE)
-    } else if bundle.is_some() {
-        k.c.text_accent.alpha(URGENT_LINE)
-    } else {
-        k.c.border_base
-    };
     let over = c.drop.map(|into| {
         let line = el().key("drop").a11y_hidden();
         if into {
@@ -335,16 +316,8 @@ pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
                 .fill(k.c.text_accent)
         }
     });
-    let thick = bundle.is_some().then(|| {
-        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
-            .w(BUNDLE_EDGE)
-            .fill(k.c.text_accent.alpha(URGENT_LINE))
-            .a11y_hidden()
-    });
     let members = (!c.members.is_empty()).then(|| col().w_full().gap(SP_1).children(c.members));
     let acts = (!c.acts.is_empty()).then(|| row().w_full().flex_wrap().gap(SP_1).children(c.acts));
-    let about =
-        (!c.about.is_empty()).then(|| row().w_full().flex_wrap().gap(SP_1).children(c.about));
     let inside = col()
         .w_full()
         .gap(SP_2)
@@ -353,20 +326,22 @@ pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
         .child(title)
         .children(note)
         .children(members)
-        .children(about)
-        .children(c.worker.map(|w| worker(k, w)))
+        .children(c.who.map(|w| worker(k, w)))
         .children(acts);
+    let surface = roles(k).container_high;
+    let fill = if c.picked {
+        rune_kit::over(k.c.text_accent.alpha(PICKED_FILL), surface)
+    } else if c.urgent {
+        rune_kit::over(k.c.danger.fg.alpha(HEAD_FILL), surface)
+    } else {
+        surface
+    };
     let base = col()
         .w_full()
         .padding(SP_3)
         .radius(RAD_MD)
         .clip_rounded(RAD_MD)
-        .fill(if c.picked {
-            rune_kit::over(k.c.text_accent.alpha(PICKED_FILL), k.c.layer_01)
-        } else {
-            k.c.layer_01
-        })
-        .border(LINE, edge)
+        .fill(fill)
         .role("button")
         .trace_name(LINE_OF_LIST)
         .label(c.said)
@@ -374,18 +349,21 @@ pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
         .busy(c.saving)
         .focusable(true)
         .press_on_return()
-        .hover_group()
-        .hover_border(k.c.text_accent.alpha(TINT_LINE));
+        .hover_group();
+    // The one line there is: it says which were picked.
+    let base = if c.picked {
+        base.border(LINE, k.c.text_accent)
+    } else {
+        base
+    };
     let base = k.focus_ring_state(base, 2.0, -2.0, false);
+    let base = k.overlay_state(base, State::Rest, false, true);
     pressable(
         key,
-        base.children(thick)
-            .child(k.disabled_dim(inside, c.saving))
-            .children(over),
+        base.child(k.disabled_dim(inside, c.saving)).children(over),
     )
 }
 
-/// A card in one line of a list; the ones of a bundle go under it. What the line has no room for is in the open card. Add `on_press`.
 /// Where work is asked for: a pill with the words and the button that sends them (`SearchBarTokens.kt`, androidx).
 pub fn ask(k: &Kit, key: &str, field: El, send: Option<El>) -> El {
     row()
@@ -402,7 +380,60 @@ pub fn ask(k: &Kit, key: &str, field: El, send: Option<El>) -> El {
         .children(send)
 }
 
-/// `ends`: it is the first of its list, and the last.
+/// What floats over the foot of a page, as the box of a conversation does over its words.
+pub fn afloat(k: &Kit, line: El) -> El {
+    let look = chat_look(k);
+    let line = box_surface(k, line.border(LINE, k.c.border_base));
+    match k.elevation.raised.first() {
+        Some(s) => {
+            let (y, blur, color) = match look.composer_shadow {
+                Some((y, blur, alpha)) => (y, blur, Color::srgb(0x000000).alpha(alpha)),
+                None => (s.y, s.blur, s.color),
+            };
+            line.shadow(y, blur, color)
+        }
+        None => line,
+    }
+}
+
+/// The code of a card: quiet, and in letters of one width so that they line up.
+fn code_of(k: &Kit, said: String) -> El {
+    let font = TextStyle {
+        size: k.ty.small.size,
+        line_height: k.ty.small.line_height,
+        ..k.ty.mono
+    };
+    text(said).font(font).color(k.c.text_faint)
+}
+
+/// The mark of who is on a card.
+fn mark_of(k: &Kit, w: &Who) -> El {
+    let ink = if w.asleep {
+        k.c.warning.fg
+    } else if w.at_work {
+        k.c.text_base
+    } else {
+        k.c.text_faint
+    };
+    let drawn = w
+        .icon
+        .map(|i| icon(i, SP_3).color(k.c.icon_muted).a11y_hidden());
+    let short = (!w.short.is_empty()).then(|| {
+        let words = text(w.short.clone()).font(k.ty.small).color(ink);
+        words.truncate().shrink()
+    });
+    row()
+        .min_w(0.0)
+        .gap(SP_1)
+        .items_center()
+        .justify_end()
+        .help(w.help.clone())
+        .children(drawn)
+        .children(short)
+}
+
+/// A card in one line of a list; the ones of a bundle go under it. What the line has no room for is in the open card. `ends_of`: it is the
+/// first of its list, and the last. Add `on_press`.
 pub fn issue(
     k: &Kit,
     key: &str,
@@ -415,10 +446,6 @@ pub fn issue(
         .w(IC_SM)
         .justify_center()
         .child(lane_mark(k, mark, ended).a11y_hidden());
-    let bundle = c.bundle.map(|(_, done, whole)| {
-        let tone = if whole { Tone::Success } else { Tone::Accent };
-        chip(k, Some(&icons::PACKAGE), done, tone)
-    });
     let title = text(c.title)
         .font(k.ty.ui)
         .color(k.c.text_base)
@@ -426,33 +453,27 @@ pub fn issue(
         .min_w(ISSUE_WORDS / 2.0)
         .shrink();
     let title = same(k, key, title);
-    let note = c.note.map(|n| small(n, k.c.text_faint).truncate());
-    let chips = bundle.into_iter().chain(c.chips);
-    let chips = row()
-        .shrink()
-        .min_w(0.0)
-        .gap(SP_1)
-        // One that does not fit goes to a line that is not seen, so none is cut in its middle.
-        .flex_wrap()
-        .h(LEAD_SM + SP_1)
-        .clip_rounded(RAD_SM)
-        .children(chips);
-    let worker = c.worker.map(|w| {
-        let ink = if w.at_work {
-            k.c.text_base
-        } else {
-            k.c.text_faint
-        };
-        let engine = icons::engine(&w.engine);
-        let engine = engine.map(|i| icon(i, SP_3).color(k.c.icon_muted).a11y_hidden());
-        row()
+    // It has only what the others leave.
+    let note = c.note.map(|n| {
+        small(n, k.c.text_faint)
+            .truncate()
+            .w(0.0)
+            .grow(1.0)
             .shrink()
-            .min_w(0.0)
-            .gap(SP_1)
-            .items_center()
-            .children(engine)
-            .child(small(w.state, ink).truncate().shrink())
     });
+    // Its place is there with nobody on it, so that all of them line up.
+    let who = row()
+        .w(WHO_W)
+        .justify_end()
+        .children(c.who.as_ref().map(|w| mark_of(k, w)));
+    let phone = crate::nav::width(k) == crate::nav::Width::Compact;
+    let code = code_of(k, c.code);
+    // One under the other, the codes line up.
+    let code = if phone {
+        code
+    } else {
+        code.w(CODE_W).truncate()
+    };
     let fill = if c.picked {
         roles(k).secondary_container
     } else {
@@ -467,7 +488,7 @@ pub fn issue(
             line.h(DROP_LINE).fill(k.c.text_accent)
         }
     });
-    if crate::nav::width(k) == crate::nav::Width::Compact {
+    if phone {
         // A finger has nothing to rest on a line, and there is room for two: what it is, and what is said of it.
         let title = title.max_lines(2);
         let about = row()
@@ -475,9 +496,10 @@ pub fn issue(
             .min_w(0.0)
             .gap(SP_2)
             .items_center()
-            .child(small(c.code, k.c.text_faint).nowrap())
-            .child(chips)
-            .children(worker);
+            .child(code)
+            .children(c.chips)
+            .child(row().grow(1.0).min_w(0.0).children(note))
+            .child(who);
         let words = col()
             .grow(1.0)
             .shrink()
@@ -503,37 +525,37 @@ pub fn issue(
             (c.said, c.picked, c.saving),
         );
     }
-    // Its own width is the least it has: with less than that beside it, what can be done goes to a line under it.
+    // Where the words are short of room, what can be done is in the menu.
+    let acts = Some(c.acts).filter(|_| crate::nav::width(k) == crate::nav::Width::Expanded);
+    let acts = acts.unwrap_or_default();
+    // The same words on every line are noise: they come with the pointer or the keyboard.
+    let acts = (!acts.is_empty()).then(|| {
+        // Over the end of the words: a line with nobody on it has no hole where they would be.
+        row()
+            .pin(None, Some(0.0), Some(0.0), Some(0.0))
+            .gap(SP_1)
+            .items_center()
+            .children(acts.into_iter().map(on_hover))
+    });
     let words = row()
-        .w(ISSUE_WORDS)
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .gap(SP_2)
         .items_center()
         .child(title)
-        .children(note.map(|n| n.shrink().grow(1.0).w(0.0)))
-        .child(chips)
-        .children(worker);
-    // Where the words are short of room, what can be done is in the menu.
-    let acts = Some(c.acts).filter(|_| crate::nav::width(k) == crate::nav::Width::Expanded);
-    let acts = acts.unwrap_or_default();
-    let ends = row()
-        .gap(SP_1)
-        .items_center()
-        // The same words on every line are noise: they come with the pointer or the keyboard.
-        .children(acts.into_iter().map(on_hover))
-        .children(c.more);
+        .children(c.chips)
+        .child(row().grow(1.0).shrink().min_w(0.0).children(note))
+        .children(acts);
     let inside = row()
         .w_full()
-        .flex_wrap()
-        .justify_end()
         .gap(SP_2)
         .items_center()
         .child(state)
-        .child(small(c.code, k.c.text_faint).nowrap())
+        .child(code)
         .child(words)
-        .child(ends);
+        .child(who)
+        .children(c.more);
     line_of(
         k,
         key,
@@ -589,10 +611,11 @@ pub fn issue_members(members: Vec<El>) -> El {
         .children(members)
 }
 
-fn worker(k: &Kit, w: Worker) -> El {
+fn worker(k: &Kit, w: Who) -> El {
     let small = |said: String, ink| text(said).font(k.ty.small).color(ink);
-    let engine =
-        icons::engine(&w.engine).map(|i| icon(i, SP_3).color(k.c.icon_muted).a11y_hidden());
+    let engine = w
+        .icon
+        .map(|i| icon(i, SP_3).color(k.c.icon_muted).a11y_hidden());
     let dot = w
         .at_work
         .then(|| el().size(DOT, DOT).radius(DOT / 2.0).fill(k.c.text_accent));
@@ -630,15 +653,18 @@ fn worker(k: &Kit, w: Worker) -> El {
             .child(bar)
             .child(small(format!("{done}/{all}"), k.c.text_faint).nowrap())
     });
+    let name = w.name.unwrap_or_default();
     let line = row()
         .w_full()
         .gap(SP_2)
         .items_center()
+        .help(w.help)
         .children(engine)
         .children(dot)
         .children(clock)
-        .child(small(w.state, state).truncate().grow(1.0).shrink())
-        .children(plan);
+        .child(small(name, state).truncate().grow(1.0).shrink())
+        .children(plan)
+        .child(small(w.short, state).nowrap());
     let last = w.last.map(|(said, failed)| {
         let ink = if failed {
             k.c.danger.fg
@@ -647,13 +673,7 @@ fn worker(k: &Kit, w: Worker) -> El {
         };
         small(said, ink).truncate().w_full()
     });
-    col()
-        .w_full()
-        .pt(SP_2)
-        .gap(SP_1)
-        .border_sides([LINE, 0.0, 0.0, 0.0], k.c.border_muted)
-        .child(line)
-        .children(last)
+    col().w_full().pt(SP_2).gap(SP_1).child(line).children(last)
 }
 
 /// A line of a bundle's card. Add `on_press`.

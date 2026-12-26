@@ -1,6 +1,7 @@
 //! The rules that answer an agent's permission requests without asking.
 
 use moe_core::permrules::{PermRule, Verdict};
+use moe_kit::button::danger;
 use moe_kit::containers::empty;
 use moe_kit::controls::{Tone, tag};
 use moe_kit::icons;
@@ -10,8 +11,9 @@ use rune::El;
 use rune_kit::Kit;
 
 use super::{
-    Ask, Sheet, State, To, choice, faint, input, press, projects, save, scope, sends, shown, stale,
+    Ask, Sheet, State, To, choice, faint, input, press, projects, save, scope, shown, stale,
 };
+use super::{looks, main_press, write};
 
 /// The scope of a rule that is of every project.
 const ALL: &str = "";
@@ -87,13 +89,13 @@ fn rule(s: &State, k: &Kit, at: usize, r: &PermRule) -> El {
         remove: Some(r.clone()),
         add: None,
     };
-    let remove = sends(
-        s,
-        k,
-        &format!("set-drop-rule-{at}"),
-        i.t("set-permissions-remove"),
-        remove,
-    );
+    // It asks nothing, so its tone says what it does.
+    let off = s.model.is_sending(&remove);
+    let name = i.t("set-permissions-remove");
+    let remove = looks(s, name, off, move |s, tx| {
+        write(s, tx.clock(), remove.clone());
+    });
+    let remove = danger(k, &format!("set-drop-rule-{at}"), remove);
     let all = ends([tag(k, &words, tone), change, remove]);
     line(k, r.label(), None, Some(all))
 }
@@ -155,7 +157,7 @@ fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, at: usize, r: &PermRule) -> She
     let (old, leaving) = (r.clone(), of.clone());
     let saving = of.clone();
     let off = new.is_none() || new.as_ref() == Some(r);
-    let keep = press(
+    let keep = main_press(
         s,
         k,
         &format!("set-save-rule-{at}"),

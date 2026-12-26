@@ -302,9 +302,18 @@ pub fn narrows(s: &State) -> bool {
     s.board.only != Only::All || !s.board.query.text.trim().is_empty()
 }
 
+/// The states in the order they are drawn: in the list, what waits for the person comes first.
+pub(crate) fn in_list(s: &State) -> impl Iterator<Item = &LaneOf> {
+    let first = !s.board.columns;
+    let calls = move |of: &&LaneOf| first && of.lane == Lane::NeedsYou;
+    let all = &s.model.lanes;
+    let rest = all.iter().filter(move |of| !calls(of));
+    all.iter().filter(calls).chain(rest)
+}
+
 /// The cards of the list in the order they are drawn.
 fn order(s: &State) -> Vec<i64> {
-    let lanes = s.model.lanes.iter();
+    let lanes = in_list(s);
     let shown = lanes.filter(|of| narrows(s) || !is_folded(s, of.lane));
     shown.flat_map(|of| found(s, of)).collect()
 }

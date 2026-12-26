@@ -12,6 +12,7 @@ use moe_kit::button::small;
 use moe_kit::composer as look;
 use moe_kit::floating::on_glass;
 use moe_kit::menu::{Anchor, Choice, pick_one};
+use moe_kit::nav::tight;
 use moe_kit::talk::{Going, going};
 use moe_kit::{
     ASK_BUTTON_H, IC_SM, MENU_MACHINE_W, MENU_MODE_W, MENU_MODEL_W, SP_3, Width, icons, width,
@@ -45,7 +46,7 @@ pub(super) fn chin(
     // With a pane beside, or with the whole line of the tasks, there is no room for these words and the ones of the tasks: the signs stay and
     // their tips say the names.
     let full = s.model.own().is_some_and(|p| p.tasks_full) && tasks.is_some();
-    let short = full || panel::layout(s).is_some_and(Layout::side_open);
+    let short = full || tight(k) || panel::layout(s).is_some_and(Layout::side_open);
     let is = (false, short);
     let here = look::fact(k, "composer-folder", &icons::FOLDER_SIMPLE, here, is);
     let branch = of.as_ref().and_then(|of| of.branch.clone());
@@ -479,7 +480,10 @@ fn tasks(s: &State, k: &Kit) -> Option<El> {
         let (is, more) = match t.state {
             Stage::Running => {
                 let time = duration(t.secs);
-                let far = t.percent().map(|n| format!("{n}% · {time}"));
+                let far = t.percent().map(|n| match tight(k) {
+                    true => format!("{n}%"),
+                    false => format!("{n}% · {time}"),
+                });
                 (Going::Running, Some(far.unwrap_or(time)))
             }
             Stage::Queued => (Going::Queued, queue.map(|q| waits(q.waiting.max(1)))),
@@ -490,7 +494,11 @@ fn tasks(s: &State, k: &Kit) -> Option<El> {
         let name = kind_name(i, t.kind);
         (
             is,
-            more.map_or(name.clone(), |more| format!("{name}  {more}")),
+            match more {
+                Some(more) if tight(k) => more,
+                Some(more) => format!("{name}  {more}"),
+                None => name.clone(),
+            },
         )
     } else {
         let taken = |q: &&QueueSum| q.waiting + q.running > 0;

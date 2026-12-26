@@ -7,6 +7,7 @@ use moe_kit::icons;
 use rune::{El, Icon, Tx, col};
 use rune_kit::{IconButton, Kit, TextInput};
 
+use crate::agent_browser as agents;
 use crate::app::State;
 use crate::browser::{self as act, Go};
 
@@ -36,7 +37,23 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
         &icons::ARROWS_OUT
     };
     let outside = act::outside(s).is_none();
-    let bar = vec![
+    let agent = agents::of_open(s);
+    let turn = agent.map(|(_, own)| {
+        let name = if own { "web-agent" } else { "web-own" };
+        tool("web-agent", &icons::LAPTOP, name, false, |s, _| {
+            agents::switch(s)
+        })
+    });
+    if let Some((slot, false)) = agent {
+        let bar = look::bar(k, "web-bar", turn.into_iter().collect());
+        return col()
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .child(bar)
+            .child(look::page(slot));
+    }
+    let mut bar = vec![
         tool("web-back", &icons::CARET_LEFT, "web-back", none, |s, _| {
             act::turn(s, Go::Back)
         }),
@@ -71,6 +88,7 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
             },
         ),
     ];
+    bar.extend(turn);
     let bar = look::bar(k, "web-bar", bar);
     let under = match b.slot() {
         Some(slot) => look::page(slot),

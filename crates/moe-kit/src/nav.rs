@@ -7,8 +7,7 @@ use rune_kit::{Kit, KitExt};
 use crate::button::pressable;
 use crate::motion::moves;
 use crate::values::{
-    GLYPH_MD, LEAD_NAV, NAV_BAR_H, NAV_DOT, NAV_PILL, SP_1, TXT_NAV,
-    WINDOW_MIN, roles,
+    GLYPH_MD, LEAD_NAV, NAV_BAR_H, NAV_DOT, NAV_PILL, SP_1, TIGHT_W, TXT_NAV, WINDOW_MIN, roles,
 };
 
 /// It travels in the [`Kit`], so a part that changes with it takes no argument for it.
@@ -45,6 +44,21 @@ impl KitExt for Width {
 
 pub fn width(k: &Kit) -> Width {
     *k.ext::<Width>()
+}
+
+/// How wide the conversation is: a wide window with a list and a column beside it may leave it less than a tablet has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room(pub f32);
+
+impl KitExt for Room {
+    fn derive(_: &Kit) -> Self {
+        Self(f32::MAX)
+    }
+}
+
+/// Whether what is over and under a conversation has to do with its signs only.
+pub fn tight(k: &Kit) -> bool {
+    k.ext::<Room>().0 < TIGHT_W
 }
 
 /// One place the bar goes to.

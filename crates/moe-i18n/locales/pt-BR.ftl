@@ -147,7 +147,7 @@ pick-effort = Esforço
 boot = Iniciando…
 boot-plugin = Carregando o plugin { $name }…
 plugins-loading = Carregando plugins…
-set-title = Ajustes
+set-title = Configurações
 set-sec-app = Moe
 set-sec-agents = Agentes e extensões
 set-sec-access = Acesso e segurança
@@ -244,6 +244,7 @@ search-archived-ph = Buscar arquivadas…
 lane-older = { $n } issues mais antigas não aparecem aqui
 archived-n = Arquivadas · { $n }
 bar-name = Conversa aberta
+bar-notices = Avisos do Moe
 bar-tools = Ferramentas desta página
 bar-plugins = Plugins
 changed-n = { $n ->
@@ -453,6 +454,9 @@ worker-starting = iniciando
 worker-working = trabalhando
 worker-working-for = trabalhando há { $m } min
 worker-idle = parado
+worker-minutes = { $m } min
+worker-hours = { $h } h
+worker-days = { $d } d
 proj-branch = Trocar de branch
 proj-remove = Remover da lista
 branch-switched = Agora em { $branch }
@@ -473,7 +477,7 @@ orch-empty-sub = Diga o que você quer neste projeto. Ele planeja o trabalho, di
 orch-sug-state = Me mostra o estado do projeto
 orch-sug-fix = Tem algo quebrado? Verifica e conserta
 orch-sug-plan = Vamos planejar a próxima feature
-orch-sug-review = Revise o que está pendente no quadro
+orch-sug-review = Revise o que está pendente nas issues
 orch-base = Branch base
 tip-detail = Visualização detalhada (mostra todas as etapas)
 connectors-attention = { $n } para reconectar
@@ -554,13 +558,13 @@ orch-workers = Agentes
 orch-workers-auto = Igual ao orquestrador
 orch-lean = Agentes enxutos (só os MCPs do Moe)
 orch-reviewers = Revisores
-orch-reviewers-auto = Mesmo engine, Sonnet no Claude
+orch-reviewers-auto = Mesmo agente, Sonnet no Claude
 role-worker = Agente
 role-reviewer = Revisor
 set-default-engine = Agente das novas conversas
 set-default-engine-hint = O agente com que uma conversa nova começa.
 set-role-engines = Agentes e modelos
-set-role-engines-hint = O que cada papel usa. Um projeto pode mudar isso no board dele.
+set-role-engines-hint = O que cada papel usa. Um projeto pode mudar isso nas configurações dele.
 set-cli-status = Agentes instalados (CLI)
 set-cli-found = Instalado
 set-cli-missing = Não encontrado
@@ -589,7 +593,7 @@ sel-count = { $n ->
 sel-clear = Limpar seleção
 set-copy-cmd = Copiar comando
 set-perm-ui = UI
-set-perm-board = Quadro
+set-perm-board = Issues
 set-perm-copy = Área de transferência
 set-perm-read = Leitura
 set-perm-mcp = MCP
@@ -1024,7 +1028,7 @@ set-remote-scope-control = Controle
 set-remote-scope-read = Leitura
 set-remote-badge-control = Controle
 set-remote-badge-read = Leitura
-set-remote-make-read = Mudar para Leitura: só acompanha as sessões e o board
+set-remote-make-read = Mudar para Leitura: só acompanha as sessões e as issues
 set-remote-make-control = Mudar para Controle: conversa, envia arquivos e executa comandos
 set-remote-seen-never = nunca conectou
 set-remote-seen = último acesso: { $when }
@@ -1050,12 +1054,12 @@ set-pair-what = O que o aparelho pode fazer
 set-pair-control = Controle
 set-pair-control-d = conversa, envia arquivos e executa comandos nesta máquina
 set-pair-read = Leitura
-set-pair-read-d = só acompanha as sessões e o board
+set-pair-read-d = só acompanha as sessões e as issues
 set-pair-open = Aponte a câmera do celular, ou abra o endereço, e digite o código
 set-phone-title = No celular
-set-phone-hint = Precisa do Tailscale, com a mesma conta, neste computador e no celular. Ninguém de fora da sua rede chega aqui.
+set-phone-hint = Precisa do Tailscale, com a mesma conta, neste computador e no celular. Ninguém de fora da sua rede chega aqui, e o Tailscale cifra o caminho.
 set-phone-1 = 1. No Terminal deste computador, uma vez só:
-set-phone-2 = 2. Cole o endereço https que ele mostrou:
+set-phone-2 = 2. Cole o endereço que ele mostrou:
 set-phone-3 = 3. Pareie um aparelho, aqui em cima, e ligue "Aceitar conexões". Na página do celular, "Adicionar à tela de início" deixa o Moe como um aplicativo.
 set-phone-at = Endereço deste Moe no celular
 set-phone-use = Usar este endereço
@@ -1068,7 +1072,7 @@ set-pair-none-yet = Nenhum aparelho entrou ainda
 set-pair-waiting = aguardando o código
 set-pair-done = { $name } entrou com o escopo { $scope }.
 set-pair-expired = O código expirou e nada foi pareado. Gere outro código.
-set-pair-later = Para tirar o acesso depois: Ajustes › Remote › Revogar.
+set-pair-later = Para tirar o acesso depois: Configurações › Acesso remoto › Revogar.
 set-pair-cancel = Cancelar
 set-pair-again = Gerar outro código
 
@@ -1083,7 +1087,7 @@ set-bot-name = Nome
 set-bot-name-hint = O que você digita depois do @, sem espaços
 set-bot-avatar = Avatar
 set-bot-avatar-hint = Uma letra ou um emoji
-set-bot-engine = Engine
+set-bot-engine = Agente
 set-bot-engine-own = A da própria conversa
 set-bot-account = Conta
 set-bot-account-default = Conta padrão
@@ -1091,7 +1095,7 @@ set-bot-instructions = Instruções
 set-bot-board = Acesso ao orquestrador
 set-bot-board-hint = Deixa o bot mandar pedidos ao orquestrador do projeto, que decide as issues. Desligado: ele só conversa.
 set-bot-cost = Cada resposta usa { $engine }, { $account }: conta no plano dessa conta.
-set-bot-cost-own = Cada resposta usa a engine e a conta da conversa em que o bot é chamado: conta no plano dessa conta.
+set-bot-cost-own = Cada resposta usa o agente e a conta da conversa em que o bot é chamado: conta no plano dessa conta.
 set-bot-delete = Apagar bot
 set-bot-add = Adicionar um bot
 set-bot-cap = { $n } de { $max } bots seus
@@ -1122,7 +1126,7 @@ create-needs-idea = Escreva a sua ideia primeiro.
 plan-folder = Criar a pasta { $folder } e guardar nela o histórico de cada mudança, para dar para voltar atrás.
 plan-roblox-tools = Preparar as ferramentas de um jogo no Roblox: o Rojo, uma ferramenta que leva os arquivos para dentro do Studio.
 plan-roblox-code = Escrever os primeiros arquivos do jogo, prontos para abrir no Roblox Studio.
-plan-cards = Abrir as primeiras tarefas no quadro e começar pela primeira.
+plan-cards = Abrir as primeiras tarefas em Issues e começar pela primeira.
 plan-roblox-you = Pedir para você as poucas coisas que só você pode fazer: instalar o Roblox Studio e conectá-lo. O Moe mostra cada passo e confere sozinho quando dá.
 plan-generic-tools = Escrever um README curto com a sua ideia, para todo mundo saber o que é isto.
 plan-start = Começar a trabalhar na primeira tarefa.
@@ -1165,14 +1169,14 @@ readme-generic = # { $name }
     Este projeto foi começado com o Moe.
 brief-roblox = Quero criar isto: { $idea }
 
-    O Moe já criou o projeto em { $folder }: um projeto Rojo para o Roblox Studio, com código Luau em src/ e um README que explica como abrir. É um repositório git na main com um commit, e estas primeiras issues já estão abertas no quadro:
+    O Moe já criou o projeto em { $folder }: um projeto Rojo para o Roblox Studio, com código Luau em src/ e um README que explica como abrir. É um repositório git na main com um commit, e estas primeiras issues já estão abertas em Issues:
 
     { $cards }
 
     Continue daqui: comece pela primeira issue. O usuário não sabe programar, então fale em palavras simples e, quando algo depender dele fora do Moe (instalar o Roblox Studio, ligar o plugin do Rojo, testar no jogo), diga exatamente onde clicar.
 brief-generic = Quero criar isto: { $idea }
 
-    O Moe já criou o projeto em { $folder } como repositório git na main, e estas primeiras issues já estão abertas no quadro:
+    O Moe já criou o projeto em { $folder } como repositório git na main, e estas primeiras issues já estão abertas em Issues:
 
     { $cards }
 
@@ -1262,7 +1266,7 @@ sb-card-working = trabalhando
 
 # Ajustes → Conectar a outro Moe (card #604, só em builds de debug)
 set-connect = Conectar a outro Moe
-set-connect-hint = Mostra as sessões e o quadro de um Moe que roda em outra máquina. Use o endereço de um túnel SSH ou de uma porta do Tailscale. Para rodar tasks em outra máquina, use a página Máquinas.
+set-connect-hint = Mostra as sessões e as issues de um Moe que roda em outra máquina. Use o endereço de um túnel SSH ou de uma porta do Tailscale. Para rodar tasks em outra máquina, use a página Máquinas.
 set-connect-address = Endereço
 set-connect-token = Token do dispositivo
 set-connect-token-placeholder = Vazio: usa o que está salvo
@@ -1463,7 +1467,7 @@ set-run-task-hint = Comandos pesados ou com efeito (lint, build, test, typecheck
 # Ajustes → Máquinas (card #917): os computadores que rodam tasks por SSH
 set-machines-page = Máquinas
 set-machines = Máquinas que rodam tasks
-set-machines-hint = Seus outros computadores (devboxes) onde o Moe pode rodar builds e testes por SSH. Eles só rodam tasks: para ver as sessões e o quadro de um Moe em outra máquina, use Conexões. Só você muda esta lista; os agentes não.
+set-machines-hint = Seus outros computadores (devboxes) onde o Moe pode rodar builds e testes por SSH. Eles só rodam tasks: para ver as sessões e as issues de um Moe em outra máquina, use Conexões. Só você muda esta lista; os agentes não.
 set-machines-none = Nenhuma máquina ainda. Tudo roda neste computador.
 set-machines-add = Adicionar máquina
 set-machines-name = Nome
@@ -1897,9 +1901,9 @@ queue-files = { $n ->
 # The board on GitHub (MOE-1160)
 gh-changed = do GitHub, @{ $who }: { $what }
 gh-comment = do GitHub, @{ $who } comentou: { $what }
-gh-comment-ignored = do GitHub: @{ $who } comentou, mas não está na lista de quem pode mexer neste quadro
-gh-stranger-issue = { $what }: @{ $who } não está na lista de quem pode mexer neste quadro, então não vira issue
-gh-not-listed = do GitHub: ignorado, @{ $who } não está na lista de quem pode mexer neste quadro: { $what }
+gh-comment-ignored = do GitHub: @{ $who } comentou, mas não está na lista de quem pode mexer nestas issues
+gh-stranger-issue = { $what }: @{ $who } não está na lista de quem pode mexer nestas issues, então não vira issue
+gh-not-listed = do GitHub: ignorado, @{ $who } não está na lista de quem pode mexer nestas issues: { $what }
 gh-held = do GitHub: @{ $who } pediu { $what }, mas alguém está trabalhando nesta issue no Moe; nada mudou
 gh-waits = do GitHub, @{ $who }: { $what }. Alguém está trabalhando nesta issue no Moe; vale quando a issue ficar livre
 gh-both-moe = mudou dos dois lados: a do Moe é mais recente e fica; no GitHub, @{ $who } tinha posto { $what }
@@ -1907,7 +1911,7 @@ gh-both-github = mudou dos dois lados: a do GitHub, de @{ $who }, é mais recent
 gh-private-text = do GitHub: @{ $who } mudou o texto de lá; o spec desta issue é privado e não mudou: { $what }
 gh-private-title = nada foi para o GitHub: o título tem { $x }
 gh-private-spec = o spec não foi para o GitHub: ele tem { $x }
-gh-assign-ignored = do GitHub: a issue foi atribuída a @{ $who }, mas por ou para alguém que não pode mexer neste quadro; ignorado
+gh-assign-ignored = do GitHub: a issue foi atribuída a @{ $who }, mas por ou para alguém que não pode mexer nestas issues; ignorado
 gh-person = com @{ $who }, que pegou a issue no GitHub
 gh-person-gone = devolvido: a issue não está mais com @{ $who }
 gh-person-waits = do GitHub: @{ $who } quer esta issue, mas alguém está trabalhando nela no Moe; vai para essa pessoa quando ficar livre
@@ -1935,13 +1939,13 @@ private-word = uma palavra da sua lista privada
 card-person = com { $who }
 card-person-tip = Essa pessoa pegou a issue no GitHub. Nenhum agente começa nela.
 card-public-spec = Spec público (vai para a issue)
-gh-set-title = Quadro no GitHub
-gh-set-hint = As issues daqui viram issues do GitHub e um GitHub Project mostra o quadro, nos dois sentidos. Vem desligado. Specs e notas ficam aqui, a não ser que você marque o spec de uma issue como público.
+gh-set-title = Issues no GitHub
+gh-set-hint = As issues daqui viram issues do GitHub e um GitHub Project mostra todas elas, nos dois sentidos. Vem desligado. Specs e notas ficam aqui, a não ser que você marque o spec de uma issue como público.
 gh-set-setup = Configurar
 gh-set-repo = Repositório (dono/repo)
 gh-set-number = Número do GitHub Project (vazio: o Moe cria um)
 gh-set-number-bad = O número do GitHub Project só tem dígitos.
-gh-set-people = Quem pode mexer no quadro pelo GitHub, além do dono do repositório
+gh-set-people = Quem pode mexer nas issues pelo GitHub, além do dono do repositório
 gh-set-preview = Ver o que iria
 gh-set-turn-on = Ligar
 gh-set-turn-off = Desligar
@@ -1950,7 +1954,7 @@ gh-set-back = Do GitHub para o Moe
 gh-set-held = Fica onde está
 gh-set-nothing = Nada
 gh-set-wait = Perguntando ao GitHub…
-gh-set-off = Desligado. O Moe não envia nada deste quadro.
+gh-set-off = Desligado. O Moe não envia nada destas issues.
 gh-set-first = Ligado. A primeira rodada está a caminho.
 gh-set-synced = Ligado e em dia.
 gh-set-problem = Ligado, mas a última rodada falhou: { $error }
@@ -1958,14 +1962,14 @@ why-repository = Escreva o repositório como dono/repo.
 why-person = Uma das pessoas não é um usuário do GitHub.
 why-private-list = Falta a lista de palavras privadas. Crie o arquivo private-words.txt na pasta de dados do Moe, uma palavra por linha, para nada privado sair.
 why-card-with-person = Alguém pegou esta issue no GitHub. Ela volta quando a do GitHub não estiver mais com essa pessoa.
-gh-set-reading = Lendo como este quadro vai para o GitHub…
+gh-set-reading = Lendo como estas issues vão para o GitHub…
 gh-set-failed = O GitHub ou o Moe não respondeu.
 act-no-project = Abra uma conversa de um projeto primeiro.
 act-github-not-here = Isso só muda no computador onde o Moe roda.
-act-conversation-github = Quadro no GitHub
+act-conversation-github = Issues no GitHub
 act-conversation-github-help = Leva as issues deste projeto para um repositório do GitHub, e mostra antes o que iria.
-write-github-done = Quadro no GitHub: salvo
-write-github-failed = O quadro no GitHub não foi salvo
+write-github-done = Issues no GitHub: salvo
+write-github-failed = As issues no GitHub não foram salvas
 write-github-doing = As escolhas do GitHub foram enviadas.
 detail-menu = Detalhe
 act-no-message = Esta conversa não tem mensagem sua para isso.
@@ -2065,7 +2069,7 @@ plan-chapters-older = Os capítulos das mensagens mais antigas aparecem quando e
 zoom-out = Diminuir
 zoom-in = Aumentar
 zoom-fit = Ajustar à janela
-act-group-board = Quadro
+act-group-board = Issues
 act-no-board = Abra as issues de um projeto primeiro.
 act-no-card = Escolha uma issue primeiro.
 act-card-no-session = Nenhuma sessão trabalha nesta issue.
@@ -2325,6 +2329,12 @@ changes-diff-wait = As linhas estão demorando.
 changes-diff-cut = Este diff é mais longo: aqui está só o começo.
 changes-cut = Há mais arquivos do que estes.
 changes-message = Mensagem do commit
+changes-many = { $n ->
+    [one] { $n } arquivo
+   *[other] { $n } arquivos
+}
+changes-line = Linha { $n }
+changes-pick = Escolha um arquivo para ver o que mudou nele.
 changes-stage = Pôr { $path } no próximo commit
 changes-untracked = Arquivo novo, que o git ainda não segue
 ask-commit-base = Fazer o commit em { $branch }?
@@ -2458,6 +2468,8 @@ plugin-slow = O plugin está demorando para responder.
 plugin-cut = O plugin tem mais do que aparece aqui.
 act-panel-browser = Navegador
 act-panel-browser-help = Abrir uma página ao lado da conversa
+web-agent = Ver a página do agente
+web-own = Voltar para a sua página
 web-address = Endereço
 web-back = Voltar
 web-forward = Avançar
@@ -2486,7 +2498,7 @@ act-panel-side-help = Abre uma segunda conversa que conhece esta e não a interr
 side-failed = A conversa ao lado não veio
 side-slow = A conversa ao lado está demorando para vir.
 # Os ajustes da interface nova (MOE-1106).
-act-settings = Ajustes
+act-settings = Configurações
 act-settings-help = Abre os ajustes deste Moe.
 act-devices = Dispositivos
 act-devices-help = Mostra os aparelhos que chegam a este Moe e pareia um novo.
@@ -2719,6 +2731,7 @@ team-agents = { $limit ->
         [one] { $n } agente
        *[other] { $n } agentes
     }
+    [1] { $n } de 1 agente
    *[other] { $n } de { $limit } agentes
 }
 team-more = Mais { $n }
@@ -2957,6 +2970,10 @@ side-tools = Projeto
 project-set-up = Configurações do projeto
 team-none = Ninguém trabalhando agora
 team-free = Livre
+team-tasks = { $n ->
+    [one] { $n } tarefa rodando
+   *[other] { $n } tarefas rodando
+}
 
 # The start of the app (MOE-1273).
 hub-hello = Início
@@ -3013,3 +3030,32 @@ servers-none = Nenhum servidor MCP por aqui
 servers-failed = O estado dos servidores não foi lido
 servers-from = Como estavam em "{ $title }", a última conversa que os usou.
 mcp-connected = conectado
+
+# The settings in one look (MOE-1290)
+set-general-about = Como o Moe aparece e o que ele faz no computador.
+set-work-about = O que aparece nas conversas e quanto o Moe anda sozinho.
+set-engines-about = Quem trabalha para você e com quais contas.
+set-bots-page-about = Ajudantes que você chama pelo nome numa conversa.
+set-rules-about = O que os agentes leem antes de trabalhar.
+set-plugins-about = Extras que aumentam o que o Moe faz.
+set-remote-page-about = Usar este Moe pelo celular ou por outro aparelho.
+set-connections-about = Para onde vão os avisos e as issues.
+set-machines-page-about = Onde o trabalho roda e quanto ao mesmo tempo.
+set-permissions-page-about = O que os agentes podem fazer sem perguntar.
+set-advanced-about = Ferramentas, segurança contra tropeços e avisos.
+project-work-about = Quanto o Moe faz sozinho e onde.
+project-about-about = Mudar, levar para outro agente ou tirar da lista.
+project-grp-how = Como trabalha
+project-grp-code = Código
+project-grp-this = Este projeto
+project-grp-start = Sozinho
+team-about-orchestrator = Recebe seus pedidos e divide o trabalho.
+team-about-worker = Fazem cada issue.
+team-about-reviewer = Conferem o que foi feito antes de entrar.
+team-about-product = Olha se é útil para quem usa.
+team-about-engineering = Olha se está bem feito.
+team-about-risk = Olha o que pode dar errado.
+set-less = Diminuir: { $name }
+set-more = Aumentar: { $name }
+gh-set-what = As issues daqui e as do GitHub andam juntas, nos dois sentidos.
+gh-set-private = Specs e notas ficam aqui, a não ser que você marque o spec de uma issue como público.

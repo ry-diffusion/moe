@@ -6,6 +6,7 @@ use moe_proto::{BotEdit, BotView, Command};
 use rune::{El, Tx, col};
 use rune_kit::{Kit, TextArea};
 
+use super::main_press;
 use super::{
     Ask, Option_, Sheet, State, To, choice, doubts, engines, faint, flag, form, input, press, save,
     shown, stale,
@@ -221,7 +222,7 @@ fn buttons(s: &State, k: &Kit, b: &BotView, now: &BotView) -> El {
     };
     let off = now == b || now.name.is_empty() || s.model.is_sending(&command);
     let of = start.clone();
-    let keep = press(
+    let keep = main_press(
         s,
         k,
         &format!("set-save-{start}"),

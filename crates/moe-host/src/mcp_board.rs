@@ -21,7 +21,7 @@ use crate::store;
 pub const BOARD_TOOLS: [&str; 10] = ["board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate"];
 
 /// The tools only a window can serve (a PTY, the app's own restart).
-pub const WINDOW_ONLY: [&str; 7] = ["restart_app", "run_in_terminal", "read_terminal", "open_terminal_tab", "list_terminal_tabs", "stop_terminal_tab", "terminal"];
+pub const WINDOW_ONLY: [&str; 10] = ["browser_open", "browser_snapshot", "browser_console", "restart_app", "run_in_terminal", "read_terminal", "open_terminal_tab", "list_terminal_tabs", "stop_terminal_tab", "terminal"];
 
 /// A tool that needs the app's window, asked of the daemon.
 #[derive(Debug, thiserror::Error)]

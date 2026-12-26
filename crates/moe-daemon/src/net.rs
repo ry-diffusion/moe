@@ -619,7 +619,8 @@ mod server {
                 match cfg.auth.pair(peer, field("code"), field("name")) {
                     Ok(p) => {
                         let mut r = page(200, &b::paired_page());
-                        for c in b::set_cookies(p.token.expose()) {
+                        let plain = head.origin.as_deref().is_some_and(b::is_plain);
+                        for c in b::set_cookies(p.token.expose(), plain) {
                             r.headers.push(("Set-Cookie", c));
                         }
                         r

@@ -13,7 +13,7 @@ use moe_kit::tree::{
     project_mark, tree_note, tree_row, working_dot,
 };
 use moe_kit::{
-    BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_LG, GLYPH_MD, IC_MD,
+    BAR_GAP, BAR_H, BAR_LEFT, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_MD, IC_MD,
     LINE, PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width,
     code_pill, icons, roles, width,
 };
@@ -82,10 +82,7 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .px(SP_1)
         .gap(SP_1)
         .items_center()
-        .child(row().grow(1.0).min_w(0.0).child(account(s, k, layer)))
-        .children(action_button(s, k, "devices", &icons::LAPTOP))
-        .children(action_button(s, k, "settings", &icons::GEAR_SIX))
-        .children(help(s, k));
+        .child(row().grow(1.0).min_w(0.0).child(account(s, k, layer)));
     let whole = col();
     let whole = if super::alone(s, k) {
         whole.grow(1.0).min_w(0.0)
@@ -353,20 +350,6 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .then(|| super::team::turn(s, k))
                 .flatten(),
         )
-}
-
-fn help(s: &State, k: &Kit) -> Option<El> {
-    let a = actions::find("help")?;
-    let name = a.name(&s.i18n);
-    let look = Button::new(name.clone())
-        .label_with(|font, ink| text("?").font(font).color(ink))
-        .on_press(|s: &mut State, tx: &mut Tx| {
-            s.from_keys = false;
-            a.press(s, tx);
-        });
-    let button = quiet(k, a.path.last()?, look).px(0.0);
-    let button = button.size(GLYPH_LG, FOOTER_ROW_H).help(name);
-    Some(button.help_keys(a.keycaps(KeyPlatform::current())))
 }
 
 /// The tree, or why there is none yet. What is already shown stays under any trouble with a newer answer.

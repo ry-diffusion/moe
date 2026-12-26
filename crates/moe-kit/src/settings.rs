@@ -1,16 +1,17 @@
 //! The parts of the settings: the page, a group of lines, a line with its control, and what a pairing shows. The measures are the ones of the
 //! current interface (`moe-ui`: `settings/view.rs`).
 
-use rune::{Align, Color, El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{Button, Kit};
+use rune::{Align, Color, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_kit::{Button, Kit, SegmentedControl};
 
 use crate::button::button;
 use crate::containers::{ListRow, list_row, on_shell, segment};
+use crate::controls::tabs_width;
 use crate::icons;
 use crate::nav::{Width, width};
 use crate::values::{
-    BAR_H, BAR_LEFT, IC_CARET, QR_MODULE, QR_QUIET, RAD_SM, ROW_MAIN, SEGMENT_GAP, SET_NAV_W,
-    SET_PAGE_W, SET_WORDS_MIN, SP_1, SP_2, SP_3, SP_4, SP_5,
+    BAR_H, BAR_LEFT, GLYPH_MD, IC_CARET, QR_MODULE, QR_QUIET, RAD_SM, ROW_MAIN, SEGMENT_GAP,
+    SET_LINE_H, SET_NAV_W, SET_PAGE_W, SET_WORDS_MIN, SP_1, SP_2, SP_3, SP_4, SP_5, roles,
 };
 
 /// The menu of the pages: `head` stays, and the rest scrolls when the window is low.
@@ -62,21 +63,17 @@ pub fn nav_row(k: &Kit, key: &str, drawn: &'static rune::Icon, name: String, on:
     list_row(k, "set-nav", key, look).trace_name("nav")
 }
 
-/// A page: its title, and what is on it, in one column that scrolls. Another page starts from its top.
-pub fn page(k: &Kit, key: &str, title: String, body: Vec<El>) -> El {
-    let column = col()
-        .w_full()
-        .max_w(SET_PAGE_W)
-        .gap(SP_5)
-        .child(crate::board::title(k, title))
-        .children(body);
+/// A page: what is on it, in one column that scrolls, with room on top for the bar that floats over it. Another page starts from its top.
+pub fn column(key: &str, body: Vec<El>) -> El {
+    let column = col().w_full().max_w(SET_PAGE_W).gap(SP_5).children(body);
     col()
         .key(format!("{key}-body"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .px(SP_5)
-        .py(SP_4)
+        .pt(BAR_H + SP_3)
+        .pb(SP_4)
         .items_center()
         .scroll(ScrollSpec::default())
         .child(column)
@@ -91,6 +88,8 @@ pub fn group(k: &Kit, key: &str, title: String, hint: Option<String>, lines: Vec
     let lines = lines.into_iter().enumerate().map(|(n, line)| {
         row()
             .w_full()
+            .min_h(SET_LINE_H)
+            .items_center()
             .px(SP_4)
             .py(SP_3)
             .corners(segment(n == 0, n == last))
@@ -114,23 +113,99 @@ pub fn said(k: &Kit, words: String, ink: Color) -> El {
     words.wrap().wrap_anywhere().w_full()
 }
 
-/// What a line is, under it what it does, and at its end what changes it, which goes under both when the words would have no room.
+/// What a line is, under it what it does, and at its end what changes it, which goes under both on a phone or with no room.
 pub fn line(k: &Kit, title: String, hint: Option<String>, control: Option<El>) -> El {
+    marked(k, None, title, hint, control)
+}
+
+/// A [`line`] that starts with a [`mark`].
+pub fn marked(
+    k: &Kit,
+    mark: Option<El>,
+    title: String,
+    hint: Option<String>,
+    control: Option<El>,
+) -> El {
     let title = text(title).font(k.ty.ui).color(k.c.text_base);
     let words = col()
         .grow(1.0)
         .shrink()
-        .min_w(SET_WORDS_MIN)
+        .min_w(0.0)
         .gap(SP_1)
         .child(title.wrap().wrap_anywhere().w_full())
         .children(hint.map(|h| said(k, h, k.c.text_muted)));
+    let start = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(SET_WORDS_MIN)
+        .gap(SP_3)
+        .items_center()
+        .children(mark)
+        .child(words);
+    if width(k) == Width::Compact {
+        // One under the other, each is as high as what is in it, and a control wider than the screen scrolls inside of its own line.
+        let still = |e: El| e.grow(0.0).shrink_by(0.0);
+        let control = control.map(|c| still(row().w_full().min_w(0.0).child(c)));
+        return col()
+            .w_full()
+            .gap(SP_2)
+            .child(still(start.w_full()))
+            .children(control);
+    }
     row()
         .w_full()
         .flex_wrap()
         .gap(SP_4)
         .items_center()
-        .child(words)
+        .child(start)
         .children(control)
+}
+
+/// The round mark of a line. The engines keep their own colours.
+pub fn mark(k: &Kit, drawn: &'static Icon) -> El {
+    let r = roles(k);
+    let look = icon(drawn, GLYPH_MD);
+    let look = if icons::is_engine(drawn) {
+        look
+    } else {
+        look.color(r.on_secondary_container)
+    };
+    row()
+        .size(ROW_MAIN, ROW_MAIN)
+        .radius(ROW_MAIN / 2.0)
+        .items_center()
+        .justify_center()
+        .fill(r.secondary_container)
+        .a11y_hidden()
+        .child(look)
+}
+
+/// A choice with all it can be side by side, which scrolls when there is no room. Each one has its own key. The arrows only move: what
+/// is picked here is saved at once.
+pub fn segments<S: 'static>(
+    k: &Kit,
+    key: &str,
+    name: &str,
+    (labels, keys): (&[String], &[String]),
+    on: usize,
+    off: bool,
+    pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
+) -> El {
+    let all = SegmentedControl::new(labels, Some(on));
+    let all = keys
+        .iter()
+        .enumerate()
+        .fold(all, |all, (n, key)| all.segment_key(n, key.clone()));
+    let all = all.width(Some(tabs_width(k, labels)));
+    let all = all.label(name).no_focus_follows().as_tabs();
+    let all = if off {
+        all.aria_disabled(true)
+    } else {
+        all.on_pick(pick)
+    };
+    let all = all.build(k).key(key.to_string());
+    // Wider than its line, it scrolls inside of it.
+    row().min_w(0.0).shrink().scroll_x().child(all)
 }
 
 /// Buttons one beside the other, that go to another line when there is no room.

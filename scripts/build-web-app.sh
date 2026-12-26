@@ -85,6 +85,9 @@ sed -e "s|__BOOT__|$boot_name|" -e "s|__CSS__|$css_name|" -e "s|__APP__|$app_nam
 # What Rune's own glue imports, by a path beside it: each folder already has a hash of its content in its name.
 [ ! -d "$out/bindgen/snippets" ] || cp -R "$out/bindgen/snippets" "$b/assets/snippets"
 
+# At the root, or it would only see the pages under /assets/.
+cp crates/moe-rune-web/web/sw.js "$b/sw.js"
+
 # Compress what counts, then the manifest.
 for f in "$b/index.html" "$b/assets/$wasm_name" "$b/assets/$glue_name" "$b/assets/$boot_name" "$b/assets/$css_name"; do
   brotli -q "${WEB_BROTLI:-11}" -f -o "$f.br" "$f"

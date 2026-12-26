@@ -171,6 +171,14 @@ pub(crate) fn open_file(s: &mut State, path: Option<String>) {
     s.model.panes.show_file(path);
 }
 
+/// Where the lines after `@@ -1,3 +10,6 @@ fn total()` are in the file as it is now, and what they are in.
+pub(crate) fn place(hunk: &str) -> Option<(u64, &str)> {
+    let (_, now) = hunk.strip_prefix("@@")?.split_once('+')?;
+    let (at, of) = now.split_once("@@")?;
+    let line = at.trim().split(',').next()?.parse().ok()?;
+    Some((line, of.trim()))
+}
+
 /// All of the open diff, as git writes it.
 pub(crate) fn copy(s: &mut State, tx: &mut Tx) {
     if let Some(d) = s.model.panes.diff.shown() {
@@ -267,5 +275,20 @@ pub(crate) fn audit(s: &mut State, tx: &mut Tx) {
     let report = s.model.panes.blast.shown().map(BlastReport::audit_prompt);
     if report.is_some_and(|words| s.model.add_words(&words)) {
         crate::view::composer::focus_box(s, tx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hunk_says_the_line_and_what_it_is_in() {
+        assert_eq!(
+            place("@@ -1,3 +10,6 @@ fn total()"),
+            Some((10, "fn total()"))
+        );
+        assert_eq!(place("@@ -1 +2 @@"), Some((2, "")));
+        assert_eq!(place("@@@ odd"), None);
     }
 }

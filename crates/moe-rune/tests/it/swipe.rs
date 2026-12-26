@@ -67,7 +67,7 @@ fn a_phone_goes_to_its_places_and_an_arrow_leaves_what_is_inside_of_one() {
     rt.click("nav-issues");
     run(&mut rt, 0.8);
     assert!(there(&rt, "board") && there(&rt, "nav-bar"));
-    rt.click("card-at-12");
+    rt.click("card-at-14");
     run(&mut rt, 0.8);
     assert!(there(&rt, "card") && !there(&rt, "nav-bar"));
     rt.click("nav-up");
@@ -86,7 +86,7 @@ fn a_finger_from_the_side_of_a_phone_goes_back() {
     let mut rt = opened((390.0, 844.0));
     rt.click("nav-issues");
     run(&mut rt, 0.8);
-    rt.click("card-at-12");
+    rt.click("card-at-14");
     run(&mut rt, 0.8);
     let mut at = 0.0;
     let mut finger = |from: f32, far: f32| {
@@ -113,7 +113,7 @@ fn what_a_finger_goes_back_to_shows_under_the_page_and_takes_its_place_where_it_
     let mut rt = opened((390.0, 844.0));
     rt.click("nav-issues");
     run(&mut rt, 0.8);
-    rt.click("card-at-12");
+    rt.click("card-at-14");
     run(&mut rt, 0.8);
     assert!(!there(&rt, "board"));
     rt.touch(1, TouchPhase::Started, 5.0, 400.0, 1.0);
@@ -147,14 +147,14 @@ fn the_back_of_the_browser_is_ours_until_the_start() {
     );
     rt.click("nav-issues");
     run(&mut rt, 0.8);
-    rt.click("card-at-12");
+    rt.click("card-at-14");
     run(&mut rt, 0.8);
     assert_eq!(rt.take_history_requests().len(), 2);
     rt.notify_popstate("https://moe.example/#1");
     run(&mut rt, 0.8);
     assert!(there(&rt, "board") && !there(&rt, "card"));
     // The arrow leaves the entry too.
-    rt.click("card-at-12");
+    rt.click("card-at-14");
     run(&mut rt, 0.8);
     rt.click("nav-up");
     run(&mut rt, 0.8);

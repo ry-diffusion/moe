@@ -1,10 +1,16 @@
 {
+  "id": "/",
   "name": "Moe",
+  "description": "Os seus agentes, de onde você estiver.",
+  "lang": "pt-BR",
   "short_name": "Moe",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#161616",
   "theme_color": "#161616",
-  "icons": [{ "src": "/assets/__ICON__", "sizes": "512x512", "type": "image/png" }]
+  "icons": [
+    { "src": "/assets/__ICON__", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/__ICON__", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
 }

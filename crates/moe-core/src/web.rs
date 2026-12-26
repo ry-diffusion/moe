@@ -28,9 +28,46 @@ pub fn normalize_url(input: &str) -> String {
     format!("{}://{s}", if local { "http" } else { "https" })
 }
 
+/// The address an agent may open: a page of this computer and nothing else. Stricter than [`normalize_url`], which lets `file:` and
+/// `data:` through; credentials and backslashes are refused because engines read them differently from a person.
+pub fn agent_address(input: &str) -> Result<String, String> {
+    let url = normalize_url(input);
+    let no = || Err(format!("refused address {input:?}: only http(s) pages of this computer (localhost, *.localhost, 127.0.0.1, [::1])"));
+    let lower = url.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("http://").or_else(|| lower.strip_prefix("https://")) else { return no() };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if url.chars().any(|c| c.is_control() || c == ' ' || c == '\\') || authority.contains('@') {
+        return no();
+    }
+    let (host, port) = match authority.strip_prefix("[::1]") {
+        Some(after) => ("[::1]", after),
+        None => authority.split_at(authority.find(':').unwrap_or(authority.len())),
+    };
+    let port_ok = port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok());
+    let local = matches!(host, "[::1]" | "localhost" | "127.0.0.1")
+        || host.strip_suffix(".localhost").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.'));
+    if local && port_ok { Ok(url) } else { no() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::normalize_url as n;
+
+    #[test]
+    fn an_agent_opens_only_this_computer() {
+        use super::agent_address as a;
+        for ok in ["localhost:3000", "http://LOCALHOST/a?b=1", "127.0.0.1:8080/x", "[::1]:5173", "https://app.localhost/", "http://localhost#@evil.com"] {
+            assert!(a(ok).is_ok(), "{ok}");
+        }
+        for no in [
+            "example.com", "http://localhost.evil.com", "http://127.0.0.1.evil.com", "http://evil.com/localhost", "http://localhost@evil.com",
+            "http://evil.com@localhost", "http://evil.com\\@localhost", "http://127.1", "http://0.0.0.0", "http://[::2]", "http://[::1].evil.com",
+            "http://localhost:80evil", "http://localhost:99999", "http://.localhost", "http://local\thost", "http://%6cocalhost",
+            "file:///etc/passwd", "data:text/html,x", "about:blank", "javascript:alert(1)", "ftp://localhost", "",
+        ] {
+            assert!(a(no).is_err(), "{no}");
+        }
+    }
 
     #[test]
     fn normalizes() {

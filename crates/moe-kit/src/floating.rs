@@ -14,6 +14,8 @@ const BLUR: f32 = 14.0;
 /// How much of the conversation's own colour covers what is blurred. The words on it are held to 4.5:1 with the worst that can pass under it
 /// ([`on_glass`]), so with less of it they all end up as strong as each other.
 const FROSTED_FILL: f32 = 0.82;
+/// The same for a menu.
+const MENU_FILL: f32 = 0.9;
 /// The same for a toolbar, whose words are few and large.
 const TOOLBAR_FILL: f32 = 0.88;
 /// How many times what is blurred is taken away from the conversation's own colour, so that it is seen through that much of the surface. It stops
@@ -115,6 +117,21 @@ fn held(k: &Kit) -> Kit {
     on
 }
 
+/// The surface of what floats over a page. It travels in the kit of the window, for each page to make its bar of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Over(pub Glass);
+
+impl KitExt for Over {
+    fn derive(_: &Kit) -> Self {
+        Self::default()
+    }
+}
+
+/// The kit of a bar over a page.
+pub fn over_page(k: &Kit) -> Kit {
+    on_glass(&floats(k, k.ext::<Over>().0))
+}
+
 /// The kit of what is drawn on the surface: its words are readable whatever passes under it, and the menus and lists it opens are of the same
 /// surface.
 pub fn on_glass(k: &Kit) -> Kit {
@@ -131,7 +148,9 @@ pub fn on_glass(k: &Kit) -> Kit {
     });
     (on.c, on.roles) = (all[at].1.c, all[at].1.roles);
     drop(all);
-    on.metrics.popup_backdrop = Some(PopupBackdrop::tinted(BLUR, frosted(k)));
+    // A menu covers what is under it, so it has a tone of its own and lets little through: the inks above are for more than that.
+    let menu = k.metrics.menu.and_then(|m| m.fill).unwrap_or(k.c.layer_01);
+    on.metrics.popup_backdrop = Some(PopupBackdrop::tinted(BLUR, menu.alpha(MENU_FILL)));
     on
 }
 

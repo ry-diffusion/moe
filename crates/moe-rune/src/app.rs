@@ -1624,13 +1624,6 @@ pub fn app(state: State) -> App<State> {
                     settings::form::write(s, now, Command::SetPreference { preference });
                 });
             }),
-            ("settings-menu", |s| {
-                fixture::talk(s, Scenario::Ready, |s, now| {
-                    fixture::settings::opens(s, now, Page::General);
-                    s.settings.picking = Some("set-keep-awake".into());
-                    s.surface = Some(Surface::Choose);
-                });
-            }),
             ("settings-pairing", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
                     fixture::settings::opens(s, now, Page::Remote);

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use moe_core::notice::{APP, NoteOp, Notification};
-use moe_daemon::owner::App;
+use moe_daemon::owner::{Answer, App};
 use moe_host::actor::{HostHandle, Snapshot};
 use moe_host::agent_event::UiEffect;
 use moe_host::plugin_glue::CardTarget;
@@ -58,6 +58,10 @@ pub trait Face: Send + Sync {
     /// The store got slow, or stopped being: the slowest operations, each with its worst time in ms and how often it ran. Only while the
     /// setting "Slow I/O warning" is on.
     fn slow_io(&self, _slowest: Option<Vec<(String, u64, usize)>>) {}
+    /// An agent's browser tool (ADR 0190), for the session with this key.
+    fn browser(&self, _session: String, _tool: String, _args: serde_json::Value, answer: Answer) {
+        answer(Err("Moe has no window with a browser open".into()));
+    }
     /// Asks the person, and runs `yes` if they agree.
     fn ask(&self, question: Question, yes: Box<dyn FnOnce() + Send>);
 }
@@ -408,6 +412,13 @@ impl App for AtDesk {
             }
             // A message is the Host's to send (card #562), and a view is in the window's own list of them.
             other => tracing::debug!(?other, "left to the window"),
+        }
+    }
+
+    fn browser(&self, session: String, tool: String, args: serde_json::Value, answer: Answer) {
+        match self.0.up() {
+            Some((_, face)) => face.browser(session, tool, args, answer),
+            None => answer(Err("moe is starting".into())),
         }
     }
 

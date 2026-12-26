@@ -3,13 +3,14 @@
 
 use moe_core::ansi::strip_ansi;
 use moe_core::tasks::card::{from_item, kind_name};
+use moe_core::tasks::record::State as Stage;
 use moe_core::tasks::view::{QueueSum, TaskItem};
 use moe_kit::button::{button, quiet, quiet_icon, small};
 use moe_kit::containers::empty;
 use moe_kit::diff as look;
 use moe_kit::feedback::skeleton;
 use moe_kit::talk::{Going, fold, going, log_box};
-use moe_kit::{IC_SM, SPEC_LINES, WHOLE_H, icons};
+use moe_kit::{IC_SM, SP_3, SPEC_LINES, WHOLE_H, icons};
 use moe_proto::{ProjectTask, SessionInfo};
 use rune::{El, Tx, col, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextArea, TextInput};
@@ -49,9 +50,9 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
     let below = below(s, key);
     if !below.is_empty() {
         let n = below.len().into();
-        all.push(look::part(k, i.ta("subagents", &[("n", n)]), vec![]));
-        all.extend(below.into_iter().map(|info| kid(s, k, info)));
-        all.push(look::rule(k));
+        let title = look::part(k, i.ta("subagents", &[("n", n)]), vec![]);
+        let kids = below.into_iter().map(|info| kid(s, k, info));
+        all.push(look::group(k, title, kids));
     }
     let read = Read::Tasks(key.to_string());
     let tasks = &s.model.tasks;
@@ -76,20 +77,22 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
         all.push(empty(k, "tasks-none", &icons::LIST_CHECKS, said, None));
     }
     if !live.is_empty() {
-        all.push(look::part(k, i.t("tasks-running"), vec![]));
+        let title = look::part(k, i.t("tasks-running"), vec![]);
+        // Each run is a card already.
+        all.push(title);
         all.extend(live.into_iter().map(|t| run(s, k, key, t)));
     }
     if !ended.is_empty() {
         let shut = s.tasks.done_closed;
         let turn = fold(k, "tasks-ended".into(), !shut, i.t("tasks-finished"))
             .on_press(move |s: &mut State| s.tasks.done_closed = !shut);
-        all.push(look::part(k, i.t("tasks-finished"), vec![turn]));
+        let title = look::part(k, i.t("tasks-finished"), vec![turn]);
+        all.push(title);
         if !shut {
             all.extend(ended.into_iter().map(|t| run(s, k, key, t)));
         }
     }
     all.extend(queues(s, k));
-    all.push(look::rule(k));
     all.extend(project(s, k));
     look::body(format!("tasks-{key}"), all)
 }
@@ -152,7 +155,11 @@ fn run(s: &State, k: &Kit, key: &str, t: &TaskItem) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| does::toggle(s, tx.clock(), id.clone()))
     });
     let ends = follows.into_iter().chain(stops).chain(turn).collect();
-    run_body(k, i, format!("task-{}", t.id), card, ends).children(open.then(|| log(s, k)).flatten())
+    let body = run_body(k, i, format!("task-{}", t.id), card, ends);
+    // One that ended well is a line with no card around it, and starts where the words of the others do.
+    let line = matches!(t.state, Stage::Done | Stage::Cancelled);
+    let body = if line { body.px(SP_3) } else { body };
+    body.children(open.then(|| log(s, k)).flatten())
 }
 
 /// The end of the log of the open run, read again while the run goes on.
@@ -238,7 +245,10 @@ fn project(s: &State, k: &Kit) -> Vec<El> {
         if t.tasks.is_empty() {
             all.push(look::hint(k, i.t("tasks-project-none"), false));
         }
-        all.extend(t.tasks.iter().map(|t| task(s, k, t)));
+        if !t.tasks.is_empty() {
+            let title = std::mem::replace(&mut all[0], col());
+            all[0] = look::group(k, title, t.tasks.iter().map(|t| task(s, k, t)));
+        }
     }
     all
 }

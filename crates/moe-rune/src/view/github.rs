@@ -2,13 +2,14 @@
 //! is switched on only over a dry run of the same choices.
 
 use moe_i18n::I18n;
-use moe_kit::button::button;
+use moe_kit::button::{button, danger};
+use moe_kit::containers::card;
 use moe_kit::controls::field;
 use moe_kit::dialog::dialog;
 use moe_kit::{PALETTE_W, SP_1, SP_2, SP_3};
 use moe_proto::{Command, GithubBoard, GithubStatus};
 use rune::{Color, El, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
 use super::{failure, waiting};
 use crate::app::{State, Surface};
@@ -123,34 +124,39 @@ fn body(s: &State, k: &Kit) -> El {
     let people = input(&s.github.people, |s| &mut s.github.people);
     let wrong = bad.then(|| i.t("gh-set-number-bad"));
     let busy = !s.model.pending.is_empty() || s.model.dry_run.load.waiting_for().is_some();
-    let press = |key: &str, words: &str, on: bool| {
+    let look = |words: &str, on: bool| {
         let b = Button::new(i.t(words)).disabled(busy || bad);
-        button(
-            k,
-            key,
-            b.on_press(move |s: &mut State, tx: &mut Tx| save(s, tx, on)),
-        )
+        b.on_press(move |s: &mut State, tx: &mut Tx| save(s, tx, on))
     };
-    let mut buttons = row().gap(SP_2);
+    let main = |key: &str, words: &str, on: bool| {
+        button(k, key, look(words, on).variant(ButtonVariant::Submit))
+    };
+    let mut buttons = row().gap(SP_2).flex_wrap();
     if status.board.on {
         buttons = buttons
-            .child(press("github-save", "set-permissions-save", true))
-            .child(press("github-off", "gh-set-turn-off", false));
+            .child(main("github-save", "set-permissions-save", true))
+            .child(danger(k, "github-off", look("gh-set-turn-off", false)));
+    } else if s.model.dry_run.load.shown().is_some() {
+        buttons = buttons
+            .child(button(k, "github-preview", look("gh-set-preview", false)))
+            .child(main("github-on", "gh-set-turn-on", true));
     } else {
-        buttons = buttons.child(press("github-preview", "gh-set-preview", false));
-        if s.model.dry_run.load.shown().is_some() {
-            buttons = buttons.child(press("github-on", "gh-set-turn-on", true));
-        }
+        buttons = buttons.child(main("github-preview", "gh-set-preview", false));
     }
+    let fields = col()
+        .w_full()
+        .gap(SP_3)
+        .child(field(k, &i.t("gh-set-repo"), repo, None).key("github-repo"))
+        .child(field(k, &i.t("gh-set-number"), number, wrong).key("github-number"))
+        .child(field(k, &i.t("gh-set-people"), people, None).key("github-people"));
     col()
         .key("github-form")
         .w_full()
         .gap(SP_3)
-        .child(line(k, i.t("gh-set-hint"), k.c.text_muted))
         .child(line(k, state_of(i, status), k.c.text_base).key("github-state"))
-        .child(field(k, &i.t("gh-set-repo"), repo, None).key("github-repo"))
-        .child(field(k, &i.t("gh-set-number"), number, wrong).key("github-number"))
-        .child(field(k, &i.t("gh-set-people"), people, None).key("github-people"))
+        .child(line(k, i.t("gh-set-what"), k.c.text_muted))
+        .child(card(k, fields).fill(k.c.bg_base))
+        .child(line(k, i.t("gh-set-private"), k.c.text_muted))
         .children(dry_run(s, k, status.board.on))
         .child(buttons)
 }

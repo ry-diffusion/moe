@@ -13,6 +13,7 @@ mod away;
 pub mod bare;
 pub mod beside;
 pub mod board;
+pub mod agent_browser;
 pub mod browser;
 pub mod cards;
 pub mod changes;

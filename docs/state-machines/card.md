@@ -1,0 +1,34 @@
+# A card of the board
+
+Card MOE-1287. In the code: `moe_db::Card`, `Host::plan_card_move`, `Host::apply_move_plan`, `Host::gates_done`, `moe_host::orchestra::cards::spawn_lane_refusal`.
+
+A card is in one lane at a time. A person and the orchestrator may move it to any lane; a worker only moves its own, and only while it holds the lease (its epoch is the last one).
+
+| State | Event | Goes to | Condition | What else happens |
+|---|---|---|---|---|
+| inbox | a worker starts | building | no open dependency, disk, a slot in the project and in its machine | the worker gets the lease and a worktree of its own |
+| inbox | the orchestrator takes it | building | | no worker slot is used |
+| building | the worker says it is done | validating | a note, with the decisions written down | the project's gates run |
+| building | the worker needs an answer | needs_you | one clear question in the note | |
+| building | the worker goes silent | inbox | its lease ran out | the worker loses the card |
+| validating | the gates pass | validating | | a reviewer with a clean context reads the diff |
+| validating | the gates fail | building | rounds and token budget left | the worker gets the end of the log |
+| validating | the gates fail | needs_you | no round or no budget left | |
+| validating | the machine or the disk fails | validating | the first time, or the gate queue waits for disk | the gates run again; no round is counted |
+| validating | the machine fails twice in a row | needs_you | | the code was not judged, and the note says so |
+| validating | the code changed while the gates ran | validating | | the result is dropped and they run again |
+| validating | the reviewer agrees | ready | | the consequences are looked at again, from the diff |
+| validating, ready | it is sent back | building | | the worker that has the branch gets the note, and its lease starts again |
+| ready | it is integrated | done | the gates of the whole pass | the branch is in the base branch |
+| ready | the integration fails | building | | the merge is undone |
+| needs_you | it is answered | any | | |
+| any | it is put aside | paused | | the worker is let go and the branch stays; nothing automatic takes it out |
+| any | it goes back | inbox | | the worker stops; its conversation is kept |
+
+## What does not fit
+
+- A worker starts only on a card in inbox, building or needs_you; in any other lane the start is refused with the name of the lane.
+- A move with an old epoch is refused: another one has the card.
+- A member of a bundle does not move alone until the bundle is done: the refusal says how to take it out.
+- A result of the gates that comes when the card has left validating decides nothing.
+- A card taken by a person on GitHub runs no gates and starts no worker.

@@ -1,6 +1,7 @@
 //! The open card: what is asked, what was noted and decided, who it affects, and how its checks went.
 
 use moe_core::consequences::{AXES, Report};
+use moe_kit::beside::box_of;
 use moe_kit::board as look;
 use moe_kit::button::{button, quiet, quiet_icon, small};
 use moe_kit::containers::{ListRow, list_row};
@@ -11,15 +12,15 @@ use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::settings::picker;
 use moe_kit::talk::said;
 use moe_kit::{
-    DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LEAD_MD, PROP_W, ROW_LIST, SET_MENU_W,
-    SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, icons, width,
+    BAR_H, DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LEAD_MD, PROP_W, ROW_LIST,
+    SET_MENU_W, SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, icons, width,
 };
 use moe_proto::{CardLogEntry, DesignRef, Lane};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, TextArea, TextInput};
 
 use super::board::{about, chips, lane_name, members, worker_of};
-use super::conversation::bar_of;
+use super::conversation::{bar_of, framed};
 use super::project::{ago, ends, of_read};
 use super::session::{Ask, question};
 use super::{failure, waiting};
@@ -93,17 +94,21 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
     let inside = if side {
         let props = col()
             .w(ISSUE_SIDE)
-            .padding(SP_4)
+            .px(SP_4)
+            .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+            .pb(SP_4)
             .gap(SP_4)
             .child(moe_kit::talk::part_name(k, i.t("card-props")))
-            .children(props);
+            .child(moe_kit::containers::card(k, col().w_full().gap(SP_4).children(props)));
         let props = scrolls(props.key("card-side"));
         let main = main.children(words);
         let main = col()
             .grow(1.0)
             .shrink()
             .min_w(0.0)
-            .padding(SP_5)
+            .px(SP_5)
+            .pt(BAR_H + SP_3).scroll_margin(BAR_H)
+            .pb(SP_5)
             .items_center()
             .child(main);
         row()
@@ -114,21 +119,17 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .child(props)
     } else {
         let main = main.children(props).children(words);
-        let main = col().w_full().padding(SP_4).items_center().child(main);
+        let main = col()
+            .w_full()
+            .px(SP_4)
+            .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+            .pb(SP_4)
+            .items_center()
+            .child(main);
         scrolls(main.key("card-main")).grow(1.0)
     };
-    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
-    let page = col()
-        .key("card")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .child(bar)
-        .children(trouble.flatten())
-        .child(inside)
-        .on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
+    let page =
+        framed(s, k, "card", bar, inside).on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
             if s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
                 && let Key::Text(c) = &ev.key
                 && ["j", "k"].contains(&c.as_str())
@@ -461,20 +462,10 @@ fn decision(s: &State, k: &Kit) -> El {
     } else {
         area
     };
-    row()
-        .w_full()
-        .gap(SP_2)
-        .items_end()
-        .child(
-            area.build(k)
-                .key(crate::board::DECISION)
-                // As tall as its button while it has one line.
-                .min_h(ROW_LIST)
-                .justify_center()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .children(act(s, k, "card-decide"))
+    let many = s.board.decision.text.contains('\n');
+    let area = area.plain().build(k).key(crate::board::DECISION).w_full();
+    let send = act(s, k, "card-decide").unwrap_or_else(rune::el);
+    box_of(k, "card-decide-box", many, area, send)
 }
 
 /// What the open card can do that has no part of its own.

@@ -125,6 +125,14 @@ pub fn pages() -> Option<Opens> {
     None
 }
 
+/// The pages agents drive, where this system can have them.
+pub fn agent_pages() -> Option<moe_rune::agent_browser::AgentOpens> {
+    #[cfg(target_os = "macos")]
+    return Some(web::agent_opens());
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 /// The last part of it, so it never leaves the folder it is put in.
 fn only_name(name: &str) -> &str {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();

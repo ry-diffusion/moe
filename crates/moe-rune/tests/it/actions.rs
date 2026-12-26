@@ -266,7 +266,7 @@ fn ready_for(id: &str) -> Runtime<State> {
             // All the parts of the list do not fit.
             match id {
                 "card-join" => rt.state.board.picked = [41].into(),
-                "board-paused" | "card-integrate" | "card-accept" | "card-take-out" => {
+                "board-paused" | "card-integrate" | "card-take-out" => {
                     rt.wheel(700.0, 600.0, -300.0);
                 }
                 _ => {}
@@ -389,7 +389,17 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
 
 #[test]
 fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
-    for a in ACTIONS {
+    are_where_they_say(0);
+}
+
+/// The other half of them: the two run at once.
+#[test]
+fn every_other_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
+    are_where_they_say(1);
+}
+
+fn are_where_they_say(half: usize) {
+    for a in ACTIONS.iter().skip(half).step_by(2) {
         assert!((1..=2).contains(&a.path.len()), "{}: {:?}", a.id, a.path);
         let mut rt = ready_for(a.id);
         assert_eq!(a.blocked(&rt.state), None, "{}", a.id);
@@ -550,7 +560,9 @@ fn escape_closes_and_the_focus_goes_back_to_where_it_was() {
 #[test]
 fn the_help_has_every_action_under_its_group_with_its_shortcut() {
     let mut rt = open(state(Scenario::Ready));
-    rt.click("help");
+    rt.click("more");
+    run(&mut rt, 0.5);
+    rt.click("more-help");
     run(&mut rt, 1.0);
     assert_eq!(rt.state.surface, Some(Surface::Help));
     let i = I18n::new(Lang::PtBr);

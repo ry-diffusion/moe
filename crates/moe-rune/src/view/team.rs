@@ -42,7 +42,8 @@ pub(super) fn fits(s: &State, window: (f32, f32)) -> bool {
 /// Whether what is on screen is of one project, which has a team.
 fn has(s: &State) -> bool {
     let m = &s.model;
-    m.focused().is_some() && m.tab == Tab::Code && !m.create.shown && !is_open_group(s)
+    let setting = s.settings.page.is_some() || s.board.settings.is_some();
+    m.focused().is_some() && !setting && m.tab == Tab::Code && !m.create.shown && !is_open_group(s)
 }
 
 pub(super) fn shows(s: &State, window: (f32, f32)) -> bool {
@@ -164,13 +165,14 @@ fn machine(s: &State, k: &Kit, m: &MachineWorkers) -> El {
     let head = look::Machine {
         key: format!("team-machine-{}", m.machine),
         name: called(s, &m.machine),
-        does: if works || !waits.is_empty() {
-            i.ta("team-agents", &args)
-        } else {
-            i.t("team-free")
+        // The places are for agents with an issue: with none of them, what the machine does is said instead.
+        does: match (m.running, runs.len()) {
+            (0, 0) => i.t("team-free"),
+            (0, n) => i.ta("team-tasks", &[("n", n.into())]),
+            _ => i.ta("team-agents", &args),
         },
         works,
-        agents: (m.running, m.limit),
+        agents: (m.running, if m.running > 0 { m.limit } else { 0 }),
     };
     let rest = runs.len().saturating_sub(JOBS);
     let lines = runs.iter().take(JOBS).enumerate();

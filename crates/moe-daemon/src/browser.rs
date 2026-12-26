@@ -8,7 +8,8 @@
 //! What a browser upgrade must show, in this order (each failure is its own status and nothing past it runs):
 //! 1. `Origin` is in the allowlist (403);
 //! 2. `Host` is in the host list, which is what stops DNS rebinding (403);
-//! 3. the `moe_token` cookie holds a device's token (401). The token is `HttpOnly; Secure; SameSite=Strict`, so a page's script never sees it;
+//! 3. the `moe_token` cookie holds a device's token (401). The token is `HttpOnly; Secure; SameSite=Strict`, so a page's script never sees it.
+//!    It is not `Secure` for an `http://` origin that is in the allowlist, whose network has to be encrypted by itself (ADR 0191);
 //! 4. the CSRF token, sent as the WebSocket subprotocol `moe.csrf.<hex>` (a browser cannot set a header on an upgrade), equals the one
 //!    derived from that token (403). The CSRF token is `SHA-256("moe.csrf.v1:" + token)`: stateless, one-way (it does not reveal the
 //!    credential) and readable by the page through the `moe_csrf` cookie, which is the double-submit.
@@ -166,13 +167,21 @@ pub fn csrf_matches(protocol: &str, token: &str) -> bool {
     protocol.strip_prefix(CSRF_PROTOCOL_PREFIX).is_some_and(|got| ct_eq(got.as_bytes(), csrf_of(token).as_bytes()))
 }
 
+/// Whether a page of this origin can only keep a cookie that is not `Secure`: it has no HTTPS. Only an origin that the operator wrote in the
+/// list gets here, for a network that has its own encryption and no certificates (Tailscale with Headscale, ADR 0191).
+pub fn is_plain(origin: &str) -> bool {
+    norm(origin).starts_with("http://")
+}
+
 /// The two `Set-Cookie` values of a paired device: the credential (not readable by script) and the CSRF token (readable, to be sent back).
-pub fn set_cookies(token: &str) -> [String; 2] {
+/// `plain`: the page has no HTTPS ([`is_plain`]), and a browser would throw away a `Secure` cookie.
+pub fn set_cookies(token: &str, plain: bool) -> [String; 2] {
+    let secure = if plain { "" } else { " Secure;" };
     [
         // The credential is sent only to the protocol's path. The CSRF cookie keeps `Path=/`: the page lives at `/` and `document.cookie`
         // shows a script only the cookies whose path covers the page's own.
-        format!("{TOKEN_COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/v1; Max-Age={MAX_AGE}"),
-        format!("{CSRF_COOKIE}={}; Secure; SameSite=Strict; Path=/; Max-Age={MAX_AGE}", csrf_of(token)),
+        format!("{TOKEN_COOKIE}={token}; HttpOnly;{secure} SameSite=Strict; Path=/v1; Max-Age={MAX_AGE}"),
+        format!("{CSRF_COOKIE}={};{secure} SameSite=Strict; Path=/; Max-Age={MAX_AGE}", csrf_of(token)),
     ]
 }
 
@@ -188,17 +197,18 @@ fn pair_screen(body: &str) -> String {
 
 /// The form. `wrong` says why the last try did not work; it is ours, never what was typed.
 pub fn pair_page(wrong: Option<&str>) -> String {
-    let why = wrong.map_or_else(|| "<p>Digite o código que o Moe mostra em Configurações, Acesso remoto. Ele vale por poucos minutos.</p>".to_string(), |w| format!("<p class=\"bad\" role=\"alert\">{w}</p>"));
+    let why = wrong.map_or_else(|| "<p>O Moe mostra o código em Configurações, Acesso remoto. Ele vale por poucos minutos.</p>".to_string(), |w| format!("<p class=\"bad\" role=\"alert\">{w}</p>"));
     pair_screen(&format!(
-        "<h1>Conectar este aparelho</h1>{why}<form method=\"post\" action=\"/pair\">\
-         <label>Código<input name=\"code\" autocomplete=\"one-time-code\" autocapitalize=\"characters\" spellcheck=\"false\" autofocus required></label>\
-         <label>Nome deste aparelho<input name=\"name\" maxlength=\"64\" placeholder=\"Meu celular\" required></label>\
+        "<h1>Insira o código de pareamento</h1>{why}<form method=\"post\" action=\"/pair\">\
+         <label>Código de pareamento<input name=\"code\" autocomplete=\"one-time-code\" autocapitalize=\"characters\" spellcheck=\"false\" autofocus required></label>\
+         <label>Nome deste aparelho<input name=\"name\" maxlength=\"64\" value=\"Meu celular\" required></label>\
          <button>Conectar</button></form>"
     ))
 }
 
 pub fn paired_page() -> String {
-    pair_screen("<h1>Conectado</h1><p>Este aparelho já pode abrir o Moe. Feche esta aba e abra o endereço do Moe.</p>")
+    // An app on a home screen has no tab to close: the way on is a button.
+    pair_screen("<h1>Conectado</h1><p>Este aparelho já pode abrir o Moe.</p><form action=\"/\"><button>Abrir o Moe</button></form>")
 }
 
 /// The CSP of the pairing answers: the page's own form and look, and nothing else.
@@ -293,7 +303,11 @@ mod tests {
 
     #[test]
     fn cookies_and_csrf() {
-        let [t, c] = set_cookies("tok");
+        let [t, c] = set_cookies("tok", true);
+        assert!(!t.contains("Secure") && !c.contains("Secure"), "a page with no HTTPS keeps none that is");
+        assert!(t.contains("HttpOnly; SameSite=Strict; Path=/v1;") && c.contains("; SameSite=Strict; Path=/;"));
+        assert!(is_plain(" HTTP://moe.test:47420") && !is_plain("https://moe.test"));
+        let [t, c] = set_cookies("tok", false);
         assert!(t.contains("Path=/v1;") && c.contains("Path=/;"), "the credential goes to /v1 only; the page reads its CSRF cookie at /");
         assert!(t.contains("HttpOnly") && t.contains("Secure") && t.contains("SameSite=Strict"));
         assert!(!c.contains("HttpOnly") && c.contains("Secure") && c.contains("SameSite=Strict") && !c.contains("tok;"));

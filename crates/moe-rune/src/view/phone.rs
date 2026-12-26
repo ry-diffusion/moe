@@ -3,8 +3,8 @@
 use moe_kit::button::quiet_icon;
 use moe_kit::nav::{Place, nav_bar};
 use moe_kit::swipe::is_beneath;
-use moe_kit::{BAR_H, SP_2, Width, icons, width};
-use rune::{El, Tx, row};
+use moe_kit::{Width, icons, width};
+use rune::{El, Tx};
 use rune_kit::{IconButton, Kit};
 
 use crate::app::{State, Surface};
@@ -130,19 +130,6 @@ pub(super) fn up(s: &State, k: &Kit) -> Option<El> {
         .label(name.clone())
         .on_press(leave);
     Some(quiet_icon(k, "nav-up", look).help(name))
-}
-
-/// The top of a page of the settings: room for the window's own buttons, or the arrow of a phone.
-pub(super) fn head(s: &State, k: &Kit) -> El {
-    let up = (width(k) == Width::Compact).then(|| up(s, k));
-    row()
-        .key("bar")
-        .w_full()
-        .h(BAR_H)
-        .px(SP_2)
-        .items_center()
-        .window_drag()
-        .children(up.flatten())
 }
 
 /// Whether it is over the page. An issue is a page itself.

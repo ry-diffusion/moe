@@ -32,6 +32,7 @@ phosphor! {
     CHECK "check",
     CHECK_CIRCLE "check-circle",
     CLOCK "clock",
+    CLOUD "cloud",
     CODE "code",
     COLUMNS "columns",
     COPY_SIMPLE "copy-simple",

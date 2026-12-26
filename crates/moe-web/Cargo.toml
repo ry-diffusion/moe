@@ -12,5 +12,12 @@ tracing.workspace = true
 wry = "0.53"
 raw-window-handle = "0.6"
 
+# The agent's scripts run in a content world of their own, which wry does not offer. All in the tree through wry.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKContentWorld", "WKFrameInfo"] }
+
 [lints]
 workspace = true

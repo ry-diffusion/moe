@@ -6,17 +6,17 @@ use moe_core::McpServer;
 use moe_kit::board::{chip, notice};
 use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::containers::{ListRow, empty, list_row};
-use moe_kit::controls::Tone;
+use moe_kit::controls::{Tone, search};
 use moe_kit::feedback::skeleton;
 use moe_kit::talk::said;
 use moe_kit::{
-    IC_SM, ISSUE_SIDE, ISSUE_WORDS, ROW_LIST, SP_2, SP_4, SP_5, TALK_W, Width, icons, width,
+    BAR_H, IC_SM, ISSUE_SIDE, ISSUE_WORDS, ROW_LIST, SP_2, SP_4, SP_5, TALK_W, Width, icons, width,
 };
 use moe_proto::{ProjectFiles, Worktree};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, IconButton, Kit, Markdown, TextInput};
 
-use super::conversation::bar_of;
+use super::conversation::{bar_of, framed};
 use super::failure;
 use super::project::of_read;
 use crate::app::State;
@@ -69,13 +69,12 @@ pub(super) fn page(
         let page = col()
             .w_full()
             .px(SP_5)
-            .py(SP_4)
+            .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+            .pb(SP_4)
             .items_center()
             .child(column);
         let page = page.key("trees").grow(1.0).min_h(0.0);
-        let whole = col().key("files").grow(1.0).shrink().min_w(0.0);
-        let whole = whole.h_full().min_h(0.0).child(bar);
-        return whole.child(page.scroll(ScrollSpec::default()));
+        return framed(s, k, "files", bar, page.scroll(ScrollSpec::default()));
     }
     let asked = Some(&s.model.sheets.files);
     let read = Read::Files(of.into());
@@ -87,11 +86,15 @@ pub(super) fn page(
         e.scroll(ScrollSpec::default())
     };
     let both = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
-    let list = scrolls("files-list", col().padding(SP_2).child(list));
+    let list = scrolls(
+        "files-list",
+        col().px(SP_2).pt(BAR_H + SP_2).scroll_margin(BAR_H).pb(SP_2).child(list),
+    );
     let file = s.files.path.as_deref().map(|path| file(s, k, of, path));
     let file = file.map(|e| {
         let column = col().w_full().max_w(TALK_W).child(e);
-        let page = col().grow(1.0).shrink().min_w(0.0).px(SP_5).py(SP_4);
+        let page = col().grow(1.0).shrink().min_w(0.0).px(SP_5);
+        let page = page.pt(BAR_H + SP_2).scroll_margin(BAR_H).pb(SP_4);
         scrolls("files-file", page.items_center().child(column))
     });
     let inside = match (both, file) {
@@ -120,15 +123,7 @@ pub(super) fn page(
         (false, Some(file)) => row().child(file),
         (false, None) => row().child(list.grow(1.0)),
     };
-    col()
-        .key("files")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .child(bar)
-        .child(inside.w_full().grow(1.0).min_h(0.0))
+    framed(s, k, "files", bar, inside.w_full().grow(1.0).min_h(0.0))
 }
 
 /// Each copy with what was done there last. The one of an issue goes to it.
@@ -215,14 +210,8 @@ fn servers(s: &State, k: &Kit, of: &str) -> El {
 fn list(s: &State, k: &Kit, shelf: Shelf, all: &ProjectFiles) -> El {
     let i = &s.i18n;
     let label = i.t("files-search");
-    let find = TextInput::new(&s.files.query)
-        .label(label.clone())
-        .placeholder(label)
-        .width(None)
-        .on_edit(|s: &mut State| &mut s.files.query)
-        .build(k)
-        .key("files-search")
-        .w_full();
+    let find = TextInput::new(&s.files.query).on_edit(|s: &mut State| &mut s.files.query);
+    let find = search(k, "files-search", label, find);
     let folder = &s.files.folder;
     let up = folder.len() > shelf.folder().len();
     let up = up.then(|| {

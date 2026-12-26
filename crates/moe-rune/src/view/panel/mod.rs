@@ -244,8 +244,18 @@ fn framed(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane, head: 
 }
 
 /// A pane in the place of the conversation, with the name of its action over it.
-pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
-    let inside = body(s, k, layer, key, pane);
+pub(super) fn page(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    (pane, wide): (Pane, f32),
+) -> El {
+    let inside = match pane {
+        Pane::Changes => changes::page(s, k, key, wide),
+        // What scrolls passes under the bar; what does not starts below it.
+        _ => body(s, k, layer, key, pane).pt(BAR_H),
+    };
     col()
         .key(format!("page-{}-{key}", slug(pane)))
         .w_full()

@@ -1,18 +1,21 @@
 //! The settings: the menu of the pages in the place of the sidebar, and the page that is open. Each page is a file here; what its fields do is
 //! in [`crate::settings::form`].
 
-use moe_kit::button::{button, quiet};
+use moe_kit::button::{button, danger, quiet, quiet_icon};
 use moe_kit::controls::{field, switch};
 use moe_kit::dialog::dialog;
 use moe_kit::feedback::skeleton;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::motion::still;
 use moe_kit::settings::{self as look, line};
-use moe_kit::{SET_MENU_W, SET_NUMBER_W, SP_2, SP_3, SP_4, Width, icons, width};
+use moe_kit::{
+    BAR_PROJECT_W, SET_MENU_W, SET_NUMBER_W, SP_1, SP_2, SP_3, SP_4, Width, icons, width,
+};
 use moe_proto::Command;
 use rune::{El, Icon, Tx, col, el, icon, row, text};
-use rune_kit::{Button, Kit, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, Switch, TextInput};
 
+use super::conversation::{bar_of, framed};
 use super::session::{Ask as Question, question as asks_first};
 use super::{failure, waiting};
 use crate::actions::has_words;
@@ -68,17 +71,10 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> E
         why.key("set-only-here")
     });
     let body = only_here.into_iter().chain(body).collect();
-    let title = s.i18n.t(page.name());
-    let side = col()
-        .key("set-side")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .child(super::phone::head(s, k))
-        .children(crate::connection::bar(s, k))
-        .child(look::page(k, page.key(), title, body));
+    let name = s.i18n.t(page.name());
+    let about = s.i18n.t(&format!("{}-about", page.name()));
+    let app = s.i18n.t("set-title");
+    let side = frame(s, k, layer, page.key(), (app, name), about, body);
     if width(k) == Width::Compact {
         let nav = nav(s, k, page);
         let whole = moe_kit::containers::sheet(k, false, side);
@@ -91,6 +87,41 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> E
         .min_w(0.0)
         .child(nav(s, k, page))
         .child(moe_kit::containers::sheet(k, false, side))
+}
+
+/// A page of the settings, of the app or of a project, as every page: the pill that says where it is, and under it what it is for.
+pub(super) fn frame(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    (of, name): (String, String),
+    about: String,
+    body: Vec<El>,
+) -> El {
+    let words = |w: String, ink| text(w).font(k.ty.ui).color(ink).truncate();
+    let said = vec![
+        words(of, k.c.text_muted).max_w(BAR_PROJECT_W),
+        words("/".into(), k.c.text_faint),
+        words(name, k.c.text_base),
+    ];
+    let bar = bar_of(s, k, layer, said, Vec::new());
+    // With no list beside it the frame says it.
+    let trouble = (!super::alone(s, k)).then(|| crate::connection::bar(s, k));
+    let about = look::said(k, about, k.c.text_muted);
+    let body = trouble.flatten().into_iter().chain([about]).chain(body);
+    framed(s, k, "set-side", bar, look::column(key, body.collect()))
+}
+
+/// The top of the menu of the settings: the way back, and what is under it.
+pub(super) fn menu_head(k: &Kit, back: El, under: El) -> El {
+    col()
+        .w_full()
+        .gap(SP_2)
+        .pb(SP_2)
+        .child(look::nav_top(k))
+        .child(row().px(SP_2).child(back))
+        .child(under)
 }
 
 fn nav(s: &State, k: &Kit, on: Page) -> El {
@@ -125,20 +156,10 @@ fn nav(s: &State, k: &Kit, on: Page) -> El {
     let back = Button::new(i.t("set-back"))
         .leading(icon(&icons::CARET_LEFT, moe_kit::IC_SM).color(k.c.icon_muted))
         .on_press(|s: &mut State| close(s));
-    let find = TextInput::new(&s.settings.find)
-        .label(i.t("set-search"))
-        .placeholder(i.t("set-search"))
-        .width(None)
-        .on_edit(|s: &mut State| &mut s.settings.find)
-        .build(k)
-        .w_full();
-    let head = col()
-        .w_full()
-        .gap(SP_2)
-        .pb(SP_2)
-        .child(look::nav_top(k))
-        .child(row().px(SP_2).child(quiet(k, "set-back", back)))
-        .child(row().key("set-search").w_full().px(SP_2).child(find));
+    let find = TextInput::new(&s.settings.find).on_edit(|s: &mut State| &mut s.settings.find);
+    let find = moe_kit::controls::search(k, "set-find", i.t("set-search"), find);
+    let find = row().key("set-search").w_full().px(SP_2).child(find);
+    let head = menu_head(k, quiet(k, "set-back", back), find);
     look::nav(k, i.t("set-title"), head, body)
 }
 
@@ -343,8 +364,47 @@ fn choice(
     all: Vec<Option_>,
     to: impl Fn(String) -> To,
 ) -> El {
-    let menu = menu(s, k, layer, key, &title, now, all, to);
-    line(k, title, hint, Some(menu))
+    let control = picks(s, k, layer, key, &title, now, all, to);
+    line(k, title, hint, Some(control))
+}
+
+/// Up to this many are side by side; more open a menu.
+const SIDE_BY_SIDE: usize = 5;
+
+/// The control of a field that is one of a few things.
+fn picks(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    title: &str,
+    now: &str,
+    all: Vec<Option_>,
+    to: impl Fn(String) -> To,
+) -> El {
+    // A value from a newer Moe is on none of them: the menu shows it as it is.
+    let on = all.iter().position(|(value, _)| value == now);
+    let Some(on) = on.filter(|_| all.len() <= SIDE_BY_SIDE) else {
+        return menu(s, k, layer, key, title, now, all, to);
+    };
+    let labels: Vec<String> = all.iter().map(|(_, name)| name.clone()).collect();
+    let part = |v: &str| if v.is_empty() { "default" } else { v }.to_string();
+    let keys = all.iter().map(|(v, _)| format!("{key}-{}", part(v)));
+    let keys: Vec<String> = keys.collect();
+    let acts: Vec<To> = all.into_iter().map(|(value, _)| to(value)).collect();
+    look::segments(
+        k,
+        key,
+        title,
+        (&labels, &keys),
+        on,
+        !s.model.local,
+        move |s: &mut State, n, tx: &mut Tx| {
+            if n != on {
+                go(s, tx.clock(), acts[n].clone());
+            }
+        },
+    )
 }
 
 fn menu(
@@ -432,11 +492,12 @@ fn number(
     let wrong = typed.is_some_and(|t| good(t).is_none());
     let (of, saving) = (name.to_string(), name.to_string());
     let old = had.clone();
+    let sent = to.clone();
     let send = move |s: &mut State, tx: &mut Tx| {
         let now = s.settings.now(&saving, &old);
         let n = now.trim().parse().ok().filter(|n| (min..=max).contains(n));
         if let Some(n) = n.filter(|_| now != old) {
-            save(s, tx.clock(), &saving, to(n));
+            save(s, tx.clock(), &saving, sent(n));
         }
     };
     let submit = send.clone();
@@ -449,21 +510,63 @@ fn number(
         .on_submit(submit)
         .build(k)
         .key(format!("set-in-{name}"));
-    let keep = typed.map(|_| {
+    // On its way, there is nothing left to press.
+    let unsent = |t: &&str| good(t).is_none_or(|n| !s.model.is_sending(&to(n)));
+    let keep = typed.filter(unsent).map(|_| {
         let look = Button::new(i.t("set-permissions-save"));
-        let look = look.disabled(wrong).on_press(send);
-        button(k, &format!("set-save-{name}"), look)
+        let look = look.variant(ButtonVariant::Submit);
+        button(
+            k,
+            &format!("set-save-{name}"),
+            look.disabled(wrong).on_press(send),
+        )
     });
+    let at = s.settings.now(name, &saved.to_string());
+    let at: u32 = at.trim().parse().unwrap_or(saved);
+    let step = |key: &str, drawn: &'static Icon, says: &str, n: u32| {
+        let of = name.to_string();
+        let to = to.clone();
+        let says = i.ta(says, &[("name", title.as_str().into())]);
+        let look = IconButton::new(drawn)
+            .label(says)
+            .disabled(!s.model.local || n == at)
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.settings.put(&of, &n.to_string());
+                save(s, tx.clock(), &of, to(n));
+            });
+        quiet_icon(k, &format!("{key}-{name}"), look)
+    };
+    let less = at.saturating_sub(1).clamp(min, max);
+    let more = at.saturating_add(1).clamp(min, max);
+    let less = step("set-less", &icons::MINUS, "set-less", less);
+    let more = step("set-more", &icons::PLUS, "set-more", more);
     let bad = i.ta(
         "set-number-bad",
         &[("min", min.into()), ("max", max.into())],
     );
     let hint = if wrong { Some(bad) } else { hint };
-    let ends = row().gap(SP_2).items_center().child(input).children(keep);
+    let stepper = row()
+        .gap(SP_1)
+        .items_center()
+        .child(less)
+        .child(input)
+        .child(more);
+    let ends = row().gap(SP_2).items_center().child(stepper).children(keep);
     line(k, title, hint, Some(ends))
 }
 
-/// A button of a page. It is off, like everything that changes the Host's computer, when that is another one.
+/// The look of a button of a page. It is off, like everything that changes the Host's computer, when that is another one.
+fn looks(
+    s: &State,
+    words: String,
+    off: bool,
+    act: impl Fn(&mut State, &mut Tx) + 'static,
+) -> Button {
+    Button::new(words)
+        .disabled(off || !s.model.local)
+        .on_press(act)
+}
+
 fn press(
     s: &State,
     k: &Kit,
@@ -472,8 +575,20 @@ fn press(
     off: bool,
     act: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    let look = Button::new(words).disabled(off || !s.model.local);
-    button(k, key, look.on_press(act))
+    button(k, key, looks(s, words, off, act))
+}
+
+/// The one main action of a form.
+fn main_press(
+    s: &State,
+    k: &Kit,
+    key: &str,
+    words: String,
+    off: bool,
+    act: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let look = looks(s, words, off, act).variant(ButtonVariant::Submit);
+    button(k, key, look)
 }
 
 /// A button that sends this command, off while it is on its way.
@@ -484,12 +599,13 @@ fn sends(s: &State, k: &Kit, key: &str, words: String, command: Command) -> El {
     })
 }
 
-/// A button that asks before it sends this command.
+/// A button that asks before it sends this command, in the tone of what does not come back.
 fn doubts(s: &State, k: &Kit, key: &str, words: String, command: Command) -> El {
     let off = s.model.is_sending(&command);
-    press(s, k, key, words, off, move |s, _| {
+    let look = looks(s, words, off, move |s, _| {
         form::doubt(s, command.clone());
-    })
+    });
+    danger(k, key, look)
 }
 
 /// A button that puts this in the clipboard, which anybody may.
