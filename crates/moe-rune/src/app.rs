@@ -99,6 +99,8 @@ pub enum Surface {
     Row,
     /// Where the folder of the open conversation can be opened.
     OpenIn,
+    /// Who works on the project and what they have, in a window with no room for their column.
+    Aside,
     /// The question before sessions are deleted, and before an orchestrator takes the place of another.
     Delete,
     Replace,
@@ -1855,6 +1857,11 @@ pub fn paced(app: App<State>, rate: Option<&str>) -> App<State> {
     // To Rune a rate of zero is no cap.
     app.ambient_fps(rate)
         .unfocused_fps(UNFOCUSED_RATE.min(rate))
+}
+
+/// Lets the frame around the sheet show what is behind the window (`moe_kit::containers::shell`). Only macOS has a glass of its own for it.
+pub fn see_through(app: App<State>) -> App<State> {
+    app.transparent(cfg!(target_os = "macos"))
 }
 
 /// Limits what the pictures take on the graphics card, for the person's window. Rune then never takes away one that is on screen, and one that

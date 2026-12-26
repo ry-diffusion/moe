@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use moe_core::code;
 use moe_kit::button::{quiet, quiet_icon};
+use moe_kit::containers::on_shell;
 use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
@@ -91,10 +92,8 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     } else {
         whole.w(SIDEBAR_W)
     };
-    whole
-        .key("sidebar")
-        .h_full()
-        .fill(k.c.bg_deep)
+    let whole = whole.key("sidebar").h_full();
+    on_shell(k, whole)
         .child(bar)
         .child(content)
         .child(row().w_full().px(SP_2).child(foot))
@@ -217,7 +216,6 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
             .w(GCOL_W)
             .h_full()
             .min_h(0.0)
-            .fill(k.c.bg_deep)
             .child(el().w_full().h(BAR_H).window_drag())
             .child(inner),
     )
@@ -349,6 +347,12 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(at_work)
         .child(action_menu(s, k, layer, Surface::Filter, FILTER, filter))
         .children(set)
+        // The bar of a phone is over the conversation only, and this list is its page of the project.
+        .children(
+            (width(k) == Width::Compact)
+                .then(|| super::team::turn(s, k))
+                .flatten(),
+        )
 }
 
 fn help(s: &State, k: &Kit) -> Option<El> {
@@ -540,12 +544,10 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
     })
 }
 
-fn tool_name(s: &State, tool: Tool) -> String {
+pub(super) fn tool_name(s: &State, tool: Tool) -> String {
     match tool {
         Tool::Inbox => s.i18n.t("inbox"),
         Tool::Board => s.i18n.t("board-title"),
-        Tool::Team => s.i18n.t("act-board-team"),
-        Tool::Machines => s.i18n.t("set-machines-page"),
         Tool::Shelf(shelf) => s.i18n.t(&format!("shelf-{}", shelf.slug())),
         Tool::Pane(pane) => {
             let name = crate::panel::about_pane(pane).map(|a| a.0.name(&s.i18n));
@@ -554,12 +556,10 @@ fn tool_name(s: &State, tool: Tool) -> String {
     }
 }
 
-fn tool_icon(tool: Tool) -> &'static str {
+pub(super) fn tool_icon(tool: Tool) -> &'static str {
     match tool {
         Tool::Inbox => "archive",
         Tool::Board => "check-circle",
-        Tool::Team => "tree-structure",
-        Tool::Machines => "laptop",
         Tool::Shelf(Shelf::Source) => "code",
         Tool::Shelf(Shelf::Skills) => "lightning",
         Tool::Shelf(Shelf::Trees) => "git-fork",
@@ -579,20 +579,17 @@ fn tool_icon(tool: Tool) -> &'static str {
 }
 
 /// Whether what this row goes to is on screen.
-fn shows_tool(s: &State, tool: Tool) -> bool {
+pub(super) fn shows_tool(s: &State, tool: Tool) -> bool {
     match tool {
         Tool::Inbox => s.inbox,
         Tool::Board => s.model.board.is_some() && !s.inbox && s.files.shelf.is_none(),
-        // It is beside what is on screen, and one row is the one on screen.
-        Tool::Team => false,
-        Tool::Machines => false,
         Tool::Shelf(shelf) => s.files.shelf == Some(shelf),
         Tool::Pane(pane) => crate::panel::is_visible(s, pane),
     }
 }
 
 /// Goes to a place of this project. A pane is beside a conversation: without one on screen, the orchestrator comes first.
-fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
+pub(super) fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
     match tool {
         Tool::Inbox => {
             crate::board::leave(s);
@@ -611,11 +608,6 @@ fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
             s.send(tx.clock(), Event::Back);
         }
         Tool::Board => crate::board::open(s, tx.clock(), project.into()),
-        Tool::Team => s.team_hidden = !s.team_hidden,
-        Tool::Machines => {
-            let page = crate::settings::Page::Machines;
-            crate::settings::form::open(s, tx.clock(), Some(page));
-        }
         Tool::Pane(pane) => {
             if s.model.open.is_none() || crate::panel::covered(s) {
                 project::open(s, tx.clock(), project);
@@ -680,7 +672,6 @@ fn draw(
             let words = match part {
                 Part::Code => "side-code",
                 Part::Docs => "side-docs",
-                Part::Project => "side-tools",
                 Part::Talks => "side-talks",
             };
             if *part == Part::Talks {

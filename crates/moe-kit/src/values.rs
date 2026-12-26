@@ -233,8 +233,11 @@ pub const DESIGN_ICON: f32 = z(56.0);
 pub const DESIGN_FILL: f32 = 0.4;
 /// A message that waits in the queue is this faint.
 pub const QUEUED_INK: f32 = 0.60;
+/// How much of the theme's colour is over the system's glass, dark and light: with less, the quiet words are under 4.5:1 over the brightest
+/// (or, in light, the darkest) picture behind the window.
+pub const FILM: (f32, f32) = (0.55, 0.7);
 /// The column of members at the right of a group chat (`group_view.rs`).
-pub const MEMBERS_W: f32 = z(200.0);
+pub const MEMBERS_W: f32 = z(248.0);
 /// The least the conversation keeps beside that column; with less, the column comes over it when asked for.
 pub const MEMBERS_LEAVE: f32 = z(360.0);
 /// The column of "What do you want to create?" (`create.rs`), and the room over and under it.
@@ -1103,6 +1106,17 @@ mod tests {
                 ] {
                     assert!(contrast(ink, surface) >= 4.5, "dark {dark}: {ink:?}");
                 }
+            }
+            // The frame over the system's glass, with about the worst it can show: white behind the dark one, black behind the light one.
+            let (glass, film) = if dark {
+                (Color::srgb(0x606060), FILM.0)
+            } else {
+                (Color::srgb(0xB8B8B8), FILM.1)
+            };
+            let frame = over(k.c.bg_deep.alpha(film), glass);
+            for ink in [k.c.text_base, k.c.text_muted, k.c.text_faint] {
+                let is = contrast(ink, frame);
+                assert!(is >= 4.5, "dark {dark}, on the glass: {ink:?} {is}");
             }
             for surface in [k.c.bg_base, k.c.bg_deep] {
                 let edge = over(k.c.border_strong, surface);

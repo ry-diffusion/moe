@@ -5,7 +5,7 @@ use rune::{Align, Color, El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Button, Kit};
 
 use crate::button::button;
-use crate::containers::{ListRow, list_row, segment};
+use crate::containers::{ListRow, list_row, on_shell, segment};
 use crate::icons;
 use crate::nav::{Width, width};
 use crate::values::{
@@ -32,12 +32,8 @@ pub fn nav(k: &Kit, label: String, head: El, body: Vec<El>) -> El {
     } else {
         col().w(SET_NAV_W)
     };
-    whole
-        .key("set-nav")
-        .h_full()
-        .fill(k.c.bg_deep)
-        .child(head)
-        .child(list)
+    let whole = whole.key("set-nav").h_full();
+    on_shell(k, whole).child(head).child(list)
 }
 
 /// The room over the menu for the window's own buttons, which a phone has not.

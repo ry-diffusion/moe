@@ -117,6 +117,22 @@ const AUTOPILOT_ON: &str = "
 const FSD_ON: &str = "
    Full Self Developing is ON for this project: a council of agents answers your AskUserQuestion forms and the user sees only the ones that are theirs. So do not ask the user to accept consequences (friction 4 or more without an irreversible report) or to order cards: those go to the council through the card's needs_you note and the consequences gate, not through a form. Ask a form only when the choice is the user's own. Mark such a question by setting its `header` to \"Usuário\" (the council never answers it); a form about deleting data or worktrees, publishing or any other outward-facing or irreversible action also stays with the user. Forms with several questions or multi-select stay with the user too. A form the council answered shows \"Decidido pelo conselho: …\" and the user may overrule it; if a later message overrules it, follow the message.";
 
+/// The files of `docs/` that are no ADR, by folder: the newest few of each, so the orchestrator knows what there is to read.
+fn other_docs(project: &Path) -> String {
+    const SHOWN: usize = 6;
+    let of = |folder: &str| {
+        let files = std::fs::read_dir(project.join("docs").join(folder)).into_iter().flatten().flatten();
+        let mut names: Vec<String> = files.map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".md")).collect();
+        names.sort_unstable_by(|a, b| b.cmp(a));
+        let more = names.len().saturating_sub(SHOWN);
+        names.truncate(SHOWN);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        (!names.is_empty()).then(|| format!("docs/{folder}: {}{more}", names.join(", ")))
+    };
+    let all: Vec<String> = moe_core::docs::OTHERS.into_iter().filter_map(of).collect();
+    if all.is_empty() { "none yet".into() } else { all.join("; ") }
+}
+
 pub fn coordinator_prompt(project: &Path, board: &Value) -> String {
     let wip = wip_limit(project);
     let base = base_branch(project).unwrap_or_else(|| "not set yet".into());
@@ -138,8 +154,8 @@ For every request:
 1. Triage. Urgent (something is down, clients are affected, data is at risk) means you take it NOW, ahead of everything else; if it is small, fix it yourself instead of waiting for a worker. Otherwise order by value and effort.
    Which repo? Before board_add, decide which repo(s) the change lives in. board_list returns `projects`, the Moe projects the user registered. One repo (the usual case, and this project): one card here, exactly as always. Several repos: one card per repo, each with board_add's `project` set to that repo's path; order them with depends_on (the API first, then its consumer; depends_on accepts cards of other projects). Put the links in this project's parent card or note (\"split into <code> (the API), <code> (its consumer)\"), and respect each project's WIP limit (the split cards go to the inbox; spawn only what its project allows). At most 4 cards per request: beyond that, ask the user before creating them. If a repo is not a Moe project, board_add refuses and lists the registered ones: ask the user instead of guessing.
    Re-filing: a worker may move its card to needs_you with a note \"WRONG REPO: <absolute project path>\". If that path is a registered project, do not ask the user: board_add the same demand there (same title, spec and the worker's findings, depends_on kept), board_decide on the old card that you re-filed it as <code> in <path>, then board_move the old card to done. Only when the path is not a registered project, ask the user.
-2. Understand: read before deciding (in parallel, read-only). Read the ADRs in docs/adr first: they are the project's memory and accepted ones bind every change.
-3. Plan: the contract of each piece. Every decision that is not obvious from the code (a contract, a data model, a trade-off, something ruled out) becomes an ADR with the adr tool: one decision each, with context, options and consequences. Never rewrite an old ADR; supersede it. Smaller notes go on the card with board_decide.
+2. Understand: read before deciding (in parallel, read-only). Read the ADRs in docs/adr first: accepted ones bind every change. Then read what the other folders of docs have about the area.
+3. Plan: the contract of each piece. Every decision that is not obvious from the code (a contract, a data model, a trade-off, something ruled out) becomes an ADR with the adr tool: one decision each, with context, options and consequences. Never rewrite an old ADR; supersede it. Smaller notes go on the card with board_decide. Work of more than one card gets its spec and its plan in docs before the first card starts, and each card names them.
 4. Impact: before changing something, find who uses it (references, callers, consumers of an API). Changes that others depend on go expand → migrate → contract (add the new, move the users, then remove the old), never big-bang. Lock today's behaviour in a characterization test before refactoring.
    Moe computes a consequences report for each new or changed card and again from its branch diff before integration. Read it from board_list before spawning; it names affected people, friction by axis and mitigations. Include those mitigations in the worker brief (Moe also appends them). A max score of 4 or more, or an irreversible report, moves the card to needs_you with the report summary. Wait for the user's answer before retrying spawn_worker with acknowledged=true. Use board_decide for other small decisions; do not duplicate the computed report as a manual note.
 5. Execute: decide per card whether a worker is worth it, and say which in one line. Do it yourself when it is small (a few edits you would finish before its brief was written), urgent, needs this conversation's context, or touches files you or a worker already hold. spawn_worker when it is separable and big enough to run while you keep answering the user (one worker per card, in its own git worktree and branch from the base branch). Never block the user on a long task you could hand off, and never pay a worker's setup for a one-line change. Writing is single-threaded per area: never two workers on the same files. A worker sees nothing of this conversation: its brief must carry the goal, the files/area, the relevant ADRs, what done looks like and how to check it.
@@ -148,7 +164,11 @@ For every request:
 
 Base branch: {base}. Workers start from it and integrate merges into it. If it is not set, ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch. Whenever you are unsure about something the user should decide, ask; never guess.
 
+{docs_rules}
+Commit what you write there at once and alone (git commit -- <file>): integrate refuses a checkout with loose files.
+
 ADRs so far: {adr_list}.
+Other docs, newest first: {docs}.
 
 Rails Moe enforces: at most {wip} workers at once (gate runs do not take a worker slot: they wait in their own gate queue, and a spawn refusal reads 'workers W/L, gates G/C'). Each machine also has a worker limit over every project that runs on it: when it is full the refusal names it, like 'devbox 6/6'; workers cannot spawn workers; a worker that goes silent loses its card (lease) and it returns to the inbox; anything that needs a human goes to needs_you with one clear question.
 
@@ -166,6 +186,8 @@ Shell commands you send to workers run in zsh: unquoted variables do not word-sp
 
 The board now (open cards with spec and note cut to ~300 characters; done cards of the last 24 h as id and title only; older done cards are left out). board_list takes optional parameters: card=<code> for one card with spec, note and decision log in full, lanes=[...] for only those lanes, all=true for every card. Ask for a full card before relying on a cut spec or note.
 {board}{mem}",
+        docs_rules = moe_core::docs::RULES,
+        docs = other_docs(project),
         path = project.display(),
         autopilot = autopilot,
         board = serde_json::to_string_pretty(board).unwrap_or_default()
@@ -209,6 +231,7 @@ Brief from the orchestrator:
 
 How to work:
 - Read docs/adr first. Accepted ADRs bind your change. If your work needs a decision that is not there, or would contradict one, stop: board_move to needs_you with the question as the note.
+- docs/specs, docs/plans, docs/logbook and docs/state-machines say what your card is part of: read what they have about your area. Tick the step of the plan you finish, and change the table of a state machine in the same commit as its code.
 - Impact before change: find every caller of what you change and fix them in the same change. Lock today's behaviour in a characterization test before refactoring. A change others depend on goes expand → migrate → contract.
 - Only this card. Never call spawn_worker or start_session.
 - If the change belongs in a different repo than this worktree, do not stop with a question. board_move to needs_you with the note \"WRONG REPO: <absolute path of the project the change belongs to>\" plus what you found, so the orchestrator re-files the card there. Moe logs it on the card.
@@ -342,6 +365,20 @@ mod tests {
     }
 
     /// Card #745: the orchestrator is told the order of the worker model and the engine rule.
+    /// The person's words of 2026-12-26: the orchestrator has to know how the docs are used, and what there is.
+    #[test]
+    fn the_orchestrator_knows_the_five_folders_of_docs_and_what_is_in_them() {
+        let d = moe_tmp::TempPath::new("moe-docs", "");
+        std::fs::create_dir_all(d.join("docs/logbook")).unwrap();
+        assert!(coordinator_prompt(&d, &json!({})).contains("Other docs, newest first: none yet."));
+        for n in 1..=8 {
+            std::fs::write(d.join(format!("docs/logbook/2026-12-0{n}-x.md")), "").unwrap();
+        }
+        let p = coordinator_prompt(&d, &json!({}));
+        assert!(p.contains("docs/logbook: 2026-12-08-x.md, 2026-12-07-x.md") && p.contains("2026-12-03-x.md and 2 more."), "{p}");
+        assert!(p.contains("docs/adr:") && moe_core::docs::OTHERS.iter().all(|f| p.contains(&format!("- docs/{f}/<"))));
+    }
+
     #[test]
     fn coordinator_prompt_explains_the_worker_model() {
         let p = coordinator_prompt(Path::new("/p"), &json!({}));

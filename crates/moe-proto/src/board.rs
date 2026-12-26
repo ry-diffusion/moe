@@ -311,6 +311,12 @@ pub struct MachineTask {
     /// The project it is of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// Seconds it has run. `None`: it waits, or this Host is from before they were told (MOE-1287).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secs: Option<i64>,
+    /// How far it is, in hundredths, when it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
 }
 
 /// `ListMachineWorkers`: the host's own computer first, then the listed machines by name.

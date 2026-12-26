@@ -307,10 +307,7 @@ fn one_project_has_its_parts_in_order_and_nothing_of_another() {
     s.focus = Some("/exemplo/proj-a".into());
     let shut = s.all().iter().any(|r| r.key() == "go-decisions");
     assert!(!shut, "the documents open when asked for");
-    for part in ["part-docs", "part-project"] {
-        let row = s.all().into_iter().find(|r| r.key().starts_with(part));
-        s.folds.insert(row.unwrap().key(), false);
-    }
+    s.folds.insert("part-docs".into(), false);
     let keys: Vec<String> = s.all().iter().map(Row::key).collect();
     let at = |key: &str| {
         let at = keys.iter().position(|k| k == key);
@@ -324,8 +321,6 @@ fn one_project_has_its_parts_in_order_and_nothing_of_another() {
         "go-board",
         "part-docs",
         "go-decisions",
-        "part-project",
-        "go-team",
         "part-talks",
         "session-s6",
         "session-s0",

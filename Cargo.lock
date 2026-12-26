@@ -5905,6 +5905,7 @@ dependencies = [
 name = "moe-mcp"
 version = "0.0.0"
 dependencies = [
+ "moe-core",
  "moe-db",
  "moe-tmp",
  "serde_json",

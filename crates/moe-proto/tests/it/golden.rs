@@ -485,7 +485,10 @@ fn replies() -> Vec<Reply> {
                 machine: s("devbox"),
                 limit: 6,
                 running: 4,
-                tasks: vec![MachineTask { name: s("test DEMO-7"), waits: true, wait: Some(s("tasks")), project: Some(s("/work/demo")) }],
+                tasks: vec![
+                    MachineTask { name: s("build DEMO-6"), waits: false, wait: None, project: Some(s("/work/demo")), secs: Some(72), percent: Some(40) },
+                    MachineTask { name: s("test DEMO-7"), waits: true, wait: Some(s("tasks")), project: Some(s("/work/demo")), secs: None, percent: None },
+                ],
                 projects: Some(vec![moe_core::machines::ProjectLoad { project: s("/work/demo"), running: 4, taken: 5, limit: 5, waiting: 2 }]),
                 usage: None,
                 system: None,

@@ -40,6 +40,20 @@ Envelope {
                         running: 4,
                         tasks: [
                             MachineTask {
+                                name: "build DEMO-6",
+                                waits: false,
+                                wait: None,
+                                project: Some(
+                                    "/work/demo",
+                                ),
+                                secs: Some(
+                                    72,
+                                ),
+                                percent: Some(
+                                    40,
+                                ),
+                            },
+                            MachineTask {
                                 name: "test DEMO-7",
                                 waits: true,
                                 wait: Some(
@@ -48,6 +62,8 @@ Envelope {
                                 project: Some(
                                     "/work/demo",
                                 ),
+                                secs: None,
+                                percent: None,
                             },
                         ],
                         projects: Some(

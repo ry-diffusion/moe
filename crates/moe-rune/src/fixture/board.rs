@@ -465,6 +465,8 @@ fn task(name: &str, waits: bool) -> MachineTask {
         waits,
         wait: waits.then(|| "tasks".into()),
         project: Some(PROJECTS[0].into()),
+        secs: (!waits).then_some(276),
+        percent: (!waits).then_some(64),
     }
 }
 

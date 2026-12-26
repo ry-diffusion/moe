@@ -28,6 +28,12 @@
           "running": 4,
           "tasks": [
             {
+              "name": "build DEMO-6",
+              "project": "/work/demo",
+              "secs": 72,
+              "percent": 40
+            },
+            {
               "name": "test DEMO-7",
               "waits": true,
               "wait": "tasks",

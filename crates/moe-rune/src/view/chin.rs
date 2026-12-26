@@ -477,7 +477,11 @@ fn tasks(s: &State, k: &Kit) -> Option<El> {
     let (is, words) = if let Some(t) = all.lead() {
         let queue = all.queues.iter().find(|q| q.kind == t.kind);
         let (is, more) = match t.state {
-            Stage::Running => (Going::Running, Some(duration(t.secs))),
+            Stage::Running => {
+                let time = duration(t.secs);
+                let far = t.percent().map(|n| format!("{n}% · {time}"));
+                (Going::Running, Some(far.unwrap_or(time)))
+            }
             Stage::Queued => (Going::Queued, queue.map(|q| waits(q.waiting.max(1)))),
             Stage::Done => (Going::Done, None),
             Stage::Failed => (Going::Failed, None),
@@ -501,6 +505,13 @@ fn tasks(s: &State, k: &Kit) -> Option<El> {
     let name = format!("{}: {words}", a.name(i));
     let chip = look::chip(k, "composer-tasks", name, going(k, is, IC_SM), words);
     Some(chip.on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx)))
+}
+
+/// What the ground of the box says of the run that goes on: how far it is, when its tool tells.
+pub(super) fn going_on(s: &State) -> Option<Option<f32>> {
+    let lead = s.model.tasks.shown()?.lead()?;
+    let runs = lead.state == Stage::Running;
+    runs.then(|| lead.progress.as_ref().and_then(|p| p.fraction()))
 }
 
 /// The line of the setting "Linha completa": the run that goes on or waits and the other queues, in the words of the current interface.

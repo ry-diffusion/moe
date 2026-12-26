@@ -38,7 +38,8 @@ pub fn pane(k: &Kit, key: String, head: El, body: El) -> El {
 pub fn head(said: El, ends: impl IntoIterator<Item = El>) -> El {
     row()
         .w_full()
-        .h(ROW_MAIN)
+        .h(ROW_MAIN + SP_2)
+        .pt(SP_2)
         .px(SP_3)
         .gap(SP_1)
         .items_center()

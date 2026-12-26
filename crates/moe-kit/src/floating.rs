@@ -4,10 +4,10 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Mutex, PoisonError};
 
-use rune::{BackdropBlur, Color, ColorMatrix, El, col, el, row};
+use rune::{BackdropBlur, Color, ColorMatrix, El, row};
 use rune_kit::{Kit, KitExt, PopupBackdrop, legible_on_all, over};
 
-use crate::values::{BAR_GAP, GLYPH_LG, LINE, RAD_LG, SP_1, SP_4, chat_look, roles};
+use crate::values::{BAR_GAP, GLYPH_LG, LINE, RAD_LG, SP_1, chat_look, roles};
 use crate::{lens, motion};
 
 const BLUR: f32 = 14.0;
@@ -181,20 +181,6 @@ pub fn toolbar(k: &Kit, key: &str, name: String, all: Vec<El>) -> El {
     } else {
         look.backdrop_blur(blur(k)).fill(fill.alpha(TOOLBAR_FILL))
     }
-}
-
-/// The ground of what floats at the top, `high` from it: the page is blurred there, and comes out of it little by little instead of at a line.
-pub fn fades(k: &Kit, high: f32) -> El {
-    let ground = if is_solid(k) { k.c.bg_base } else { frosted(k) };
-    let out = el().w_full().h(SP_4);
-    let out = out.gradient(ground, ground.alpha(0.0));
-    let over = surface(k, el().w_full().h(high));
-    let over = if is_solid(k) { over.fill(ground) } else { over };
-    col()
-        .pin(Some(0.0), Some(0.0), Some(0.0), None)
-        .inert()
-        .a11y_hidden()
-        .children([over, out])
 }
 
 /// Something small that floats alone.

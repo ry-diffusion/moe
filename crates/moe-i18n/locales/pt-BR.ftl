@@ -243,6 +243,7 @@ archived = Arquivadas
 search-archived-ph = Buscar arquivadas…
 lane-older = { $n } issues mais antigas não aparecem aqui
 archived-n = Arquivadas · { $n }
+bar-name = Conversa aberta
 bar-tools = Ferramentas desta página
 bar-plugins = Plugins
 changed-n = { $n ->
@@ -2713,6 +2714,13 @@ page-close = Voltar para a conversa
 project-place = Onde roda
 set-project-open = Configurar
 team-queued = { $n } na fila
+team-agents = { $limit ->
+    [0] { $n ->
+        [one] { $n } agente
+       *[other] { $n } agentes
+    }
+   *[other] { $n } de { $limit } agentes
+}
 team-more = Mais { $n }
 card-activity = Comentários e atividade
 project-work = Trabalho
@@ -2948,16 +2956,7 @@ side-code = Código
 side-tools = Projeto
 project-set-up = Configurações do projeto
 team-none = Ninguém trabalhando agora
-team-tasks = { $n ->
-    [0] { $waiting ->
-        [0] Livre
-       *[other] { $waiting } na fila
-    }
-   *[other] { $waiting ->
-        [0] { $n } rodando
-       *[other] { $n } rodando · { $waiting } na fila
-    }
-}
+team-free = Livre
 
 # The start of the app (MOE-1273).
 hub-hello = Início

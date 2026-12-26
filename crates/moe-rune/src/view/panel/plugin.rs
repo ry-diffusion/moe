@@ -3,9 +3,11 @@
 
 use moe_core::steps::fence;
 use moe_kit::beside::{self as look, Thing, pick};
+use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
+use moe_kit::{SP_2, SP_3, icons};
 use moe_proto::{PluginBlock, PluginButton, PluginChip, PluginColor, PluginRow, PluginStat};
-use rune::{Color, El, Tx, col};
+use rune::{Color, El, Tx, col, row};
 use rune_kit::Kit;
 
 use crate::app::State;
@@ -76,22 +78,15 @@ fn tabs(s: &State, k: &Kit) -> Option<El> {
 fn whole(s: &State, k: &Kit, v: &moe_proto::PluginView) -> El {
     let i = &s.i18n;
     let of = &v.info.plugin;
-    let mut all = Vec::new();
     let busy = plugins::ui(s).is_some_and(|ui| ui.busy.contains(of));
     let badge = v.info.badge.as_ref();
     let badge = badge.map(|b| look::badge(k, b.text.clone(), ink(k, b.color)));
-    all.push(look::part(k, v.info.title.clone(), badge));
-    if let Some(under) = &v.subtitle {
-        all.push(look::note(k, under.clone()));
-    }
-    if busy {
-        all.push(look::note(k, i.t("panel-plugin-updating")));
-    }
-    let mut parts = Vec::new();
-    if !v.header_actions.is_empty() {
-        parts.push(buttons(k, "head", of, &v.header_actions));
-    }
-    all.push(look::parts(parts));
+    let updating = busy.then(|| i.t("panel-plugin-updating"));
+    let under = v.subtitle.clone().into_iter().chain(updating);
+    let acts = v.header_actions.iter().enumerate();
+    let acts = acts.map(|(n, b)| button(k, &format!("plugin-press-head-{n}"), of, b));
+    let name = v.info.title.clone();
+    let mut all = vec![look::top(k, name, under.collect(), badge, acts.collect())];
     for (n, section) in v.sections.iter().enumerate() {
         if section.title.is_some() || section.meta.is_some() {
             let meta = section.meta.clone().map(|m| look::about(k, m));
@@ -125,10 +120,10 @@ fn chip(k: &Kit, key: String, of: &str, c: &PluginChip) -> El {
         .on_press(move |s: &mut State, tx: &mut Tx| act(s, tx.clock(), &of, &action))
 }
 
-fn row(k: &Kit, key: &str, of: &str, r: &PluginRow) -> El {
+fn line(k: &Kit, key: &str, of: &str, r: &PluginRow) -> El {
     let ends = r.actions.iter().enumerate();
     let ends = ends.map(|(n, b)| button(k, &format!("plugin-press-{key}-{n}"), of, b));
-    let line = Thing {
+    let thing = Thing {
         title: r.title.clone(),
         under: r.subtitle.clone(),
         about: r.meta.clone(),
@@ -145,7 +140,7 @@ fn row(k: &Kit, key: &str, of: &str, r: &PluginRow) -> El {
         }),
         ends: ends.collect(),
     };
-    look::thing(k, &format!("plugin-row-{key}"), line)
+    look::thing(k, &format!("plugin-row-{key}"), thing)
 }
 
 fn block(k: &Kit, key: &str, of: &str, b: &PluginBlock) -> El {
@@ -176,8 +171,8 @@ fn block(k: &Kit, key: &str, of: &str, b: &PluginBlock) -> El {
         PluginBlock::Actions(all) => buttons(k, key, of, all),
         PluginBlock::Rows(all) => {
             let all = all.iter().enumerate();
-            let all = all.map(|(n, r)| row(k, &format!("{key}-{n}"), of, r));
-            col().w_full().children(all)
+            let all = all.map(|(n, r)| line(k, &format!("{key}-{n}"), of, r));
+            look::things(all.collect())
         }
         PluginBlock::Facts(all) => {
             let one = |f: &moe_proto::PluginFact| (f.key.clone(), f.value.clone(), f.mono);
@@ -194,18 +189,26 @@ fn block(k: &Kit, key: &str, of: &str, b: &PluginBlock) -> El {
         PluginBlock::Text(said) => look::plain(k, said.clone()),
         PluginBlock::Empty {
             title,
+            icon,
             body,
             status,
             actions,
-            ..
         } => {
-            let words = [Some(title), body.as_ref(), status.as_ref()];
-            let words = words
-                .into_iter()
-                .flatten()
-                .map(|w| look::hint(k, w.clone()));
-            let press = (!actions.is_empty()).then(|| buttons(k, key, of, actions));
-            col().w_full().children(words).children(press)
+            let more = [body.as_ref(), status.as_ref()].into_iter().flatten();
+            let more = more.map(|w| look::about(k, w.clone()));
+            let press = actions.iter().enumerate();
+            let press = press.map(|(n, b)| button(k, &format!("plugin-press-{key}-{n}"), of, b));
+            let press = row().flex_wrap().justify_center().gap(SP_2).children(press);
+            let under = col().items_center().gap(SP_3).children(more).child(press);
+            let drawn = icon.as_deref().and_then(icons::named);
+            let drawn = drawn.unwrap_or(&icons::PACKAGE);
+            empty(
+                k,
+                &format!("plugin-empty-{key}"),
+                drawn,
+                title.clone(),
+                Some(under),
+            )
         }
         // A piece this version does not know is left out: what is around it still serves.
         PluginBlock::Unknown => col(),

@@ -19,8 +19,9 @@ pub(super) fn button(k: &Kit, key: &str, plugin: &str, b: &PluginButton) -> El {
     let look = match b.style {
         PluginButtonStyle::Primary => ButtonVariant::Submit,
         PluginButtonStyle::Danger => ButtonVariant::Danger,
-        PluginButtonStyle::Ghost => ButtonVariant::GhostMuted,
-        PluginButtonStyle::Secondary | PluginButtonStyle::Unknown => ButtonVariant::default(),
+        PluginButtonStyle::Ghost | PluginButtonStyle::Secondary | PluginButtonStyle::Unknown => {
+            ButtonVariant::default()
+        }
     };
     small(k, key, b.label.clone(), |at| {
         at.variant(look)

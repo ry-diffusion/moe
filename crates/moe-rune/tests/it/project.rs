@@ -892,11 +892,8 @@ fn the_column_of_projects_goes_to_one_and_back_to_all() {
             .unwrap()
             .starts_with("Orquestrador")
     );
-    // Who works on it is under a part that opens when asked for.
-    let all = rt.elements();
-    let part = all.iter().filter_map(|e| e.key.clone());
-    let part = part.into_iter().find(|k| k.starts_with("part-project"));
-    click(&mut rt, &part.unwrap());
+    // What its agents have is in the same column.
+    assert!(get(&rt, "go-skills").is_some() && get(&rt, "part-project").is_none());
     // Turned away and back.
     click(&mut rt, "go-team");
     assert!(get(&rt, "team").is_none());

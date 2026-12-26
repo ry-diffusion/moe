@@ -243,6 +243,7 @@ archived = Archived
 search-archived-ph = Search archived…
 lane-older = { $n } older issues are not shown here
 archived-n = Archived · { $n }
+bar-name = Open conversation
 bar-tools = Tools of this page
 bar-plugins = Plugins
 changed-n = { $n ->
@@ -2713,6 +2714,13 @@ page-close = Back to the conversation
 project-place = Where it runs
 set-project-open = Set up
 team-queued = { $n } queued
+team-agents = { $limit ->
+    [0] { $n ->
+        [one] { $n } agent
+       *[other] { $n } agents
+    }
+   *[other] { $n } of { $limit } agents
+}
 team-more = { $n } more
 card-activity = Comments and activity
 project-work = Work
@@ -2948,16 +2956,7 @@ side-code = Code
 side-tools = Project
 project-set-up = Settings of the project
 team-none = Nobody is working now
-team-tasks = { $n ->
-    [0] { $waiting ->
-        [0] Free
-       *[other] { $waiting } waiting
-    }
-   *[other] { $waiting ->
-        [0] { $n } running
-       *[other] { $n } running · { $waiting } waiting
-    }
-}
+team-free = Free
 
 # The start of the app (MOE-1273).
 hub-hello = Home

@@ -265,7 +265,7 @@ pub fn handle_rpc(msg: &Value, from: Option<&str>, call: &mut dyn FnMut(&str, Va
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "moe", "version": moe_db::version::short()},
             "_meta": {"moe/api": TOOLS_API},
-            "instructions": "Moe sessions: start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling."
+            "instructions": format!("{}\n\n{}", "Moe sessions: start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling.", moe_core::docs::RULES)
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": listed_tools(std::env::var("MOE_RUN_TASK").is_ok_and(|v| v == "1"))}),

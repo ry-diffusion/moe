@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+moe-core.workspace = true
 moe-db.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

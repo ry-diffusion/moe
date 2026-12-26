@@ -13,8 +13,9 @@ use crate::talk::{code as talk_code, ink_icon, opened, scroll_box};
 use crate::tree::{caret, off_hover, on_hover};
 use crate::values::{
     ADDRESS_W, BAR, BAR_MIN, COMMENT_W, DOT, GLYPH_LG, GLYPH_MD, HOT_FILL, IC_CARET, IC_SM, INDENT,
-    LINE, NOTICE_H, PIN_LINE, RAD_MD, RAD_ROW, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4,
-    SP_5, STAGE_REST, STAGE_ROOM, STAT_W, THUMB_SHAPE, USE_CPU_W, USE_DISK_W, USE_MEM_W, WHOLE_H,
+    LEAD_HEAD, LEAD_TITLE, LINE, NOTICE_H, PIN_LINE, RAD_LG, RAD_MD, RAD_ROW, RAD_SM, ROW_LIST,
+    ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, STAGE_REST, STAGE_ROOM, STAT_W, THUMB_SHAPE, TXT_HEAD,
+    TXT_TITLE, USE_CPU_W, USE_DISK_W, USE_MEM_W, WHOLE_H, roles,
 };
 
 /// What is inside a pane, which scrolls on its own.
@@ -50,23 +51,23 @@ pub fn talk(key: String, said: El, under: El) -> El {
 
 /// A box to write in, with its button.
 pub fn box_of(k: &Kit, key: &str, many: bool, field: El, send: El) -> El {
-    composer::frame(k, false, many, None, None, field, vec![send]).key(key.to_string())
+    composer::frame(k, false, None, many, None, None, field, vec![send]).key(key.to_string())
 }
 
 /// A small line that explains.
 pub fn note(k: &Kit, said: String) -> El {
     let said = text(said).font(k.ty.text_small).color(k.c.text_faint);
-    row().w_full().px(SP_3).pb(SP_2).child(said.wrap().w_full())
+    row().w_full().px(SP_4).pb(SP_2).child(said.wrap().w_full())
 }
 
 /// The name of a part of a pane, and what can be done to it.
 pub fn part(k: &Kit, name: String, ends: impl IntoIterator<Item = El>) -> El {
-    let name = text(name).font(k.ty.small_medium).color(k.c.text_faint);
+    let name = text(name).font(k.ty.ui_medium).color(k.c.text_base);
     row()
         .w_full()
         .min_h(ROW_LIST)
-        .px(SP_3)
-        .pt(SP_2)
+        .px(SP_4)
+        .pt(SP_3)
         .gap(SP_1)
         .items_center()
         .child(name.truncate().grow(1.0).shrink())
@@ -298,20 +299,24 @@ pub fn space() -> El {
 
 /// One of a few, side by side: a document, a page, a mode of a plugin. Add `on_press` to what this returns.
 pub fn pick(k: &Kit, key: String, name: String, on: bool) -> El {
-    let ink = if on { k.c.text_base } else { k.c.text_muted };
+    let ink = if on {
+        roles(k).on_secondary_container
+    } else {
+        k.c.text_muted
+    };
     let look = row()
-        .h(SP_5)
-        .px(SP_2)
+        .h(ROW_LIST)
+        .px(SP_3)
         .items_center()
-        .radius(RAD_SM)
+        .radius(ROW_LIST / 2.0)
         .role("button")
         .label(name.clone())
         .a11y_selected(on)
         .focusable(true)
         .press_on_return()
-        .child(text(name).font(k.ty.small).color(ink).truncate());
+        .child(text(name).font(k.ty.ui).color(ink).truncate());
     let look = if on {
-        look.fill(k.c.layer_03)
+        look.fill(roles(k).secondary_container)
     } else {
         look.hover_fill(k.c.hover)
     };
@@ -577,15 +582,16 @@ pub fn remark(k: &Kit, who: String, when: String, said: String, answer: bool) ->
 /// A number with its name.
 pub fn stat(k: &Kit, name: String, value: String, sub: Option<String>, ink: Option<Color>) -> El {
     let line = |s: String, font, ink| text(s).font(font).color(ink).wrap().w_full();
+    let big = rune::TextStyle::new(TXT_HEAD, 600.0).lh(LEAD_HEAD);
     col()
         .w(STAT_W)
         .grow(1.0)
-        .padding(SP_2)
+        .padding(SP_4)
         .gap(SP_1)
-        .radius(RAD_SM)
-        .fill(k.c.layer_01)
-        .child(line(name, k.ty.small, k.c.text_faint))
-        .child(line(value, k.ty.ui_medium, ink.unwrap_or(k.c.text_base)))
+        .radius(RAD_LG)
+        .fill(roles(k).container_high)
+        .child(line(name, k.ty.small, k.c.text_muted))
+        .child(line(value, big, ink.unwrap_or(k.c.text_base)))
         .children(sub.map(|s| line(s, k.ty.small, k.c.text_muted)))
 }
 
@@ -599,9 +605,9 @@ pub fn banner(k: &Kit, title: String, detail: Option<String>, ink: Color, ends: 
     let line = |s: String, font, ink| text(s).font(font).color(ink).wrap().w_full();
     col()
         .w_full()
-        .padding(SP_3)
+        .padding(SP_4)
         .gap(SP_2)
-        .radius(RAD_MD)
+        .radius(RAD_LG)
         .fill(ink.alpha(HOT_FILL))
         .child(line(title, k.ty.ui_medium, ink))
         .children(detail.map(|d| line(d, k.ty.small, k.c.text_base)))
@@ -731,17 +737,17 @@ pub fn thing(k: &Kit, key: &str, t: Thing) -> El {
         .map(|c| el().size(DOT, DOT).radius(DOT / 2.0).fill(c).a11y_hidden());
     let look = row()
         .w_full()
-        .min_h(ROW_LIST)
-        .px(SP_2)
-        .py(SP_1)
-        .gap(SP_2)
+        .min_h(ROW_MAIN)
+        .px(SP_3)
+        .py(SP_2)
+        .gap(SP_3)
         .items_center()
-        .radius(RAD_ROW);
-    let look = if t.selected {
-        look.fill(k.c.pressed)
+        .radius(RAD_MD);
+    let look = look.fill(if t.selected {
+        roles(k).secondary_container
     } else {
-        look
-    };
+        roles(k).container_high
+    });
     let look = look
         .children(dot)
         .child(words)
@@ -793,9 +799,38 @@ pub fn facts(k: &Kit, all: Vec<(String, String, bool)>) -> El {
     col().w_full().gap(SP_1).children(all.into_iter().map(one))
 }
 
+/// The lines of a list, close to each other: they are one thing.
+pub fn things(all: Vec<El>) -> El {
+    col().w_full().gap(SP_1 / 2.0).children(all)
+}
+
+/// The name of what a pane shows, with what is said of it, its state and what is done to it.
+pub fn top(k: &Kit, name: String, under: Vec<String>, badge: Option<El>, acts: Vec<El>) -> El {
+    let name = text(name)
+        .font(rune::TextStyle::new(TXT_TITLE, 600.0).lh(LEAD_TITLE))
+        .color(k.c.text_base);
+    let under = under.into_iter().map(|said| {
+        let said = text(said).font(k.ty.ui).color(k.c.text_muted);
+        said.wrap().w_full()
+    });
+    let words = col().grow(1.0).shrink().min_w(0.0);
+    let words = words.child(name.wrap().w_full()).children(under);
+    let head = row().w_full().gap(SP_3).items_center();
+    let head = head.child(words).children(badge);
+    let acts = (!acts.is_empty()).then(|| buttons(acts));
+    col()
+        .w_full()
+        .px(SP_4)
+        .pt(SP_4)
+        .pb(SP_3)
+        .gap(SP_3)
+        .child(head)
+        .children(acts)
+}
+
 /// The parts of a screen, one under the other.
 pub fn parts(all: Vec<El>) -> El {
-    col().w_full().px(SP_3).pb(SP_3).gap(SP_3).children(all)
+    col().w_full().px(SP_4).pb(SP_3).gap(SP_3).children(all)
 }
 
 /// Buttons in a line, on more than one when they do not fit.

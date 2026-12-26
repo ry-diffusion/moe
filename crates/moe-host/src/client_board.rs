@@ -270,7 +270,7 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
                     let here = machine == LOCAL;
                     let of = tasks.remove(&machine).unwrap_or_default().into_iter();
                     MachineWorkers {
-                        tasks: of.map(|(name, t)| MachineTask { name, waits: t.waits, wait: t.wait.map(Into::into), project: h.project_of_task(&t) }).collect(),
+                        tasks: of.map(|(name, t)| MachineTask { name, waits: t.waits, wait: t.wait.map(Into::into), project: h.project_of_task(&t), secs: t.secs, percent: t.percent }).collect(),
                         projects: Some(projects.remove(&machine).unwrap_or_default()),
                         usage: here.then_some(usage),
                         system: here.then(|| std::env::consts::OS.into()),

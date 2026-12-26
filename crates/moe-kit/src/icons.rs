@@ -61,6 +61,7 @@ phosphor! {
     PLUS "plus",
     SHIELD "shield",
     SIDEBAR_SIMPLE "sidebar-simple",
+    SIDEBAR_RIGHT "sidebar-simple-right",
     SLASH_CIRCLE "slash-circle",
     STOP "stop",
     TERMINAL_WINDOW "terminal-window",

@@ -4,6 +4,7 @@ use moe_kit::button::button;
 use moe_kit::containers::failure as failed;
 use moe_kit::controls::Tone;
 use moe_kit::dialog::{Notice, notice_action, notice_body, notice_close, notices};
+use moe_kit::floating::Glass;
 use moe_kit::motion::{self, Moves};
 use moe_kit::swipe::EDGE;
 use moe_kit::tree::summary;
@@ -66,6 +67,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
     let wide = Width::of(cx.window_size().0);
     k.set_ext(wide);
+    k.set_ext(team::Fits(team::fits(s, cx.window_size())));
     // A finger is wider than a pointer.
     if wide == Width::Compact {
         k = k.with_touch_controls(true);
@@ -134,11 +136,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let held = s.swipe.held && wide == Width::Compact;
     let beneath = held.then(|| phone::beneath(s, &k).unwrap_or_else(el));
-    let base = row()
-        .key("window")
-        .w_full()
-        .h_full()
-        .fill(k.c.bg_deep)
+    // The system's glass is of the system's theme.
+    let glass = float.glass != Glass::Solid
+        && wide != Width::Compact
+        && settings::dark(s, cx.system_dark()) == cx.system_dark();
+    let base = moe_kit::containers::shell(&k, glass)
         .children(column)
         .children(side)
         .child(
@@ -177,6 +179,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     settings::sheet(s, &k, &mut layer, cx.window_size());
     settings::question(s, &k, &mut layer, cx.window_size());
     group::over_narrow(s, &k, &mut layer, cx.window_size());
+    team::over(s, &k, &mut layer, cx.window_size());
     group::ask(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
     let all = root(base, layer);

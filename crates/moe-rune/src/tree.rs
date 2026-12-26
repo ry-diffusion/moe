@@ -49,8 +49,6 @@ pub enum Part {
     Code,
     /// [`Tool::DOCS`].
     Docs,
-    /// [`Tool::PROJECT`].
-    Project,
     /// Who works for it, and its other conversations.
     Talks,
 }
@@ -61,8 +59,6 @@ pub enum Tool {
     /// What waits for the person.
     Inbox,
     Board,
-    Team,
-    Machines,
     Shelf(Shelf),
     Pane(Pane),
 }
@@ -78,13 +74,8 @@ impl Tool {
         Tool::Pane(Pane::Terminal),
         Tool::Pane(Pane::Browser),
     ];
-    /// Who works on it, and where.
-    pub const PROJECT: &[Tool] = &[
-        Tool::Shelf(Shelf::Skills),
-        Tool::Shelf(Shelf::Servers),
-        Tool::Team,
-        Tool::Machines,
-    ];
+    /// What its agents have at hand. They are in the column at the right, with who works on it.
+    pub const PROJECT: &[Tool] = &[Tool::Shelf(Shelf::Skills), Tool::Shelf(Shelf::Servers)];
     /// What is written of it, by what it is.
     pub const DOCS: &[Tool] = &[
         Tool::Shelf(Shelf::Decisions),
@@ -98,8 +89,6 @@ impl Tool {
         match self {
             Tool::Inbox => "inbox",
             Tool::Board => "board",
-            Tool::Team => "team",
-            Tool::Machines => "machines",
             Tool::Shelf(shelf) => shelf.slug(),
             Tool::Pane(pane) => crate::panel::slug(pane),
         }
@@ -241,7 +230,6 @@ impl Row {
             Row::Part { part, .. } => match part {
                 Part::Code => "part-code".into(),
                 Part::Docs => "part-docs".into(),
-                Part::Project => "part-project".into(),
                 Part::Talks => "part-talks".into(),
             },
             Row::Tool { tool, .. } => format!("{TOOL}{}", tool.slug()),
@@ -512,7 +500,7 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
             folded: false,
         };
         // Read now and then, and long: it opens when asked for.
-        let shut = matches!(part, Part::Docs | Part::Project);
+        let shut = part == Part::Docs;
         let is = everything && look.folds.get(&row.key()).copied().unwrap_or(shut);
         if let Row::Part { folded, .. } = &mut row {
             *folded = is;
@@ -556,11 +544,7 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
     }
     // The ones that ask are right under it, a press from their question.
     out.extend(waiting);
-    for (name, tools) in [
-        (Part::Code, Tool::CODE),
-        (Part::Docs, Tool::DOCS),
-        (Part::Project, Tool::PROJECT),
-    ] {
+    for (name, tools) in [(Part::Code, Tool::CODE), (Part::Docs, Tool::DOCS)] {
         if everything && part(&mut out, name) {
             out.extend(tools.iter().map(|tool| Row::Tool {
                 tool: *tool,

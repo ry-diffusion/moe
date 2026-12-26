@@ -48,6 +48,11 @@ impl TaskItem {
     pub fn runs_on(&self, name: &str) -> bool {
         self.host.as_deref() == Some(name)
     }
+
+    /// How far it is, in hundredths, when it says so.
+    pub fn percent(&self) -> Option<u8> {
+        self.progress.as_ref()?.fraction().map(|f| (f.clamp(0.0, 1.0) * 100.0) as u8)
+    }
 }
 
 /// A task as the list of the machines says it.
@@ -60,6 +65,9 @@ pub struct OnMachine {
     pub waits: bool,
     /// What it waits for ([`crate::machines::task_wait`]).
     pub wait: Option<&'static str>,
+    /// Seconds it has run, and how far it is in hundredths when it says so; `None` while it waits.
+    pub secs: Option<i64>,
+    pub percent: Option<u8>,
 }
 
 /// One queue as the item sums it up: `Build 2/3`, `Test 1 waiting`, `Deploy ✓ 3 min`.
@@ -144,7 +152,7 @@ impl TasksView {
         let short = |label: &str| label.strip_suffix(name).and_then(|l| l.strip_suffix(" · ")).unwrap_or(label).to_string();
         let one = |t: &TaskItem| {
             let waits = t.state == State::Queued;
-            OnMachine { label: short(&t.label), card: t.card, session: t.session.clone(), waits, wait: waits.then(|| crate::machines::task_wait(t.why.as_ref())) }
+            OnMachine { label: short(&t.label), card: t.card, session: t.session.clone(), waits, wait: waits.then(|| crate::machines::task_wait(t.why.as_ref())), secs: (!waits).then_some(t.secs), percent: (!waits).then(|| t.percent()).flatten() }
         };
         all.map(one).collect()
     }

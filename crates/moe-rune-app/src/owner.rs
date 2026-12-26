@@ -17,7 +17,7 @@ use moe_host::actor::HostHandle;
 use moe_host::orchestra::state::WindowQuiet;
 use moe_host::store;
 use moe_i18n::{I18n, Lang};
-use moe_rune::app::{Connection, State, app, limit_pictures};
+use moe_rune::app::{Connection, State, app, limit_pictures, see_through};
 use moe_rune::watch::{Place, Seen};
 
 /// Owns the store and shows it.
@@ -283,7 +283,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let looks = Arc::new(Looks::default());
     accompany(&mut state, host.clone(), looks.clone());
     let mut typed = typed(host);
-    let app = limit_pictures(app(state))
+    let app = see_through(limit_pictures(app(state)))
         .args([])
         .on_window_key(move |_| typed())
         .on_window_focus({

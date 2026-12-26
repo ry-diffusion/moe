@@ -2,8 +2,8 @@
 //! box and the row under it. The caller brings the words and what each part does.
 
 use rune::{
-    Color, El, Icon, Image, PointerEvent, Shadow, SurfaceFit, TextStyle, Tx, Vec2, col, el, icon,
-    row, text,
+    Color, Easing, El, Icon, Image, LoopSpec, PointerEvent, Shadow, SurfaceFit, TextStyle, Tx,
+    Vec2, col, el, icon, row, text,
 };
 use rune_kit::{
     Button, HoverCard, IconButton, IconButtonVariant, Kit, Placement, PopupItem, PopupList,
@@ -14,11 +14,15 @@ use crate::button::{pressable, quiet, springy};
 use crate::check::CUT;
 use crate::floating::box_surface;
 use crate::icons;
-use crate::motion::{grow, grow_last, moves};
+use crate::motion::{fade, grow, grow_last, moves};
 use crate::values::*;
 
 /// How many lines the box shows before it scrolls.
 const LINES: usize = 12;
+
+/// How much of the main colour the ground of the box takes while something goes on, and the least of it that is filled.
+const GOING_FILL: f32 = 0.45;
+const GOING_LEAST: f32 = 0.03;
 
 /// How a button of the box is dressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,10 +101,11 @@ pub fn words(k: &Kit, area: TextArea) -> El {
 }
 
 /// The box: what is attached, and under it the row with the field between its buttons. With `many` lines the buttons stay beside the last one.
-/// `over`: files are being dragged over it.
+/// `over`: files are being dragged over it. `going`: something the conversation waits for goes on, and how far it is when that is known.
 pub fn frame(
     k: &Kit,
     over: bool,
+    going: Option<Option<f32>>,
     many: bool,
     attached: Option<El>,
     before: Option<El>,
@@ -144,11 +149,52 @@ pub fn frame(
         box_surface(k, frame.border(LINE, c.border_base))
     };
     let frame = frame
+        .children(going.map(|of| filled(k, of, look.composer_radius)))
         .children(attached.map(|a| a.px(SP_3).pt(SP_3).pb(SP_1)))
         .child(line);
     match drop {
         Some(s) => frame.shadow(s.y, s.blur, s.color),
         None => frame,
+    }
+}
+
+/// The ground of the box as a progress bar: filled up to where the work is, or with a light that passes when nobody knows how far that is.
+fn filled(k: &Kit, of: Option<f32>, radius: f32) -> El {
+    let ink = roles(k).primary_container.alpha(GOING_FILL);
+    let window = row()
+        .key("composer-going")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .clip_rounded(radius)
+        .transition(fade())
+        .inert()
+        .a11y_hidden();
+    match of {
+        Some(of) => window.child(
+            el().key("far")
+                .h_full()
+                .w_frac(of.clamp(GOING_LEAST, 1.0))
+                .radius(radius)
+                .fill(ink)
+                .motion(moves(k).slow()),
+        ),
+        None if moves(k).reduced => window.child(el().w_full().h_full().fill(ink)),
+        None => {
+            let clear = ink.alpha(0.0);
+            window.child(
+                el().key("passes")
+                    .w_full()
+                    .h_full()
+                    .linear_gradient(
+                        std::f32::consts::FRAC_PI_2,
+                        [(0.0, clear), (0.5, ink), (1.0, clear)],
+                    )
+                    .looping(
+                        LoopSpec::slide(2.4, [-1.0, 0.0], [1.0, 0.0])
+                            .easing(Easing::LINEAR)
+                            .fps(LOOP_RATE),
+                    ),
+            )
+        }
     }
 }
 

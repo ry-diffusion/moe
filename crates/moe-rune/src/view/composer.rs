@@ -102,14 +102,23 @@ pub(super) fn composer(
     .help(i.t("attach"));
     let pieces = pieces(s, k, draft);
     let attached = (!pieces.is_empty()).then(|| look::attached(pieces));
-    let frame = look::frame(k, s.over_box, many, attached, Some(add), field, after)
-        .key("composer")
-        .on_drop_hover(|s: &mut State, over, _| s.over_box = over)
-        .on_drop_files(|s: &mut State, paths: &[PathBuf], tx| {
-            s.over_box = false;
-            let all = paths.iter().cloned().map(Source::Path);
-            attach::attach(s, tx.clock(), all.collect());
-        });
+    let frame = look::frame(
+        k,
+        s.over_box,
+        super::chin::going_on(s),
+        many,
+        attached,
+        Some(add),
+        field,
+        after,
+    )
+    .key("composer")
+    .on_drop_hover(|s: &mut State, over, _| s.over_box = over)
+    .on_drop_files(|s: &mut State, paths: &[PathBuf], tx| {
+        s.over_box = false;
+        let all = paths.iter().cloned().map(Source::Path);
+        attach::attach(s, tx.clock(), all.collect());
+    });
     let asked = ask::asked(s, k, &Known::new(s, id));
     let asked = asked.map(|card| look::above(card));
     let sleeps = super::chin::sleeps(s, k, id);

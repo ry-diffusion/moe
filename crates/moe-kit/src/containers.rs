@@ -1,19 +1,44 @@
 //! Card, list row, header, empty state and error state.
 
-use rune::{Align, Color, El, Icon, col, el, icon, row, text};
+use rune::{Align, Color, El, Icon, SystemMaterial, col, el, icon, row, text};
 use rune_kit::{Kit, State};
 
 use crate::button::pressable;
 use crate::motion::{moves, shake};
 use crate::values::{
-    DOT, EMPTY_SHAPE, GLYPH_LG, IC_MD, RAD_LG, RAD_MD, RAD_ROW, RAD_XS, ROW_LIST, ROW_TWO, SHEET_GAP, SP_1,
-    SP_2, SP_3, SP_4, roles,
+    DOT, EMPTY_SHAPE, FILM, GLYPH_LG, IC_MD, RAD_LG, RAD_MD, RAD_ROW, RAD_XS, ROW_LIST, ROW_TWO,
+    SHEET_GAP, SP_1, SP_2, SP_3, SP_4, roles,
 };
 
 /// The corners of one line of a segmented list: large at the two ends of it, small between two lines (`ListItem.kt`, androidx).
 pub fn segment(first: bool, last: bool) -> [f32; 4] {
     let of = |end| if end { RAD_MD } else { RAD_XS };
     [of(first), of(first), of(last), of(last)]
+}
+
+/// The ground of the window around the sheet. With `glass` it is the system's own, which shows what is behind the window, under a film of the
+/// theme's colour: what is written on it has to be read over any picture. Where the system has none, both are the plain colour.
+pub fn shell(k: &Kit, glass: bool) -> El {
+    let shell = row().key("window").w_full().h_full().fill(k.c.bg_deep);
+    if !glass {
+        return shell;
+    }
+    let film = if k.dark { FILM.0 } else { FILM.1 };
+    let film = el()
+        .key("film")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(k.c.bg_deep.alpha(film))
+        .a11y_hidden();
+    shell.system_material(SystemMaterial::Sidebar).child(film)
+}
+
+/// What lies on the [`shell`] has no colour of its own, or nothing would be seen through it. A phone has no shell.
+pub fn on_shell(k: &Kit, part: El) -> El {
+    if crate::nav::width(k) == crate::nav::Width::Compact {
+        part.fill(k.c.bg_deep)
+    } else {
+        part
+    }
 }
 
 /// The page: a sheet with large corners over the window's own colour. `alone`: there is nothing at its left.
