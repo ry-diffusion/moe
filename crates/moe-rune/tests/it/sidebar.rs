@@ -139,6 +139,52 @@ fn up() -> Link {
     Link::Connected { head_seq: 1 }
 }
 
+/// Card MOE-1315: the ⋯ of a project at rest was drawn over the time of its last answer.
+#[test]
+fn the_time_of_a_still_project_is_beside_its_menu_and_never_under_it() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(&host);
+    for n in 0..48 {
+        let mut one = moe_rune::fixture::session(n);
+        one.status = SessionStatus::Idle;
+        // The time in the row of a project is the one of its orchestrator.
+        if let Some(place) = one.place.as_mut().filter(|_| n == 0) {
+            place.role = "coordinator".into();
+        }
+        host.emit(Event::SessionUpserted { session: one });
+    }
+    run(&mut rt, 1.0);
+    let look = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        let is_more = |e: &&ElementInfo| {
+            let key = e.key.as_deref().unwrap_or_default();
+            !e.exiting && key.starts_with("project-more-")
+        };
+        let mut times = 0;
+        for more in all.iter().filter(is_more) {
+            let [x, y, w, h] = more.rect;
+            // What the page beside the list says at the same height is not of the row.
+            let row = |e: &&ElementInfo| {
+                let mid = e.rect[1] + e.rect[3] / 2.0;
+                let of_row = e.rect[0] < x + w && y < mid && mid < y + h;
+                !e.exiting && e.text.is_some() && of_row
+            };
+            for words in all.iter().filter(row) {
+                let end = words.rect[0] + words.rect[2];
+                assert!(end <= x + 0.5, "{:?} is under {:?}", words.text, more.key);
+                times += usize::from(x - end < h);
+            }
+        }
+        times
+    };
+    assert!(look(&rt) > 0, "no project says when it last answered");
+    // The same with the pointer on a row.
+    let [x, y, _, h] = get(&rt, A).unwrap().rect;
+    rt.pointer_move(x + h, y + h / 2.0);
+    run(&mut rt, 1.0);
+    look(&rt);
+}
+
 #[test]
 fn a_session_is_opened_with_the_keyboard_alone_and_rows_open_and_close_with_the_arrows() {
     let mut rt = open(&TestHost::new(Scenario::Ready));

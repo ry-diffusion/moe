@@ -1,6 +1,6 @@
 # 0190. Agents drive a web view of their own, which goes only to this computer
 
-Status: accepted (2026-12-26). Card MOE-1289.
+Status: accepted (2026-12-26). Card MOE-1289. The engine changes with 0194; the rest of it stays.
 
 ## Context
 

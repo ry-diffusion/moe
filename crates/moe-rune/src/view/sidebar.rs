@@ -13,9 +13,9 @@ use moe_kit::tree::{
     project_mark, tree_note, tree_row, working_dot,
 };
 use moe_kit::{
-    BAR_GAP, BAR_H, BAR_LEFT, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_MD, IC_MD,
-    LINE, PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width,
-    code_pill, icons, roles, width,
+    BAR_GAP, BAR_H, BAR_LEFT, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_MD, IC_MD, LINE, PROJECT_ICON,
+    ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width, code_pill, icons, roles,
+    width,
 };
 use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
@@ -708,12 +708,12 @@ fn draw(
             said.extend(branch.map(String::from));
             // Close to the buttons.
             let branch = branch.map(|b| on_hover(branch_button(s, k, path, b)).mr(-SP_2));
-            let parts = [
+            let ways = [
                 board_in(s, k, path).map(on_hover),
                 new_in(s, k, path).map(on_hover),
-                more_button(s, k, line),
             ];
-            let parts = parts.into_iter().flatten();
+            let ways = row().items_center().children(ways.into_iter().flatten());
+            let more = more_button(s, k, line);
             // At work, its dot says so; at rest, the time does (`moe-ui`, `sidebar.rs`, `project_row`).
             let ago = ago.clone().filter(|_| *own != Mark::Working).map(|words| {
                 let ago = text(words).font(k.ty.small).color(k.c.text_faint).nowrap();
@@ -725,12 +725,14 @@ fn draw(
                     off_hover(ago)
                 }
             });
-            let actions = row().items_center().children(parts);
             if s.over.as_ref() == Some(path) {
+                let actions = row().items_center().child(ways).children(more);
                 end.extend(ago.into_iter().chain(branch).chain([actions]));
             } else {
+                // The ⋯ is always there, so the time has a place before it; only what comes with the pointer is over the time.
                 let rest = row().items_center().justify_end().children(ago);
-                end.push(rest.child(actions.pin(None, Some(0.0), Some(0.0), Some(0.0))));
+                let rest = rest.child(ways.pin(None, Some(0.0), Some(0.0), Some(0.0)));
+                end.push(row().items_center().child(rest).children(more));
             }
             let of = key.clone();
             let folds = i.t(if *folded {
