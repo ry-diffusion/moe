@@ -62,6 +62,13 @@ on = "local"
 needs = "mac-build"
 cmd = "./bundle.sh ${args}"
 
+# The same, from the programs `mac-build` already brought to target/mac-build, wherever it ran: nothing is compiled here.
+[[task]]
+name = "assemble"
+queue = "other"
+on = "local"
+cmd = "MOE_PREBUILT=1 ./bundle.sh ${args}"
+
 # The old name, for one cycle: remove it after the next release.
 [[task]]
 name = "bundle-remote"
