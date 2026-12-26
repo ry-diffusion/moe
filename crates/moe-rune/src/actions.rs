@@ -111,7 +111,7 @@ const GITHUB_HERE: Need = Need {
     shown: true,
 };
 const BEFORE: Need = Need {
-    met: |s| !s.model.back.is_empty(),
+    met: |s| !s.model.back.is_empty() || panel::page(s).is_some(),
     why: "act-no-back",
     shown: false,
 };
@@ -1005,11 +1005,10 @@ pub static ACTIONS: &[Action] = &[
         "board-decisions",
         Group::Board,
         "",
-        &["board-pages"],
+        &["board-decisions"],
         &[BOARD],
-        |s, tx| sheets::turn(s, tx.clock(), !s.sheets.decisions),
-    )
-    .on(|s| s.sheets.decisions),
+        |s, tx| sheets::show(s, tx.clock(), Surface::Decisions),
+    ),
     act(
         "board-queue",
         Group::Board,
@@ -1922,7 +1921,9 @@ pub static ACTIONS: &[Action] = &[
         &["back"],
         &[BEFORE],
         |s, tx| {
-            s.send(tx.clock(), Event::Back);
+            if !panel::leave_page(s) {
+                s.send(tx.clock(), Event::Back);
+            }
         },
     ),
     act(

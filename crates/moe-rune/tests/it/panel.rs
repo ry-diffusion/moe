@@ -23,37 +23,53 @@ fn at(b: &Bare, pane: Pane) -> Placement {
 fn a_pane_opens_comes_in_sight_and_closes_with_the_same_action() {
     let mut b = opened();
     b.act("panel-terminal");
-    b.act("panel-changes");
-    assert!(is_visible(&b, Pane::Changes) && !is_visible(&b, Pane::Terminal));
+    b.act("panel-activity");
+    assert!(is_visible(&b, Pane::Activity) && !is_visible(&b, Pane::Terminal));
     b.act("panel-terminal");
     assert!(is_visible(&b, Pane::Terminal), "its tab comes in sight");
     b.act("panel-terminal");
     assert_eq!(at(&b, Pane::Terminal), Placement::Closed);
-    assert!(is_visible(&b, Pane::Changes));
+    assert!(is_visible(&b, Pane::Activity));
 }
 
 #[test]
 fn a_pane_goes_where_it_is_told_and_back() {
     let mut b = opened();
     b.act("panel-terminal");
-    b.act("panel-tasks");
+    b.act("panel-activity");
     for (id, to) in [
         ("panel-popup", Placement::Popup),
         ("panel-tile", Placement::Tile),
         ("panel-dock", Placement::Dock),
     ] {
         b.act(id);
-        assert_eq!(at(&b, Pane::Tasks), to, "{id}: the one touched last");
+        assert_eq!(at(&b, Pane::Activity), to, "{id}: the one touched last");
         assert_eq!(at(&b, Pane::Terminal), Placement::Dock, "{id}");
     }
     b.act("panel-split");
-    assert!(is_visible(&b, Pane::Tasks) && is_visible(&b, Pane::Terminal));
+    assert!(is_visible(&b, Pane::Activity) && is_visible(&b, Pane::Terminal));
     b.act("panel-hide");
-    assert!(!is_visible(&b, Pane::Tasks) && !is_visible(&b, Pane::Terminal));
+    assert!(!is_visible(&b, Pane::Activity) && !is_visible(&b, Pane::Terminal));
     b.act("panel-hide");
-    assert!(is_visible(&b, Pane::Tasks) && is_visible(&b, Pane::Terminal));
+    assert!(is_visible(&b, Pane::Activity) && is_visible(&b, Pane::Terminal));
     b.act("panel-close");
-    assert_eq!(at(&b, Pane::Tasks), Placement::Closed);
+    assert_eq!(at(&b, Pane::Activity), Placement::Closed);
+}
+
+#[test]
+fn a_page_takes_the_place_of_the_conversation_and_leaves_its_panes_as_they_were() {
+    let mut b = opened();
+    b.act("panel-terminal");
+    b.act("panel-changes");
+    assert!(is_visible(&b, Pane::Changes) && !is_visible(&b, Pane::Terminal));
+    b.act("panel-tasks");
+    assert!(is_visible(&b, Pane::Tasks) && !is_visible(&b, Pane::Changes));
+    b.act("nav-back");
+    assert!(!is_visible(&b, Pane::Tasks) && is_visible(&b, Pane::Terminal));
+    b.act("panel-changes");
+    // What is asked for elsewhere is what is seen.
+    b.send(Event::Open("s0".into()));
+    assert!(!is_visible(&b, Pane::Changes) && is_visible(&b, Pane::Terminal));
 }
 
 #[test]

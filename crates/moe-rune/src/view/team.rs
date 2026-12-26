@@ -1,9 +1,10 @@
 //! Who works on the project the list is of, and the machines they work on: the column at the right, while there is room for it.
 
+use moe_core::machines::wait_words;
 use moe_kit::controls::Tone;
 use moe_kit::group as look;
 use moe_kit::icons;
-use moe_kit::tree::{dot, working_dot};
+use moe_kit::tree::{dot, tree_note, working_dot};
 use moe_proto::{MachineWorkers, PlanStatus, SessionInfo};
 use rune::{El, ScrollSpec, Tx, el};
 use rune_kit::Kit;
@@ -16,6 +17,9 @@ use crate::model::Event;
 use crate::settings::{Page, form};
 use crate::tree::{Mark, Tab, archived, hidden, in_chats, mark, project_of};
 use crate::writes::orchestrates;
+
+/// How many tasks of a machine are listed.
+const TASKS: usize = 6;
 
 pub(super) fn shows(s: &State, window: (f32, f32)) -> bool {
     let m = &s.model;
@@ -78,6 +82,27 @@ fn machine(s: &State, k: &Kit, m: &MachineWorkers) -> El {
         .on_press(|s: &mut State, tx: &mut Tx| form::open(s, tx.clock(), Some(Page::Machines)))
 }
 
+/// What runs on a machine and then what waits there, with why.
+fn queue(s: &State, k: &Kit, m: &MachineWorkers) -> Vec<El> {
+    let i = &s.i18n;
+    let mut all: Vec<_> = m.tasks.iter().collect();
+    all.sort_by_key(|t| t.waits);
+    let rest = all.len().saturating_sub(TASKS);
+    let lines = all.iter().take(TASKS).map(|t| {
+        let id = if t.waits {
+            "set-machines-queued"
+        } else {
+            "set-machines-running"
+        };
+        let said = i.ta(id, &[("task", t.name.as_str().into())]);
+        let why = t.wait.as_deref().and_then(|w| wait_words(i, w));
+        let said: Vec<String> = [Some(said), why].into_iter().flatten().collect();
+        tree_note(k, said.join(" · "))
+    });
+    let more = (rest > 0).then(|| tree_note(k, i.ta("agents-more", &[("n", rest.into())])));
+    lines.chain(more).collect()
+}
+
 pub(super) fn column(s: &State, k: &Kit) -> El {
     let project = s.model.focused().unwrap_or_default();
     let mut rows: Vec<El> = team(s, project)
@@ -85,7 +110,7 @@ pub(super) fn column(s: &State, k: &Kit) -> El {
         .map(|(i, is)| mate(s, k, i, is))
         .collect();
     if rows.is_empty() {
-        rows.push(moe_kit::tree::tree_note(k, s.i18n.t("team-none")));
+        rows.push(tree_note(k, s.i18n.t("team-none")));
     }
     let machines = s
         .model
@@ -96,7 +121,10 @@ pub(super) fn column(s: &State, k: &Kit) -> El {
         .unwrap_or_default();
     if !machines.is_empty() {
         rows.push(look::part(k, s.i18n.t("set-machines-page")));
-        rows.extend(machines.iter().map(|m| machine(s, k, m)));
+        for m in machines {
+            rows.push(machine(s, k, m));
+            rows.extend(queue(s, k, m));
+        }
     }
     look::members(k, s.i18n.t("act-board-team"), rows)
         .key("team")

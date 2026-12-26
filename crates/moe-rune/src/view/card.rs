@@ -498,8 +498,8 @@ enum Part {
 }
 
 const PARTS: [(Part, &str, &str); 3] = [
-    (Part::Checks, "card-checks", "card-no-checks"),
     (Part::Decisions, "card-decisions", "card-no-decisions"),
+    (Part::Checks, "card-checks", "card-no-checks"),
     (Part::History, "card-history", "card-no-history"),
 ];
 
@@ -540,18 +540,25 @@ fn log(s: &State, k: &Kit, id: i64, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
             if known { &e.kind } else { "note" }
         ))
     };
+    let council = s.model.sheets.council.shown().into_iter().flatten();
+    let council: Vec<_> = council.filter(|d| d.card == Some(id)).collect();
     let parts = PARTS.map(|(part, name, none)| {
         // The last thing that happened is the one that is looked for.
         let lines: Vec<El> = all
             .iter()
             .rev()
             .filter(|e| part_of(e) == Some(part))
+            // The council's own are whole, and can be overturned.
+            .filter(|e| council.is_empty() || e.kind != "council")
             .map(|e| {
                 let failed = e.kind == "error" || e.text.contains("failed");
                 let failed = part == Part::Checks && failed;
                 look::logged(k, ago(s, e.at), kind(e), e.text.clone(), failed)
             })
             .collect();
+        let whole = council.iter().filter(|_| part == Part::Decisions);
+        let whole = whole.map(|d| super::sheets::decided(s, k, d));
+        let lines: Vec<El> = whole.chain(lines).collect();
         let none = lines.is_empty().then(|| {
             let none = text(i.t(none)).font(k.ty.small);
             none.color(k.c.text_faint).wrap().w_full()

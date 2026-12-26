@@ -266,7 +266,7 @@ fn the_base_branch_is_picked_and_the_sheet_closes() {
 fn a_decision_of_the_council_is_overturned_here_or_elsewhere() {
     let (host, mut w) = board(Scenario::Board);
     w.act("board-decisions");
-    assert!(w.sheets.decisions);
+    assert_eq!(w.surface, Some(Surface::Decisions));
     let over = |w: &Bare| {
         let all = w.model.sheets.council.shown().unwrap();
         all.iter().map(|d| (d.id, d.overturned)).collect::<Vec<_>>()
@@ -291,8 +291,6 @@ fn a_decision_of_the_council_is_overturned_here_or_elsewhere() {
     w.act("board-decisions");
     w.send(Event::Write(Command::CouncilOverturn { decision: 2 }));
     assert_eq!(over(&w), [(2, true), (1, true)]);
-    w.act("board-decisions");
-    assert!(!w.sheets.decisions, "the cards are back");
 }
 
 #[test]
@@ -358,9 +356,9 @@ fn another_project_has_nothing_of_the_one_before() {
     w.surface = None;
     w.at_row = Some("project-/exemplo/proj-b".into());
     w.act("board-open");
-    assert!(!w.sheets.decisions);
     w.act("board-rules");
     assert!(w.model.sheets.watchers.shown().is_none());
+    assert!(w.model.sheets.council.shown().is_none());
 }
 
 #[test]

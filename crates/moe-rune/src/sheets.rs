@@ -368,8 +368,6 @@ impl Model {
 /// What is typed and chosen in the sheets.
 #[derive(Default)]
 pub struct Form {
-    /// The decisions are on the page of the board, in the place of the cards.
-    pub decisions: bool,
     pub watch: Watch,
     pub rules: Rules,
     pub(crate) migrate: Migrate,
@@ -449,6 +447,7 @@ fn read(s: &mut State, now: f64, open: Surface) {
         Surface::Base => vec![settings, Read::Branches(of)],
         Surface::Rules => vec![Read::Rules(of)],
         Surface::Watch => vec![Read::Watchers(of)],
+        Surface::Decisions => vec![Read::Council(of.clone()), Read::Adrs(of)],
         Surface::Adr(number) => vec![Read::Adr(of, number)],
         _ => vec![],
     };
@@ -466,15 +465,6 @@ pub(crate) fn show(s: &mut State, now: f64, open: Surface) {
     }
     s.surface = Some(open);
     read(s, now, open);
-}
-
-/// The cards or the decisions.
-pub(crate) fn turn(s: &mut State, now: f64, decisions: bool) {
-    s.sheets.decisions = decisions;
-    if let Some(of) = s.model.board.clone().filter(|_| decisions) {
-        s.send(now, Event::Again(Read::Council(of.clone())));
-        s.send(now, Event::Again(Read::Adrs(of)));
-    }
 }
 
 /// What the sheets do when an answer comes: the rules go in their box, and what was sent and taken leaves its own.

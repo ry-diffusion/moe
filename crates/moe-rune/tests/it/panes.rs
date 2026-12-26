@@ -186,7 +186,7 @@ fn the_list_of_changes_is_read_again_when_the_pane_comes_back() {
     let (mut b, host) = on(Scenario::Ready, "panel-changes");
     let files = |b: &Bare| b.model.panes.changes.shown().unwrap().files.len();
     let before = files(&b);
-    b.act("panel-close");
+    b.act("panel-changes");
     // Somebody else commits while nobody looks, well inside the pace of the reads.
     host.write(&Command::CommitChanges {
         session_id: "s0".into(),
@@ -392,6 +392,7 @@ fn another_conversation_does_not_throw_away_what_was_written_in_the_file_of_the_
         "the one of another project is not here"
     );
     b.send(Event::Open("s0".into()));
+    b.act("panel-tasks");
     b.wait(0.1);
     assert_eq!(b.tasks_file(), Some(MINE));
     assert!(b.save_tasks(MINE));

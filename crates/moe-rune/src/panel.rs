@@ -38,6 +38,26 @@ pub struct Panels {
     at: Option<Pane>,
     /// It was just shown: its tab comes into sight.
     fresh: Option<Pane>,
+    /// It is in the place of the conversation and its panes.
+    page: Option<Pane>,
+}
+
+/// These are about the project as a whole, so each is a page and not a pane.
+fn is_page(pane: Pane) -> bool {
+    matches!(pane, Pane::Changes | Pane::Tasks)
+}
+
+/// The page over the conversation.
+pub fn page(s: &State) -> Option<Pane> {
+    let there = s.model.open.is_some() && !covered(s);
+    s.panels.page.filter(|_| there)
+}
+
+/// The conversation comes back. Whether there was a page.
+pub(crate) fn leave_page(s: &mut State) -> bool {
+    let was = page(s).is_some();
+    s.panels.page = None;
+    was
 }
 
 fn entry(pane: Pane) -> Option<&'static (Pane, &'static str, &'static Icon)> {
@@ -62,7 +82,8 @@ pub(crate) fn covered(s: &State) -> bool {
 
 /// The panes of the conversation on screen, when it is there.
 pub fn layout(s: &State) -> Option<&Layout> {
-    let open = s.model.open.as_ref().filter(|_| !covered(s))?;
+    let covered = covered(s) || page(s).is_some();
+    let open = s.model.open.as_ref().filter(|_| !covered)?;
     s.panels.of.get(open)
 }
 
@@ -72,11 +93,16 @@ pub fn layout_mut(s: &mut State) -> Option<&mut Layout> {
 }
 
 pub fn is_visible(s: &State, pane: Pane) -> bool {
-    layout(s).is_some_and(|l| l.visible(pane))
+    page(s) == Some(pane) || layout(s).is_some_and(|l| l.visible(pane))
 }
 
 /// Opens it, or brings it in sight where it is.
 pub fn show(s: &mut State, pane: Pane) {
+    if is_page(pane) {
+        s.panels.page = Some(pane);
+        return;
+    }
+    s.panels.page = None;
     let Some(l) = layout_mut(s) else { return };
     if l.is_popup(pane) {
         l.raise_popup(pane);
@@ -97,6 +123,10 @@ pub fn toggle(s: &mut State, pane: Pane) {
 }
 
 pub fn close(s: &mut State, pane: Pane) {
+    if page(s) == Some(pane) {
+        s.panels.page = None;
+        return;
+    }
     if let Some(l) = layout_mut(s) {
         l.close_pane(pane);
     }

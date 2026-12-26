@@ -311,14 +311,12 @@ fn one_project_has_its_parts_in_order_and_nothing_of_another() {
         at.unwrap_or_else(|| panic!("no {key} in {keys:?}"))
     };
     let order = [
+        "go-board",
         "part-waiting",
         "session-s2",
         "project-/exemplo/proj-a",
-        "session-s6",
-        "part-tools",
-        "go-board",
-        "go-team",
         "part-talks",
+        "session-s6",
         "session-s0",
     ]
     .map(at);
@@ -329,6 +327,6 @@ fn one_project_has_its_parts_in_order_and_nothing_of_another() {
     // A filter that finds nothing says so, instead of names of parts with nothing under them.
     s.focus = Some("/exemplo/proj-d".into());
     assert!(s.rows(Filter::Waiting, Tab::Code).is_empty());
-    assert_eq!(s.all()[0].key(), "project-/exemplo/proj-d");
-    assert_eq!(s.all()[0].folded(), None);
+    assert_eq!(s.all()[1].key(), "project-/exemplo/proj-d");
+    assert_eq!(s.all()[1].folded(), None);
 }

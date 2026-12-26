@@ -18,13 +18,13 @@ headless-ui-linux = { max-threads = 6 }
 
 # The long tests start first (card MOE-1187): nothing waits for them at the end. The run-alone group below is before even these.
 [[profile.default.overrides]]
-filter = 'test(=headless::every_state_is_drawn) | test(frame_cost_700_sessions_long_transcript) | (package(moe-snapshot) & test(render::))'
+filter = 'test(every_state_is_drawn) | test(frame_cost_700_sessions_long_transcript) | (package(moe-snapshot) & test(render::))'
 priority = 50
 
 # It draws its scenes in parallel.
 [[profile.default.overrides]]
-filter = 'package(moe-rune) & test(=headless::every_state_is_drawn)'
-threads-required = 4
+filter = 'package(moe-rune) & test(every_state_is_drawn)'
+threads-required = 2
 
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "linux")'

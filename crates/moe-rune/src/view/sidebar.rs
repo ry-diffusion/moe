@@ -3,9 +3,10 @@
 use std::borrow::Cow;
 
 use moe_core::code;
-use moe_kit::button::quiet;
+use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
+use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::motion::still;
 use moe_kit::tree::{
     Drop, Glyph, Of, Sign, Tile, TreeRow, caret, caret_button, group_tile, off_hover, on_hover,
@@ -20,7 +21,7 @@ use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
     memo, row, text,
 };
-use rune_kit::{Button, Kit};
+use rune_kit::{Button, IconButton, Kit};
 
 use super::board::board_in;
 use super::project::{branch_button, branch_of, more_button, more_of};
@@ -33,7 +34,7 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{Filter, Mark, Part, Row, Tab, Times, Tool, drop_on, folder, unix_now};
+use crate::tree::{Filter, Mark, Part, Row, TOOL, Tab, Times, Tool, drop_on, folder, unix_now};
 
 const FILTER: &str = "filter";
 const TREE: &str = "sessions";
@@ -277,6 +278,12 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         words = format!("{words} · {}", i.t(only));
     }
     let (font, kit) = (k.ty.text_small, k.clone());
+    let plain = text(words.clone())
+        .font(font)
+        .color(k.c.text_muted)
+        .truncate()
+        .shrink()
+        .px(SP_1);
     let look = Button::new(words.clone())
         .label_with(move |_, ink| {
             row()
@@ -286,13 +293,25 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(text(words).font(font).color(ink).truncate().shrink())
                 .child(caret(&kit, false))
         })
+        .on_press(|s: &mut State| s.toggle(Surface::Places));
+    let title = match of {
+        None => plain,
+        Some(path) => {
+            let trigger = quiet(k, "places", look)
+                .h(LEAD_MD)
+                .px(SP_1)
+                .min_w(0.0)
+                .shrink();
+            let trigger = trigger.help(i.t("rune-places"));
+            places(s, k, layer, path, trigger)
+        }
+    };
+    let filter = IconButton::new(&icons::DOTS_THREE)
+        .label(i.t("rune-filter"))
         .on_press(|s: &mut State| s.toggle(Surface::Filter));
-    let trigger = quiet(k, FILTER, look)
-        .h(LEAD_MD)
-        .px(SP_1)
-        .min_w(0.0)
-        .shrink();
-    let trigger = trigger.help(i.t("rune-filter"));
+    let filter = quiet_icon(k, FILTER, filter)
+        .size(GLYPH_MD, GLYPH_MD)
+        .help(i.t("rune-filter"));
     let at_work = (s.model.at_work > 0).then(|| {
         let words = i.ta("sb-running", &[("n", s.model.at_work.into())]);
         let words = text(words).font(k.ty.small).color(k.c.text_faint).nowrap();
@@ -311,9 +330,10 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .pb(SP_1)
         .items_center()
         .children(mark)
-        .child(action_menu(s, k, layer, Surface::Filter, FILTER, trigger))
+        .child(title)
         .child(el().grow(1.0))
         .children(at_work)
+        .child(action_menu(s, k, layer, Surface::Filter, FILTER, filter))
 }
 
 fn help(s: &State, k: &Kit) -> Option<El> {
@@ -496,6 +516,50 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
     })
 }
 
+fn tool_name(s: &State, tool: Tool) -> String {
+    match tool {
+        Tool::Board => s.i18n.t("board-title"),
+        Tool::Team => s.i18n.t("act-board-team"),
+        Tool::Pane(pane) => {
+            let name = crate::panel::about_pane(pane).map(|a| a.0.name(&s.i18n));
+            name.unwrap_or_default()
+        }
+    }
+}
+
+/// Everything there is of a project besides its conversations, under its name.
+fn places(s: &State, k: &Kit, layer: &mut Vec<El>, project: &str, trigger: El) -> El {
+    let choice = |tool: Tool| {
+        let icon = match tool {
+            Tool::Board => &icons::LIST_CHECKS,
+            Tool::Team => &icons::LAPTOP,
+            Tool::Pane(pane) => crate::panel::about_pane(pane).map_or(&icons::COLUMNS, |a| a.1),
+        };
+        Choice {
+            key: format!("{TOOL}{}", tool.slug()),
+            label: tool_name(s, tool),
+            lead: Some(rune::icon(icon, IC_MD).color(k.c.icon_muted)),
+            on: Some(shows_tool(s, tool)),
+            ..Choice::default()
+        }
+    };
+    let project = project.to_string();
+    pick_one(
+        k,
+        layer,
+        "places-menu",
+        Anchor::Trigger(trigger),
+        0.0,
+        s.surface == Some(Surface::Places),
+        Tool::ALL.map(choice).into(),
+        move |s: &mut State, at, tx: &mut Tx| {
+            s.surface = None;
+            go_to(s, tx, Tool::ALL[at], &project);
+        },
+        |s: &mut State| s.surface = None,
+    )
+}
+
 /// Whether what this row goes to is on screen.
 fn shows_tool(s: &State, tool: Tool) -> bool {
     match tool {
@@ -546,13 +610,6 @@ fn logo_of<'a>(s: &'a State, path: &str) -> Option<&'a rune::Image> {
 }
 
 /// The file of the icon of a pane.
-fn pane_icon(pane: moe_core::tiles::Pane) -> &'static str {
-    let icon = crate::panel::about_pane(pane).map(|a| a.1);
-    let mut all = icons::ALL.iter();
-    let of = all.find(|(_, i)| icon.is_some_and(|icon| std::ptr::eq(*i, icon)));
-    of.map_or("file-text", |(name, _)| name)
-}
-
 fn sign_of(mark: Mark) -> Option<Sign> {
     match mark {
         Mark::Quiet => None,
@@ -584,7 +641,6 @@ fn draw(
             let (words, more) = match part {
                 Part::Waiting => ("needs-you-toast", None),
                 Part::Talks => ("side-talks", new_in(s, k, project)),
-                Part::Tools => ("side-tools", None),
             };
             let look = TreeRow::new(Of::Section, i.t(words));
             // It is only a name: there is nothing to do to it.
@@ -592,14 +648,7 @@ fn draw(
                 .focusable(false);
         }
         Row::Tool { tool, waits, .. } => {
-            let (words, icon) = match tool {
-                Tool::Board => (i.t("board"), "columns"),
-                Tool::Team => (i.t("act-board-team"), "laptop"),
-                Tool::Pane(pane) => {
-                    let name = crate::panel::about_pane(*pane).map(|a| a.0.name(i));
-                    (name.unwrap_or_default(), pane_icon(*pane))
-                }
-            };
+            let (words, icon) = (tool_name(s, *tool), "list-checks");
             TreeRow {
                 calls: (*waits > 0).then(|| waits.to_string()),
                 ..TreeRow::new(Of::Place(icon), words)

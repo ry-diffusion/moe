@@ -244,6 +244,27 @@ fn framed(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane, head: 
     look::pane(k, format!("panel-{}-{key}", slug(pane)), head, inside)
 }
 
+/// A pane in the place of the conversation, with the name of its action over it.
+pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
+    let inside = body(s, k, layer, key, pane);
+    col()
+        .key(format!("page-{}-{key}", slug(pane)))
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .child(inside)
+}
+
+/// What closes the page, at the end of the bar.
+pub(super) fn page_close(s: &State, k: &Kit, pane: Pane) -> El {
+    let name = s.i18n.t("page-close");
+    let close = IconButton::new(&icons::X)
+        .label(name.clone())
+        .on_press(move |s: &mut State| panel::close(s, pane));
+    quiet_icon(k, "page-close", close).help(name)
+}
+
 /// The panes that float over the conversation, the last touched on top.
 pub(super) fn floating(
     s: &State,

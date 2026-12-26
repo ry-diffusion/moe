@@ -84,6 +84,8 @@ impl Drop for InUse {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Filter,
+    /// The places of the project the list is of.
+    Places,
     /// The menu of the actions that have no button.
     More,
     /// The menu of the open conversation.
@@ -137,6 +139,8 @@ pub enum Surface {
     Rules,
     Base,
     Watch,
+    /// What the council and the project decided, of every card.
+    Decisions,
     Adr(u32),
     /// Where all the sessions of a project go.
     Migrate,
@@ -448,6 +452,9 @@ impl State {
         let open = self.model.open.clone();
         let board = self.model.board.clone();
         let create = matches!(event, Event::Create);
+        if create || matches!(event, Event::Open(_) | Event::Board(_)) {
+            crate::panel::leave_page(self);
+        }
         // Its items have other places now.
         let reset = matches!(&event, Event::Arrived(env) if matches!(&env.event,
             Wire::TranscriptReset { session_id, .. } if Some(session_id) == open.as_ref()));
@@ -1158,6 +1165,12 @@ pub fn app(state: State) -> App<State> {
             ("board", |s| {
                 fixture::talk(s, Scenario::Board, fixture::board::opens);
             }),
+            ("board-columns", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::opens(s, now);
+                    s.board.columns = true;
+                });
+            }),
             ("board-long", |s| {
                 fixture::talk(s, Scenario::BoardLong, fixture::board::opens);
             }),
@@ -1221,13 +1234,13 @@ pub fn app(state: State) -> App<State> {
             ("panels", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| {
                     panel::show(s, Pane::Terminal);
-                    panel::show(s, Pane::Changes);
+                    panel::show(s, Pane::Activity);
                 });
             }),
             ("panels-apart", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| {
                     panel::show(s, Pane::Terminal);
-                    panel::show(s, Pane::Changes);
+                    panel::show(s, Pane::Side);
                     panel::place(s, Pane::Activity, Placement::Popup);
                     if let Some(l) = panel::layout_mut(s) {
                         l.toggle_side_split();

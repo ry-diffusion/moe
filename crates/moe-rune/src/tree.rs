@@ -46,8 +46,8 @@ pub enum Tab {
 pub enum Part {
     /// What waits for the person.
     Waiting,
+    /// Who works for it, and its other conversations.
     Talks,
-    Tools,
 }
 
 /// What a person goes to from the list of one project.
@@ -68,7 +68,7 @@ impl Tool {
         Tool::Team,
     ];
 
-    fn slug(self) -> &'static str {
+    pub fn slug(self) -> &'static str {
         match self {
             Tool::Board => "board",
             Tool::Team => "team",
@@ -208,7 +208,6 @@ impl Row {
             Row::Part { part, .. } => match part {
                 Part::Waiting => "part-waiting".into(),
                 Part::Talks => "part-talks".into(),
-                Part::Tools => "part-tools".into(),
             },
             Row::Tool { tool, .. } => format!("{TOOL}{}", tool.slug()),
         }
@@ -462,8 +461,8 @@ struct Under {
     recent: bool,
 }
 
-/// The list of one project: what waits for the person, its orchestrator with who works for it, the places to go to, and the
-/// conversations.
+/// The list of one project: its issues, what waits for the person, its orchestrator, and who works for it with the other conversations. Its
+/// other places are in the menu of its name.
 fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
     let everything = look.filter == Filter::All;
     let nothing = under.sessions.is_empty() && under.workers.is_empty();
@@ -490,6 +489,17 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
         .collect();
     waiting.extend(under.sessions.extract_if(.., calls));
     let mut out = Vec::new();
+    if everything {
+        let calls = |c: &&Card| c.lane == Lane::NeedsYou && c.project == path;
+        let cards = look
+            .cards
+            .map_or(0, |all| all.values().filter(calls).count());
+        out.push(Row::Tool {
+            tool: Tool::Board,
+            project: path.into(),
+            waits: cards,
+        });
+    }
     if !waiting.is_empty() {
         out.push(part(Part::Waiting));
         out.extend(waiting);
@@ -501,22 +511,10 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
     let layout = look.projects.and_then(|p| p.layout.as_ref());
     let slot = layout.map_or(Slot::Ungrouped, |l| l.slot_of(path));
     out.push(project_row(look, Some(slot), path, &mut under, false, true));
-    push_workers(look, &mut out, path.into(), workers);
-    if everything {
-        let calls = |c: &&Card| c.lane == Lane::NeedsYou && c.project == path;
-        let cards = look
-            .cards
-            .map_or(0, |all| all.values().filter(calls).count());
-        out.push(part(Part::Tools));
-        out.extend(Tool::ALL.map(|tool| Row::Tool {
-            tool,
-            project: path.into(),
-            waits: if tool == Tool::Board { cards } else { 0 },
-        }));
-    }
     // The last, because it is the one that grows.
-    if everything || !sessions.is_empty() {
+    if everything || !sessions.is_empty() || !workers.is_empty() {
         out.push(part(Part::Talks));
+        push_workers(look, &mut out, path.into(), workers);
         out.extend(sessions);
     }
     out

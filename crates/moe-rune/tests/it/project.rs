@@ -881,7 +881,7 @@ fn the_column_of_projects_goes_to_one_and_back_to_all() {
         "its orchestrator"
     );
     assert!(get(&rt, B).is_none(), "only one project");
-    for key in [A, "go-board", "go-changes", "team", "team-s1"] {
+    for key in [A, "go-board", "places", "team", "team-s1"] {
         assert!(get(&rt, key).is_some(), "no {key}");
     }
     // Its row and the column say who it is, not the name of the project again.
@@ -893,18 +893,22 @@ fn the_column_of_projects_goes_to_one_and_back_to_all() {
             .starts_with("Orquestrador")
     );
     // Turned away and back.
+    click(&mut rt, "places");
     click(&mut rt, "go-team");
     assert!(get(&rt, "team").is_none());
+    click(&mut rt, "places");
     click(&mut rt, "go-team");
-    // A pane takes the place of the column, and its row closes it.
+    // The changes are a page: the column stays, and the same item brings the conversation back.
+    click(&mut rt, "places");
     click(&mut rt, "go-changes");
     assert!(moe_rune::panel::is_visible(
         &rt.state,
         moe_core::tiles::Pane::Changes
     ));
-    assert!(get(&rt, "team").is_none());
+    assert!(get(&rt, "project-page").is_some() && get(&rt, "team").is_some());
+    click(&mut rt, "places");
     click(&mut rt, "go-changes");
-    assert!(get(&rt, "team").is_some());
+    assert!(get(&rt, "project-page").is_none());
     // The board of the project, and back to the conversation.
     click(&mut rt, "go-board");
     assert_eq!(rt.state.model.board.as_deref(), Some(PATH_A));

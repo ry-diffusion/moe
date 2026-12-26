@@ -82,6 +82,12 @@ pub struct Form {
     pub details: bool,
     /// The lane of what was put aside is open.
     pub paused_open: bool,
+    /// The cards are in columns, not in a list.
+    pub columns: bool,
+    /// The parts of the list that are not as they start: only what is done starts folded.
+    turned: Vec<Lane>,
+    /// What is looked for in the cards.
+    pub query: TextEdit,
     /// The card the keyboard was on last, or whose menu is open.
     pub at: Option<i64>,
     /// Where that menu is. `None`: under its button.
@@ -129,6 +135,39 @@ pub struct Edit {
     pub(crate) was: Option<Card>,
     /// The write that has it.
     sent: Option<u64>,
+}
+
+/// The parts of the list that draw no card.
+pub fn is_folded(s: &State, lane: Lane) -> bool {
+    match lane {
+        Lane::Paused => !s.board.paused_open,
+        _ => (lane == Lane::Done) != s.board.turned.contains(&lane),
+    }
+}
+
+pub(crate) fn fold(s: &mut State, lane: Lane) {
+    let turned = &mut s.board.turned;
+    match turned.iter().position(|l| *l == lane) {
+        _ if lane == Lane::Paused => s.board.paused_open = !s.board.paused_open,
+        Some(at) => _ = turned.remove(at),
+        None => turned.push(lane),
+    }
+}
+
+/// The cards of a lane with every word that is looked for, in the order of the lane.
+pub(crate) fn found(s: &State, of: &LaneOf) -> Vec<i64> {
+    let finds = crate::actions::has_words(&s.board.query.text);
+    let has = |c: &Card| finds(&format!("{} {}", c.code, c.title));
+    // A bundle is there for the ones in it.
+    let is = |id: &i64| {
+        let own = s.model.card_of(*id).is_some_and(&has);
+        own || members(s, *id).into_iter().any(&has)
+    };
+    let all = of.cards.iter().copied();
+    if s.board.query.text.trim().is_empty() {
+        return all.collect();
+    }
+    all.filter(|id| is(id)).collect()
 }
 
 /// The cards of the project on the screen.
@@ -188,6 +227,8 @@ pub(crate) fn open(s: &mut State, now: f64, project: String) {
         s.board = Form {
             details: s.board.details,
             paused_open: s.board.paused_open,
+            columns: s.board.columns,
+            turned: std::mem::take(&mut s.board.turned),
             ..Form::default()
         };
         // Rules that were being written wait for their own project.
@@ -218,6 +259,11 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
             s.board.decision = TextEdit::default();
         }
         changed = s.send(now, Event::Card(is));
+        // What the council decided about it is on it.
+        let of = is.and_then(|id| s.model.card_of(id));
+        if let Some(project) = of.map(|c| c.project.clone()) {
+            s.send(now, Event::Again(Read::Council(project)));
+        }
     }
     s.board.deciding &= matches!(s.surface, Some(Surface::Card(_)));
     let ended = |(_, write): &(i64, u64)| !s.model.pending.iter().any(|p| p.id == *write);

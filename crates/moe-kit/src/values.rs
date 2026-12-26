@@ -378,6 +378,9 @@ pub const BUNDLE_EDGE: f32 = 4.0;
 pub const CARD_NOTE_INK: f32 = 0.55;
 /// A guess for a card not measured yet.
 pub const CARD_H: f32 = z(120.0);
+/// A card in one line of the list, and the least its title and its note have there.
+pub const ISSUE_H: f32 = z(36.0);
+pub const ISSUE_WORDS: f32 = z(160.0);
 /// The open card.
 pub const DIALOG_CARD_W: f32 = z(640.0);
 /// The box where what a card asks is written, and the one of a decision.

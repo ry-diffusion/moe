@@ -12,7 +12,7 @@ use moe_kit::controls::{Tone, tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::menu::Anchor;
 use moe_kit::motion::still;
-use moe_kit::{CARD_H, GLYPH_MD, LANES_H, SP_1, SP_2, SP_3, SP_4, SP_5, icons};
+use moe_kit::{CARD_H, GLYPH_MD, ISSUE_H, LANE_W, LANES_H, SP_1, SP_2, SP_3, SP_4, SP_5, icons};
 use moe_proto::lanes::{lane_older, summary};
 use moe_proto::{Lane, PlanStatus, SessionInfo};
 use rune::{
@@ -25,7 +25,7 @@ use super::conversation::bar_of;
 use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
-use crate::board::{self, LaneOf, Over, key};
+use crate::board::{self, LaneOf, Over, key as key_of};
 use crate::cards::Card;
 use crate::commands::menu_at;
 use crate::load::{Load, LoadError};
@@ -59,11 +59,7 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(SP_3)
         .scroll(ScrollSpec::default())
         .child(head(s, k, name))
-        .children(if s.sheets.decisions {
-            vec![orchestrator(s, k), super::sheets::decisions(s, k, &project)]
-        } else {
-            body(s, k)
-        });
+        .children(body(s, k));
     col()
         .key("board-page")
         .grow(1.0)
@@ -108,23 +104,33 @@ pub(super) fn board_in(s: &State, k: &Kit, project: &str) -> Option<El> {
 }
 
 /// The sheets, each about one subject.
-const SHEETS: [&str; 6] = [
+const SHEETS: [&str; 7] = [
     "board-queue",
     "board-team",
     "board-autopilot",
     "board-rules",
     "board-base",
     "board-watch",
+    "board-decisions",
 ];
 
-/// The cards or the decisions.
+/// The cards in a list or in columns.
 fn pages(s: &State, k: &Kit) -> El {
-    let decisions = actions::find("board-decisions").map(|a| a.name(&s.i18n));
-    let labels = [s.i18n.t("rune-board-cards"), decisions.unwrap_or_default()];
-    let on = usize::from(s.sheets.decisions);
-    tabs(k, "board-pages", &labels, on, |s: &mut State, at, tx| {
-        crate::sheets::turn(s, tx.clock(), at == 1);
+    let labels = [s.i18n.t("issues-list"), s.i18n.t("issues-columns")];
+    let on = usize::from(s.board.columns);
+    tabs(k, "board-pages", &labels, on, |s: &mut State, at, _| {
+        s.board.columns = at == 1;
     })
+}
+
+fn search(s: &State, k: &Kit) -> El {
+    let words = s.i18n.t("issues-search");
+    let field = TextInput::new(&s.board.query)
+        .label(words.clone())
+        .placeholder(words)
+        .width(Some(LANE_W))
+        .on_edit(|s: &mut State| &mut s.board.query);
+    field.build(k).key("issues-search")
 }
 
 fn head(s: &State, k: &Kit, name: String) -> El {
@@ -162,6 +168,7 @@ fn head(s: &State, k: &Kit, name: String) -> El {
     let details =
         worded(s, k, "board-details", details).map(|b| row().grow(1.0).justify_end().child(b));
     let name = line().gap(SP_2).child(name).child(pages(s, k));
+    let name = name.child(search(s, k));
     col()
         .w_full()
         .gap(SP_1)
@@ -203,11 +210,15 @@ fn body(s: &State, k: &Kit) -> Vec<El> {
             .align(rune::Align::Center);
         let words = s.i18n.t("board-empty");
         out.push(empty(k, "board-empty", &icons::COLUMNS, words, Some(hint)));
-    } else {
+    } else if s.board.columns {
         out.push(plain(s, k, &all));
     }
     out.push(orchestrator(s, k));
-    out.push(lanes(s, k));
+    out.push(if s.board.columns {
+        lanes(s, k)
+    } else {
+        issues(s, k)
+    });
     out
 }
 
@@ -319,6 +330,7 @@ fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
         ended: lane == Lane::Done,
         folded: folds.then_some(folded),
         over: s.board.over == Some(Over::Lane(lane)),
+        flat: false,
     };
     let fold = actions::find("board-paused").and_then(|a| a.path.last());
     let head = look::lane_head(k, fold.filter(|_| folds).unwrap_or(&"lane-head"), &l);
@@ -337,6 +349,85 @@ fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
     takes(whole, move |s, id| to(s, id).is_some(), to)
 }
 
+/// Every card in one list, under the name of its state.
+fn issues(s: &State, k: &Kit) -> El {
+    let parts = s.model.lanes.iter().map(|of| issues_of(s, k, of));
+    col().key("issues").w_full().gap(SP_2).children(parts)
+}
+
+fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {
+    let (lane, code) = (of.lane, of.lane.code());
+    let ids = board::found(s, of);
+    let looks = !s.board.query.text.trim().is_empty();
+    let count = if looks { ids.len() } else { of.count };
+    // What is looked for is shown wherever it is.
+    let folded = board::is_folded(s, lane) && !looks;
+    let some = count > 0;
+    let l = LaneLook {
+        name: lane_name(s, lane),
+        count,
+        tone: tone(lane),
+        calls: some && lane == Lane::NeedsYou,
+        lit: some && !matches!(lane, Lane::Inbox | Lane::Paused | Lane::Done),
+        ended: lane == Lane::Done,
+        folded: Some(folded),
+        over: s.board.over == Some(Over::Lane(lane)),
+        flat: true,
+    };
+    let paused = actions::find("board-paused").and_then(|a| a.path.last());
+    let own = format!("issues-{code}");
+    let key = match paused.filter(|_| lane == Lane::Paused) {
+        Some(key) => key,
+        None => own.as_str(),
+    };
+    let head = look::lane_head(k, key, &l);
+    let head = head.on_press(move |s: &mut State| board::fold(s, lane));
+    let older = lane_older(of.count) * usize::from(lane == Lane::Done && !looks);
+    let body = (!folded && !ids.is_empty()).then(|| {
+        let (kit, keys) = (k.clone(), ids.clone());
+        let rows = ids.len() + usize::from(older > 0);
+        col()
+            .key(format!("issues-of-{code}"))
+            .role("list")
+            .label(lane_name(s, lane))
+            .focus_group()
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                rows,
+                ISSUE_H,
+                move |_: &State, n| {
+                    Cow::Owned(keys.get(n).map_or("older".into(), |id| key_of(*id)))
+                },
+                move |s: &State, n| match ids.get(n).and_then(|id| s.model.card_of(*id)) {
+                    Some(c) => issue(s, &kit, lane, c),
+                    None => {
+                        let said = s.i18n.ta("lane-older", &[("n", older.into())]);
+                        look::lane_more(&kit, said)
+                    }
+                },
+            )
+            .virtual_rows_version((drawn_with(s), s.board.query.text.clone()))
+    });
+    let to = move |s: &State, id| board::over_lane(s, id, lane);
+    let whole = col().key(format!("lane-{code}")).w_full().child(head);
+    takes(whole.children(body), move |s, id| to(s, id).is_some(), to)
+}
+
+fn issue(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
+    let mut look = look_of(s, k, lane, c, true);
+    let members = std::mem::take(&mut look.members);
+    let id = c.id;
+    let line = look::issue(k, &key_of(id), (tone(lane), lane == Lane::Done), look);
+    let line = takes(
+        wired(k, line, c),
+        move |s, from| board::card_takes(s, from, id),
+        move |s, from| board::over_card(s, from, id),
+    );
+    let members = (!members.is_empty()).then(|| look::issue_members(members));
+    col().w_full().child(line).children(members)
+}
+
 fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
     let code = of.lane.code();
     let area = col()
@@ -349,11 +440,16 @@ fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
         .min_h(0.0)
         .padding(SP_2)
         .scroll(ScrollSpec::default());
-    if of.cards.is_empty() {
+    let looks = !s.board.query.text.trim().is_empty();
+    let ids = board::found(s, of);
+    if ids.is_empty() && looks {
+        return area;
+    }
+    if ids.is_empty() {
         return area.child(look::lane_empty(k, s.i18n.t(&format!("lane-empty-{code}"))));
     }
-    let older = lane_older(of.count) * usize::from(of.lane == Lane::Done);
-    let (kit, ids, lane) = (k.clone(), of.cards.clone(), of.lane);
+    let older = lane_older(of.count) * usize::from(of.lane == Lane::Done && !looks);
+    let (kit, lane) = (k.clone(), of.lane);
     let keys = ids.clone();
     let rows = ids.len() + usize::from(older > 0);
     let cards = col()
@@ -363,7 +459,7 @@ fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
         .virtual_rows(
             rows,
             CARD_H,
-            move |_: &State, n| Cow::Owned(keys.get(n).map_or("older".into(), |id| key(*id))),
+            move |_: &State, n| Cow::Owned(keys.get(n).map_or("older".into(), |id| key_of(*id))),
             move |s: &State, n| match ids.get(n).and_then(|id| s.model.card_of(*id)) {
                 Some(c) => card(s, &kit, lane, c),
                 None => {
@@ -372,14 +468,19 @@ fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
                 }
             },
         )
-        .virtual_rows_version((
-            s.model.lanes_rev,
-            s.board.at,
-            s.surface == Some(Surface::CardMenu),
-            dropped(s),
-            (board::picked(s), machines::seen(s)),
-        ));
+        .virtual_rows_version((drawn_with(s), s.board.query.text.clone()));
     area.child(cards)
+}
+
+/// What the cards are drawn with besides themselves.
+fn drawn_with(s: &State) -> impl std::hash::Hash + PartialEq + 'static {
+    (
+        s.model.lanes_rev,
+        s.board.at,
+        s.surface == Some(Surface::CardMenu),
+        dropped(s),
+        (board::picked(s), machines::seen(s)),
+    )
 }
 
 /// What a card says of itself in its first line, after its code.
@@ -535,7 +636,8 @@ pub(super) fn held(s: &State, c: &Card) -> Option<String> {
     Some(s.i18n.ta("machine-waits", &[("why", why.into())]))
 }
 
-fn card(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
+/// What a card says, in a column or in a line, where its buttons are only their words.
+fn look_of(s: &State, k: &Kit, lane: Lane, c: &Card, in_line: bool) -> look::Card {
     let i = &s.i18n;
     let of = board::members(s, c.id);
     let bundle = c.bundle.then(|| {
@@ -562,7 +664,7 @@ fn card(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
             note = Some(held);
         }
     }
-    let look = look::Card {
+    look::Card {
         code: c.code.clone(),
         title: c.title.clone(),
         note,
@@ -580,12 +682,16 @@ fn card(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
         drop: dropped(s).filter(|(id, _)| *id == c.id).map(|d| d.1),
         saving,
         said: format!("{} {}, {}", c.code, c.title, lane_name(s, lane)),
-        acts: acts(s, k, c),
+        acts: acts(s, k, c, in_line),
         more: more(s, k, c.id),
         ..look::Card::default()
-    };
+    }
+}
+
+fn card(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
+    let look = look_of(s, k, lane, c, false);
     let id = c.id;
-    let whole = wired(k, look::card(k, &key(id), tone(lane), look), c);
+    let whole = wired(k, look::card(k, &key_of(id), tone(lane), look), c);
     takes(
         whole,
         move |s, from| board::card_takes(s, from, id),
@@ -594,7 +700,7 @@ fn card(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
 }
 
 /// What a card can do at once.
-fn acts(s: &State, k: &Kit, c: &Card) -> Vec<El> {
+fn acts(s: &State, k: &Kit, c: &Card, in_line: bool) -> Vec<El> {
     let one = |id: &str, there: bool, off: bool| {
         let a = actions::find(id).filter(|_| there)?;
         let id = c.id;
@@ -611,7 +717,12 @@ fn acts(s: &State, k: &Kit, c: &Card) -> Vec<El> {
             a.help(&s.i18n)
         };
         let key = format!("{}-{id}", a.path.last()?);
-        Some(button(k, &key, look).focus_group_item(false).help(help))
+        let drawn = if in_line {
+            quiet(k, &key, look).h(ISSUE_H - SP_2)
+        } else {
+            button(k, &key, look)
+        };
+        Some(drawn.focus_group_item(false).help(help))
     };
     let start = one("card-start", board::starts(s, c), false);
     let held = one("card-limit", machines::holds(s, c).is_some(), false);
@@ -648,7 +759,7 @@ fn menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let pack = s.model.card_of(id).and_then(|c| c.pack_id);
     let part = match pack.and_then(|p| s.model.card_of(p)) {
         Some(_) => format!("member-{id}"),
-        None => key(id),
+        None => key_of(id),
     };
     let from = match s.board.menu_at {
         Some(at) => Anchor::Point(at, part),

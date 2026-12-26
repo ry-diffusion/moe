@@ -126,6 +126,8 @@ const EVERY_WAY: &[&str] = &[
     "machines-offline",
     "settings-empty-machines",
     "board-held",
+    "board",
+    "board-columns",
 ];
 
 /// The rules of every screen (`moe_kit::check`), in both themes; the smallest window is where things are cut and pushed out.
@@ -150,12 +152,60 @@ fn keeps_the_rules(scene: &str, secs: f64) {
     }
 }
 
+/// The screens in four parts, each a test: they run at once, and what changed can be drawn alone.
+fn part_of(scene: &str) -> &'static str {
+    let starts = |all: &[&str]| all.iter().any(|w| scene.starts_with(w));
+    if starts(&["board", "sheet", "decision", "migrate", "one-project"]) {
+        "board"
+    } else if starts(&["settings", "machines"]) {
+        "settings"
+    } else if starts(&[
+        "panel", "terminal", "changes", "tasks", "activity", "browser", "design", "side",
+        "manager", "plugin", "artifact",
+    ]) {
+        "beside"
+    } else {
+        "rest"
+    }
+}
+
 #[test]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "a release build has the headless flags only with the feature `rune/tooling`"
 )]
-fn every_state_is_drawn() {
+fn every_state_is_drawn_board() {
+    every_state_is_drawn("board");
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
+fn every_state_is_drawn_settings() {
+    every_state_is_drawn("settings");
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
+fn every_state_is_drawn_beside() {
+    every_state_is_drawn("beside");
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
+fn every_state_is_drawn_rest() {
+    every_state_is_drawn("rest");
+}
+
+fn every_state_is_drawn(of: &str) {
     // What has to be there, with " + " between the parts: the words that only this scene shows are looked at nowhere else.
     let states = [
         ("ready", "3", "session-s0"),
@@ -354,9 +404,14 @@ fn every_state_is_drawn() {
         (
             "board",
             "3",
+            "Entrada + card-at-40 + Espera EXA-40 + member-51 + paused-lane",
+        ),
+        (
+            "board-columns",
+            "3",
             "Entrada + card-at-40 + Espera EXA-40 + Pacote + member-51 + paused-lane",
         ),
-        ("board-long", "3", "401 + card-at-1399"),
+        ("board-long", "3", "401 + issues-done"),
         ("board-empty", "3", "Nada no quadro ainda"),
         ("board-no-answer", "1", "board-skeleton"),
         ("board-no-answer", "11", "cards-waiting"),
@@ -393,11 +448,11 @@ fn every_state_is_drawn() {
             "3",
             "O card não foi movido + A coluna em que o card está",
         ),
-        ("panels", "3", "panel-tab-terminal + panel-close-changes"),
+        ("panels", "3", "panel-tab-terminal + panel-close-activity"),
         (
             "panels-apart",
             "3",
-            "panel-close-terminal + panel-close-changes + panel-close-activity",
+            "panel-close-terminal + panel-close-side + panel-close-activity",
         ),
         ("panels-menu", "3", "Em coluna própria + panel-popup"),
         ("terminal", "3", "term-rows + term-new + term-close"),
@@ -668,7 +723,8 @@ fn every_state_is_drawn() {
     for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
         assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");
     }
-    // One program per scene and theme, four scenes at a time (`threads-required` in .config/nextest.toml).
+    let states: Vec<_> = states.into_iter().filter(|s| part_of(s.0) == of).collect();
+    // One program per scene and theme, two scenes at a time (`threads-required` in .config/nextest.toml).
     let next = std::sync::atomic::AtomicUsize::new(0);
     let draw = |(scene, at, expected): (&str, &str, &str)| {
         keeps_the_rules(scene, at.parse().unwrap());
@@ -696,7 +752,7 @@ fn every_state_is_drawn() {
         assert_ne!(images[0], images[1], "{scene} is the same in both themes");
     };
     std::thread::scope(|s| {
-        for _ in 0..4 {
+        for _ in 0..2 {
             s.spawn(|| {
                 while let Some(state) =
                     states.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))

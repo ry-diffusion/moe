@@ -639,7 +639,7 @@ fn a_run_ends(p: &mut Person, run: &Record) {
         let log = w.model.output.as_ref().and_then(|(_, o)| o.load.shown());
         log.is_some_and(|o| o.text.contains("última linha"))
     });
-    p.starts("panel-close");
+    p.starts("panel-tasks");
     assert!(!run_task::cancel_path(run).exists());
     p.does("run-cancel");
     assert!(run_task::cancel_path(run).exists(), "the runner is told");

@@ -189,6 +189,10 @@ const MANY: &[Part] = &[
     Part::theirs("member-"),
     Part::new("open-"),
     Part::new("lane-to-"),
+    Part::new("page-close"),
+    Part::new("places"),
+    // The parts of the list of issues.
+    Part::new("issues-"),
     Part::new("panel-tab-"),
     // Beside the conversation: the shells name their tabs, and the files and the tasks are the project's.
     Part::theirs("term-tab-"),

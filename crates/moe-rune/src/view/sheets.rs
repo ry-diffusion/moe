@@ -96,6 +96,13 @@ pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         "board-watch",
         &|of| watch(s, k, of),
     );
+    sheet(
+        "decisions-sheet",
+        Surface::Decisions,
+        wide,
+        "board-decisions",
+        &|of| decisions(s, k, of),
+    );
     decision(s, k, layer, window);
     migrate(s, k, layer, window);
 }
@@ -659,7 +666,7 @@ fn migrate(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
 }
 
 /// The tab of the decisions: what the council answered in the person's place, and what the project decided for good.
-pub(super) fn decisions(s: &State, k: &Kit, of: &str) -> El {
+fn decisions(s: &State, k: &Kit, of: &str) -> El {
     let i = &s.i18n;
     let council = of_read(
         s,
@@ -718,7 +725,7 @@ fn titled(a: &AdrInfo) -> String {
     format!("{:04} · {}", a.number, a.title)
 }
 
-fn decided(s: &State, k: &Kit, d: &CouncilDecisionView) -> El {
+pub(super) fn decided(s: &State, k: &Kit, d: &CouncilDecisionView) -> El {
     let i = &s.i18n;
     let of = d.card.map(|id| {
         let known = s.model.card_of(id).map(|c| c.code.clone());
@@ -787,6 +794,7 @@ fn decision(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             .child(col().w_full().children(body))
             .focus_return(back)
             .close_label(s.i18n.t("act-close"))
-            .on_close(|s: &mut State| s.surface = None)
+            // It was opened from the list of all of them.
+            .on_close(|s: &mut State| s.surface = Some(Surface::Decisions))
     });
 }

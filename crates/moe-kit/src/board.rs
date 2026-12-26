@@ -13,9 +13,9 @@ use crate::talk::part_name;
 use crate::tree::caret;
 use crate::values::{
     BUNDLE_EDGE, CARD_NOTE_INK, DOT, DRAG_W, DROP_LINE, EMPTY_LINE, GLYPH, GLYPH_LG, HEAD_FILL,
-    IC_CARET, IC_SM, LANE_FILL, LANE_W, LEAD_SM, LINE, PAUSED_W, PICKED_FILL, RAD_LG, RAD_MD,
-    RAD_SM, RESET_ICON, ROW_MAIN, RULE, SP_1, SP_2, SP_3, SP_4, SP_5, TINT_LINE, TXT_HEAD,
-    URGENT_LINE,
+    IC_CARET, IC_SM, ISSUE_H, ISSUE_WORDS, LANE_FILL, LANE_W, LEAD_SM, LINE, PAUSED_W, PICKED_FILL,
+    RAD_LG, RAD_MD, RAD_SM, RESET_ICON, ROW_MAIN, RULE, SP_1, SP_2, SP_3, SP_4, SP_5, TINT_LINE,
+    TXT_HEAD, URGENT_LINE,
 };
 
 fn strong(font: TextStyle) -> TextStyle {
@@ -76,23 +76,31 @@ pub struct Lane {
     pub folded: Option<bool>,
     /// Something is dragged over it.
     pub over: bool,
+    /// A line over the cards of a list, which stays one when it is folded.
+    pub flat: bool,
+}
+
+/// What says the state of a card before its words.
+fn state_mark(k: &Kit, tone: Tone, ended: bool) -> El {
+    let ink = ink(k, tone);
+    if ended {
+        icon(&icons::CHECK, IC_SM).color(ink)
+    } else {
+        el().size(DOT, DOT).radius(DOT / 2.0).fill(ink)
+    }
 }
 
 /// The head of a lane. One that folds is pressed: add `on_press`.
 pub fn lane_head(k: &Kit, key: &str, l: &Lane) -> El {
     let folded = l.folded == Some(true);
-    let ink = ink(k, l.tone);
-    let mark = if l.ended {
-        icon(&icons::CHECK, IC_SM).color(ink)
-    } else {
-        el().size(DOT, DOT).radius(DOT / 2.0).fill(ink)
-    };
+    let strip = folded && !l.flat;
+    let mark = state_mark(k, l.tone, l.ended);
     let named = if l.count > 0 {
         k.c.text_base
     } else {
         k.c.text_muted
     };
-    let font = if folded { k.ty.small } else { k.ty.text_small };
+    let font = if strip { k.ty.small } else { k.ty.text_small };
     let name = text(l.name.clone())
         .font(strong(font))
         .color(named)
@@ -104,7 +112,7 @@ pub fn lane_head(k: &Kit, key: &str, l: &Lane) -> El {
         l.count.to_string(),
         if l.lit { l.tone } else { Tone::Neutral },
     );
-    let base = if folded {
+    let base = if strip {
         col().w_full().h_full().py(SP_3).px(SP_1).child(mark)
     } else {
         row()
@@ -124,7 +132,7 @@ pub fn lane_head(k: &Kit, key: &str, l: &Lane) -> El {
     } else {
         base
     };
-    let base = if folded {
+    let base = if strip {
         base.child(name).child(count)
     } else {
         base.child(name.grow(1.0))
@@ -369,6 +377,119 @@ pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
             .child(k.disabled_dim(inside, c.saving))
             .children(over),
     )
+}
+
+/// A card in one line of a list; the ones of a bundle go under it. What the line has no room for is in the open card. Add `on_press`.
+pub fn issue(k: &Kit, key: &str, (tone, ended): (Tone, bool), c: Card) -> El {
+    let small = |said: String, ink| text(said).font(k.ty.small).color(ink);
+    let mark = row()
+        .w(IC_SM)
+        .justify_center()
+        .child(state_mark(k, tone, ended).a11y_hidden());
+    let bundle = c.bundle.map(|(_, done, whole)| {
+        let tone = if whole { Tone::Success } else { Tone::Accent };
+        chip(k, Some(&icons::PACKAGE), done, tone)
+    });
+    let title = text(c.title)
+        .font(k.ty.ui)
+        .color(k.c.text_base)
+        .truncate()
+        .min_w(ISSUE_WORDS / 2.0)
+        .shrink();
+    let note = c.note.map(|n| small(n, k.c.text_faint).truncate());
+    let chips = bundle.into_iter().chain(c.chips);
+    let chips = row()
+        .shrink()
+        .min_w(0.0)
+        .gap(SP_1)
+        .clip_rounded(RAD_SM)
+        .children(chips);
+    let worker = c.worker.map(|w| {
+        let ink = if w.at_work {
+            k.c.text_base
+        } else {
+            k.c.text_faint
+        };
+        let engine = icons::engine(&w.engine);
+        let engine = engine.map(|i| icon(i, SP_3).color(k.c.icon_muted).a11y_hidden());
+        row()
+            .shrink()
+            .min_w(0.0)
+            .gap(SP_1)
+            .items_center()
+            .children(engine)
+            .child(small(w.state, ink).truncate().shrink())
+    });
+    // Its own width is the least it has: with less than that beside it, what can be done goes to a line under it.
+    let words = row()
+        .w(ISSUE_WORDS)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(SP_2)
+        .items_center()
+        .child(title)
+        .children(note.map(|n| n.shrink().grow(1.0).w(0.0)))
+        .child(chips)
+        .children(worker);
+    let ends = row()
+        .gap(SP_1)
+        .items_center()
+        .children(c.acts)
+        .children(c.more);
+    let fill = if c.picked {
+        k.c.text_accent.alpha(PICKED_FILL)
+    } else {
+        k.c.layer_01.alpha(0.0)
+    };
+    let over = c.drop.map(|into| {
+        let line = el().key("drop").a11y_hidden();
+        let line = line.pin(Some(0.0), Some(0.0), Some(0.0), into.then_some(0.0));
+        if into {
+            line.radius(RAD_SM).border(DROP_LINE, k.c.text_accent)
+        } else {
+            line.h(DROP_LINE).fill(k.c.text_accent)
+        }
+    });
+    let inside = row()
+        .w_full()
+        .flex_wrap()
+        .justify_end()
+        .gap(SP_2)
+        .items_center()
+        .child(mark)
+        .child(small(c.code, k.c.text_faint).nowrap())
+        .child(words)
+        .child(ends);
+    let base = row()
+        .w_full()
+        .min_h(ISSUE_H)
+        .px(SP_3)
+        .items_center()
+        .radius(RAD_SM)
+        .fill(fill)
+        .role("button")
+        .trace_name(LINE_OF_LIST)
+        .label(c.said)
+        .a11y_selected(c.picked)
+        .busy(c.saving)
+        .focusable(true)
+        .press_on_return();
+    let base = k.focus_ring_state(base, 2.0, -2.0, false);
+    let base = k.overlay_state(base, State::Rest, false, true);
+    let line = base.child(k.disabled_dim(inside, c.saving)).children(over);
+    pressable(key, line)
+}
+
+/// The cards of a bundle, under its line.
+pub fn issue_members(members: Vec<El>) -> El {
+    col()
+        .w_full()
+        .pl(SP_5 + SP_3)
+        .pr(SP_3)
+        .pb(SP_2)
+        .gap(SP_1)
+        .children(members)
 }
 
 fn worker(k: &Kit, w: Worker) -> El {

@@ -634,10 +634,10 @@ pub(crate) fn rules_sent(s: &mut crate::app::State, now: f64) {
     crate::sheets::save_rules(s, now);
 }
 
-/// The decisions are on the page of the board.
+/// The decisions are over the board.
 pub(crate) fn decisions(s: &mut crate::app::State, now: f64) {
     opens(s, now);
-    crate::sheets::turn(s, now, true);
+    crate::sheets::show(s, now, crate::app::Surface::Decisions);
 }
 
 /// A sheet of the board is open over it, as when its button was pressed.

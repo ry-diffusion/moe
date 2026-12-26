@@ -101,7 +101,9 @@ fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
                     ["set-page-remote", "set-revoke-d1"],
                 ] {
                     let at = format!("{path:?}, dark: {dark}");
-                    path.map(|key| click(&mut rt, key, &at));
+                    for key in path {
+                        click(&mut rt, key, &at);
+                    }
                     assert!(is_open(&rt), "{at} opened nothing");
                     rt.key(KeyEvent::from(Key::Escape));
                     stop(&mut rt, &format!("{at}, closed"));

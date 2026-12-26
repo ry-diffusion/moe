@@ -46,12 +46,12 @@ pub(super) fn panels(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
         let all = w.model.panes.tasks.shown();
         all.is_some_and(|t| t.tasks.iter().any(|t| t.name == "greet"))
     });
-    p.starts("panel-close");
+    p.starts("panel-tasks");
 }
 
 fn places(p: &mut Person) {
     p.starts("panel-terminal");
-    p.starts("panel-changes");
+    p.starts("panel-activity");
     for id in ["panel-tile", "panel-popup", "panel-dock", "panel-split"] {
         p.starts(id);
     }
@@ -174,5 +174,5 @@ fn changes(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
     }
     git(dir, &["remote", "remove", "origin"]);
     std::fs::remove_dir_all(far).unwrap();
-    p.starts("panel-close");
+    p.starts("panel-changes");
 }

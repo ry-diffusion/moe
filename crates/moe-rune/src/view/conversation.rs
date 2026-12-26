@@ -144,6 +144,11 @@ pub(super) fn conversation(
     // With no sidebar to say it, the trouble with the connection is said here.
     let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
     let trouble = trouble.flatten().map(|t| t.pt(SP_2));
+    if let Some(pane) = crate::panel::page(s)
+        && let Some((key, _)) = s.model.conversation()
+    {
+        return page(s, k, layer, key, pane).children(trouble);
+    }
     // The words pass under the bar, which blurs them.
     let glass = floats(k, float.glass);
     let over = on_glass(&glass);
@@ -192,6 +197,33 @@ pub(super) fn conversation(
     area.child(row().w_full().grow(1.0).shrink().min_h(0.0).child(beside))
         .child(head)
         .children(super::panel::floating(s, k, layer, key, room))
+}
+
+/// A page of the project in the place of the conversation: the project, the page and its closing in the bar.
+fn page(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: moe_core::tiles::Pane) -> El {
+    let info = s.model.session(key);
+    let of = s.model.grouped();
+    let words = |s: String, ink| text(s).font(k.ty.ui).color(ink).truncate();
+    let project = info.map(|i| project_name(&project_of(i, of), of));
+    let name = crate::panel::about_pane(pane).map(|(a, _)| a.name(&s.i18n));
+    let project = project.into_iter().flat_map(|name| {
+        [
+            words(name, k.c.text_muted).max_w(BAR_PROJECT_W),
+            words("/".into(), k.c.text_faint),
+        ]
+    });
+    let said = project.chain(name.map(|n| words(n, k.c.text_base)));
+    let said = said.collect();
+    let close = super::panel::page_close(s, k, pane);
+    col()
+        .key("project-page")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(bar_of(s, k, layer, said, vec![close]))
+        .child(super::panel::page(s, k, layer, key, pane))
 }
 
 /// The box with what is around it, and over that the way back to the end, which takes no place.

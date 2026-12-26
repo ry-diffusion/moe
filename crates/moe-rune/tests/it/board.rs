@@ -590,6 +590,29 @@ fn a_card_is_dragged_with_the_pointer_to_the_lane_beside() {
 }
 
 #[test]
+fn a_part_of_the_list_folds_and_a_search_finds_what_is_folded() {
+    let host = TestHost::new(Scenario::Board);
+    let mut rt: Runtime<State> =
+        app(window(vec![host.named("a")])).headless_runtime((1200.0, 1600.0), Env::new(false, 1.0));
+    run(&mut rt, 1.0);
+    rt.click("board-in-/exemplo/proj-a");
+    run(&mut rt, 1.0);
+    let there = |rt: &Runtime<State>, key: &str| {
+        let all = rt.elements();
+        all.iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+    };
+    assert!(there(&rt, "card-at-41") && !there(&rt, "lanes"));
+    rt.click("issues-inbox");
+    run(&mut rt, 0.5);
+    assert!(!there(&rt, "card-at-41") && there(&rt, "card-at-12"));
+    let code = rt.state.model.card_of(41).unwrap().code.clone();
+    rt.update(|s, _| s.board.query = rune::TextEdit::new(code));
+    run(&mut rt, 0.5);
+    assert!(there(&rt, "card-at-41") && !there(&rt, "card-at-12"));
+}
+
+#[test]
 fn in_the_normal_window_the_sheets_of_the_head_are_on_one_line() {
     let scenes = app(window(Vec::new())).spec.scenes;
     let mut state = moe_rune::fixture::state(Scenario::Ready);
