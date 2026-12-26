@@ -71,6 +71,10 @@ pub fn subcommand(args: &[String]) -> Option<Result<()>> {
             init_tracing("info", false);
             moe_bench::run(rest).wrap_err("benchmark failed")
         }
+        "browser" => match std::env::current_dir() {
+            Ok(here) => std::process::exit(moe_engine::playwright::run(rest, &here, &moe_db::data_dir())),
+            Err(e) => Err(e.into()),
+        },
         // bundle.sh: compile the bundled plugins into the wasm cache so the first launch of this build starts fast.
         "warm-plugins" => {
             init_tracing("info", false);

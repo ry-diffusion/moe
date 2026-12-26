@@ -2,6 +2,7 @@
 //! downloaded and put together, started and spoken with. Nothing here links CEF.
 
 pub mod install;
+pub mod playwright;
 pub mod wire;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

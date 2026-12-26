@@ -194,7 +194,12 @@ fn stop(cancel: &AtomicBool) -> Result<(), Error> {
     }
 }
 
-fn fetch(pin: &Pin, to: &Path, cancel: &AtomicBool, progress: &dyn Fn(u64)) -> Result<(), Error> {
+pub(crate) fn fetch(
+    pin: &Pin,
+    to: &Path,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(u64),
+) -> Result<(), Error> {
     let proto = if cfg!(test) { "=https,file" } else { "=https" };
     let mut curl = Command::new("/usr/bin/curl")
         .args([
