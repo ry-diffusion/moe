@@ -425,6 +425,17 @@ pub fn lenient_items<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Item>
     Vec::<Lenient>::deserialize(d).map(|v| v.into_iter().map(Lenient::into_item).collect())
 }
 
+/// A stored slice of a conversation, read ([`lenient_items`]). Here and not generic, so that it is compiled with this crate, which the daily
+/// build optimizes (card MOE-1341).
+pub fn items_from_json(json: &str) -> serde_json::Result<Vec<Item>> {
+    lenient_items(&mut serde_json::Deserializer::from_str(json))
+}
+
+/// The same slice, as it is stored.
+pub fn items_to_json(items: &[Item]) -> serde_json::Result<String> {
+    serde_json::to_string(items)
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Lenient {
