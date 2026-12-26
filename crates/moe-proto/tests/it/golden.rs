@@ -515,7 +515,7 @@ fn replies() -> Vec<Reply> {
         Reply::DesignImage(DesignImage { data: s("iVBORw0KGgo="), scale: 0.5 }),
         Reply::DesignLayers(DesignLayers { layers: vec![DesignLayer { id: 12, name: s("Home"), kind: s("FRAME"), x: 0.0, y: 0.0, w: 390.0, h: 844.0 }], truncated: false }),
         Reply::DesignComments(DesignComments { comments: vec![design_comment()] }),
-        Reply::PluginUi(PluginUi {
+        Reply::PluginUi(PluginUi { icons: Default::default(),
             revision: 4,
             bands: vec![PluginBand { plugin: s("stats"), id: s("b"), chips: vec![PluginChip { label: s("Lite"), on: true, action: s("lite") }], buttons: vec![plugin_button()], metrics: vec![PluginStat { label: s("cost"), value: s("0.50"), sub: Some(s("2 turns")), color: None }], notice: Some(PluginNotice { text: s("New"), buttons: vec![] }) }],
             panels: vec![PluginPanel { plugin: s("stats"), id: s("p"), title: s("Stats"), items: vec![PluginItem { text: s("ok"), color: PluginColor::Green, action: None }], action: Some(s("open")) }],
@@ -598,7 +598,7 @@ fn composer() -> Composer {
         commands: vec![moe_core::Cmd { name: s("clear"), description: s("Start over"), hint: s("") }],
         suggestion: Some(s("Run the tests")),
         asleep_until: Some(1_780_000_000),
-        queued: vec![QueuedMessage { id: 1_780_000_000_000_001, text: s("Then the lints"), images: 1, files: 0, system: None, steering: false, changing: false }],
+        queued: vec![QueuedMessage { id: 1_780_000_000_000_001, text: s("Then the lints"), images: 1, files: 0, system: None, steering: false, changing: false, pictures: Vec::new() }],
         watches: vec![Watch { id: s("w-1"), target: s("demo/app#12"), state: s("watching") }],
         branch: Some(s("main")),
         context: Some(ContextUse {

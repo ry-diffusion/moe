@@ -66,6 +66,7 @@ Envelope {
                         id: 1780000000000001,
                         text: "Then the lints",
                         images: 1,
+                        pictures: [],
                         files: 0,
                         system: None,
                         steering: false,

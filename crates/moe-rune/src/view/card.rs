@@ -11,8 +11,8 @@ use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::settings::picker;
 use moe_kit::talk::said;
 use moe_kit::{
-    DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, PROP_W, ROW_LIST, SET_MENU_W, SP_1,
-    SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, icons, width,
+    DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LEAD_MD, PROP_W, ROW_LIST, SET_MENU_W,
+    SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, icons, width,
 };
 use moe_proto::{CardLogEntry, DesignRef, Lane};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
@@ -50,7 +50,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
     let all = vec![
         words(project_name(s, &c.project), k.c.text_muted).shrink(),
         words("/".into(), k.c.text_faint),
-        quiet(k, "card-issues", issues).px(SP_1),
+        // One of the words of that line, as high as they are.
+        quiet(k, "card-issues", issues).px(SP_1).h(LEAD_MD),
         words("/".into(), k.c.text_faint),
         words(c.code.clone(), k.c.text_base),
     ];

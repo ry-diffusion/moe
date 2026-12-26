@@ -392,6 +392,7 @@ fn queue(ids: &[u64]) -> Composer {
         system: (*id == 9).then(|| "note".into()),
         steering: false,
         changing: false,
+        pictures: Vec::new(),
     };
     Composer {
         agent: "claude".into(),

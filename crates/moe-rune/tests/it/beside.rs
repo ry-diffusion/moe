@@ -88,28 +88,24 @@ fn looked(
         }
         let found = broken(&rt, part);
         assert!(found.is_empty(), "{at}: {found:#?}");
-        // A pane takes room from the row in the box and from the one under it: each stays one line, whose parts must not meet.
+        // A pane takes room from the row under the box: it stays one line, whose parts must not meet.
         let all = rt.elements();
-        let inside = [
-            "composer-attach",
+        let row = [
+            "composer-machine",
+            "composer-tasks",
             "composer-model",
             "composer-mode",
-            "composer-ring",
-            "composer-send",
         ];
-        let under = ["composer-machine", "composer-tasks", "composer-plugins"];
-        for row in [&inside[..], &under[..]] {
-            let row: Vec<_> = row
-                .iter()
-                .filter_map(|key| all.iter().find(|e| e.key.as_deref() == Some(*key)))
-                .map(|e| e.rect)
-                .collect();
-            for two in row.windows(2) {
-                let ([x, y, w, h], [x2, y2, _, h2]) = (two[0], two[1]);
-                assert!(x + w <= x2 + 0.5, "{at}: they meet: {row:?}");
-                let middles = (y + h / 2.0) - (y2 + h2 / 2.0);
-                assert!(middles.abs() < 1.0, "{at}: a second line: {row:?}");
-            }
+        let row: Vec<_> = row
+            .iter()
+            .filter_map(|key| all.iter().find(|e| e.key.as_deref() == Some(*key)))
+            .map(|e| e.rect)
+            .collect();
+        for two in row.windows(2) {
+            let ([x, y, w, h], [x2, y2, _, h2]) = (two[0], two[1]);
+            assert!(x + w <= x2 + 0.5, "{at}: the row under the box: {row:?}");
+            let middles = (y + h / 2.0) - (y2 + h2 / 2.0);
+            assert!(middles.abs() < 1.0, "{at}: a second line: {row:?}");
         }
     }
 }
@@ -605,11 +601,12 @@ fn the_plugins_are_drawn_in_every_state() {
     drawn(all, Scenario::Beside, 1.5, nothing, &has);
     // In the small window the pane covers the conversation.
     let shut: fn(&mut State) = |s| close(s, Pane::Plugin);
-    let has = ["plugin-notice-0", "agent-band-line", "composer-plugins"];
+    let has = ["plugin-notice-0", "agent-band-line", "plugin-tool-exemplo"];
     drawn(all, Scenario::Beside, 1.5, shut, &has);
     let band: fn(&mut State) = |s| {
         close(s, Pane::Plugin);
         s.inside.plugins.open = true;
+        s.inside.plugins.which = "exemplo".into();
         s.surface = Some(Surface::Plugins);
     };
     let has = ["agent-band-0", "plugin-does-0"];

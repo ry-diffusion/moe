@@ -91,7 +91,7 @@ pub(super) fn folder(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
         "m-open-in",
         &icons::CARET_DOWN,
     );
-    Some(row().pr(SP_2).items_center().child(again).children(others))
+    Some(row().items_center().child(again).children(others))
 }
 
 pub(super) fn selection(s: &State, k: &Kit) -> Option<El> {

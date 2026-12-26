@@ -486,6 +486,9 @@ pub struct PluginUi {
     pub views: Vec<PluginViewInfo>,
     /// The plugins at work now.
     pub busy: Vec<String>,
+    /// The icon each one says it has, by its name. Additive in v1 (card MOE-1287).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub icons: std::collections::BTreeMap<String, String>,
     /// The band the session's own agent draws: the tree it sent, as JSON text. `PressAgentBand` presses its buttons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_band: Option<String>,

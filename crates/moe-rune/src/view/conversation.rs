@@ -6,10 +6,11 @@ use moe_kit::button::{button, quiet};
 use moe_kit::chat_kit;
 use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
-use moe_kit::floating::{Glass, floating, floats, on_glass, surface};
+use moe_kit::floating::{Glass, fades, floating, floats, on_glass, toolbar};
 use moe_kit::motion::still;
 use moe_kit::{
-    BAR_H, BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, Width, icons, width,
+    BAR_H, BAR_PROJECT_W, LEAD_MD, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, Width, icons,
+    width,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -67,30 +68,52 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .chain(talk_menu(s, k, layer))
         .collect();
     let ends = ways(s, k, layer).into_iter();
-    let folder = (width(k) != Width::Compact).then(|| super::session::folder(s, k, layer));
+    let wide = width(k) != Width::Compact;
+    let folder = wide.then(|| super::session::folder(s, k, layer));
     let ends = ends.chain(folder.flatten()).collect();
-    bar_of(s, k, layer, said, ends)
+    let plugins = wide.then(|| super::plugins::tools(s, k, layer));
+    bar_with(s, k, layer, said, plugins.flatten(), ends)
 }
 
 /// The bar over what is in the middle of the window: what it says, and what is at its end.
 pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, ends: Vec<El>) -> El {
-    let compact = width(k) == Width::Compact;
+    bar_with(s, k, layer, said, None, ends)
+}
+
+/// The app bar of Material: the name of what is on screen with what it is of under it, and what is done to it on toolbars.
+fn bar_with(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    mut said: Vec<El>,
+    plugins: Option<El>,
+    ends: Vec<El>,
+) -> El {
+    // The first two are the project and the stroke after it.
+    let of = (said.len() > 2).then(|| said.drain(..2).next()).flatten();
     // A phone says where it is, not the way there: that is the arrow.
-    let way = if compact && said.len() > 2 { 2 } else { 0 };
-    let said = said.into_iter().skip(way);
+    let of = of.filter(|_| width(k) != Width::Compact);
+    let of = of.map(|e| e.font(k.ty.small).color(k.c.text_faint));
     let narrow = width(k) != Width::Expanded;
     let up = narrow.then(|| super::phone::lead(s, k)).flatten();
-    let said = row()
+    let name = row().min_w(0.0).gap(SP_2).items_center().children(said);
+    // As high as its words: a button beside them is higher, and would take the second line away from the first.
+    let name = if of.is_some() { name.h(LEAD_MD) } else { name };
+    let said = col()
         .grow(1.0)
         .min_w(0.0)
         .px(SP_3)
-        .gap(SP_2)
-        .items_center()
-        .children(said);
+        .justify_center()
+        .child(name)
+        .children(of);
+    let name = s.i18n.t("bar-tools");
+    let tools = (!ends.is_empty()).then(|| toolbar(k, "bar-tools", name, ends));
     row()
         .key("bar")
         .w_full()
         .h(BAR_H)
+        .gap(SP_2)
+        .pr(SP_2)
         .items_center()
         .window_drag()
         .children((super::alone(s, k) && !narrow).then(|| super::sidebar::controls(s, k, layer)))
@@ -98,7 +121,8 @@ pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, end
         .child(said)
         .children(super::progress::chip(s, k, layer))
         .children(super::slow_io::chip(s, k, layer))
-        .children(ends)
+        .children(plugins)
+        .children(tools)
 }
 
 /// The search, the plan and how much is drawn open.
@@ -159,13 +183,12 @@ pub(super) fn conversation(
     {
         return page(s, k, layer, key, pane).children(trouble);
     }
-    // The words pass under the bar, which blurs them.
+    // The words pass under the bar and fade there; its tools float over them.
     let glass = floats(k, float.glass);
-    let over = on_glass(&glass);
-    let head = surface(&glass, bar(s, &over, layer));
     let head = col()
         .pin(Some(0.0), Some(0.0), Some(0.0), None)
-        .child(head)
+        .child(fades(&glass, BAR_H))
+        .child(bar(s, &on_glass(&glass), layer))
         .children(trouble);
     let area = col()
         .key("conversation")

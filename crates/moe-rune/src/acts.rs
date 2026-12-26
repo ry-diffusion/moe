@@ -366,13 +366,26 @@ pub(crate) fn open_file(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// Whether the panel to choose files can be asked for. When it cannot, `what` failed, and why is said.
+pub(crate) fn may_pick(s: &mut State, now: f64, what: &'static str) -> bool {
+    let may = s.picker.is_none_or(|opens| opens());
+    if !may {
+        let why = s.i18n.t("why-picker");
+        s.send(now, Event::Failed(what, why));
+    }
+    may
+}
+
 /// Asks where, and then `then` has the place that was picked.
 fn ask_where(
-    s: &State,
+    s: &mut State,
     tx: &mut Tx,
     name: String,
     then: impl FnOnce(&mut State, f64, PathBuf) + 'static,
 ) {
+    if !may_pick(s, tx.clock(), SAVE_FILE) {
+        return;
+    }
     let options = FileDialogOptions {
         title: s.i18n.t("present-download"),
         directory: s.disk.downloads.clone(),

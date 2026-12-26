@@ -243,6 +243,8 @@ archived = Archived
 search-archived-ph = Search archived…
 lane-older = { $n } older issues are not shown here
 archived-n = Archived · { $n }
+bar-tools = Tools of this page
+bar-plugins = Plugins
 changed-n = { $n ->
     [one] 1 file changed
    *[other] { $n } files changed
@@ -3003,6 +3005,7 @@ shelf-worktrees-about = The copies of the project where each agent works.
 trees-failed = The copies of the project were not read
 tree-main = project
 tree-loose = no issue
+why-picker = macOS did not open its window to choose files. Drag the file here, or try again in a while.
 app-fell = Moe closed by itself at { $at }
 app-fell-kept = What happened was kept in the logs folder. The agents go on from where they were.
 shelf-mcp = MCP servers

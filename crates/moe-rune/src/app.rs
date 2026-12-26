@@ -286,6 +286,8 @@ pub struct State {
     pub hub: bool,
     /// The fingers that go back, or forward.
     pub swipe: crate::swipe::Swipe,
+    /// Whether the system gives its panel to choose files, asked before each time. `None`: nobody has to ask.
+    pub picker: Option<fn() -> bool>,
     /// When the last run ended by itself, until it is said.
     pub fell: Option<String>,
     /// The list came, once in this run.
@@ -410,6 +412,7 @@ impl State {
             inbox: false,
             hub: false,
             swipe: crate::swipe::Swipe::default(),
+            picker: None,
             fell: None,
             listed: false,
             list: false,
@@ -1489,6 +1492,7 @@ pub fn app(state: State) -> App<State> {
             ("plugin-menu", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| {
                     s.inside.plugins.open = true;
+                    s.inside.plugins.which = fixture::beside::PLUGIN.into();
                     s.surface = Some(Surface::Plugins);
                 });
             }),

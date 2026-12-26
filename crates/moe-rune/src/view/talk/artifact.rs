@@ -9,7 +9,7 @@ use moe_kit::button::quiet;
 use moe_kit::composer::{Dress, picker, tool, words};
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::talk as look;
-use moe_kit::{ARTIFACT_DRAWING_H, IC_SM, MENU_MODE_W, SP_3, SP_4, icons};
+use moe_kit::{ARTIFACT_DRAWING_H, IC_SM, MENU_MODE_W, SP_1, SP_3, SP_4, icons};
 use rune::{El, Icon, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, Kit, TextArea};
 
@@ -124,8 +124,12 @@ fn answers(s: &State, k: &Kit, a: &Artifact) -> El {
         .disabled(off)
         .on_press(|s: &mut State, tx: &mut Tx| answer(s, tx.clock(), true));
     let go = quiet(k, "artifact-go", go).help(i.t("art-go-help"));
-    let all = beside::box_with(k, "artifact-note-box", field, go, send.help(name));
-    row().w_full().padding(SP_3).child(all)
+    let many = edit.text.contains('\n');
+    let said = beside::box_of(k, "artifact-note-box", many, field, send.help(name));
+    // As under the box of the conversation: what is not writing is not in the box.
+    let under = row().w_full().justify_end().child(go);
+    let all = col().w_full().padding(SP_3).gap(SP_1);
+    all.child(said).child(under)
 }
 
 /// The name of one of the two menus of the pane, and what a choice of it shows.

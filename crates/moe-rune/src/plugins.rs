@@ -16,6 +16,8 @@ use crate::writes::OPEN_FILE;
 
 #[derive(Default)]
 pub struct Form {
+    /// The one whose menu is open.
+    pub which: String,
     /// The band of the agent shows all it says.
     pub open: bool,
     /// The session it is about, and how it was then.

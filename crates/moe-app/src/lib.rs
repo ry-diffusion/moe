@@ -11,6 +11,8 @@ pub mod launch;
 pub mod local_auth;
 pub mod notices;
 pub mod notify;
+#[cfg(target_os = "macos")]
+pub mod picker;
 pub mod push;
 pub mod toast_wit;
 pub mod tray;

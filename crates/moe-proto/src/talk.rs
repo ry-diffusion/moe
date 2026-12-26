@@ -85,11 +85,14 @@ pub struct Engines {
 }
 
 /// A message that waits for its turn.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QueuedMessage {
     pub id: u64,
     pub text: String,
     pub images: usize,
+    /// The same pictures by their names, for `GetBlob`. Additive in v1 (card MOE-1287).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<moe_core::Img>,
     pub files: usize,
     /// The kind of a message Moe itself wrote; `None` for the user's.
     #[serde(default, skip_serializing_if = "Option::is_none")]

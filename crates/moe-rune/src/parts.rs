@@ -99,7 +99,6 @@ const OTHERS: &[Part] = &[
     Part::new("web-pick"),
     Part::new("web-outside"),
     // The plugins.
-    Part::theirs("composer-plugins"),
     Part::theirs("agent-band-line"),
     // The manager.
     Part::new("doubt-no"),
@@ -199,6 +198,7 @@ const MANY: &[Part] = &[
     Part::theirs("hub-card-"),
     Part::theirs("hub-chat-"),
     Part::theirs("hub-project-"),
+    Part::theirs("plugin-tool-"),
     Part::theirs("server-"),
     Part::theirs("tree-"),
     Part::theirs("hub-to-"),

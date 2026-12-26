@@ -276,6 +276,10 @@ pub fn run(args: &[String]) -> Result<()> {
     state.disk = disk(open);
     state.browser.opens = pages();
     state.fell = fell.map(clock);
+    #[cfg(target_os = "macos")]
+    {
+        state.picker = Some(moe_app::picker::opens);
+    }
     let looks = Arc::new(Looks::default());
     accompany(&mut state, host.clone(), looks.clone());
     let mut typed = typed(host);

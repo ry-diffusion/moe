@@ -1359,6 +1359,7 @@ impl Inner {
                         system: None,
                         steering: false,
                         changing: false,
+                        pictures: Vec::new(),
                     });
                 } else {
                     let item = Item::User {

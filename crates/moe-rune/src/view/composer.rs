@@ -14,7 +14,7 @@ use moe_kit::dialog::dialog;
 use moe_kit::floating::on_glass;
 use moe_kit::icons;
 use moe_kit::talk::{code, scroll_box};
-use moe_kit::{SP_2, SP_6, WHOLE_H, WHOLE_W};
+use moe_kit::{SP_2, SP_6, WHOLE_H, WHOLE_W, Width, width};
 use moe_proto::Draft as Words;
 use rune::{ClipboardContent, El, Key, KeyEvent, Mods, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea};
@@ -89,15 +89,7 @@ pub(super) fn composer(
         .help(name)
     });
     let many = draft.text.text.contains('\n');
-    let (chin, tools, ring) = if wide {
-        (None, Vec::new(), None)
-    } else {
-        let plugins = super::plugins::chin(s, ground, layer);
-        let under = super::chin::chin(s, ground, layer, id, plugins);
-        let (tools, ring) = super::chin::runs(s, k, layer, id);
-        (under, tools, ring)
-    };
-    let after = ring.into_iter().chain(stop).chain(send).collect();
+    let after = stop.into_iter().chain(send).collect();
     let add = look::tool(
         k,
         "composer-attach",
@@ -110,26 +102,23 @@ pub(super) fn composer(
     .help(i.t("attach"));
     let pieces = pieces(s, k, draft);
     let attached = (!pieces.is_empty()).then(|| look::attached(pieces));
-    let frame = look::frame(
-        k,
-        s.over_box,
-        many,
-        attached,
-        Some(add),
-        field,
-        tools,
-        after,
-    )
-    .key("composer")
-    .on_drop_hover(|s: &mut State, over, _| s.over_box = over)
-    .on_drop_files(|s: &mut State, paths: &[PathBuf], tx| {
-        s.over_box = false;
-        let all = paths.iter().cloned().map(Source::Path);
-        attach::attach(s, tx.clock(), all.collect());
-    });
+    let frame = look::frame(k, s.over_box, many, attached, Some(add), field, after)
+        .key("composer")
+        .on_drop_hover(|s: &mut State, over, _| s.over_box = over)
+        .on_drop_files(|s: &mut State, paths: &[PathBuf], tx| {
+            s.over_box = false;
+            let all = paths.iter().cloned().map(Source::Path);
+            attach::attach(s, tx.clock(), all.collect());
+        });
     let asked = ask::asked(s, k, &Known::new(s, id));
     let asked = asked.map(|card| look::above(card));
     let sleeps = super::chin::sleeps(s, k, id);
+    let chin = (!wide).then(|| {
+        // A phone has no toolbar for them at the top.
+        let small = width(k) == Width::Compact;
+        let plugins = small.then(|| super::plugins::tools(s, ground, layer));
+        super::chin::chin(s, ground, layer, id, plugins.flatten())
+    });
     let replying = draft.quote.as_ref().filter(|_| wide);
     let replying = replying.map(|quote| group::replying(s, k, quote));
     let told = super::plugins::notices(s, k).into_iter();
@@ -137,7 +126,7 @@ pub(super) fn composer(
     let strip = (!lines.is_empty()).then(|| look::strip(k, lines));
     let over = asked.into_iter().chain(offered(s, k)).chain(strip);
     let typing = super::group::typing(s, ground);
-    let under = chin.into_iter().chain(typing).collect();
+    let under = chin.flatten().into_iter().chain(typing).collect();
     Some(look::place(
         ground,
         wide,

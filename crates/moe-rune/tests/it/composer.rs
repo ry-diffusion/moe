@@ -1,7 +1,7 @@
 //! The box where a message is written, on screen: what is there in each state, where it is, and the keys. What becomes of the words is in
 //! `src/composer_tests.rs`.
 
-use moe_kit::{GLYPH_LG, LEAD_MD, SP_2, SP_4, TALK_W};
+use moe_kit::{GLYPH_LG, SP_2, SP_3, SP_4, TALK_W};
 use moe_proto::{Command, Delivery};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::fixture::{Scenario, TestHost, window};
@@ -52,20 +52,22 @@ fn sent(host: &TestHost) -> Vec<(String, Option<Delivery>)> {
 }
 
 #[test]
-fn the_box_is_as_wide_as_the_words_and_has_a_row_of_buttons_under_its_own() {
+fn the_box_is_where_and_as_large_as_in_the_current_interface() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = opened(&host, "s1");
     let frame = rect(&rt, "composer");
     // As wide as the text of the conversation: the column, or what the window leaves of it.
     let room = rect(&rt, "talk-s1")[2] - 2.0 * SP_4;
     assert!((frame[2] - room.min(TALK_W)).abs() < 1.0, "{frame:?}");
-    // One line of words, and the row of what is pressed.
-    let high = SP_4 + LEAD_MD + SP_2 + GLYPH_LG + SP_2;
-    assert!((frame[3] - high).abs() < 1.5, "{frame:?}");
+    // One line: the buttons say how high it is.
+    assert!(
+        (frame[3] - (GLYPH_LG + 2.0 * SP_3)).abs() < 1.5,
+        "{frame:?}"
+    );
     let send = rect(&rt, "composer-send");
     let right = frame[0] + frame[2] - send[0] - send[2];
     assert!(
-        (right - SP_2).abs() < 1.0 && (send[2] - GLYPH_LG).abs() < 0.5,
+        (right - SP_3).abs() < 1.0 && (send[2] - GLYPH_LG).abs() < 0.5,
         "{send:?}"
     );
     // It grows with the words, upwards.
@@ -74,7 +76,7 @@ fn the_box_is_as_wide_as_the_words_and_has_a_row_of_buttons_under_its_own() {
     let grown = rect(&rt, "composer");
     assert!(grown[1] < frame[1] && (grown[1] + grown[3] - frame[1] - frame[3]).abs() < 1.0);
     let low = rect(&rt, "composer-send");
-    assert!((low[1] - send[1]).abs() < 1.0, "at the foot of the box");
+    assert!((low[1] - send[1]).abs() < 1.0, "beside the last line");
 }
 
 #[test]
@@ -164,28 +166,18 @@ fn the_row_under_the_box_says_where_and_with_what_the_conversation_runs() {
     let (frame, chin) = (rect(&rt, "composer"), rect(&rt, "composer-chin"));
     assert!((chin[1] - (frame[1] + frame[3]) - SP_2).abs() < 1.0);
     assert!((chin[3] - GLYPH_LG).abs() < 0.5);
-    let in_order = |row: &[&str]| {
-        let starts: Vec<f32> = row.iter().map(|key| rect(&rt, key)[0]).collect();
-        assert!(starts.is_sorted(), "{starts:?}");
-    };
-    in_order(&["composer-folder", "composer-branch", "composer-machine"]);
-    // What runs it is inside the box, in one row with what is pressed, under words as wide as the box.
-    let inside = [
-        "composer-attach",
+    // From left to right as in the current interface.
+    let row = [
+        "composer-branch",
+        "composer-machine",
         "composer-model",
         "composer-mode",
         "composer-ring",
-        "composer-send",
     ];
-    in_order(&inside);
-    let field = rect(&rt, "composer-text-s1");
-    for key in inside {
-        let r = rect(&rt, key);
-        assert!(
-            r[1] >= field[1] + field[3] && r[1] + r[3] <= frame[1] + frame[3],
-            "{key}"
-        );
-    }
+    let starts = row.map(|key| rect(&rt, key)[0]);
+    assert!(starts.is_sorted(), "{starts:?}");
+    let ring = rect(&rt, "composer-ring");
+    assert!((ring[0] + ring[2] - (chin[0] + chin[2])).abs() < SP_2);
     for words in ["main", "Modelo grande  Alto", "Manual", "25% usado"] {
         assert!(says(&rt, words), "{words}");
     }
@@ -489,4 +481,14 @@ fn what_a_turn_changed_is_said_when_it_ends_with_the_way_to_look_at_it() {
     rt.click("changed-review");
     run(&mut rt, 0.8);
     assert!(part(&rt, "page-changes-s0").is_some());
+}
+
+#[test]
+fn without_the_panel_of_the_system_it_says_so_and_asks_for_nothing() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    rt.update(|s, _| s.picker = Some(|| false));
+    rt.click("composer-attach");
+    run(&mut rt, 0.3);
+    assert!(says(&rt, "não abriu a janela de escolher arquivos"));
 }

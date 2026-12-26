@@ -87,6 +87,7 @@ Envelope {
                 busy: [
                     "deploys",
                 ],
+                icons: {},
                 agent_band: Some(
                     "{\"type\":\"Text\",\"props\":{\"text\":\"hi\"}}",
                 ),

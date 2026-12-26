@@ -48,15 +48,9 @@ pub fn talk(key: String, said: El, under: El) -> El {
     col().w_full().h_full().min_h(0.0).child(said).child(under)
 }
 
-/// The same with one more thing to press in it, under the words.
-pub fn box_with(k: &Kit, key: &str, field: El, tool: El, send: El) -> El {
-    let (tools, send) = (vec![tool], vec![send]);
-    composer::frame(k, false, false, None, None, field, tools, send).key(key.to_string())
-}
-
 /// A box to write in, with its button.
 pub fn box_of(k: &Kit, key: &str, many: bool, field: El, send: El) -> El {
-    composer::frame(k, false, many, None, None, field, Vec::new(), vec![send]).key(key.to_string())
+    composer::frame(k, false, many, None, None, field, vec![send]).key(key.to_string())
 }
 
 /// A small line that explains.

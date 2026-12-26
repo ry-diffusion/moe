@@ -417,8 +417,14 @@ fn what_waits_for_the_agent_is_under_the_last_item_and_can_be_sent_or_deleted() 
     says(&rt, &["Use a cor nova.", "Entrando no turno", "Na fila"]);
     says(
         &rt,
-        &["[Imagem]", "[2 arquivos]", "Depois confira a vitrine."],
+        &[
+            "queued-pictures-8",
+            "[2 arquivos]",
+            "Depois confira a vitrine.",
+        ],
     );
+    // The picture itself is there, and not a word in its place.
+    says_none(&rt, &["[Imagem]"]);
     // The agent has the first one already; what Moe wrote is not shown.
     says_none(&rt, &["queue-now-7", "nota interna"]);
     assert!(rect(&rt, "queued-7")[1] > rect(&rt, "thinking")[1]);

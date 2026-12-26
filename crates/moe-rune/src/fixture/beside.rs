@@ -265,7 +265,7 @@ fn layers(frame: i64) -> DesignLayers {
     }
 }
 
-const PLUGIN: &str = "exemplo";
+pub const PLUGIN: &str = "exemplo";
 
 fn button(label: &str, action: &str, style: PluginButtonStyle) -> PluginButton {
     PluginButton {
@@ -301,6 +301,7 @@ fn plugins(held: &Held) -> PluginUi {
             panels: Vec::new(),
             views: Vec::new(),
             busy: Vec::new(),
+            icons: Default::default(),
             agent_band: None,
         };
     }
@@ -330,6 +331,7 @@ fn plugins(held: &Held) -> PluginUi {
         panels: Vec::new(),
         views: vec![info()],
         busy: Vec::new(),
+        icons: [(PLUGIN.to_string(), "columns".to_string())].into(),
         agent_band: Some(AGENT_BAND.into()),
     }
 }

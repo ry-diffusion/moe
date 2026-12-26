@@ -510,7 +510,9 @@ impl Host {
         let from_stash = self.blob_stash.iter().find(|i| i.sha256() == sha256).map(|i| i.bytes.to_vec());
         let bytes = from_stash.or_else(|| crate::store::read("blob", |db| db.get_blob(sha256)).flatten());
         let live = || self.sessions.iter().find_map(|s| s.t.picture(sha256)).map(|i| i.bytes.to_vec());
-        let bytes = bytes.or_else(live).or_else(|| self.logo(sha256)).ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "no such blob"))?;
+        // One of a message that waits is in no conversation yet.
+        let waits = || self.sessions.iter().flat_map(|s| &s.queued).flat_map(|m| &m.images).find(|i| i.sha256() == sha256).map(|i| i.bytes.to_vec());
+        let bytes = bytes.or_else(live).or_else(waits).or_else(|| self.logo(sha256)).ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "no such blob"))?;
         if bytes.len() > BLOB_MAX_BYTES {
             return Err(bad(format!("blob is larger than {BLOB_MAX_BYTES} bytes")));
         }

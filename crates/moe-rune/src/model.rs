@@ -1558,6 +1558,14 @@ impl Model {
                 wanted.push((picture, img));
             }
         }
+        // The ones of the messages that wait are in no row yet.
+        let waits = self.queue.shown().into_iter().flatten();
+        for img in waits.flat_map(|m| &m.pictures) {
+            let picture = Picture::of(img);
+            if idle(&picture) && !wanted.iter().any(|(p, _)| *p == picture) {
+                wanted.push((picture, None));
+            }
+        }
         let before = self.wants_older(&key, c).then_some(c.base);
         for (picture, img) in wanted {
             match img {

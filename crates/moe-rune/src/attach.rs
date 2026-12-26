@@ -300,6 +300,9 @@ pub(crate) fn arrived(s: &mut State, now: f64) -> bool {
 
 /// Asks the system for files and folders.
 pub(crate) fn pick(s: &mut State, tx: &mut Tx) {
+    if !crate::acts::may_pick(s, tx.clock(), ATTACH) {
+        return;
+    }
     let options = FileDialogOptions {
         title: s.i18n.t("attach"),
         allow_directories: true,

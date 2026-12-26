@@ -1,5 +1,5 @@
-//! What is inside the box and under it: the model of the conversation, its mode and how full its window is; and its folder, branch and machine.
-//! What a choice does is in [`crate::chin`].
+//! The row under the box: the folder, the branch and the machine of the conversation, its model, its mode and how full its window is (`moe-ui`:
+//! `composer.rs`). What a choice does is in [`crate::chin`].
 
 use std::time::UNIX_EPOCH;
 
@@ -53,24 +53,22 @@ pub(super) fn chin(
         branch.map(|b| look::fact(k, "composer-branch", &icons::GIT_BRANCH, b, (true, short)));
     // A phone has room for what is changed there, not for where the work is.
     let there = width(k) != Width::Compact;
-    let facts = [here].into_iter().chain(branch);
-    let facts: Vec<El> = facts.filter(|_| there).collect();
+    // The project is in the title: only another folder is worth its room.
+    let project = crate::tree::project_of(info, s.model.grouped());
+    let elsewhere = folder(&project) != folder(&info.cwd);
+    let here = elsewhere.then_some(here);
+    let facts = here.into_iter().chain(branch);
+    let facts = facts.filter(|_| there).collect();
     let machine = there.then(|| machine(s, k, layer, short));
-    let buttons: Vec<El> = machine.into_iter().chain(tasks).chain(last).collect();
-    // With nothing to say it takes no room: a phone has the keyboard there.
-    let some = !facts.is_empty() || !buttons.is_empty();
-    some.then(|| look::chin(facts, buttons))
-}
-
-/// What runs it, inside the box: the model and the mode, and how full the window is. Until the Host says what it offers there is nothing to
-/// pick from.
-pub(super) fn runs(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> (Vec<El>, Option<El>) {
-    let Some(of) = s.model.offers() else {
-        return (Vec::new(), None);
-    };
-    let ring = of.context.as_ref().map(|c| context(s, k, layer, c));
-    let tools = vec![model(s, k, layer, id, &of), mode(s, k, layer, id, &of)];
-    (tools, ring)
+    let buttons = machine.into_iter().chain(tasks);
+    let buttons = buttons.chain(last).collect();
+    // Until the Host says what it offers there is nothing to pick from.
+    let right = of.as_ref().map(|of| {
+        let ring = of.context.as_ref().map(|c| context(s, k, layer, c));
+        let both = [model(s, k, layer, id, of), mode(s, k, layer, id, of)];
+        both.into_iter().chain(ring).collect()
+    });
+    Some(look::chin(facts, buttons, right.unwrap_or_default()))
 }
 
 /// How full the model's window is; more about it while the pointer or the keyboard is there, unless a menu is open.
@@ -302,7 +300,7 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
     );
     let of = (Surface::Model, "model", MENU_MODEL_W);
     // The last of the row to give way.
-    menu(k, layer, s, of, (button, false), all)
+    menu(k, layer, s, of, (button, true), all)
         .min_w(moe_kit::GLYPH_LG)
         .shrink()
 }
@@ -338,12 +336,6 @@ fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El 
         .model
         .is_leaving(|c| matches!(c, Command::SetPermMode { .. }));
     let name = format!("{}: {words}", i.t("mode"));
-    // On a phone its sign is enough: the room is for the model.
-    let words = if width(k) == Width::Compact {
-        String::new()
-    } else {
-        words
-    };
     let press = toggle(Surface::Mode);
     let button = look::picker(
         k,
@@ -355,7 +347,7 @@ fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El 
         |b| b.on_press(press),
     );
     let of = (Surface::Mode, "mode", MENU_MODE_W);
-    menu(k, layer, s, of, (button, false), all)
+    menu(k, layer, s, of, (button, true), all)
 }
 
 fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {

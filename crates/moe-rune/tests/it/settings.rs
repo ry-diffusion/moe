@@ -1025,11 +1025,9 @@ fn the_tasks_line_is_whole_with_its_setting() {
     let short = line(&rt).expect("no tasks chip");
     written(&mut rt, Preference::TasksFull(true));
     assert_ne!(line(&rt).expect("no tasks line"), short);
-    // The line takes the room: folder and branch are only their signs, and no letter of theirs is cut.
-    for key in ["composer-folder", "composer-branch"] {
-        let it = get(&rt, key).expect(key);
-        assert!(it.rect[2] < 2.0 * IC_SM, "{key} is {} wide", it.rect[2]);
-    }
+    // The line takes the room: the branch is only its sign, and no letter of it is cut.
+    let it = get(&rt, "composer-branch").expect("no branch");
+    assert!(it.rect[2] < 2.0 * IC_SM, "it is {} wide", it.rect[2]);
 }
 
 #[test]

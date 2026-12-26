@@ -357,7 +357,7 @@ impl Host {
             models: if a == s.agent { models_or(&s.models, || self.models_for(a)) } else { self.models_for(a) },
             accounts: self.agent_profiles.iter().filter(|p| p.agent_kind() == Some(a)).map(|p| Account { id: p.id.clone(), label: p.label.clone() }).collect(),
         };
-        let queued = |m: &crate::session::PendingMessage| QueuedMessage { id: m.id, text: m.text.clone(), images: m.images.len(), files: m.files.len(), system: m.system.clone(), steering: m.steering, changing: m.changing };
+        let queued = |m: &crate::session::PendingMessage| QueuedMessage { id: m.id, text: m.text.clone(), images: m.images.len(), pictures: m.images.clone(), files: m.files.len(), system: m.system.clone(), steering: m.steering, changing: m.changing };
         Ok(Composer {
             agent: s.agent.code().into(),
             account: s.profile_id.clone(),

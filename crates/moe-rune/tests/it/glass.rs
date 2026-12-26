@@ -178,13 +178,12 @@ fn with_reduce_transparency_all_of_it_is_solid() {
 }
 
 #[test]
-fn the_button_of_the_plugins_is_in_the_row_under_the_box_at_every_size() {
+fn each_plugin_has_its_button_in_the_bar_at_every_size() {
     let at = |size| {
         let rt = opened(Scenario::Beside, "s0", size, false);
         let middle = |key| rect(&rt, key)[1] + rect(&rt, key)[3] / 2.0;
-        let (folder, plugins) = (middle("composer-folder"), middle("composer-plugins"));
-        assert!(middle("composer-model") < folder, "that one is in the box");
-        plugins - folder
+        assert!((middle("composer-model") - middle("composer-branch")).abs() < 1.0);
+        middle("plugin-tool-exemplo") - middle("bar-tools")
     };
     for size in [WINDOW, WINDOW_MIN] {
         assert!(at(size).abs() < 1.0, "{size:?}: {}", at(size));

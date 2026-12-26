@@ -4,16 +4,18 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Mutex, PoisonError};
 
-use rune::{BackdropBlur, Color, ColorMatrix, El, row};
+use rune::{BackdropBlur, Color, ColorMatrix, El, col, el, row};
 use rune_kit::{Kit, KitExt, PopupBackdrop, legible_on_all, over};
 
-use crate::values::{LINE, RAD_LG, SP_1, chat_look};
+use crate::values::{BAR_GAP, GLYPH_LG, LINE, RAD_LG, SP_1, SP_4, chat_look, roles};
 use crate::{lens, motion};
 
 const BLUR: f32 = 14.0;
 /// How much of the conversation's own colour covers what is blurred. The words on it are held to 4.5:1 with the worst that can pass under it
 /// ([`on_glass`]), so with less of it they all end up as strong as each other.
 const FROSTED_FILL: f32 = 0.82;
+/// The same for a toolbar, whose words are few and large.
+const TOOLBAR_FILL: f32 = 0.88;
 /// How many times what is blurred is taken away from the conversation's own colour, so that it is seen through that much of the surface. It stops
 /// at black and at white, which the words are readable over anyway.
 const STRONGER: f32 = 3.0;
@@ -158,6 +160,41 @@ pub(crate) fn popup(k: &Kit, e: El) -> El {
     } else {
         e
     }
+}
+
+/// What is pressed at the top of a page, together on one pill: the floating toolbar of Material 3 Expressive. The page passes under it.
+pub fn toolbar(k: &Kit, key: &str, name: String, all: Vec<El>) -> El {
+    let high = GLYPH_LG + SP_1;
+    let look = row()
+        .key(key.to_string())
+        .role("toolbar")
+        .label(name)
+        .h(high)
+        .px(SP_1 / 2.0)
+        .gap(BAR_GAP)
+        .items_center()
+        .radius(high / 2.0)
+        .children(all);
+    let fill = roles(k).container_high;
+    if is_solid(k) {
+        look.fill(fill)
+    } else {
+        look.backdrop_blur(blur(k)).fill(fill.alpha(TOOLBAR_FILL))
+    }
+}
+
+/// The ground of what floats at the top, `high` from it: the page is blurred there, and comes out of it little by little instead of at a line.
+pub fn fades(k: &Kit, high: f32) -> El {
+    let ground = if is_solid(k) { k.c.bg_base } else { frosted(k) };
+    let out = el().w_full().h(SP_4);
+    let out = out.gradient(ground, ground.alpha(0.0));
+    let over = surface(k, el().w_full().h(high));
+    let over = if is_solid(k) { over.fill(ground) } else { over };
+    col()
+        .pin(Some(0.0), Some(0.0), Some(0.0), None)
+        .inert()
+        .a11y_hidden()
+        .children([over, out])
 }
 
 /// Something small that floats alone.

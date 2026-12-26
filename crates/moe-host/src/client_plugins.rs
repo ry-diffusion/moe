@@ -31,6 +31,7 @@ pub(crate) async fn plugin_command(h: &HostHandle, cmd: &Command) -> Answer {
                     panels: sh.panels.iter().map(|((p, id), x)| panel(p, id, x)).collect(),
                     views: sh.views.iter().map(|((p, id), v)| info(p, id, v)).collect(),
                     busy,
+                    icons: sh.plugins.iter().filter(|m| m.enabled).filter_map(|m| Some((m.name.clone(), m.icon.clone()?))).collect(),
                     agent_band,
                 }
                 .into())

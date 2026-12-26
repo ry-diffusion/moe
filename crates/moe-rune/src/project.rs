@@ -252,12 +252,15 @@ pub(crate) fn answered<T>(
 /// Asks for a folder to put in the list; with `start`, its orchestrator opens too.
 pub(crate) fn pick_folder(s: &mut State, tx: &mut Tx, start: bool) {
     s.surface = None;
+    let what = if start { NEW_PROJECT } else { ADD_PROJECT };
+    if !crate::acts::may_pick(s, tx.clock(), what) {
+        return;
+    }
     let options = FileDialogOptions {
         title: s.i18n.t("pick-folder"),
         ..FileDialogOptions::default()
     };
     tx.open_folder(options, move |s: &mut State, answer, tx| {
-        let what = if start { NEW_PROJECT } else { ADD_PROJECT };
         if let Some(path) = picked(s, tx.clock(), what, answer) {
             let command = if start {
                 Command::NewProject { path: path.clone() }
@@ -273,6 +276,9 @@ pub(crate) fn pick_folder(s: &mut State, tx: &mut Tx, start: bool) {
 }
 
 pub(crate) fn pick_icon(s: &mut State, tx: &mut Tx) {
+    if !crate::acts::may_pick(s, tx.clock(), EDIT_PROJECT) {
+        return;
+    }
     let images = ["png", "jpg", "jpeg", "svg", "webp", "ico", "icns"].map(String::from);
     let options = FileDialogOptions {
         title: s.i18n.t("proj-icon"),

@@ -1,13 +1,14 @@
-//! What the plugins draw around the box where a message is written (`moe-ui`, `bands.rs`): their numbers and modes in the row under it, whose
-//! menu has all that can be pressed, and over it what they want seen.
+//! What the plugins draw around the conversation: each on the toolbar at the top with its own icon, with all of it that can be pressed, and over
+//! the box what they want seen.
 
-use moe_kit::button::small;
-use moe_kit::floating::on_glass;
+use moe_kit::button::{quiet_icon, small};
+use moe_kit::floating::{on_glass, toolbar};
 use moe_kit::menu::{Anchor, Choice, pick_one};
-use moe_kit::{IC_SM, MENU_MACHINE_W, beside as look, composer, icons};
-use moe_proto::{PluginButton, PluginButtonStyle};
+use moe_kit::tree::project_mark;
+use moe_kit::{IC_MD, MENU_MACHINE_W, SP_1, beside as look, icons};
+use moe_proto::{PluginButton, PluginButtonStyle, PluginUi};
 use rune::{El, Tx};
-use rune_kit::{ButtonVariant, Kit};
+use rune_kit::{ButtonVariant, IconButton, Kit};
 
 use crate::app::{State, Surface};
 use crate::plugins::{self, Press, act, band, facts, press};
@@ -28,11 +29,14 @@ pub(super) fn button(k: &Kit, key: &str, plugin: &str, b: &PluginButton) -> El {
     })
 }
 
-/// The button in the row under the box: what is on and the numbers. `None` where no plugin has any.
-pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
-    let ui = plugins::ui(s)?;
+/// What a press on the button of one of them may do: whether it is a screen, and its name or its action.
+type Does = (bool, String);
+
+/// What one of them has to be pressed, each with what is said of it.
+fn does(ui: &PluginUi, plugin: &str) -> Vec<(Choice, Does)> {
     let mut all = Vec::new();
-    for (part, b) in (0_u8..).zip(&ui.bands) {
+    let bands = ui.bands.iter().filter(|b| b.plugin == plugin);
+    for (part, b) in (0_u8..).zip(bands) {
         let modes = b
             .chips
             .iter()
@@ -48,10 +52,10 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                 part,
                 ..Choice::default()
             };
-            all.push((choice, (false, b.plugin.clone(), action.clone())));
+            all.push((choice, (false, action.clone())));
         }
     }
-    for v in &ui.views {
+    for v in ui.views.iter().filter(|v| v.plugin == plugin) {
         let choice = Choice {
             key: format!("plugin-does-{}", all.len()),
             label: v.title.clone(),
@@ -59,51 +63,91 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
             part: u8::MAX,
             ..Choice::default()
         };
-        all.push((choice, (true, v.plugin.clone(), v.id.clone())));
+        all.push((choice, (true, v.id.clone())));
     }
-    let words = facts(&ui.bands).join(" · ");
-    if all.is_empty() && words.is_empty() {
-        return None;
+    all
+}
+
+/// The plugins of the conversation on a toolbar, each with its own icon. A press does the one thing it has, or shows all that it has. `None`
+/// where there are none.
+pub(super) fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let ui = plugins::ui(s)?;
+    let bands = ui.bands.iter().map(|b| &b.plugin);
+    let mut names: Vec<&String> = Vec::new();
+    for name in bands.chain(ui.views.iter().map(|v| &v.plugin)) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
     }
-    let title = s.i18n.t("tb-status-actions");
-    let (name, words) = if words.is_empty() {
-        (title, s.i18n.t("set-plugins"))
+    let all: Vec<El> = names.iter().map(|n| tool(s, k, layer, ui, n)).collect();
+    (!all.is_empty()).then(|| toolbar(k, "bar-plugins", s.i18n.t("bar-plugins"), all))
+}
+
+fn tool(s: &State, k: &Kit, layer: &mut Vec<El>, ui: &PluginUi, plugin: &str) -> El {
+    let (choices, acts): (Vec<_>, Vec<_>) = does(ui, plugin).into_iter().unzip();
+    let bands: Vec<_> = ui.bands.iter().filter(|b| b.plugin == plugin).collect();
+    let numbers = bands.iter().flat_map(|b| facts(std::slice::from_ref(*b)));
+    let numbers = numbers.collect::<Vec<_>>().join(" · ");
+    let help = if numbers.is_empty() {
+        plugin.to_string()
     } else {
-        (format!("{title}: {words}"), words)
+        format!("{plugin}: {numbers}")
     };
-    let lead = Some((&icons::LIGHTNING, IC_SM));
-    let look = (true, false);
-    let trigger = composer::picker(k, "composer-plugins", name, lead, words, look, |b| {
-        b.disabled(all.is_empty())
-            .on_press(|s: &mut State| s.toggle(Surface::Plugins))
-    });
-    let (choices, acts): (Vec<_>, Vec<_>) = all.into_iter().unzip();
-    let menu = pick_one(
+    let on = choices.iter().any(|c| c.on == Some(true)) || ui.busy.iter().any(|b| b == plugin);
+    let ink = if on { k.c.text_accent } else { k.c.icon_muted };
+    // One that says no icon has the first letter of its name, like a project.
+    let own = ui.icons.get(plugin).and_then(|i| icons::named(i));
+    let mark = own.map_or_else(
+        || project_mark(k, plugin, None, IC_MD + SP_1),
+        |i| rune::icon(i, IC_MD).color(ink),
+    );
+    let (of, one) = (
+        plugin.to_string(),
+        (acts.len() == 1).then(|| acts[0].clone()),
+    );
+    let press = {
+        let of = of.clone();
+        move |s: &mut State, tx: &mut Tx| match &one {
+            Some(what) => go(s, tx, &of, what),
+            None => {
+                s.toggle(Surface::Plugins);
+                s.inside.plugins.which.clone_from(&of);
+            }
+        }
+    };
+    let look = IconButton::from_el(mark)
+        .label(help.clone())
+        .disabled(acts.is_empty())
+        .on_press(press);
+    let trigger = quiet_icon(k, &format!("plugin-tool-{plugin}"), look).help(help);
+    if acts.len() < 2 {
+        return trigger;
+    }
+    let open = s.surface == Some(Surface::Plugins) && s.inside.plugins.which == plugin;
+    pick_one(
         &on_glass(k),
         layer,
-        "plugins",
-        Anchor::Above {
-            trigger,
-            end: false,
-        },
+        &format!("plugins-{plugin}"),
+        Anchor::Trigger(trigger),
         MENU_MACHINE_W,
-        s.surface == Some(Surface::Plugins),
+        open,
         choices,
         move |s: &mut State, n, tx: &mut Tx| {
             s.surface = None;
-            let (is_screen, plugin, what) = acts[n].clone();
-            if is_screen {
-                plugins::show(s, plugin, what);
-            } else {
-                act(s, tx.clock(), &plugin, &what);
-            }
+            go(s, tx, &of, &acts[n]);
         },
         |s: &mut State| {
             s.surface.take_if(|open| *open == Surface::Plugins);
         },
-    );
-    // With no room for all of the row its words are cut.
-    Some(menu.min_w(0.0).shrink())
+    )
+}
+
+fn go(s: &mut State, tx: &mut Tx, plugin: &str, (is_screen, what): &Does) {
+    if *is_screen {
+        plugins::show(s, plugin.into(), what.clone());
+    } else {
+        act(s, tx.clock(), plugin, what);
+    }
 }
 
 /// What they want seen, over the box: each notice with its buttons, and the band the agent draws, one line until it is opened.

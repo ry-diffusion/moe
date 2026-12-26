@@ -1,10 +1,11 @@
 //! What waits under the last item: the person's messages the agent did not get yet (`moe-ui`: `chat.rs`, `queued_bubble`).
 
 use moe_core::group_chat::split_quote;
+use moe_kit::SP_2;
 use moe_kit::button::small;
 use moe_kit::talk as look;
 use moe_proto::{Command, QueuedAction, QueuedMessage};
-use rune::{El, Tx};
+use rune::{El, Tx, col};
 use rune_kit::ButtonVariant;
 
 use super::{Talk, words};
@@ -29,15 +30,22 @@ pub(super) fn waiting(t: Talk<'_>) -> Vec<El> {
 fn message(t: Talk<'_>, m: &QueuedMessage) -> El {
     let (k, i) = (t.k, t.i());
     let id = m.id;
-    // The Host says how many there are, not which.
+    let shown = words::pictures(
+        t,
+        format!("queued-pictures-{id}"),
+        &words::named(t, &m.pictures),
+    );
+    // An older Host says how many there are, not which.
     let with = |name: &str, n: usize| (n > 0).then(|| i.ta(name, &[("n", n.into())]));
     let said = [
-        with("queue-images", m.images),
+        with("queue-images", m.images - m.pictures.len().min(m.images)),
         with("queue-files", m.files),
         (!m.text.is_empty()).then(|| m.text.clone()),
     ];
     let said: Vec<String> = said.into_iter().flatten().collect();
-    let bubble = look::bubble(k, words::typed(k, t.known, &said.join("\n")), false, None);
+    let words = (!said.is_empty())
+        .then(|| look::bubble(k, words::typed(k, t.known, &said.join("\n")), false, None));
+    let bubble = col().items_end().gap(SP_2).children(shown).children(words);
     let busy = m.changing || t.s.model.acting_on(id);
     let act = |name: &str, action: QueuedAction| {
         let session_id = t.key.to_string();

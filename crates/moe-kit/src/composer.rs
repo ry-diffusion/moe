@@ -96,9 +96,8 @@ pub fn words(k: &Kit, area: TextArea) -> El {
     area.scroll_bar(true).build(&own)
 }
 
-/// The box: what is attached, and under it the field between its buttons. With `many` lines the buttons stay beside the last one. With `tools`
-/// (what runs it: the model, the mode) the field has the whole width, and all that is pressed is in one row under it. `over`: files are being
-/// dragged over it.
+/// The box: what is attached, and under it the row with the field between its buttons. With `many` lines the buttons stay beside the last one.
+/// `over`: files are being dragged over it.
 pub fn frame(
     k: &Kit,
     over: bool,
@@ -106,43 +105,21 @@ pub fn frame(
     attached: Option<El>,
     before: Option<El>,
     field: El,
-    tools: Vec<El>,
     after: Vec<El>,
 ) -> El {
     let c = &k.c;
-    let under = !tools.is_empty();
-    let after = row().gap(SP_1).items_center().children(after);
-    let beside = |before: Option<El>, field: El, after: El| {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(SP_3)
-            .padding(SP_3)
-            .children(before)
-            .child(row().grow(1.0).min_w(0.0).child(field.w_full()))
-            .child(after)
-    };
-    let line = if under {
-        let words = row().w_full().px(SP_4).pt(SP_4).pb(SP_2);
-        let pressed = row()
-            .w_full()
-            .min_w(0.0)
-            .gap(SP_1)
-            .px(SP_2)
-            .pb(SP_2)
-            .items_center()
-            .children(before)
-            .children(tools)
-            .child(el().grow(1.0))
-            .child(after);
-        col()
-            .w_full()
-            .child(words.child(field.w_full()))
-            .child(pressed)
-    } else if many {
-        beside(before, field, after).items_end()
+    let line = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(SP_3)
+        .padding(SP_3)
+        .children(before)
+        .child(row().grow(1.0).min_w(0.0).child(field.w_full()))
+        .child(row().gap(SP_1).items_center().children(after));
+    let line = if many {
+        line.items_end()
     } else {
-        beside(before, field, after).items_center()
+        line.items_center()
     };
     let look = chat_look(k);
     let drop = k.elevation.raised.first().copied();
@@ -424,9 +401,9 @@ pub fn strip(k: &Kit, lines: Vec<El>) -> El {
     above(box_surface(k, strip))
 }
 
-/// The row under the box, always one line: the facts of where the conversation is, and the buttons beside them. What does not fit is cut, never
-/// a button to less than its icon.
-pub fn chin(facts: Vec<El>, buttons: Vec<El>) -> El {
+/// The row under the box, always one line: the facts of where the conversation is, the buttons beside them, and at the end what runs it. What
+/// does not fit is cut: the first two before the last, and never a button to less than its icon.
+pub fn chin(facts: Vec<El>, buttons: Vec<El>, right: Vec<El>) -> El {
     // A button has room of its own around its words.
     let facts = facts.into_iter().map(|e| e.mr(SP_3 - SP_1));
     let buttons = buttons.into_iter();
@@ -441,6 +418,8 @@ pub fn chin(facts: Vec<El>, buttons: Vec<El>) -> El {
         .items_center()
         .children(facts)
         .children(buttons)
+        .child(el().grow(1.0))
+        .children(right)
 }
 
 /// A fact of that row. `faint` is the second one; its words are cut when there is no room. `short`: only the icon, and the words are its help.

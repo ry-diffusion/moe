@@ -44,6 +44,7 @@ phosphor! {
     GIT_BRANCH "git-branch",
     GIT_FORK "git-fork",
     GIT_MERGE "git-merge",
+    GITHUB_LOGO "github-logo",
     GLOBE_SIMPLE "globe-simple",
     HOUSE "house",
     LAPTOP "laptop",
@@ -100,6 +101,11 @@ pub fn engine(code: &str) -> Option<&'static Icon> {
         "agy" => Some(&AGY),
         _ => None,
     }
+}
+
+/// The icon with this file name.
+pub fn named(file: &str) -> Option<&'static Icon> {
+    ALL.iter().find(|(name, _)| *name == file).map(|(_, i)| *i)
 }
 
 /// Whether it is one of those: their colours are theirs.

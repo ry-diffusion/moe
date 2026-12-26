@@ -679,11 +679,13 @@ pub(super) fn queue() -> Vec<QueuedMessage> {
         system: None,
         steering,
         changing: false,
+        pictures: Vec::new(),
     };
     vec![
         one(7, "Use a cor nova.", true),
         QueuedMessage {
             images: 1,
+            pictures: vec![picture()],
             files: 2,
             ..one(8, "Depois confira a vitrine.", false)
         },
