@@ -705,6 +705,9 @@ fn engine_with_cache(dir: &Path) -> wasmtime::Result<Engine> {
     }
     // A runaway plugin is interrupted instead of freezing the plugin thread.
     c.epoch_interruption(true);
+    // On macOS the other way is a thread that waits for Mach exceptions, and any signal that arrives at it ends the app (MOE-1286).
+    #[cfg(target_os = "macos")]
+    c.macos_use_mach_ports(false);
     Engine::new(&c)
 }
 
@@ -1133,6 +1136,39 @@ fn run_plugin(l: &mut Live, rx: &mpsc::Receiver<PluginMsg>, shared: &Mutex<Share
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app ended by this (MOE-1286): the terminal handles SIGCHLD, and a signal may arrive at any thread.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_signal_to_any_thread_does_not_end_the_app_and_a_plugin_still_traps() {
+        extern "C" fn nothing(_: libc::c_int) {}
+        let dir = moe_tmp::TempPath::new("moe-plugins-signal", "");
+        let engine = engine_with_cache(&dir).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        // SAFETY: the handler does nothing, and the threads are of this process: one that has ended has no pthread.
+        #[allow(unsafe_code, deprecated)]
+        unsafe {
+            libc::signal(libc::SIGCHLD, nothing as *const () as libc::sighandler_t);
+            let (mut threads, mut n) = (std::ptr::null_mut(), 0);
+            assert_eq!(libc::task_threads(libc::mach_task_self(), &raw mut threads, &raw mut n), 0);
+            for thread in std::slice::from_raw_parts(threads, n as usize) {
+                let thread = libc::pthread_from_mach_thread_np(*thread);
+                if thread != 0 {
+                    libc::pthread_kill(thread, libc::SIGCHLD);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+
+        // (module (func (export "f") unreachable))
+        let wasm = b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x03\x02\x01\0\x07\x05\x01\x01f\0\0\x0a\x05\x01\x03\0\0\x0b";
+        let module = wasmtime::Module::new(&engine, wasm).unwrap();
+        let mut store = Store::new(&engine, ());
+        store.set_epoch_deadline(1);
+        let it = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+        let error = it.get_typed_func::<(), ()>(&mut store, "f").unwrap().call(&mut store, ()).unwrap_err();
+        assert_eq!(error.downcast_ref::<wasmtime::Trap>(), Some(&wasmtime::Trap::UnreachableCodeReached));
+    }
 
     fn state(perms: &[&str]) -> State {
         State { name: "t".into(), perms: perms.iter().map(|s| (*s).to_string()).collect(), shared: Arc::default(), wasi: WasiCtxBuilder::new().build(), table: ResourceTable::new(), db_path: PathBuf::new(), db: None, exec_ticks: 0, refund_left: REFUND_CAP, limits: limits(), asked: None, toasts: HashSet::new(), i18n: i18n::PluginI18n::default() }

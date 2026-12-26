@@ -5934,6 +5934,7 @@ name = "moe-plugins"
 version = "0.0.0"
 dependencies = [
  "fluent-bundle",
+ "libc",
  "moe-acp",
  "moe-db",
  "moe-tmp",
