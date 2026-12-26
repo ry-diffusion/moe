@@ -127,17 +127,41 @@ fn a_button_of_a_post_says_it_to_the_message_it_is_under() {
 }
 
 #[test]
-fn on_a_phone_the_hub_is_a_place_of_the_bar_and_the_conversations_are_from_home() {
+fn on_a_phone_the_hub_is_a_place_of_the_bar_beside_the_projects() {
     let (_, mut rt) = drawn(Scenario::Hub, (390.0, 844.0));
     rt.click("nav-hub");
     run(&mut rt);
     assert_eq!(rt.state.model.open.as_deref(), Some("s0"));
     assert!(there(&rt, "nav-bar") && there(&rt, "hub-new") && there(&rt, "composer"));
-    rt.click("nav-home");
+    rt.click("nav-projects");
     run(&mut rt);
-    rt.click("home-list");
+    assert!(there(&rt, "projects"));
+}
+
+/// Card MOE-1343: what the list has is of the projects, so the Hub has the whole window, and out of it the list is as it was left.
+#[test]
+fn the_list_hides_in_the_hub_and_is_as_it_was_out_of_it() {
+    let (_, mut rt) = drawn(Scenario::Hub, (1280.0, 900.0));
+    assert!(there(&rt, "sidebar") && there(&rt, "rail-hub"));
+    rt.click("rail-hub");
+    run(&mut rt);
+    assert!(
+        !there(&rt, "sidebar") && there(&rt, "rail-hub"),
+        "and the way out stays"
+    );
+    rt.click("rail-home");
     run(&mut rt);
     assert!(there(&rt, "sidebar"));
+    // Asked for in the Hub, it is there the next time too.
+    rt.click("rail-hub");
+    run(&mut rt);
+    rt.click("sidebar-toggle");
+    run(&mut rt);
+    assert!(there(&rt, "sidebar"));
+    let kept = rt.state.seen().pages.expect("the list came");
+    let mut again = window(vec![TestHost::new(Scenario::Hub).named("a")]);
+    moe_rune::kept::read(&mut again, &kept);
+    assert!(again.side_in_hub && !again.sidebar_hidden);
 }
 
 #[test]

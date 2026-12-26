@@ -25,6 +25,32 @@ fn there(rt: &Runtime<State>, key: &str) -> bool {
         .any(|e| !e.exiting && e.key.as_deref() == Some(key))
 }
 
+/// To the issues of a project, as a person goes there on a phone.
+fn to_issues(rt: &mut Runtime<State>) {
+    for key in [
+        "nav-projects",
+        "projects-one-/exemplo/proj-a",
+        "projects-issues",
+    ] {
+        rt.click(key);
+        run(rt, 0.8);
+    }
+}
+
+/// The first conversation of the project that is open.
+fn talk(rt: &mut Runtime<State>) {
+    let all = rt.elements();
+    let of = |e: &rune::ElementInfo| {
+        let key = e
+            .key
+            .as_deref()
+            .filter(|k| k.starts_with("projects-talk-"))?;
+        (!e.exiting).then(|| key.to_string())
+    };
+    let first = all.iter().find_map(of).expect("it has one");
+    rt.click(&first);
+}
+
 /// Two fingers at the middle of the page: down, `steps` of this much, and up.
 fn fingers(rt: &mut Runtime<State>, steps: usize, (dx, dy): (f32, f32)) {
     let ev = |phase, dx, dy| {
@@ -60,35 +86,96 @@ fn two_fingers_go_back_and_letting_go_early_stays() {
     assert!(!rt.state.swipe.armed && rt.state.swipe.page.is_at_rest());
 }
 
+/// Card MOE-1342: with the search as the only way, nobody found the conversations on a phone.
 #[test]
-fn a_phone_goes_to_its_places_and_an_arrow_leaves_what_is_inside_of_one() {
+fn a_phone_goes_from_the_projects_to_one_and_from_it_to_all_it_has() {
     let mut rt = opened((390.0, 844.0));
     assert!(there(&rt, "home") && there(&rt, "nav-bar") && !there(&rt, "sidebar"));
-    rt.click("nav-issues");
+    rt.click("nav-projects");
     run(&mut rt, 0.8);
-    assert!(there(&rt, "board") && there(&rt, "nav-bar"));
-    rt.click("card-at-14");
+    assert!(there(&rt, "projects") && there(&rt, "nav-bar") && !there(&rt, "nav-up"));
+    rt.click("projects-one-/exemplo/proj-a");
     run(&mut rt, 0.8);
-    assert!(there(&rt, "card") && !there(&rt, "nav-bar"));
+    assert!(there(&rt, "project") && there(&rt, "nav-bar") && there(&rt, "nav-up"));
+    for (way, page) in [
+        ("projects-issues", "board"),
+        ("projects-docs", "files"),
+        ("projects-settings", "set-nav"),
+        ("projects-talk", "conversation"),
+    ] {
+        if way == "projects-talk" {
+            talk(&mut rt);
+        } else {
+            rt.click(way);
+        }
+        run(&mut rt, 0.8);
+        assert!(there(&rt, page) && !there(&rt, "nav-bar"), "{way}");
+        // The menu of the settings has a way back of its own.
+        let menu = there(&rt, "project-back");
+        rt.click(if menu { "project-back" } else { "nav-up" });
+        run(&mut rt, 0.8);
+        assert!(there(&rt, "project"), "{way}: and back to the project");
+    }
     rt.click("nav-up");
     run(&mut rt, 0.8);
-    assert!(there(&rt, "board") && !there(&rt, "card"));
-    // The conversations of the projects are from Home: the bar goes to the Hub (ADR 0198).
-    rt.click("nav-home");
-    run(&mut rt, 0.8);
-    rt.click("home-list");
-    run(&mut rt, 0.8);
-    assert!(there(&rt, "sidebar") && there(&rt, "nav-bar"));
+    assert!(there(&rt, "projects") && !there(&rt, "project"));
     rt.click("nav-home");
     run(&mut rt, 0.8);
     assert!(there(&rt, "home"));
 }
 
 #[test]
+fn an_issue_on_a_phone_goes_back_to_the_issues() {
+    let mut rt = opened((390.0, 844.0));
+    to_issues(&mut rt);
+    rt.click("card-at-14");
+    run(&mut rt, 0.8);
+    assert!(there(&rt, "card") && !there(&rt, "nav-bar"));
+    rt.click("nav-up");
+    run(&mut rt, 0.8);
+    assert!(there(&rt, "board") && !there(&rt, "card"));
+}
+
+/// An installed page on an iPhone lacks as much height as its clock takes. Taken for a keyboard, it hid the bar of the places and left a strip
+/// at the foot (2026-12-26).
+#[test]
+fn a_page_of_a_phone_is_the_whole_screen_and_a_strip_is_no_keyboard() {
+    let mut rt = opened((402.0, 874.0));
+    rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
+    rt.set_keyboard_inset(62.0);
+    run(&mut rt, 0.5);
+    let rect = |rt: &Runtime<State>, key: &str| {
+        let all = rt.elements();
+        let it = all
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key));
+        it.map(|e| e.rect).expect("it is there")
+    };
+    assert!(there(&rt, "nav-bar"), "the places are at hand");
+    let bar = rect(&rt, "nav-bar");
+    assert!(
+        (bar[1] + bar[3] - 874.0).abs() < 1.0,
+        "{bar:?}: at the edge"
+    );
+    assert!(
+        rect(&rt, "sheet")[1].abs() < 1.0,
+        "and the page at the other"
+    );
+    for key in ["nav-projects", "projects-one-/exemplo/proj-a"] {
+        rt.click(key);
+        run(&mut rt, 0.8);
+    }
+    talk(&mut rt);
+    run(&mut rt, 1.0);
+    assert!(rect(&rt, "bar-name")[1] >= 62.0, "not under the clock");
+    let foot = rect(&rt, "composer");
+    assert!(foot[1] + foot[3] <= 874.0 - 34.0 + 1.0, "{foot:?}");
+}
+
+#[test]
 fn a_finger_from_the_side_of_a_phone_goes_back() {
     let mut rt = opened((390.0, 844.0));
-    rt.click("nav-issues");
-    run(&mut rt, 0.8);
+    to_issues(&mut rt);
     rt.click("card-at-14");
     run(&mut rt, 0.8);
     let mut at = 0.0;
@@ -114,8 +201,7 @@ fn a_finger_from_the_side_of_a_phone_goes_back() {
 #[test]
 fn what_a_finger_goes_back_to_shows_under_the_page_and_takes_its_place_where_it_is() {
     let mut rt = opened((390.0, 844.0));
-    rt.click("nav-issues");
-    run(&mut rt, 0.8);
+    to_issues(&mut rt);
     rt.click("card-at-14");
     run(&mut rt, 0.8);
     assert!(!there(&rt, "board"));
@@ -132,6 +218,8 @@ fn what_a_finger_goes_back_to_shows_under_the_page_and_takes_its_place_where_it_
     run(&mut rt, 0.4);
     assert!(!there(&rt, "card") && !there(&rt, "beneath") && there(&rt, "board"));
     // One that has nothing of a place under it leaves too.
+    rt.click("nav-up");
+    run(&mut rt, 0.8);
     rt.click("nav-home");
     run(&mut rt, 0.8);
     rt.touch(1, TouchPhase::Started, 5.0, 400.0, 9.0);
@@ -148,12 +236,11 @@ fn the_back_of_the_browser_is_ours_until_the_start() {
         rt.take_history_requests().is_empty(),
         "nothing to leave at the start"
     );
-    rt.click("nav-issues");
-    run(&mut rt, 0.8);
+    to_issues(&mut rt);
     rt.click("card-at-14");
     run(&mut rt, 0.8);
-    assert_eq!(rt.take_history_requests().len(), 2);
-    rt.notify_popstate("https://moe.example/#1");
+    assert_eq!(rt.take_history_requests().len(), 4);
+    rt.notify_popstate("https://moe.example/#3");
     run(&mut rt, 0.8);
     assert!(there(&rt, "board") && !there(&rt, "card"));
     // The arrow leaves the entry too.
@@ -163,7 +250,7 @@ fn the_back_of_the_browser_is_ours_until_the_start() {
     run(&mut rt, 0.8);
     assert_eq!(rt.take_history_requests().len(), 1);
     assert_eq!(rt.take_history_back_requests(), 1);
-    rt.notify_popstate("https://moe.example/#1");
+    rt.notify_popstate("https://moe.example/#3");
     run(&mut rt, 0.8);
     assert!(there(&rt, "board"), "that was the arrow's own");
     rt.notify_popstate("https://moe.example/");
@@ -173,11 +260,13 @@ fn the_back_of_the_browser_is_ours_until_the_start() {
 }
 
 #[test]
-fn with_no_project_a_phone_has_no_way_to_the_issues_of_one() {
+fn with_no_project_a_phone_says_so_in_the_projects() {
     let state = window(vec![TestHost::new(Scenario::Empty).named("Exemplo")]);
     let mut rt = app(state).headless_runtime((390.0, 844.0), Env::new(true, 1.0));
     run(&mut rt, 0.8);
-    assert!(there(&rt, "nav-bar") && there(&rt, "nav-hub") && !there(&rt, "nav-issues"));
+    rt.click("nav-projects");
+    run(&mut rt, 0.8);
+    assert!(there(&rt, "projects") && there(&rt, "nav-bar"));
 }
 
 /// An iPhone does not make the page smaller for its keyboard, it says how much it covers: all there is stands over it.
@@ -185,11 +274,15 @@ fn with_no_project_a_phone_has_no_way_to_the_issues_of_one() {
 fn the_keyboard_of_a_phone_or_a_tablet_covers_nothing() {
     for size in [(390.0, 844.0), (1024.0, 1366.0)] {
         let mut rt = opened(size);
-        if there(&rt, "home-list") && !there(&rt, "session-s1") {
-            rt.click("home-list");
-            run(&mut rt, 0.8);
+        if there(&rt, "nav-projects") {
+            for key in ["nav-projects", "projects-one-/exemplo/proj-a"] {
+                rt.click(key);
+                run(&mut rt, 0.8);
+            }
+            talk(&mut rt);
+        } else {
+            rt.click("session-s1");
         }
-        rt.click("session-s1");
         run(&mut rt, 1.0);
         let foot = |rt: &Runtime<State>| {
             let all = rt.elements();

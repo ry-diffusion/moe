@@ -1587,7 +1587,7 @@ act-conversation-latest-help = Goes down to the newest message.
 act-conversation-reload = Reload the conversation
 act-conversation-reload-help = Asks for the messages of the open conversation again.
 act-connection-pick = Change the connection
-act-connection-pick-help = Takes the keyboard to the list of computers; Enter connects.
+act-connection-pick-help = Opens the list of computers, beside your name.
 act-connection-retry = Connect again
 act-connection-retry-help = Tries again a connection that was refused.
 act-host-open = Open Moe
@@ -2125,6 +2125,18 @@ act-card-open-help = Shows what is asked, the notes, the decisions, the conseque
 act-card-session = Open the session
 act-card-session-help = Goes to the conversation of who works on this issue.
 board-title = Issues
+board-full = { $n ->
+    [one] The only slot is in use
+   *[other] All { $n } slots are in use
+} { $you ->
+    [0] {""}
+    [one] · 1 waits for you
+   *[other] · { $you } wait for you
+}
+board-stopped = { $n ->
+    [one] The queue stopped: its only slot holds an issue that waits for you
+   *[other] The queue stopped: its { $n } slots hold issues that wait for you
+}
 board-limits = { $n }/{ $max } working · { $waiting } in line · { $gates } checking
 rune-wait-cards = Still waiting for the issues.
 rune-failed-cards = The issues did not load.
@@ -3070,6 +3082,25 @@ home-calls = { $n ->
 
 # The places at the foot of a phone (MOE-1278).
 nav-list = Conversations
+projects-now = { $n ->
+    [0] No agent is working now.
+    [one] 1 project has agents working.
+   *[other] { $n } projects have agents working.
+}
+computers-set = Set up computers
+projects-new = New conversation
+projects-boss = Orchestrator
+projects-boss-none = Press to start it and talk
+projects-issues-calls = { $n ->
+    [one] 1 open
+   *[other] { $n } open
+} · { $calls ->
+    [one] 1 waits for you
+   *[other] { $calls } wait for you
+}
+projects-docs = Documents
+projects-docs-about = Decisions, specs, plans and the logbook
+projects-settings-about = Agents, limits, rules and machine
 nav-search = Search
 nav-up = Back
 

@@ -110,7 +110,7 @@ pub(super) fn frame(
     let trouble = (!super::alone(s, k)).then(|| crate::connection::trouble(s, k));
     let about = look::said(k, about, k.c.text_muted);
     let body = trouble.flatten().into_iter().chain([about]).chain(body);
-    framed(s, k, "set-side", bar, look::column(key, body.collect()))
+    framed(s, k, "set-side", bar, look::column(k, key, body.collect()))
 }
 
 /// The top of the menu of the settings: the way back, and what is under it.

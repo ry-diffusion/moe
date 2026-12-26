@@ -641,6 +641,39 @@ fn a_filter_shows_only_what_waits_for_the_person() {
     assert!(there("card-at-14") && !there("card-at-41") && !there("issues-inbox"));
 }
 
+/// Card MOE-1328: four cards that waited for the person held the four slots, and nothing said why the line did not move.
+#[test]
+fn a_line_that_does_not_move_says_what_holds_it() {
+    let host = TestHost::new(Scenario::Board);
+    let mut rt: Runtime<State> =
+        app(window(vec![host.named("a")])).headless_runtime((1200.0, 1600.0), Env::new(false, 1.0));
+    run(&mut rt, 1.0);
+    rt.click("board-in-/exemplo/proj-a");
+    run(&mut rt, 1.0);
+    let says = |rt: &Runtime<State>, words: &str| {
+        let all = rt.elements();
+        all.iter()
+            .any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(words)))
+    };
+    assert!(!says(&rt, "Fila parada"), "a slot is free");
+    let worker = card(12).worker;
+    assert!(worker.is_some(), "somebody works on it");
+    for id in [12, 16, 50, 17] {
+        let held = CardView {
+            lane: Lane::NeedsYou,
+            worker: worker.clone(),
+            orchestrator: false,
+            ..card(id)
+        };
+        host.emit(Wire::CardChanged { card: held });
+    }
+    run(&mut rt, 1.0);
+    assert!(says(
+        &rt,
+        "Fila parada: as 4 vagas estão com issues que esperam você"
+    ));
+}
+
 #[test]
 fn a_part_of_the_list_folds_and_a_search_finds_what_is_folded() {
     let host = TestHost::new(Scenario::Board);

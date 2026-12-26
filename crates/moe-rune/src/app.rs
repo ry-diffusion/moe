@@ -87,6 +87,8 @@ pub enum Surface {
     Filter,
     /// The menu of the actions that have no button.
     More,
+    /// The computers this window opens, beside the person's name.
+    Computers,
     /// The menu of the open conversation.
     Talk,
     /// The menus under the box: where the conversation runs, its model and its mode.
@@ -215,6 +217,8 @@ pub struct State {
     /// What the keyboard or the pointer is on there, by its key.
     pub(crate) pointed: Option<String>,
     pub sidebar_hidden: bool,
+    /// The list is beside the Hub too. It hides there by itself: what it has is of the projects (card MOE-1343).
+    pub side_in_hub: bool,
     /// The row of the sidebar the keyboard was on last, by its key: what the menu moves and closes.
     pub at_row: Option<String>,
     /// The sessions that were selected, and the one the next Shift+click goes from.
@@ -309,6 +313,10 @@ pub struct State {
     pub(crate) listed: bool,
     /// Where the list is not beside the page, it is in its place.
     pub list: bool,
+    /// On a phone the list is of the projects, and this is the one that is open in it (card MOE-1342).
+    pub within: Option<String>,
+    /// The window is as narrow as a phone, as it was last drawn.
+    pub phone: std::cell::Cell<bool>,
     /// The page each project was left on, by its path.
     pub pages: std::collections::BTreeMap<String, crate::kept::Page>,
     pub files: crate::files::Files,
@@ -398,6 +406,7 @@ impl State {
             only_sessions: false,
             pointed: None,
             sidebar_hidden: false,
+            side_in_hub: false,
             at_row: None,
             picked: Vec::new(),
             anchor: None,
@@ -452,6 +461,8 @@ impl State {
             fell: None,
             listed: false,
             list: false,
+            within: None,
+            phone: std::cell::Cell::default(),
             pages: Default::default(),
             files: Default::default(),
             back_to: None,
@@ -830,7 +841,10 @@ pub fn app(state: State) -> App<State> {
         families: icons::FAMILIES,
         scenes: &[
             ("ready", |s| fixture::scene(s, Scenario::Ready, false)),
-            ("computers", fixture::computers),
+            ("computers", |s| {
+                fixture::computers(s);
+                s.surface = Some(Surface::Computers);
+            }),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
             ("view", |s| fixture::scene(s, Scenario::Views, true)),
             ("card", |s| {
@@ -1269,6 +1283,14 @@ pub fn app(state: State) -> App<State> {
             }),
             ("list", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| s.list = true);
+            }),
+            // Only a phone has it: where there is more room the list is beside the page.
+            ("project", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    (s.home, s.list) = (false, true);
+                    s.within = Some("/exemplo/proj-a".into());
+                });
             }),
             ("settings-inside", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {

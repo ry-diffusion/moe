@@ -8,6 +8,7 @@ const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--li
        moe-daemon revoke <device>|all                revoke a device (by id, id prefix or name), or every device
        moe-daemon grant <device> read|control        change a device's scope
        moe-daemon audit [<lines>]                    the newest lines of the remote-access audit log
+       moe-daemon browser <...>                      the project's Playwright, on Moe's Chromium
        moe-daemon install [--dry-run] [--no-start] [--unit-dir <dir>] [--listen [<port>]]
                                                      (Linux: a systemd --user service, Restart=on-failure; --listen runs `run --listen <port>`,
                                                      default port 47421, needs a device paired first, loopback only)
@@ -59,6 +60,7 @@ fn main() -> Result<()> {
         Some("task-attach") => std::process::exit(moe_host::run_task::runner::attach_main(&args[1..])),
         Some("task-guard") => std::process::exit(moe_host::run_task::guard::hook_main()),
         Some("tool-shim") => std::process::exit(moe_host::run_task::guard::shim_main(&args[1..])),
+        Some("browser") => std::process::exit(moe_engine::playwright::run(&args[1..], &std::env::current_dir()?, &moe_db::data_dir())),
         Some("--version" | "-V") => {
             println!("moe-daemon {}", moe_core::version::full());
             Ok(())
@@ -168,6 +170,11 @@ fn main() -> Result<()> {
                     "--web-bundle" => opts.web_bundle = Some(rest.next().ok_or_else(|| eyre!(USAGE))?.into()),
                     _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
                 }
+            }
+            // SAFETY: no thread exists yet.
+            #[allow(unsafe_code)]
+            unsafe {
+                moe_host::inherited_env::strip();
             }
             init_tracing();
             moe_daemon::run(&opts).map_err(|e| eyre!("{e}"))

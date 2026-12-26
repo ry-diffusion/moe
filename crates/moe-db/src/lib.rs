@@ -543,7 +543,31 @@ const MIGRATIONS: &[Migration] = &[
     // 13 -> 14: `cards.issue`, `cards.person`, `cards.public_spec`, `github_boards` and `github_cards` (card MOE-1160, ADR 0146). Additive:
     // every existing card has no issue and no person, and its spec is private.
     github::create,
+    // 14 -> 15: the few design matches among the log of every card (card MOE-1308): the board looks for them at each change, and read the
+    // whole log to find them.
+    design_index,
 ];
+
+fn design_index(conn: &Connection) -> Result<()> {
+    conn.execute_batch(&format!("CREATE INDEX IF NOT EXISTS card_events_design ON card_events(card_id) WHERE {};", kind_and_prefix("decision", DESIGN_MATCH)))?;
+    Ok(())
+}
+
+/// What a "decision" that compares a card with its design starts with.
+pub const DESIGN_MATCH: &str = "Design match:";
+
+/// The query of [`Db::events_of_kind`] for `n` cards. The index of the design matches is named: left to choose, SQLite may take the one of
+/// every event of the cards.
+fn events_of_kind_sql(n: usize, kind: &str, prefix: &str) -> String {
+    let by = if (kind, prefix) == ("decision", DESIGN_MATCH) { " INDEXED BY card_events_design" } else { "" };
+    format!("SELECT id, card_id, at, kind, text FROM card_events{by} WHERE card_id IN ({}) AND {} ORDER BY id", placeholders(n), kind_and_prefix(kind, prefix))
+}
+
+/// A condition written out: SQLite takes a partial index only when the query has its very words, not parameters.
+fn kind_and_prefix(kind: &str, prefix: &str) -> String {
+    let text = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    format!("kind = {} AND substr(text, 1, {}) = {}", text(kind), prefix.chars().count(), text(prefix))
+}
 
 const CODES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS project_codes(project TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE);";
 
@@ -905,6 +929,7 @@ impl Db {
         conn.execute_batch(WATCHERS_SCHEMA)?;
         conn.execute_batch(CODES_SCHEMA)?;
         github::create(&conn)?;
+        design_index(&conn)?;
         Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
 
@@ -1793,18 +1818,9 @@ impl Db {
     /// starts with it (matched in SQL, so other rows' long text is never read).
     pub fn events_of_kind(&self, ids: &[i64], kind: &str, text_prefix: Option<&str>) -> Result<std::collections::HashMap<i64, Vec<CardEvent>>> {
         let mut out: std::collections::HashMap<i64, Vec<CardEvent>> = std::collections::HashMap::new();
-        let prefix = text_prefix.unwrap_or("");
         for chunk in ids.chunks(IN_CHUNK) {
-            let mut st = self.conn.prepare(&format!(
-                "SELECT id, card_id, at, kind, text FROM card_events WHERE card_id IN ({}) AND kind = ? AND substr(text, 1, ?) = ? ORDER BY id",
-                placeholders(chunk.len())
-            ))?;
-            let len = prefix.chars().count() as i64;
-            let mut params: Vec<rusqlite::types::Value> = chunk.iter().map(|i| (*i).into()).collect();
-            params.push(kind.to_string().into());
-            params.push(len.into());
-            params.push(prefix.to_string().into());
-            let rows = st.query_map(rusqlite::params_from_iter(params), |r| Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)? }))?;
+            let mut st = self.conn.prepare(&events_of_kind_sql(chunk.len(), kind, text_prefix.unwrap_or("")))?;
+            let rows = st.query_map(rusqlite::params_from_iter(chunk), |r| Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)? }))?;
             for e in rows {
                 let e = e?;
                 out.entry(e.card_id).or_default().push(e);
@@ -2819,6 +2835,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 15 {
+            conn.execute_batch("DROP INDEX card_events_design").unwrap();
+        }
         if v < 14 {
             conn.execute_batch("DROP INDEX cards_issue; DROP TABLE github_boards; DROP TABLE github_cards; ALTER TABLE cards DROP COLUMN issue; ALTER TABLE cards DROP COLUMN person; ALTER TABLE cards DROP COLUMN public_spec").unwrap();
         }
@@ -2865,7 +2884,26 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 14, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 15, "append a step, then update this and the rewind helper");
+    }
+
+    /// Card MOE-1308: the board asks this at each change; it read the log of every card to find a handful of lines.
+    #[test]
+    fn the_design_matches_are_found_without_reading_the_log() {
+        let db = Db::memory().unwrap();
+        let (a, b) = (queued(&db, "a"), queued(&db, "it's b"));
+        db.log(a, "decision", &format!("{DESIGN_MATCH} Home")).unwrap();
+        db.log(a, "decision", "another").unwrap();
+        db.log(b, "note", &format!("{DESIGN_MATCH} of a note")).unwrap();
+        let found = db.events_of_kind(&[a, b], "decision", Some(DESIGN_MATCH)).unwrap();
+        assert_eq!((found.len(), found[&a].len()), (1, 1));
+        assert_eq!(db.events_of_kind(&[a, b], "it's", Some("d'oh")).unwrap().len(), 0, "a quote is text");
+        let plan = |kind, prefix| -> String {
+            let mut st = db.conn.prepare(&format!("EXPLAIN QUERY PLAN {}", events_of_kind_sql(2, kind, prefix))).unwrap();
+            st.query_map([a, b], |r| r.get::<_, String>(3)).unwrap().map(|l| l.unwrap()).collect()
+        };
+        assert!(plan("decision", DESIGN_MATCH).contains("card_events_design"), "{}", plan("decision", DESIGN_MATCH));
+        assert!(!plan("move", "").contains("card_events_design"));
     }
 
     fn queued(db: &Db, title: &str) -> i64 {

@@ -1593,7 +1593,7 @@ act-conversation-latest-help = Desce até a mensagem mais recente.
 act-conversation-reload = Recarregar a conversa
 act-conversation-reload-help = Pede as mensagens da conversa aberta outra vez.
 act-connection-pick = Trocar de conexão
-act-connection-pick-help = Leva o teclado à lista de computadores; Enter conecta.
+act-connection-pick-help = Abre a lista de computadores, ao lado do seu nome.
 act-connection-retry = Conectar de novo
 act-connection-retry-help = Tenta outra vez uma conexão que foi recusada.
 act-host-open = Abrir o Moe
@@ -2131,6 +2131,18 @@ act-card-open-help = Mostra o pedido, as notas, as decisões, as consequências 
 act-card-session = Abrir a sessão
 act-card-session-help = Vai para a conversa de quem trabalha nesta issue.
 board-title = Issues
+board-full = { $n ->
+    [one] A única vaga está em uso
+   *[other] As { $n } vagas estão em uso
+} { $you ->
+    [0] {""}
+    [one] · 1 espera você
+   *[other] · { $you } esperam você
+}
+board-stopped = { $n ->
+    [one] Fila parada: a única vaga está com uma issue que espera você
+   *[other] Fila parada: as { $n } vagas estão com issues que esperam você
+}
 board-limits = { $n }/{ $max } trabalhando · { $waiting } na fila · { $gates } verificando
 rune-wait-cards = Ainda esperando as issues.
 rune-failed-cards = As issues não carregaram.
@@ -3076,6 +3088,25 @@ home-calls = { $n ->
 
 # The places at the foot of a phone (MOE-1278).
 nav-list = Conversas
+projects-now = { $n ->
+    [0] Nenhum agente trabalhando agora.
+    [one] 1 projeto com agentes trabalhando.
+   *[other] { $n } projetos com agentes trabalhando.
+}
+computers-set = Configurar computadores
+projects-new = Nova conversa
+projects-boss = Orquestrador
+projects-boss-none = Toque para ligar e conversar
+projects-issues-calls = { $n ->
+    [one] 1 aberta
+   *[other] { $n } abertas
+} · { $calls ->
+    [one] 1 espera você
+   *[other] { $calls } esperam você
+}
+projects-docs = Documentos
+projects-docs-about = Definições, especificações, planos e diário
+projects-settings-about = Agentes, limites, regras e máquina
 nav-search = Buscar
 nav-up = Voltar
 

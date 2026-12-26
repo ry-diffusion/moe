@@ -4,7 +4,6 @@ use std::borrow::Cow;
 
 use moe_core::code;
 use moe_kit::button::{quiet, quiet_icon};
-use moe_kit::containers::on_shell;
 use moe_kit::controls::Tone;
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
@@ -14,8 +13,8 @@ use moe_kit::tree::{
 };
 use moe_kit::{
     BAR_GAP, BAR_H, BAR_LEFT, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_MD, IC_MD, LINE, PROJECT_ICON,
-    ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width, code_pill, icons, roles,
-    width,
+    ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width, above, bar_h, code_pill,
+    icons, roles, width,
 };
 use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
@@ -47,7 +46,8 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let bar = if super::alone(s, k) {
         let name = text(s.i18n.t("nav-list")).font(k.ty.ui_medium);
         row()
-            .h(BAR_H)
+            .h(bar_h(k))
+            .pt(above(k))
             .px(SP_4)
             .items_center()
             .child(name.color(k.c.text_base))
@@ -71,7 +71,7 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .children(find(s, k))
                 .children(new_button(s, k, layer)),
         )
-        .children(crate::connection::bar(s, k))
+        .children(crate::connection::trouble(s, k))
         .child(name(s, k, layer))
         .child(list(s, k))
         .children(selection(s, k).map(|bar| row().w_full().px(SP_2).pb(SP_2).child(bar)));
@@ -89,10 +89,15 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         whole.w(SIDEBAR_W)
     };
     let whole = whole.key("sidebar").h_full();
-    on_shell(k, whole)
+    whole
         .child(bar)
         .child(content)
         .child(row().w_full().px(SP_2).child(foot))
+}
+
+/// Hidden by the person, the list takes the column of the projects with it. In the Hub the column stays: it is the way out.
+fn no_column(s: &State, k: &Kit) -> bool {
+    width(k) == Width::Expanded && s.sidebar_hidden && crate::hub::no_list(s)
 }
 
 /// The start of the window's bar: over the sidebar, or before the title when that is hidden. Then the search, which is in the sidebar, has a
@@ -105,7 +110,12 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     row()
         .h(BAR_H)
         // The column, when it is there, is already under the window's own buttons.
-        .pl(if hidden { BAR_LEFT } else { BAR_LEFT - GCOL_W }.max(SP_2))
+        .pl(if no_column(s, k) {
+            BAR_LEFT
+        } else {
+            BAR_LEFT - GCOL_W
+        }
+        .max(SP_2))
         .pr(SP_2)
         .gap(BAR_GAP)
         .items_center()
@@ -122,7 +132,7 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 /// between its sections, and the way to add one. A press narrows the list to that project.
 pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
     let compact = width(k) == Width::Compact;
-    if compact || (s.sidebar_hidden && width(k) == Width::Expanded) {
+    if compact || no_column(s, k) {
         return None;
     }
     let i = &s.i18n;

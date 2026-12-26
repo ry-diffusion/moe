@@ -460,31 +460,47 @@ pub fn login_path() -> &'static str {
     static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        // fish, zsh and bash all print a quoted "$PATH" joined by ':'.
-        let child = Command::new(&shell)
-            .args(["-l", "-c", "printf %s \"$PATH\""])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        let Ok(mut child) = child else { return String::new() };
-        let started = std::time::Instant::now();
-        // A login shell that hangs (a prompt in its rc) must not hang Moe.
-        while child.try_wait().ok().flatten().is_none() {
-            if started.elapsed() > std::time::Duration::from_secs(3) {
-                let _ = child.kill();
-                tracing::warn!(%shell, "login shell PATH timed out; using the built-in list");
-                return String::new();
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let mut out = String::new();
-        if let Some(mut o) = child.stdout.take() {
-            let _ = std::io::Read::read_to_string(&mut o, &mut out);
-        }
-        tracing::info!(%shell, entries = out.split(':').count(), "login shell PATH read");
-        out.trim().to_string()
+        path_of(&shell, &crate::hold::run_dir().join("login-path"), std::time::Duration::from_secs(3))
     })
+}
+
+/// What `shell` has in its PATH, or, when it does not say in time, what it had the last time (`kept`): opened while the Mac was busy, Moe went on
+/// with no `cargo`, and every task failed (2026-12-26).
+fn path_of(shell: &str, kept: &Path, wait: std::time::Duration) -> String {
+    let last = || std::fs::read_to_string(kept).unwrap_or_default();
+    // fish, zsh and bash all print a quoted "$PATH" joined by ':'.
+    let child = Command::new(shell)
+        .args(["-l", "-c", "printf %s \"$PATH\""])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else { return last() };
+    let started = std::time::Instant::now();
+    // A login shell that hangs (a prompt in its rc) must not hang Moe.
+    while child.try_wait().ok().flatten().is_none() {
+        if started.elapsed() > wait {
+            let _ = child.kill();
+            let _ = child.wait();
+            let last = last();
+            tracing::warn!(%shell, entries = last.split(':').count(), "login shell PATH timed out; using the last one it said");
+            return last;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut out = String::new();
+    if let Some(mut o) = child.stdout.take() {
+        let _ = std::io::Read::read_to_string(&mut o, &mut out);
+    }
+    let path = out.trim();
+    if path.is_empty() {
+        return last();
+    }
+    tracing::info!(%shell, entries = path.split(':').count(), "login shell PATH read");
+    if let Err(e) = std::fs::write(kept, path) {
+        tracing::debug!(error = %e, "the login shell PATH was not kept");
+    }
+    path.to_string()
 }
 
 /// Apps opened from Finder get a minimal PATH: add the user's login-shell PATH and the usual
@@ -521,6 +537,31 @@ pub fn which(bin: &str) -> Option<PathBuf> {
         return Some(PathBuf::from(bin)).filter(|p| p.is_file());
     }
     std::env::split_paths(&search_path()).map(|d| d.join(bin)).find(|p| p.is_file())
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_that_does_not_answer_in_time_leaves_the_path_it_had_the_last_time() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = moe_tmp::TempPath::dir("moe-login-path");
+        let (shell, kept) = (dir.join("shell"), dir.join("login-path"));
+        let says = |body: &str| {
+            std::fs::write(&shell, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let read = |ms| path_of(shell.to_str().unwrap(), &kept, std::time::Duration::from_millis(ms));
+        says("exec sleep 30");
+        assert_eq!(read(50), "", "never said: the usual places are added by who asks");
+        says("printf %s /opt/x/bin:/usr/bin");
+        assert_eq!(read(20_000), "/opt/x/bin:/usr/bin");
+        says("exec sleep 30");
+        assert_eq!(read(50), "/opt/x/bin:/usr/bin");
+        says("exit 1");
+        assert_eq!(read(20_000), "/opt/x/bin:/usr/bin");
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]

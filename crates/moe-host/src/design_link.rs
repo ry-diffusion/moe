@@ -116,7 +116,7 @@ pub fn review_instructions(frames: &[CardFrame]) -> String {
 }
 
 /// The decision-log line a reviewer writes when every linked frame matched.
-pub const MATCH: &str = "Design match:";
+pub const MATCH: &str = moe_db::DESIGN_MATCH;
 
 /// Whether a reviewer logged a design match for the card.
 pub fn design_checked(events: &[moe_db::CardEvent]) -> bool {

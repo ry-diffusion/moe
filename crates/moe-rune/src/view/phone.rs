@@ -10,13 +10,16 @@ use rune_kit::{IconButton, Kit};
 use crate::app::{State, Surface};
 use crate::board;
 use crate::model::Event;
+use crate::tree::{in_chats, project_of};
 
 /// The places, in the order of the bar.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum To {
     Home,
+    /// Of a project that is open: a phone has it in the page of that project.
     Issues,
     Hub,
+    /// The projects on a phone, and the conversations where there is more room.
     List,
     Search,
 }
@@ -24,10 +27,10 @@ enum To {
 const ALL: [(To, &str, &str, &rune::Icon); 4] = [
     (To::Home, "nav-home", "home-hello", &icons::HOUSE),
     (
-        To::Issues,
-        "nav-issues",
-        "board-title",
-        &icons::CHECK_CIRCLE,
+        To::List,
+        "nav-projects",
+        "home-projects",
+        &icons::FOLDER_SIMPLE,
     ),
     (To::Hub, "nav-hub", "hub-name", &icons::CHAT_CIRCLE),
     (
@@ -40,12 +43,12 @@ const ALL: [(To, &str, &str, &rune::Icon); 4] = [
 
 /// The place on screen. `None` inside of something, which has the whole screen and an arrow to leave it.
 fn here(s: &State) -> Option<To> {
-    let inside = board::page(s).is_some() || s.files.shelf.is_some() || s.settings.page.is_some();
-    if inside || s.board.settings.is_some() || s.inbox {
+    if over(s) {
         return None;
     }
+    let phone = s.phone.get();
     if s.list {
-        Some(To::List)
+        (!phone || s.within.is_none()).then_some(To::List)
     } else if crate::hub::is_open(s) && !s.model.create.shown {
         Some(To::Hub)
     } else if s.home {
@@ -53,21 +56,40 @@ fn here(s: &State) -> Option<To> {
     } else if s.model.create.shown {
         None
     } else if s.model.board.is_some() {
-        Some(To::Issues)
+        (!phone).then_some(To::Issues)
     } else {
         s.model.conversation().is_none().then_some(To::Home)
     }
 }
 
-/// The project of the issues: the one in use, or the first.
+/// Something has the place of the page, with an arrow to leave it.
+fn over(s: &State) -> bool {
+    board::page(s).is_some()
+        || s.files.shelf.is_some()
+        || s.settings.page.is_some()
+        || s.board.settings.is_some()
+        || s.inbox
+}
+
+/// On a phone, in the page of a project.
+fn in_project(s: &State) -> bool {
+    s.phone.get() && s.list && s.within.is_some() && !over(s)
+}
+
+/// The project of what is on screen: of the issues, or of the conversation.
 fn project(s: &State) -> Option<String> {
-    let first = || {
-        let of = s.model.grouped()?;
-        let layout = of.layout.clone().unwrap_or_default();
-        let all = layout.sections(&of.projects);
-        all.into_iter().find_map(|s| s.projects.first().cloned())
+    let talk = || {
+        let open = s.model.open.as_deref()?;
+        let info = s.model.session(open).filter(|i| !in_chats(i))?;
+        Some(project_of(info, s.model.grouped()))
     };
-    s.model.focused().map(String::from).or_else(first)
+    s.model.board.clone().or_else(talk)
+}
+
+/// Opens the page of this project.
+pub(super) fn enter(s: &mut State, tx: &mut Tx, project: String) {
+    s.send(tx.clock(), Event::Focus(Some(project.clone())));
+    (s.home, s.list, s.within) = (false, true, Some(project));
 }
 
 fn go(s: &mut State, tx: &mut Tx, to: To) {
@@ -77,28 +99,19 @@ fn go(s: &mut State, tx: &mut Tx, to: To) {
             s.send(tx.clock(), Event::Focus(None));
             s.home = true;
         }
-        To::Issues => {
-            if let Some(of) = project(s) {
-                s.send(tx.clock(), Event::Focus(Some(of.clone())));
-                board::open(s, tx.clock(), of);
-            }
-        }
-        To::List => (s.home, s.list) = (false, true),
+        To::List => (s.home, s.list, s.within) = (false, true, None),
+        // It is no place of the bar.
+        To::Issues => {}
         To::Hub => crate::hub::open(s, tx),
         To::Search => s.surface = Some(Surface::Search),
     }
 }
 
 pub(super) fn places(s: &State, k: &Kit, under: f32) -> Option<El> {
-    let on = here(s)?;
+    // The page of a project is still in the projects: the bar stays, and an arrow goes up.
+    let on = here(s).or_else(|| in_project(s).then_some(To::List))?;
     let hub = crate::hub::mark(s).is_some_and(|m| m.waits + m.new > 0);
-    // With no project there are no issues to go to.
-    let none = s.model.grouped().is_some() && project(s).is_none();
-    let all: Vec<_> = ALL
-        .into_iter()
-        .filter(|p| p.0 != To::Issues || !none)
-        .collect();
-    let places = all.iter().map(|&(to, key, name, icon)| Place {
+    let places = ALL.iter().map(|&(to, key, name, icon)| Place {
         key,
         name: s.i18n.t(name),
         icon,
@@ -110,7 +123,7 @@ pub(super) fn places(s: &State, k: &Kit, under: f32) -> Option<El> {
         },
     });
     Some(nav_bar(k, places.collect(), under, |n, place| {
-        let to = all[n].0;
+        let to = ALL[n].0;
         place.on_press(move |s: &mut State, tx: &mut Tx| go(s, tx, to))
     }))
 }
@@ -175,12 +188,21 @@ pub(super) fn beneath(s: &State, k: &Kit) -> Option<El> {
         None if s.board.settings.is_some() => issues()?,
         None => To::List,
     };
+    // One project is over all of them, and what is in it is over it.
+    let within = match (s.list, over(s)) {
+        (true, true) => s.within.clone(),
+        (true, false) => None,
+        _ => project(s),
+    };
     // What would open over it is not for now.
     let mut layer = Vec::new();
     let k = &moe_kit::swipe::beneath(k);
     Some(match to {
         To::Home => super::home::page(s, k, &mut layer),
         To::Issues => super::board::board(s, k, &mut layer),
+        To::List if width(k) == Width::Compact => {
+            super::projects::page(s, k, &mut layer, within.as_deref())
+        }
         To::List => super::sidebar::sidebar(s, k, &mut layer),
         To::Hub | To::Search => return None,
     })
@@ -188,17 +210,20 @@ pub(super) fn beneath(s: &State, k: &Kit) -> Option<El> {
 
 /// How many times [`back`] can be done.
 pub(crate) fn depth(s: &State) -> usize {
+    // On a phone what a project has is in the page of that project.
+    let deep = usize::from(s.phone.get() && !s.home);
     let place = if s.home {
         0
-    } else if s.list
-        || s.inbox
-        || s.model.create.shown
-        || s.model.board.is_some()
-        || crate::hub::is_open(s)
-    {
+    } else if s.list {
+        1 + usize::from(s.within.is_some()) * deep
+    } else if s.inbox || s.model.create.shown || crate::hub::is_open(s) {
         1
+    } else if s.model.board.is_some() {
+        1 + 2 * deep
+    } else if s.model.conversation().is_none() {
+        0
     } else {
-        2 * usize::from(s.model.conversation().is_some())
+        2 + deep * usize::from(project(s).is_some())
     };
     let over = [
         s.surface.is_some_and(is_over),
@@ -212,7 +237,7 @@ pub(crate) fn depth(s: &State) -> usize {
     place + over.into_iter().filter(|is| *is).count()
 }
 
-/// To what this page is in: the issues for an issue, the list for a conversation, the start for the rest.
+/// To what this page is in: the issues for an issue, the project for its issues and its conversations, the start for the rest.
 fn leave(s: &mut State, tx: &mut Tx) {
     if std::mem::take(&mut s.settings.inside) {
     } else if s.settings.page.is_some() {
@@ -223,6 +248,8 @@ fn leave(s: &mut State, tx: &mut Tx) {
     } else if std::mem::take(&mut s.inbox) || s.model.create.shown {
         s.home = true;
     } else {
+        // From a project to all of them, or into the project of what was on screen.
+        s.within = if s.list { None } else { project(s) };
         s.list = true;
     }
 }

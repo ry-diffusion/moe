@@ -33,45 +33,25 @@ trap 'tidy; rm -rf "$LOCK"' EXIT
 tidy # what a killed run left
 # Debug while Moe is under development; PROFILE=release or the argument "release" for an optimized build.
 PROFILE="${PROFILE:-debug}"
-# Card #816: the snapshot renderer (Moe draws its own UI offscreen for the snapshot_ui tool), opt-in: it compiles gpui a second time with
-# test-support, which the app itself never gets. MOE_BUNDLE_SNAPSHOT=1 or the argument "snapshot" puts it next to Moe, where snapshot_ui looks.
-# The new interface as the app, and the current one beside it as Moe-classic (ADR 0177), opened with: open -n dist/Moe.app --args --classic
-RUNE=
-CLASSIC=
-SNAPSHOT=
-[ "${MOE_BUNDLE_SNAPSHOT:-0}" != 1 ] || SNAPSHOT=snapshot
 for arg in "$@"; do
   case $arg in
     release | debug) PROFILE=$arg ;;
-    snapshot) SNAPSHOT=snapshot ;;
-    rune) RUNE=rune ;;
-    # Compile the current interface again too; without it the one the app already has is kept.
-    classic) CLASSIC=classic ;;
-    *) echo "bundle.sh: unknown argument '$arg' (release, snapshot, rune, classic)" >&2; exit 2 ;;
+    # The words of when there were two interfaces: there is one.
+    rune) ;;
+    *) echo "bundle.sh: unknown argument '$arg' (release)" >&2; exit 2 ;;
   esac
 done
 # The binaries. As the task "bundle", the task "mac-build" already made them, here or on the project's machine (MOE_PREBUILT, ADR 0150);
 # run by hand, they are compiled here.
 BIN=target/mac-build/$PROFILE
-[ -n "${MOE_PREBUILT:-}" ] || ./scripts/mac-build.sh "$PROFILE" $SNAPSHOT $RUNE $CLASSIC
+[ -n "${MOE_PREBUILT:-}" ] || ./scripts/mac-build.sh "$PROFILE"
 # Built-in plugins (TypeScript → wasm); it builds only those whose content changed.
 ./scripts/build-plugins.sh
 
 mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
-if [ -n "$RUNE" ]; then
-  cp "$BIN/moe-rune" "$NEW/Contents/MacOS/Moe"
-  classic="$BIN/moe"
-  [ -f "$classic" ] || classic="$APP/Contents/MacOS/Moe-classic"
-  # An app that is still the current interface is what will be beside the new one.
-  if [ ! -f "$classic" ] && [ ! -e "$APP/Contents/Resources/rune-owner" ]; then classic="$APP/Contents/MacOS/Moe"; fi
-  [ -f "$classic" ] || { echo "bundle.sh: the app has no current interface to keep: run it with the argument classic" >&2; exit 1; }
-  cp "$classic" "$NEW/Contents/MacOS/Moe-classic"
-  # What tells the program that here it is Moe, and not a window of another one.
-  echo "ADR 0177" > "$NEW/Contents/Resources/rune-owner"
-else
-  cp "$BIN/moe" "$NEW/Contents/MacOS/Moe"
-fi
-[ -z "$SNAPSHOT" ] || cp "$BIN/moe-snapshot" "$NEW/Contents/MacOS/moe-snapshot"
+cp "$BIN/moe-rune" "$NEW/Contents/MacOS/Moe"
+# What tells the program that here it is Moe, and not a window of another one.
+echo "ADR 0177" > "$NEW/Contents/Resources/rune-owner"
 cp assets/icons/phosphor/LICENSE "$NEW/Contents/Resources/Phosphor-LICENSE.txt"
 # The pages a phone opens (ADR 0185): the ones built last, or the ones the app has. They take minutes to build (the task web-app), so not here.
 web=target/web-app/bundle
@@ -118,10 +98,6 @@ EOF
 # ad-hoc signatures change every build, so macOS asks again each time.
 SIGN_ID="${MOE_SIGN_ID:-675445212DA2B4E3C4A1AD973619C8DDB64476E3}"
 if security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then SIGN="$SIGN_ID"; else SIGN=-; fi
-# A nested executable is signed before the bundle that holds it.
-# The current app beside the new one is the same app to the system: the permissions and the keychain are given to this identifier.
-if [ -n "$RUNE" ]; then codesign --force --sign "$SIGN" --identifier br.com.zesmoi.moe --timestamp=none "$NEW/Contents/MacOS/Moe-classic"; fi
-if [ -f "$NEW/Contents/MacOS/moe-snapshot" ]; then codesign --force --sign "$SIGN" --timestamp=none "$NEW/Contents/MacOS/moe-snapshot"; fi
 codesign --force --sign "$SIGN" --timestamp=none "$NEW"
 # Whatever failed without saying so stops here, before the swap.
 [ -s "$NEW/Contents/Resources/Assets.car" ] || { echo "bundle.sh: actool wrote no Assets.car" >&2; exit 1; }

@@ -963,11 +963,23 @@ fn backup_once(db: &Db) -> bool {
 
 /// A session's items: when both the row (an older build saved it inline after slices existed)
 /// and the slices have items, the longer list wins, a tie going to the row (it is the newer write).
-fn merge_items(inline: Vec<moe_core::Item>, slices: &[String]) -> serde_json::Result<Vec<moe_core::Item>> {
-    let mut from_slices: Vec<moe_core::Item> = vec![];
-    for c in slices {
-        from_slices.extend(moe_core::lenient_items(&mut serde_json::Deserializer::from_str(c))?);
+/// `f` of each of `all`, in order, on a few threads: read one after the other, the slices of the longest conversations held every start for
+/// 3 to 13 s (card MOE-1341).
+fn each<T: Sync, R: Send>(all: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    const FEW: usize = 8;
+    if all.len() <= FEW {
+        return all.iter().map(f).collect();
     }
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(4);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = all.chunks(all.len().div_ceil(threads)).map(|part| s.spawn(|| part.iter().map(&f).collect::<Vec<R>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
+
+fn merge_items(inline: Vec<moe_core::Item>, slices: &[String]) -> serde_json::Result<Vec<moe_core::Item>> {
+    let read = each(slices, |c| moe_core::items_from_json(c)).into_iter().collect::<serde_json::Result<Vec<_>>>()?;
+    let from_slices: Vec<moe_core::Item> = read.into_iter().flatten().collect();
     Ok(if from_slices.len() > inline.len() { from_slices } else { inline })
 }
 type Written = std::collections::HashMap<String, Vec<u64>>;
@@ -1473,7 +1485,8 @@ pub fn picture_size(img: &moe_core::Img) -> Option<(u32, u32)> {
 fn seed_all(out: &mut [LoadedTranscript], bodies: &std::collections::HashMap<String, (bool, Vec<String>)>) {
     for l in out {
         let (Ok(t), Some((true, stored))) = (&l.t, bodies.get(&l.key)) else { continue };
-        let slices: Vec<Option<u64>> = t.items.blocks().enumerate().map(|(i, c)| stored.get(i).filter(|b| serde_json::to_string(c).is_ok_and(|e| e == **b)).map(|b| hash_of(b))).collect();
+        let blocks: Vec<(usize, &[moe_core::Item])> = t.items.blocks().enumerate().collect();
+        let slices = each(&blocks, |(i, c)| stored.get(*i).filter(|b| moe_core::items_to_json(c).is_ok_and(|e| e == **b)).map(|b| hash_of(b)));
         // Slices on disk that the items no longer fill (a fix-up removed some) are not a clean state.
         if stored.len() == slices.len() {
             l.seed = Some(Seed { rest_json: rest_json(t), slices });
@@ -1813,7 +1826,7 @@ mod tests {
         }
     }
 
-    /// Cold-start numbers on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe --release? bench_cold_load -- --ignored --nocapture`.
+    /// Cold-start numbers on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe-host bench_cold_load -- --ignored --nocapture`.
     #[test]
     #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]
     fn bench_cold_load() {

@@ -179,7 +179,10 @@ pub(crate) fn side_width(s: &State, window: f32) -> f32 {
     match Width::of(window) {
         Width::Compact => 0.0,
         Width::Medium => GCOL_W,
-        Width::Expanded if s.sidebar_hidden => 0.0,
+        Width::Expanded if crate::hub::no_list(s) => match s.sidebar_hidden {
+            true => 0.0,
+            false => GCOL_W,
+        },
         Width::Expanded => SIDEBAR_W + GCOL_W,
     }
 }

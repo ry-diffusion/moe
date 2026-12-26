@@ -188,6 +188,8 @@ fn a_click_on_another_connection_goes_to_it() {
         TestHost::new(Scenario::Ready),
     );
     let mut rt = open(window(vec![a.named("Um"), b.named("Dois")]));
+    rt.click("computers");
+    run(&mut rt, 0.3);
     rt.click("connection-1");
     run(&mut rt, 0.0);
     assert_eq!((rt.state.model.connection, b.connected()), (1, 1));

@@ -53,6 +53,12 @@ pub fn script(exe: &Path) -> String {
     format!("#!/bin/sh\n# Moe's cargo shim (card #822, ADR 0114): heavy cargo commands wait for a slot of the machine first.\nexec '{exe}' cargo-shim \"$@\"\n")
 }
 
+/// `moe browser` for an agent (card MOE-1318). Only that: the other commands are Moe's own, and with none it opens the app.
+fn moe_script(exe: &Path) -> String {
+    let exe = exe.display().to_string().replace('\'', "'\\''");
+    format!("#!/bin/sh\n[ \"$1\" = browser ] || {{ echo \"usage: moe browser <what you would give to playwright>\" >&2; exit 2; }}\nexec '{exe}' \"$@\"\n")
+}
+
 /// Writes the shim (once per process, rewritten when the executable moved) and returns its directory; None when it cannot be written.
 pub fn install() -> Option<PathBuf> {
     static DONE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
@@ -92,7 +98,7 @@ fn write_shim(dir: &Path, exe: &Path) -> std::io::Result<()> {
     for program in crate::run_task::guard::SHIMMED {
         write_script(dir, program, &crate::run_task::guard::script(exe, program))?;
     }
-    Ok(())
+    write_script(dir, "moe", &moe_script(exe))
 }
 
 fn write_script(dir: &Path, name: &str, body: &str) -> std::io::Result<()> {
@@ -236,6 +242,8 @@ mod tests {
         let before = std::fs::metadata(&p).unwrap().modified().unwrap();
         write_shim(&dir, Path::new("/x/moe")).unwrap();
         assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), before);
+        let none = std::process::Command::new(dir.join("moe")).output().unwrap();
+        assert_eq!(none.status.code(), Some(2), "it never opens the app");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

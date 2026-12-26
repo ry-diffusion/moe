@@ -19,7 +19,7 @@ use moe_db::Card;
 
 use super::consequences::DiffRevision;
 use super::hold::{Held, NotLanded};
-use super::integrate::{docs_only_merge, gated_tree, landing, tip_in_base, GatedTree, IntegrateEnd, Landing, Sweep};
+use super::integrate::{already_proved, docs_only_merge, gated_tree, landing, tip_in_base, GatedTree, IntegrateEnd, Landing, Sweep};
 use super::{base_branch, git, resume, run_integrate_gates, short, GateConfig, HOST_DOWN, NO_SPACE};
 use crate::agent_event::UiEffect;
 use crate::host::Host;
@@ -153,6 +153,8 @@ impl BatchJob {
         let cards: Vec<i64> = self.members.iter().map(|m| m.card).collect();
         let lead = cards.first().copied().unwrap_or_default();
         let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, Some(lead), format!("integrate {}", list(&cards))).for_project(&self.project);
+        let (project, base, only) = (self.project.clone(), self.base.clone(), self.members.first().filter(|_| cards.len() == 1).cloned());
+        let task = task.proved_when(move || only.is_some_and(|m| already_proved(&project, &base, &m.head, m.gated.as_ref())));
         let waiting = cards.clone();
         let rx = super::run_in_heavy_slot(
             task,
@@ -182,10 +184,10 @@ impl BatchJob {
         report
     }
 
-    /// A lone card that changes how things are built takes nobody with it.
+    /// A lone card that changes how things are built takes nobody with it, nor does one with nothing left to run.
     fn lead_goes_alone(&self) -> bool {
         let [only] = self.members.as_slice() else { return false };
-        git(&self.project, &["diff", "--name-only", &format!("{}...{}", self.base, only.head)]).map_or(true, |files| alone_path(&files).is_some())
+        already_proved(&self.project, &self.base, &only.head, only.gated.as_ref()) || git(&self.project, &["diff", "--name-only", &format!("{}...{}", self.base, only.head)]).map_or(true, |files| alone_path(&files).is_some())
     }
 
     fn step(&self, left: &mut Vec<(i64, Left)>, secs: &mut u64) -> StepEnd {

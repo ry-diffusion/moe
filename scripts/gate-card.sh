@@ -63,7 +63,7 @@ case "$step" in
   clippy) run cargo clippy $(scope) --all-targets --quiet -- -D warnings ;;
   wasm)
     if [ "$mode" = subset ] && [ "$wasm" != 1 ]; then echo "[gate-card] wasm: no touched crate is in its tree, skipped"; exit 0; fi
-    run cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet ;;
+    run cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-rune-web --quiet ;;
   linux)
     if [ "$mode" = subset ] && [ "$linux" != 1 ]; then echo "[gate-card] linux: no touched crate is in its tree, skipped"; exit 0; fi
     run sh "$here/check-linux.sh" ;;

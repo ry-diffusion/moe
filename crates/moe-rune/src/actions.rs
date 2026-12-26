@@ -1984,9 +1984,15 @@ pub static ACTIONS: &[Action] = &[
         "connection-pick",
         Group::Connection,
         "",
-        &["connections"],
+        &["computers"],
         &[OTHERS],
-        |_, tx| tx.focus_next_in("connections", true),
+        |s, _| {
+            // They are at the foot of the list.
+            if crate::hub::no_list(s) {
+                crate::hub::turn_list(s);
+            }
+            s.toggle(Surface::Computers);
+        },
     ),
     act(
         "connection-retry",
@@ -2024,7 +2030,7 @@ pub static ACTIONS: &[Action] = &[
         &[],
         |s, _| {
             s.peek = None;
-            s.sidebar_hidden = !s.sidebar_hidden;
+            crate::hub::turn_list(s);
         },
     ),
     act(

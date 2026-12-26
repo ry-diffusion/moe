@@ -140,6 +140,12 @@ pub fn integrate_with(project: &Path, branch: &str, base: Option<String>, revisi
     integrate_with_gated(project, branch, base, revision, None, gates)
 }
 
+/// Whether merging `tip` into `base` gives the very tree the card's gate passed on: the card already held the base (ADR 0094). Nothing is
+/// left to run, so the merge waits for no slot.
+pub fn already_proved(project: &Path, base: &str, tip: &str, gated: Option<&GatedTree>) -> bool {
+    gated.is_some_and(|g| git(project, &["merge-base", "--is-ancestor", base, tip]).is_ok() && git(project, &["rev-parse", &format!("{tip}^{{tree}}")]).is_ok_and(|t| t == g.tree))
+}
+
 /// [`integrate_with`], skipping the gates when the merge's tree is exactly `gated` and the card already contained the base (ADR 0043,
 /// amended: a result is tied to the tree it tested). Any other tree, or a base that moved since the card's gate, runs the gates as always.
 pub fn integrate_with_gated(project: &Path, branch: &str, base: Option<String>, revision: Option<&DiffRevision>, gated: Option<&GatedTree>, gates: impl FnOnce(&Path) -> (bool, String)) -> Result<String, String> {
@@ -280,6 +286,8 @@ impl IntegrateJob {
         let id = self.card;
         // Card #822: an integrate goes first in Moe's gate line and in the machine-wide heavy queue.
         let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, Some(id), format!("integrate {id_code}", id_code = crate::store::code_of(id))).for_project(&self.project);
+        let (project, rev, gated) = (self.project.clone(), self.revision.clone(), self.gated.clone());
+        let task = task.proved_when(move || already_proved(&project, &rev.base, &rev.head, gated.as_ref()));
         let rx = super::run_in_heavy_slot(
             task,
             Some(super::slot_watchdog(&self.project, id)),
@@ -767,6 +775,8 @@ mod tests {
     fn a_merge_with_the_gated_tree_skips_the_second_gate() {
         let d = repo("skip");
         let g = gated(&d, "feat");
+        assert!(already_proved(&d, "main", "feat", Some(&g)), "nothing left to run: it takes no slot");
+        assert!(!already_proved(&d, "main", "feat", None) && !already_proved(&d, "main", "feat", Some(&gated(&d, "main"))), "no gate, or one of another tree");
         let out = integrate_with_gated(&d, "feat", Some("main".into()), None, Some(&g), |_| panic!("the gate must be skipped")).unwrap();
         assert!(out.contains(&format!("árvore idêntica a {}", g.tree)) && out.contains("há 2 min"), "{out}");
         assert_ne!(sh(&d, &["rev-parse", "HEAD"]), sh(&d, &["rev-parse", "feat"]), "the merge commit is still made");
@@ -844,6 +854,7 @@ mod tests {
         std::fs::write(d.join("c"), "c").unwrap();
         sh(&d, &["add", "."]);
         sh(&d, &["commit", "-qm", "develop moved"]);
+        assert!(!already_proved(&d, "main", "feat", Some(&g)), "the merge is of files no gate saw together");
         let ran = std::cell::Cell::new(false);
         integrate_with_gated(&d, "feat", Some("main".into()), None, Some(&g), |_| {
             ran.set(true);

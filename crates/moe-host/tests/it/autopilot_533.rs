@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 fn moe_project(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("moe-533-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(d.join("crates/moe")).unwrap();
+    std::fs::create_dir_all(d.join("crates/moe-host")).unwrap();
     std::fs::write(d.join("bundle.sh"), "exit 1").unwrap();
     moe_host::store::set_setting("test: autopilot", &format!("autopilot:{}", moe_host::orchestra::project_key(&d)), "1");
     moe_host::store::set_setting("test: queue", &format!("queue:{}", moe_host::orchestra::project_key(&d)), "1");

@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::actor::HostHandle;
 use crate::mcp_serve::{Served, UiEffect};
+use crate::orchestra::autopilot::queue_hold;
 use crate::orchestra::cards::{BoardListInputs, board_list_body, board_reads_job, check_registered_project, own_card_only};
 use crate::orchestra::{AdrCaller, base_branch, board_cards, cards_view, git, list_adrs, project_key, record_adr, release_adr_number, reserved_adr_numbers, set_base_branch, wip_limit};
 use crate::store;
@@ -121,7 +122,7 @@ async fn board_list(h: &HostHandle, project: &std::path::Path, a: &Value) -> Ser
     let snap = h.snapshot();
     let query = crate::orchestra::BoardQuery::from_args(a);
     let p = project.to_path_buf();
-    let recent_head = h.call_async("mcp_recent_head", move |host| host.autopilot.recent_head(&p)).await.flatten();
+    let (recent_head, disk_low) = h.call_async("mcp_recent_head", move |host| (host.autopilot.recent_head(&p), host.autopilot.disk_low)).await.unwrap_or_default();
     let project = project.to_path_buf();
     let projects = snap.projects.clone();
     let text = smol::unblock(move || {
@@ -131,6 +132,7 @@ async fn board_list(h: &HostHandle, project: &std::path::Path, a: &Value) -> Ser
             base: base_branch(&project),
             wip: store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0),
             wip_limit: wip_limit(&project),
+            queue_hold: queue_hold(&project, &cards, disk_low, || store::read("cards", |db| db.cards(None)).unwrap_or_default()),
             projects,
             cards: cards_view(&cards, &snap.sessions, &query),
         };

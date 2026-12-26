@@ -270,7 +270,7 @@ impl FreeMemo {
 
 /// The project whose repo builds this app.
 pub fn is_moe_project(project: &Path) -> bool {
-    project.join("crates/moe").is_dir() && project.join("bundle.sh").is_file()
+    project.join("crates/moe-host").is_dir() && project.join("bundle.sh").is_file()
 }
 
 // ---- the snapshot a tick decides on ------------------------------------------------------
@@ -408,6 +408,40 @@ pub fn load_tick(src: &impl TickSource) -> moe_db::Result<TickReads> {
 /// Workers running in the project (the predicate of `Db::wip`), from its cards.
 pub fn wip_of(cards: &[Card]) -> i64 {
     cards.iter().filter(|c| c.in_wip()).count() as i64
+}
+
+/// Why the start queue of `project` starts nothing although it has cards, in words for the orchestrator (card MOE-1328); `None` when it can
+/// start one, or has none. `all`: the cards of every project, read only when the machine is what is left to ask.
+pub fn queue_hold(project: &Path, cards: &[Card], disk_low: bool, all: impl FnOnce() -> Vec<Card>) -> Option<String> {
+    if !cards.iter().any(|c| c.lane == "inbox") {
+        return None;
+    }
+    if !super::queue::queue_enabled(project) {
+        return Some("the start queue is off: a card starts only when somebody starts it".into());
+    }
+    if let Some(full) = slots_full(cards, wip_limit(project)) {
+        return Some(full);
+    }
+    if base_branch(project).is_none() {
+        return Some("no base branch is set".into());
+    }
+    if disk_low {
+        return Some("the disk is low".into());
+    }
+    super::MachineLoad::of(&all(), project).full_text().map(|t| format!("the machine is full ({t} workers, over every project)"))
+}
+
+/// Who holds the worker slots of a project when none is free, and which of them only wait for the user: a card in `needs_you` keeps its worker.
+fn slots_full(cards: &[Card], limit: i64) -> Option<String> {
+    let holds: Vec<&Card> = cards.iter().filter(|c| c.in_wip()).collect();
+    if !moe_core::machines::is_full(holds.len() as i64, Some(limit)) {
+        return None;
+    }
+    let codes = |lane: &str| holds.iter().filter(|c| c.lane == lane).map(|c| store::code_of(c.id)).collect::<Vec<_>>().join(", ");
+    let (works, waits) = (codes("building"), codes("needs_you"));
+    let works = if works.is_empty() { works } else { format!("; at work: {works}") };
+    let waits = if waits.is_empty() { waits } else { format!("; only waiting for the user: {waits}") };
+    Some(format!("{} of {limit} worker slots are taken{works}{waits}", holds.len()))
 }
 
 // ---- state -----------------------------------------------------------------------------
@@ -666,9 +700,31 @@ impl Host {
         self.notify_coordinator(project, format!("Autopilot: card {id_code} \"{}\" is ready but held{again}: {why}. Read its diff, then call board_decide with card={id_code} and text \"{record}\"; Autopilot integrates it after that.", card.title, id_code = store::code_of(id)), first);
     }
 
+    /// Tells the orchestrator, once, that the queue stopped because every slot is held by a card that only waits for the user (card MOE-1328).
+    /// It is told again when other cards hold them.
+    fn tell_stuck(&mut self, project: &Path, cards: &[Card], limit: i64) {
+        let holds: Vec<i64> = cards.iter().filter(|c| c.in_wip()).map(|c| c.id).collect();
+        let stuck = moe_core::machines::is_full(holds.len() as i64, Some(limit))
+            && cards.iter().filter(|c| c.in_wip()).all(|c| c.lane == "needs_you")
+            && cards.iter().any(|c| c.lane == "inbox")
+            && super::queue::queue_enabled(project);
+        let key = project_key(project);
+        if !stuck {
+            self.autopilot.stuck_told.remove(&key);
+            return;
+        }
+        if self.autopilot.stuck_told.insert(key, holds.clone()).as_ref() == Some(&holds) {
+            return;
+        }
+        let why = slots_full(cards, limit).unwrap_or_default();
+        tracing::info!(project = %project.display(), %why, "autopilot: the queue stopped");
+        self.notify_coordinator(project, format!("Autopilot: the queue stopped: {why}. Nothing starts until one of them moves: answer it, ask the user, or move it to paused to free its slot."), false);
+    }
+
     /// Step c and d: whether workers start in the free slots of this project, and the disk check.
     pub fn autopilot_spawn_gate(&mut self, project: &Path, probe: &ProjectProbe, cards: &[Card], data_free: Option<u64>) -> SpawnGate {
         let limit = wip_limit(project);
+        self.tell_stuck(project, cards, limit);
         if moe_core::machines::is_full(wip_of(cards), Some(limit)) || !cards.iter().any(|c| c.lane == "inbox") {
             return SpawnGate::Stop;
         }
@@ -889,27 +945,22 @@ impl Host {
     }
 }
 
-/// Whether the program at `exe` is in a bundle where Moe is the new interface (ADR 0177).
+/// Whether the program at `exe` is the one of a Moe bundle, and not a window that a developer opened (ADR 0177).
 pub fn in_rune_bundle(exe: &Path) -> bool {
     exe.parent().and_then(Path::parent).is_some_and(|contents| contents.join("Resources/rune-owner").is_file())
-}
-
-/// The argument of the bundle script, for the app it builds to be of the same kind as the one that runs.
-fn bundle_args() -> &'static str {
-    if std::env::current_exe().is_ok_and(|exe| in_rune_bundle(&exe)) { "rune" } else { "" }
 }
 
 /// The real build of Moe's rebuild (ADR 0150): the project's `bundle` task, through the `run_task` queues, so it shows in the status, can
 /// be cancelled and compiles where the user set the project to run (`env:<project>`). With `run_task` off, or in a project without that
 /// task, the script here. `Err` says why, with the log.
-pub fn run_bundle(project: &Path, args: &str) -> Result<(), String> {
+pub fn run_bundle(project: &Path) -> Result<(), String> {
     let has_task = moe_core::tasks::load::project_tasks(project).tasks.iter().any(|t| t.name == "bundle");
     if !has_task || !crate::run_task::enabled() {
         tracing::info!(has_task, "autopilot: bundling here, outside run_task");
-        return run_bundle_sh(project, args);
+        return run_bundle_sh(project);
     }
     // No session and no card: it is nobody's, so every tasks item lists it.
-    let ask = crate::run_task::Ask { name: "bundle".into(), args: args.into(), cwd: project.to_path_buf(), session: None, card: None, perm_mode: "default".into(), on: None };
+    let ask = crate::run_task::Ask { name: "bundle".into(), args: String::new(), cwd: project.to_path_buf(), session: None, card: None, perm_mode: "default".into(), on: None };
     let run = crate::run_task::start(&ask, &[]).map_err(|e| e.to_string())?;
     let record = crate::run_task::record_path(&run);
     loop {
@@ -924,15 +975,15 @@ pub fn run_bundle(project: &Path, args: &str) -> Result<(), String> {
     }
 }
 
-fn run_bundle_sh(project: &Path, args: &str) -> Result<(), String> {
+fn run_bundle_sh(project: &Path) -> Result<(), String> {
     // Card #822: it compiles the app, a heavy task: it waits for a slot of the machine, at integrate priority.
     let _slot = super::heavy::acquire(super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, None, "bundle"));
-    std::process::Command::new("./bundle.sh").args(args.split_whitespace()).current_dir(project).envs(super::heavy::task_env()).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(super::short(&String::from_utf8_lossy(&o.stderr), 400)) })
+    std::process::Command::new("./bundle.sh").current_dir(project).envs(super::heavy::task_env()).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(super::short(&String::from_utf8_lossy(&o.stderr), 400)) })
 }
 
 impl Host {
     fn restart_hooks(&self) -> crate::orchestra::state::RestartHooks {
-        self.autopilot.hooks.clone().unwrap_or_else(|| crate::orchestra::state::RestartHooks { bundle: std::sync::Arc::new(|project| run_bundle(project, bundle_args())), announce: ANNOUNCE })
+        self.autopilot.hooks.clone().unwrap_or_else(|| crate::orchestra::state::RestartHooks { bundle: std::sync::Arc::new(run_bundle), announce: ANNOUNCE })
     }
 
     /// The window's half of being quiet, posted by the shell when a composer or a popup changes (card #533).
@@ -1404,11 +1455,25 @@ mod host_tests {
         let probe = ProjectProbe { min_free: min, ..ProjectProbe::default() };
         let inbox = [card(1, &p, "inbox")];
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &[card(1, &p, "ready")], None), SpawnGate::Stop, "nothing in the inbox");
-        let full: Vec<Card> = (10..13).map(|i| Card { session_key: Some("k".into()), ..card(i, &p, "building") }).chain(inbox.clone()).collect();
+        let full: Vec<Card> = (10..13).map(|i| Card { session_key: Some("k".into()), lease_until: Some(1), ..card(i, &p, "building") }).chain(inbox.clone()).collect();
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &full, None), SpawnGate::Stop, "every slot is taken");
         set(format!("base:{}", project_key(&p)), "develop");
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, None), SpawnGate::Stop, "the queue is off: nobody starts by itself");
+        let hold = |cards: &[Card], disk_low| queue_hold(&p, cards, disk_low, Vec::new);
+        assert!(hold(&inbox, false).unwrap().contains("queue is off"));
         set(format!("queue:{}", project_key(&p)), "1");
+        // Card MOE-1328: every slot held by a card that waits for the user.
+        let waits: Vec<Card> = full.iter().map(|c| Card { lane: if c.lane == "building" { "needs_you".into() } else { c.lane.clone() }, ..c.clone() }).collect();
+        assert!(hold(&full, false).unwrap().starts_with("3 of 3 worker slots are taken; at work: "));
+        assert!(hold(&waits, false).unwrap().contains("; only waiting for the user: "));
+        assert_eq!((hold(&inbox, false), hold(&waits[..3], false)), (None, None), "it can start one, or has none to start");
+        assert!(hold(&inbox, true).unwrap().contains("disk"));
+        h.autopilot_spawn_gate(&p, &probe, &full, None);
+        assert!(h.autopilot.stuck_told.is_empty(), "they are at work: that is not a stop");
+        h.autopilot_spawn_gate(&p, &probe, &waits, None);
+        assert_eq!(h.autopilot.stuck_told[&project_key(&p)], [10, 11, 12]);
+        h.autopilot_spawn_gate(&p, &probe, &inbox, None);
+        assert!(h.autopilot.stuck_told.is_empty(), "a slot opened: the next stop is told");
         set(format!("base:{}", project_key(&p)), "");
         assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, None), SpawnGate::Stop, "no base branch");
         assert_eq!(h.autopilot.last_skip[&project_key(&p)], "no base branch set");
@@ -1592,14 +1657,14 @@ mod host_tests {
         let moe = temp_project("bundle-task");
         std::fs::create_dir_all(moe.join(".git")).unwrap();
         std::fs::create_dir_all(moe.join(".moe")).unwrap();
-        std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\non = \"local\"\ncmd = \"touch built ${args}\"\n").unwrap();
-        run_bundle(&moe, "rune").unwrap();
-        assert!(moe.join("built").is_file() && moe.join("rune").is_file(), "with its argument");
+        std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\non = \"local\"\ncmd = \"touch built\"\n").unwrap();
+        run_bundle(&moe).unwrap();
+        assert!(moe.join("built").is_file());
         let listed = crate::run_task::tracked().into_iter().find(|r| r.name == "bundle" && r.project == moe.display().to_string()).expect("the status knows the run");
         assert_eq!((listed.session, listed.card), (None, None));
 
         std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\ncmd = \"echo boom; exit 1\"\n").unwrap();
-        let e = run_bundle(&moe, "").unwrap_err();
+        let e = run_bundle(&moe).unwrap_err();
         assert!(e.starts_with("bundle failed:"), "{e}");
     }
 
@@ -1612,7 +1677,7 @@ mod host_tests {
         let exe = app.join("MacOS/Moe");
         assert!(!in_rune_bundle(&exe));
         std::fs::write(app.join("Resources/rune-owner"), "").unwrap();
-        assert!(in_rune_bundle(&exe) && in_rune_bundle(&app.join("MacOS/Moe-classic")));
+        assert!(in_rune_bundle(&exe));
         assert!(!in_rune_bundle(Path::new("moe-rune")));
     }
 
@@ -1629,7 +1694,7 @@ mod host_tests {
     fn a_landed_moe_card_builds_announces_postpones_and_restarts_only_what_the_build_held() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let moe = temp_project("moe");
-        std::fs::create_dir_all(moe.join("crates/moe")).unwrap();
+        std::fs::create_dir_all(moe.join("crates/moe-host")).unwrap();
         std::fs::write(moe.join("bundle.sh"), "").unwrap();
         set(format!("autopilot:{}", project_key(&moe)), "1");
         let mut h = Host::new();

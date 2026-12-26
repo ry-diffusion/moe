@@ -258,13 +258,15 @@ pub struct BoardListInputs {
     pub base: Option<String>,
     pub wip: i64,
     pub wip_limit: i64,
+    /// Why the start queue starts nothing now, when it has cards.
+    pub queue_hold: Option<String>,
     pub projects: Vec<PathBuf>,
     pub cards: Value,
 }
 
 pub fn board_list_body(i: &BoardListInputs, reads: BoardReads) -> String {
     let adrs: Vec<Value> = reads.adrs.iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect();
-    serde_json::to_string_pretty(&json!({"project": i.project, "base_branch": i.base, "checked_out": reads.checked_out, "wip": i.wip, "wip_limit": i.wip_limit, "projects": i.projects, "adrs": adrs, "cards": i.cards})).unwrap_or_default()
+    serde_json::to_string_pretty(&json!({"project": i.project, "base_branch": i.base, "checked_out": reads.checked_out, "wip": i.wip, "wip_limit": i.wip_limit, "queue_hold": i.queue_hold, "projects": i.projects, "adrs": adrs, "cards": i.cards})).unwrap_or_default()
 }
 
 /// A gate result applies only if the worktree is still at the commit the run started on.
@@ -321,11 +323,12 @@ mod tests {
     /// The reply body is built from the gathered values alone (no git, no disk).
     #[test]
     fn board_list_body_is_pure() {
-        let i = BoardListInputs { project: "/p".into(), base: Some("develop".into()), wip: 1, wip_limit: 3, projects: vec!["/p".into()], cards: json!([]) };
+        let i = BoardListInputs { project: "/p".into(), base: Some("develop".into()), wip: 1, wip_limit: 3, queue_hold: Some("the disk is low".into()), projects: vec!["/p".into()], cards: json!([]) };
         let out: Value = serde_json::from_str(&board_list_body(&i, BoardReads { checked_out: Some("develop".into()), adrs: vec![(2, "T".into(), "accepted".into(), "f.md".into())] })).unwrap();
         assert_eq!(out["base_branch"], "develop");
         assert_eq!(out["checked_out"], "develop");
         assert_eq!(out["wip_limit"], 3);
+        assert_eq!(out["queue_hold"], "the disk is low");
         assert_eq!(out["adrs"][0]["n"], 2);
     }
 

@@ -10,7 +10,7 @@ use moe_kit::controls::{Tone, search};
 use moe_kit::feedback::skeleton;
 use moe_kit::talk::said;
 use moe_kit::{
-    BAR_H, IC_SM, ISSUE_SIDE, ISSUE_WORDS, ROW_LIST, SP_2, SP_4, SP_5, TALK_W, Width, icons, width,
+    IC_SM, ISSUE_SIDE, ISSUE_WORDS, ROW_LIST, SP_2, SP_4, SP_5, TALK_W, Width, bar_h, icons, width,
 };
 use moe_proto::{ProjectFiles, Worktree};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
@@ -69,7 +69,8 @@ pub(super) fn page(
         let page = col()
             .w_full()
             .px(SP_5)
-            .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+            .pt(bar_h(k) + SP_2)
+            .scroll_margin(bar_h(k))
             .pb(SP_4)
             .items_center()
             .child(column);
@@ -88,13 +89,18 @@ pub(super) fn page(
     let both = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
     let list = scrolls(
         "files-list",
-        col().px(SP_2).pt(BAR_H + SP_2).scroll_margin(BAR_H).pb(SP_2).child(list),
+        col()
+            .px(SP_2)
+            .pt(bar_h(k) + SP_2)
+            .scroll_margin(bar_h(k))
+            .pb(SP_2)
+            .child(list),
     );
     let file = s.files.path.as_deref().map(|path| file(s, k, of, path));
     let file = file.map(|e| {
         let column = col().w_full().max_w(TALK_W).child(e);
         let page = col().grow(1.0).shrink().min_w(0.0).px(SP_5);
-        let page = page.pt(BAR_H + SP_2).scroll_margin(BAR_H).pb(SP_4);
+        let page = page.pt(bar_h(k) + SP_2).scroll_margin(bar_h(k)).pb(SP_4);
         scrolls("files-file", page.items_center().child(column))
     });
     let inside = match (both, file) {
