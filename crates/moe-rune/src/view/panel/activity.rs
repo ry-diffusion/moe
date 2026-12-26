@@ -5,9 +5,10 @@ use moe_core::ToolStatus;
 use moe_core::tiles::Pane;
 use moe_kit::button::small;
 use moe_kit::composer::use_parts;
+use moe_kit::containers::card;
 use moe_kit::diff as look;
 use moe_kit::talk::{Going, going, sub_step};
-use moe_kit::{IC_SM, SP_3, icons};
+use moe_kit::{IC_SM, SP_1, icons};
 use moe_proto::{IndexedTool, SessionDigest};
 use rune::{El, Icon, Tx, col};
 use rune_kit::Kit;
@@ -32,7 +33,11 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
     let title = look::part(k, i.t("env"), vec![]);
     let mut all = vec![look::group(k, title, [environment(s, k, key)])];
     if let Some(c) = s.model.offers().and_then(|of| of.context.clone()) {
-        all.push(col().w_full().px(SP_3).children(use_parts(k, usage(s, &c))));
+        let of = col()
+            .w_full()
+            .gap(SP_1)
+            .children(use_parts(k, usage(s, &c)));
+        all.push(card(k, of));
     }
     all.extend(changed(s, k));
     let read = Read::Panel(Ask::Digest(key.to_string()));

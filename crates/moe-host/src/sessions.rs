@@ -86,10 +86,10 @@ pub fn fork_seed_of(s: &Session, upto: Option<usize>) -> ForkSeed {
 /// A message of the user: its text, images and files.
 pub type UserMessage = (String, Vec<moe_core::Img>, Vec<moe_core::FileRef>);
 
-/// The user's message at item `idx`.
+/// The user's message at item `idx`, with its pictures whole: it goes to the agent again, or to the box.
 pub fn user_message(t: &moe_core::Transcript, idx: usize) -> Option<UserMessage> {
     match t.items.get(idx)? {
-        Item::User { text, images, files, .. } => Some((text.clone(), images.clone(), files.clone())),
+        Item::User { text, images, files, .. } => Some((text.clone(), images.iter().cloned().map(crate::store::whole_picture).collect(), files.clone())),
         _ => None,
     }
 }

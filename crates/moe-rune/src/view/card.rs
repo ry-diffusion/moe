@@ -95,11 +95,15 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         let props = col()
             .w(ISSUE_SIDE)
             .px(SP_4)
-            .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+            .pt(BAR_H + SP_2)
+            .scroll_margin(BAR_H)
             .pb(SP_4)
             .gap(SP_4)
             .child(moe_kit::talk::part_name(k, i.t("card-props")))
-            .child(moe_kit::containers::card(k, col().w_full().gap(SP_4).children(props)));
+            .child(moe_kit::containers::card(
+                k,
+                col().w_full().gap(SP_4).children(props),
+            ));
         let props = scrolls(props.key("card-side"));
         let main = main.children(words);
         let main = col()
@@ -107,7 +111,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .shrink()
             .min_w(0.0)
             .px(SP_5)
-            .pt(BAR_H + SP_3).scroll_margin(BAR_H)
+            .pt(BAR_H + SP_3)
+            .scroll_margin(BAR_H)
             .pb(SP_5)
             .items_center()
             .child(main);
@@ -122,7 +127,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         let main = col()
             .w_full()
             .px(SP_4)
-            .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+            .pt(BAR_H + SP_2)
+            .scroll_margin(BAR_H)
             .pb(SP_4)
             .items_center()
             .child(main);
@@ -505,8 +511,8 @@ fn act(s: &State, k: &Kit, id: &'static str) -> Option<El> {
         } else {
             ButtonVariant::default()
         })
-        .disabled(off.is_some())
-        .on_press(press);
+        .disabled(off.is_some());
+    let blocked = off.is_some();
     let help = off.unwrap_or_else(|| a.help(&s.i18n));
     // One step is the next one; the others are there without calling.
     let main = ["card-start", "card-integrate", "card-decide", "card-retry"];
@@ -514,9 +520,11 @@ fn act(s: &State, k: &Kit, id: &'static str) -> Option<El> {
     // Words alone do not look like buttons without a pointer over them.
     let touch = width(k) == Width::Compact;
     let drawn = if on || touch || main.contains(&id) {
-        button(k, &key, look)
+        button(k, &key, look.on_press(press))
     } else {
-        quiet(k, &key, look)
+        small(k, &key, a.name(&s.i18n), |b| {
+            b.disabled(blocked).on_press(press)
+        })
     };
     Some(drawn.help(help))
 }
@@ -559,6 +567,15 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
             .w_full()
     };
     let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean), who(s, k, lean)]);
+    if let Some(info) = worker_of(s, lean) {
+        let now = text(super::state_of(s, info)).font(k.ty.ui);
+        let now = now
+            .color(k.c.text_base)
+            .truncate()
+            .pl(SP_3)
+            .key("card-worker");
+        props.push(prop(k, i.t("card-now"), now));
+    }
     let signs: Vec<El> = chips(s, k, lean)
         .into_iter()
         .chain(about(s, k, lean))
@@ -572,9 +589,6 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
     }
     if let Some(held) = super::board::held(s, lean) {
         props.push(quiet(held).key("card-held"));
-    }
-    if let Some(info) = worker_of(s, lean) {
-        props.push(quiet(super::state_of(s, info)).key("card-worker"));
     }
 
     // The list has only the start of the words. They are shown while the rest comes.

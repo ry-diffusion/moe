@@ -301,7 +301,15 @@ fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick) -> El {
         .map(|code| format!("team-{role}-{code}"))
         .collect();
     let drawn = is.agent.as_deref().and_then(icons::engine);
-    let mark = look::mark(k, drawn.unwrap_or(&icons::CHAT_CIRCLE));
+    let role_of = match role {
+        "orchestrator" => &icons::TREE_STRUCTURE,
+        "worker" => &icons::LIGHTNING,
+        "reviewer" => &icons::CHECK_CIRCLE,
+        "product" => &icons::BOOKMARK_SIMPLE,
+        "engineering" => &icons::WRENCH,
+        _ => &icons::SHIELD,
+    };
+    let mark = look::mark(k, drawn.unwrap_or(role_of));
     let control = look::segments(
         k,
         &format!("team-{role}"),

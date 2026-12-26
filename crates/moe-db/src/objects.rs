@@ -109,6 +109,19 @@ impl Objects {
         EXTS.iter().find_map(|ext| std::fs::read(dir.join(format!("{hash}.{ext}"))).ok())
     }
 
+    /// The first `most` bytes of an object: what says how large a picture is.
+    pub fn head(&self, hash: &str, most: u64) -> Option<Vec<u8>> {
+        use std::io::Read as _;
+        if !is_hash(hash) {
+            return None;
+        }
+        let dir = self.root.join(&hash[..2]);
+        let file = EXTS.iter().find_map(|ext| std::fs::File::open(dir.join(format!("{hash}.{ext}"))).ok())?;
+        let mut out = Vec::new();
+        file.take(most).read_to_end(&mut out).ok()?;
+        Some(out)
+    }
+
     /// Like `get`, but None when the content does not hash to the name (a damaged file). Used where
     /// a wrong answer would lose data: before a row is deleted, and before a write is skipped.
     pub fn get_verified(&self, hash: &str) -> Option<Vec<u8>> {

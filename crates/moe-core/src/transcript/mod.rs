@@ -152,6 +152,31 @@ impl Transcript {
         self.images_mut().map(|i| &*i).filter(|i| !i.bytes.is_empty()).collect()
     }
 
+    /// Lets go of the bytes of the pictures with these hashes, which stay named: the store has them. Returns how many bytes.
+    pub fn release_pictures(&mut self, saved: &std::collections::HashSet<String>) -> usize {
+        let held = |i: &Img| !i.bytes.is_empty() && saved.contains(i.sha256());
+        let of = |i: &Item| match i {
+            Item::User { images, .. } | Item::Agent { images, .. } => images.iter().any(held),
+            Item::Tool(t) => t.images.iter().any(held),
+            _ => false,
+        };
+        // Only the items that have one are touched: a block is copied when it is written while somebody else holds it.
+        let at: Vec<usize> = self.items.iter().enumerate().filter(|(_, i)| of(i)).map(|(n, _)| n).collect();
+        let mut freed = 0;
+        for n in at {
+            let images = match self.items.get_mut(n) {
+                Some(Item::User { images, .. } | Item::Agent { images, .. }) => images,
+                Some(Item::Tool(t)) => &mut t.images,
+                _ => continue,
+            };
+            for i in images.iter_mut().filter(|i| held(i)) {
+                freed += i.bytes.len();
+                i.bytes = Arc::from([]);
+            }
+        }
+        freed
+    }
+
     /// Hashes of images read from a saved transcript that still need their bytes.
     pub fn unresolved_hashes(&mut self) -> Vec<String> {
         self.images_mut().filter(|i| i.is_stub()).map(|i| i.sha256().to_string()).collect()

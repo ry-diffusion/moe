@@ -1020,6 +1020,7 @@ fn write_snapshot(db: &mut Db, written: &mut Written, chunked: bool, row: &mut S
     let changed: Vec<(usize, &str)> = bodies.iter().map(|(i, b)| (*i, b.as_str())).collect();
     let bytes = row.transcript.len() + changed.iter().map(|(_, b)| b.len()).sum::<usize>();
     db.save_session_chunked(row, &blobs, &changed, Some(slices.len()))?;
+    note_pictures(&row.key, &blobs);
     debug_assert_eq!(total.div_ceil(CHUNK), slices.len());
     written.insert(row.key.clone(), hashes);
     Ok(bytes)
@@ -1077,6 +1078,7 @@ fn write_save_hinted(db: &mut Db, written: &mut Written, chunked: bool, row: &mu
     let changed: Vec<(usize, &str)> = bodies.iter().map(|(i, b)| (*i, b.as_str())).collect();
     let bytes = row.transcript.len() + changed.iter().map(|(_, b)| b.len()).sum::<usize>();
     db.save_session_chunked(row, &blobs, &changed, Some(hashes.len()))?;
+    note_pictures(&row.key, &blobs);
     written.insert(row.key.clone(), hashes);
     Ok(bytes)
 }
@@ -1384,7 +1386,13 @@ fn load_transcript(db: &Db, key: &String) -> moe_db::Result<Vec<LoadedTranscript
             t.normalize_mcp();
         }
     }
-    // Images are saved by hash: fetch every blob in one query.
+    // Images are saved by hash. A client asks for the ones it shows, by that hash, so their bytes stay on the disk: those of fifty
+    // conversations were half a gigabyte, read at each start (MOE-1294).
+    if !HOLDS_PICTURES.load(std::sync::atomic::Ordering::Relaxed) {
+        seed_all(&mut out, &bodies);
+        return Ok(out);
+    }
+    // Fetch every blob in one query.
     let hashes: Vec<String> = out.iter_mut().filter_map(|l| l.t.as_mut().ok()).flat_map(moe_core::Transcript::unresolved_hashes).collect();
     if !hashes.is_empty() {
         // If the query fails the images stay unresolved (hash kept), so a save never drops them.
@@ -1399,10 +1407,75 @@ fn load_transcript(db: &Db, key: &String) -> moe_db::Result<Vec<LoadedTranscript
             Err(e) => tracing::warn!(error = %e, "load image blobs failed; images stay unresolved"),
         }
     }
-    // Seeds last, from the transcripts exactly as they will be applied. A slice is trusted only when
-    // encoding it again gives the stored bytes (items resolved by hash serialize as saved), so
-    // every fix-up above shows as a dirty slice instead of being hidden (card #336).
-    for l in &mut out {
+    seed_all(&mut out, &bodies);
+    Ok(out)
+}
+
+/// The previous app draws the pictures of a transcript from the transcript itself, so its process keeps them in memory.
+pub static HOLDS_PICTURES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The pictures a save wrote, by session, until the Host lets its copies go.
+static WRITTEN_PICTURES: LazyLock<Mutex<Vec<(String, Vec<String>)>>> = LazyLock::new(Default::default);
+
+fn note_pictures(key: &str, blobs: &[(&str, &str, &[u8])]) {
+    if !blobs.is_empty() && !HOLDS_PICTURES.load(std::sync::atomic::Ordering::Relaxed) {
+        let hashes = blobs.iter().map(|(hash, ..)| (*hash).to_string()).collect();
+        WRITTEN_PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((key.to_string(), hashes));
+    }
+}
+
+/// Lets go of the pictures the last saves wrote, once each is seen on the disk (MOE-1294). An agent that looks at a screen every few
+/// minutes brought some megabytes each time, and they stayed until Moe closed.
+pub fn release_pictures(sessions: &mut [Session]) {
+    let written = std::mem::take(&mut *WRITTEN_PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    for (key, hashes) in written {
+        let Some(s) = sessions.iter_mut().find(|s| s.key == key && s.transcript_loaded) else { continue };
+        let there = |hash: &String| read("picture", |db| db.blob_head(hash, 1)).flatten().is_some_and(|b| !b.is_empty());
+        let there = hashes.into_iter().filter(there).collect();
+        let freed = s.t.release_pictures(&there);
+        if freed == 0 {
+            continue;
+        }
+        tracing::debug!(sid = s.id, pictures = there.len(), bytes = freed, "pictures left to the disk");
+        // What was last sent holds the block as it was, with the bytes; the new one says the same.
+        if let Some(sent) = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&key) {
+            for (old, new) in sent.iter_mut().zip(s.t.items.shared()) {
+                if !Arc::ptr_eq(old, new) && old == new {
+                    *old = new.clone();
+                }
+            }
+        }
+    }
+}
+
+/// The bytes of a picture that is only named in a transcript; the one that stands for it when they are gone.
+pub fn whole_picture(img: moe_core::Img) -> moe_core::Img {
+    img.filled(|hash| read("picture", |db| db.get_blob(hash)).flatten())
+}
+
+/// How large a picture is, from the start of its file. Kept: the same pages are read again and again.
+pub fn picture_size(img: &moe_core::Img) -> Option<(u32, u32)> {
+    /// Past the notes a camera leaves before the size.
+    const HEAD: u64 = 256 * 1024;
+    static SIZES: LazyLock<Mutex<std::collections::HashMap<String, (u32, u32)>>> = LazyLock::new(Default::default);
+    let of = |bytes: &[u8]| imagesize::blob_size(bytes).ok().and_then(|s| Some((u32::try_from(s.width).ok()?, u32::try_from(s.height).ok()?)));
+    if !img.is_stub() {
+        return of(&img.bytes);
+    }
+    let sizes = || SIZES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = sizes().get(img.sha256()) {
+        return Some(*known);
+    }
+    let size = read("picture size", |db| db.blob_head(img.sha256(), HEAD)).flatten().and_then(|head| of(&head))?;
+    sizes().insert(img.sha256().to_string(), size);
+    Some(size)
+}
+
+/// Seeds last, from the transcripts exactly as they will be applied. A slice is trusted only when
+/// encoding it again gives the stored bytes (items resolved by hash serialize as saved), so
+/// every fix-up before shows as a dirty slice instead of being hidden (card #336).
+fn seed_all(out: &mut [LoadedTranscript], bodies: &std::collections::HashMap<String, (bool, Vec<String>)>) {
+    for l in out {
         let (Ok(t), Some((true, stored))) = (&l.t, bodies.get(&l.key)) else { continue };
         let slices: Vec<Option<u64>> = t.items.blocks().enumerate().map(|(i, c)| stored.get(i).filter(|b| serde_json::to_string(c).is_ok_and(|e| e == **b)).map(|b| hash_of(b))).collect();
         // Slices on disk that the items no longer fill (a fix-up removed some) are not a clean state.
@@ -1410,7 +1483,6 @@ fn load_transcript(db: &Db, key: &String) -> moe_db::Result<Vec<LoadedTranscript
             l.seed = Some(Seed { rest_json: rest_json(t), slices });
         }
     }
-    Ok(out)
 }
 
 /// Saved before Moe marked its own messages: recognize them by their opening.
@@ -1644,6 +1716,58 @@ mod tests {
         t
     }
 
+    fn loaded_seed_is_clean(db: &Db) -> bool {
+        let all = load_transcripts(db, &["a".to_string()]).unwrap();
+        all.iter().all(|l| l.seed.as_ref().is_some_and(|s| s.slices.iter().all(Option::is_some)))
+    }
+
+    /// MOE-1294: what a client is told of a picture that is only named, and what goes to the agent when its message is sent again.
+    #[test]
+    fn a_picture_left_on_the_disk_says_its_size_and_comes_whole_when_it_is_sent_again() {
+        // A PNG of 3 by 2, and what an editor may leave after it.
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x03\0\0\0\x02\x08\x06\0\0\0".to_vec();
+        png.extend(vec![7; 400_000]);
+        let img = moe_core::Img::new("image/png", png);
+        with("test", |db| db.put_blob(img.sha256(), "image/png", &img.bytes)).unwrap();
+        let mut t = Transcript::default();
+        t.push_user("look".into(), vec![img.clone()]);
+        let back: Transcript = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        let moe_core::Item::User { images, .. } = &back.items[0] else { panic!("a message") };
+        assert!(images[0].is_stub());
+        assert_eq!((images[0].clone(), picture_size(&images[0])), (img.clone(), Some((3, 2))), "the same picture, with its size");
+        let (text, whole, _) = crate::sessions::user_message(&back, 0).unwrap();
+        assert_eq!((text.as_str(), whole[0].bytes.len()), ("look", img.bytes.len()));
+        // One whose file is gone is not sent as nothing.
+        let lost = r#"{"items":[{"User":{"text":"x","images":[{"mime":"image/png","sha256":"HASH"}]}}],"usage":{"cost":null,"tokens":0,"ctx_used":0,"ctx_size":0,"turns":0,"agent_secs":0},"title":null,"commands":[]}"#.replace("HASH", &"0".repeat(64));
+        let back: Transcript = serde_json::from_str(&lost).unwrap();
+        assert_eq!(crate::sessions::user_message(&back, 0).unwrap().1[0].bytes, moe_core::Img::unavailable().bytes);
+    }
+
+    #[test]
+    fn a_picture_of_a_live_conversation_leaves_the_memory_once_it_is_on_the_disk() {
+        let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp"), Level::default());
+        s.key = "live-picture".into();
+        let (seen, new) = (moe_core::Img::new("image/png", vec![1; 900]), moe_core::Img::new("image/png", vec![2; 900]));
+        s.t.push_user("one".into(), vec![seen.clone()]);
+        s.t.push_user("two".into(), vec![new.clone()]);
+        // Written, and one of them not to be found there.
+        with("test", |db| db.put_blob(seen.sha256(), "image/png", &seen.bytes)).unwrap();
+        let blobs = [&seen, &new].map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes));
+        note_pictures(&s.key, &blobs);
+        SENT.lock().unwrap().insert(s.key.clone(), s.t.items.shared().to_vec());
+        let before = serde_json::to_string(&s.t).unwrap();
+        let mut all = [s];
+        release_pictures(&mut all);
+        let s = &mut all[0];
+        // Nobody holds the old block, and nothing is left to save.
+        let sent = SENT.lock().unwrap().remove("live-picture").unwrap();
+        assert!(sent.iter().zip(s.t.items.shared()).all(|(a, b)| Arc::ptr_eq(a, b)));
+        assert_eq!(s.t.unresolved_hashes(), [seen.sha256()]);
+        assert_eq!(imgs_of(&mut s.t), std::slice::from_ref(&new), "what is not on the disk stays");
+        assert_eq!(serde_json::to_string(&s.t).unwrap(), before, "it is saved as it was");
+        assert!(WRITTEN_PICTURES.lock().unwrap().iter().all(|(k, _)| k != "live-picture"));
+    }
+
     fn imgs_of(t: &mut Transcript) -> Vec<moe_core::Img> {
         t.images().into_iter().cloned().collect()
     }
@@ -1661,7 +1785,9 @@ mod tests {
         assert_eq!(loaded.len(), 1, "a key with no row is skipped");
         let mut got = loaded.remove(0).t.expect("parsed");
         assert_eq!(got.items.len(), 1);
-        assert_eq!(imgs_of(&mut got), vec![img], "image blobs are resolved in the background load");
+        assert!(imgs_of(&mut got).is_empty(), "the bytes of the pictures stay on the disk");
+        assert_eq!(got.unresolved_hashes(), [img.sha256()]);
+        assert!(loaded_seed_is_clean(&db), "a picture known by its hash is no change to save");
     }
 
     /// Card #349: the host reads what is on disk unchanged, whichever format wrote it: zstd BLOB slices (ADR 0045), plain

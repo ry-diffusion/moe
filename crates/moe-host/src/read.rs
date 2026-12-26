@@ -225,9 +225,8 @@ fn page_extras(s: &crate::session::Session, items: &[IndexedItem]) -> Transcript
             _ => &[],
         };
         for img in pictures {
-            // A picture that was not read back from the store yet has no bytes to measure.
-            if let Ok(size) = imagesize::blob_size(&img.bytes) {
-                out.image_sizes.insert(img.sha256().to_string(), (size.width as u32, size.height as u32));
+            if let Some(size) = crate::store::picture_size(img) {
+                out.image_sizes.insert(img.sha256().to_string(), size);
             }
         }
     }

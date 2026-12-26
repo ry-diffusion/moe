@@ -113,6 +113,7 @@ impl Host {
 
     /// One session tick: repaints the elapsed times while something works (and once more when it stops).
     fn session_tick(&mut self) {
+        crate::store::release_pictures(&mut self.sessions);
         let more = self.tick_sessions();
         let was = std::mem::replace(&mut self.ticked_more, more);
         if more || was {

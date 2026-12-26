@@ -1126,6 +1126,14 @@ impl Db {
         Ok(self.get_blobs(&[hash.to_string()])?.remove(hash))
     }
 
+    /// The start of a picture, at most `most` bytes of its file; one kept as a row comes whole.
+    pub fn blob_head(&self, hash: &str, most: u64) -> Result<Option<Vec<u8>>> {
+        match self.objects.as_ref().and_then(|o| o.head(hash, most)) {
+            Some(head) => Ok(Some(head)),
+            None => self.get_blob(hash),
+        }
+    }
+
     /// The bytes of each of `hashes` that exists, in one pass: the object file first, the legacy
     /// `blobs` row for what has no file.
     pub fn get_blobs(&self, hashes: &[String]) -> Result<std::collections::HashMap<String, Vec<u8>>> {

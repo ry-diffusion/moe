@@ -235,6 +235,7 @@ fn main() -> Result<()> {
     if !launch::opens_app(other) {
         return Err(eyre!("unknown argument {} (see moe --help)", other.unwrap_or_default()));
     }
+    moe_host::store::HOLDS_PICTURES.store(true, std::sync::atomic::Ordering::Relaxed);
     cli::use_login_path();
     cli::init_tracing("info,gpui=warn,gpui_component=warn", true);
     moe_host::platform::raise_nofile();

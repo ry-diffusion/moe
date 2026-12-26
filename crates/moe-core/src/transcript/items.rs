@@ -55,7 +55,8 @@ impl DesignMeta {
 
 impl PartialEq for Img {
     fn eq(&self, o: &Self) -> bool {
-        self.mime == o.mime && self.bytes == o.bytes
+        // One known only by its hash has no bytes to compare.
+        self.mime == o.mime && if self.is_stub() || o.is_stub() { self.sha256() == o.sha256() } else { self.bytes == o.bytes }
     }
 }
 
@@ -95,7 +96,15 @@ impl Img {
         Img { mime: mime.into(), bytes: bytes.into(), hash: Arc::default(), design: None }
     }
 
-    /// An image known only by hash, until `Transcript::resolve_images` fills its bytes.
+    /// This picture with its bytes, when it is known only by hash: `found` is what the store has of it.
+    pub fn filled(mut self, found: impl FnOnce(&str) -> Option<Vec<u8>>) -> Self {
+        if self.is_stub() {
+            self.bytes = found(self.sha256()).map_or_else(|| Self::unavailable().bytes, Into::into);
+        }
+        self
+    }
+
+    /// An image known only by hash, until `Transcript::resolve_images` or `filled` gives it its bytes.
     fn stub(mime: &str, hash: &str) -> Self {
         Img { mime: mime.into(), bytes: Arc::from([]), hash: Arc::new(OnceLock::from(hash.to_string())), design: None }
     }
