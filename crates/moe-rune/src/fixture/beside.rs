@@ -1,18 +1,20 @@
 //! What the made-up Host has for the panels beside the conversation: processes, worktrees, a design, plugins and a side chat.
 
 use moe_proto::{
-    BuildSize, Command, Design, DesignComment, DesignComments, DesignDoc, DesignImage, DesignLayer,
-    DesignLayers, DesignPage, DesignPageFrame, DesignReply, DiskSizes, ErrorCode, Item, MachineUse,
-    MessageReply, OwnerKind, OwnerUse, PluginActed, PluginBadge, PluginBand, PluginBlock,
-    PluginButton, PluginButtonStyle, PluginChip, PluginColor, PluginEffect, PluginFact,
-    PluginNotice, PluginRow, PluginSection, PluginStat, PluginUi, PluginView, PluginViewInfo,
-    ProcessEnded, ProcessUse, ProtoError, Reason, Reply, SideChat, WorktreeInfo, WorktreeSize,
+    BuildSize, Command, Design, DesignComment, DesignComments, DesignDoc, DesignFile, DesignFiles,
+    DesignImage, DesignLayer, DesignLayers, DesignPage, DesignPageFrame, DesignReply, DiskSizes,
+    ErrorCode, Item, MachineUse, MessageReply, OwnerKind, OwnerUse, PluginActed, PluginBadge,
+    PluginBand, PluginBlock, PluginButton, PluginButtonStyle, PluginChip, PluginColor,
+    PluginEffect, PluginFact, PluginNotice, PluginRow, PluginSection, PluginStat, PluginUi,
+    PluginView, PluginViewInfo, ProcessEnded, ProcessUse, ProtoError, Reason, Reply, SideChat,
+    ViewDriver, ViewInfo, ViewsReply, WorktreeInfo, WorktreeSize,
 };
 
 use super::{PROJECTS, ago};
 use crate::app::State;
 use crate::inside::Doubt;
 use crate::talk::drawing;
+use crate::views::Picture as Shown;
 
 /// The session beside every other one, once somebody wrote to it.
 pub const SIDE: &str = "side0";
@@ -227,6 +229,65 @@ fn design(held: &Held, doc: Option<&str>) -> Design {
     }
 }
 
+/// Pages of the engine: an agent's, one the person took, and one that did not say its name yet.
+fn views() -> Vec<ViewInfo> {
+    let view = |no, title: &str, url: &str, driver| ViewInfo {
+        view: no,
+        url: url.into(),
+        title: title.into(),
+        session_id: (no < 3).then(|| format!("s{no}")),
+        driver,
+        ..ViewInfo::default()
+    };
+    vec![
+        view(
+            1,
+            "Loja: vitrine",
+            "http://localhost:5173/",
+            ViewDriver::Agent,
+        ),
+        view(
+            2,
+            "Pedidos do dia",
+            "http://localhost:4000/pedidos?dia=hoje",
+            ViewDriver::Person,
+        ),
+        view(3, "", "http://localhost:3000/", ViewDriver::Nobody),
+    ]
+}
+
+/// The page "Views" with pictures of the first two, and one of them open.
+pub fn looks(s: &mut State, open: Option<u16>) {
+    (s.views.page, s.views.open) = (true, open);
+    let Some(images) = &s.decoder else { return };
+    let (w, h) = (640_u32, 400_u32);
+    for (no, top) in [(1_u16, [0x2a, 0x75, 0x3e]), (2, [0xb8, 0x3a, 0x0b])] {
+        let pixels: Vec<u8> = (0..w * h)
+            .flat_map(|at| {
+                let (x, y) = (at % w, at / w);
+                let card = y > 90 && y % 150 > 20 && x % 210 > 20;
+                let [r, g, b] = match (y < 56, card) {
+                    (true, _) => top,
+                    (false, true) => [0xff; 3],
+                    _ => [0xe9, 0xe6, 0xdf],
+                };
+                [r, g, b, 0xff]
+            })
+            .collect();
+        let image = images.rgba(w, h, pixels);
+        if open == Some(no) {
+            let page = (1280, 800);
+            let image = image.clone();
+            s.views.shown = Some(Shown {
+                view: no,
+                image,
+                page,
+            });
+        }
+        s.views.thumbs.insert(no, image);
+    }
+}
+
 fn shot(frame: i64) -> DesignImage {
     let (w, h) = if frame == 12 { (1280, 720) } else { (360, 640) };
     let svg = format!(
@@ -436,6 +497,8 @@ pub(super) fn is_read(cmd: &Command) -> bool {
         Command::GetMachineUse
             | Command::MeasureDisk
             | Command::GetDesign { .. }
+            | Command::ListDesignFiles { .. }
+            | Command::ListViews
             | Command::RenderDesign { .. }
             | Command::GetDesignLayers { .. }
             | Command::PickDesignLayer { .. }
@@ -511,6 +574,18 @@ pub(super) fn answer(cmd: &Command, held: &mut Held) -> Result<Reply, ProtoError
             Reply::Ack
         }
         Command::GetDesign { doc, .. } => design(held, doc.as_deref()).into(),
+        Command::ListDesignFiles { .. } => DesignFiles {
+            files: ["design/loja.figcraft", "design/painel da equipe.figcraft"]
+                .map(|path| DesignFile {
+                    path: path.into(),
+                    bytes: 2_400_000,
+                })
+                .into(),
+            download: 137_000_000,
+            unsupported: false,
+        }
+        .into(),
+        Command::ListViews => Reply::Views(ViewsReply { views: views() }),
         Command::RenderDesign { frame, .. } => shot(*frame).into(),
         Command::GetDesignLayers { frame, .. } => layers(*frame).into(),
         Command::PickDesignLayer { .. } => MessageReply {

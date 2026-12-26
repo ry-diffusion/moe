@@ -1547,6 +1547,14 @@ pub fn app(state: State) -> App<State> {
                     design::open(s, 12);
                 });
             }),
+            ("views", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| fixture::beside::looks(s, None));
+            }),
+            ("view", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    fixture::beside::looks(s, Some(2))
+                });
+            }),
             ("plugin", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| {
                     panel::show(s, Pane::Plugin);

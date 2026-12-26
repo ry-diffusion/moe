@@ -3164,6 +3164,7 @@ act-views = Views
 act-views-help = The pages Moe has open, to look at and to touch.
 view-title = Views
 view-none = No page is open. When an agent opens one it shows here.
+view-refused = A View opens only addresses of the computer where Moe runs, like localhost:3000.
 view-untitled = Untitled
 view-agent = the agent is using it
 view-person = you are using it

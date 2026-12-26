@@ -97,11 +97,18 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
         .placeholder(view.url.clone())
         .width(None)
         .plain()
-        .on_edit(|s: &mut State| &mut s.views.address)
+        .on_edit(|s: &mut State| {
+            s.views.refused = false;
+            &mut s.views.address
+        })
         .on_submit(|s: &mut State, _: &mut Tx| {
-            let words = std::mem::take(&mut s.views.address.text);
-            if let Ok(url) = moe_core::web::agent_address(&words) {
-                act::act(s, ViewAct::Go(url));
+            match moe_core::web::agent_address(&s.views.address.text) {
+                Ok(url) => {
+                    s.views.address.text.clear();
+                    act::act(s, ViewAct::Go(url));
+                }
+                // The words stay, to be put right.
+                Err(_) => s.views.refused = true,
             }
         });
     let mut bar = vec![
@@ -152,7 +159,11 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
     };
     let page = look::framed_page(touched(picture.label(name(s, view))));
     let whole = col().w_full().h_full().min_h(0.0);
-    let whole = whole.child(look::bar("view-bar", bar)).child(page);
+    let refused = s.views.refused.then(|| look::hint(k, i.t("view-refused")));
+    let whole = whole
+        .child(look::bar("view-bar", bar))
+        .children(refused)
+        .child(page);
     // A phone's keyboard comes up for a field, and for nothing else.
     whole.children((width(k) == Width::Compact).then(|| keyboard(s, k)))
 }

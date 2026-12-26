@@ -40,6 +40,8 @@ pub struct Views {
     pub surface: Option<(u16, NativeSurface)>,
     /// The words for the address, and what a phone's keyboard writes into.
     pub address: TextEdit,
+    /// What was written there is no address of the Host's computer.
+    pub refused: bool,
     pub keys: TextEdit,
     listed: bool,
     /// The view the stream is of, and the answer that opens it.
