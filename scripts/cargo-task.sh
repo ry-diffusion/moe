@@ -11,9 +11,15 @@
 # The same runs, when they check or test on a Linux build host, compile Moe's own crates incrementally: 2 to 4 times faster after an edit,
 # for about 4 GB per slot. The gates do not come through here and keep their own copies. A CARGO_INCREMENTAL already set wins.
 # CARGO_TASK_DRY_RUN=1 prints the command (the tests use it).
+#
+# A copy of the project named by --manifest-path is entered when it has a .cargo/config.toml of its own: cargo reads the one of the folder
+# it is called from, so the copy's was ignored and copies used each other's programs (card MOE-1310).
 set -eu
-named=0 other=0 release=0
+named=0 other=0 release=0 before='' copy=''
 for a in "$@"; do
+  case $before in --manifest-path) copy=${a%/*} ;; esac
+  before=$a
+  case $a in --manifest-path=*) copy=${a#*=} copy=${copy%/*} ;; esac
   case $a in
     --) break ;;
     -p | -p?* | --package | --package=*) named=1 ;;
@@ -35,5 +41,6 @@ if [ "$named$other" = 10 ]; then
     [ "$i" != "$n" ] || set -- "$@" -p moe-features
   done
 fi
-if [ "${CARGO_TASK_DRY_RUN:-}" = 1 ]; then printf '[%s]' "$@"; echo "${CARGO_INCREMENTAL:+ incremental=$CARGO_INCREMENTAL}"; exit 0; fi
+case $copy in /*) [ ! -f "$copy/.cargo/config.toml" ] || cd "$copy" ;; esac
+if [ "${CARGO_TASK_DRY_RUN:-}" = 1 ]; then printf '[%s]' "$@"; [ "$PWD" != "$copy" ] || printf ' in the copy'; echo "${CARGO_INCREMENTAL:+ incremental=$CARGO_INCREMENTAL}"; exit 0; fi
 exec "$@"

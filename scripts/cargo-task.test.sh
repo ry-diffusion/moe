@@ -23,6 +23,12 @@ is "[cargo][check]" cargo check
 is "[cargo][test][--][-p][x]" cargo test -- -p x
 is "[cargo][check][--target][wasm32-unknown-unknown][-p][moe-ui]" cargo check --target wasm32-unknown-unknown -p moe-ui
 is "[cargo][check][--manifest-path=x/Cargo.toml][-p][moe-ui]" cargo check --manifest-path=x/Cargo.toml -p moe-ui
+# A copy with a cargo configuration of its own is entered, any other is not.
+mkdir -p "$bin/own/.cargo" "$bin/plain"; : > "$bin/own/.cargo/config.toml"
+is "[cargo][test][--manifest-path][$bin/own/Cargo.toml][-p][x] in the copy" cargo test --manifest-path "$bin/own/Cargo.toml" -p x
+is "[cargo][test][--manifest-path=$bin/own/Cargo.toml] in the copy" cargo test --manifest-path="$bin/own/Cargo.toml"
+is "[cargo][test][--manifest-path][$bin/plain/Cargo.toml]" cargo test --manifest-path "$bin/plain/Cargo.toml"
+is "[cargo][test][--][--manifest-path=$bin/own/Cargo.toml]" cargo test -- --manifest-path="$bin/own/Cargo.toml"
 # Incremental only for a worker's check or test of some packages, on Linux.
 on Linux
 is "[cargo][check][-p][moe-features][-p][moe-ui] incremental=1" cargo check -p moe-ui
