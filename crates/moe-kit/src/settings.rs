@@ -29,7 +29,8 @@ pub fn nav(k: &Kit, label: String, head: El, body: Vec<El>) -> El {
         .scroll(ScrollSpec::default())
         .children(body);
     let whole = if width(k) == Width::Compact {
-        col().w_full()
+        // It is a page there, of the colour of the others and of the strip under it.
+        col().w_full().fill(k.c.bg_base)
     } else {
         col().w(SET_NAV_W)
     };

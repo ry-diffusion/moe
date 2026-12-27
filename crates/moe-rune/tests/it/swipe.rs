@@ -2,6 +2,7 @@
 
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{Scenario, TestHost, window};
+use moe_rune::settings::{Page, form};
 use rune::{Env, GesturePhase, Runtime, TouchPhase, WheelEvent};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -191,6 +192,30 @@ fn a_page_of_a_phone_is_the_whole_screen_and_a_strip_is_no_keyboard() {
     assert!(rect(&rt, "bar-name")[1] >= 62.0, "not under the clock");
     let foot = rect(&rt, "composer");
     assert!(foot[1] + foot[3] <= 874.0 - 34.0 + 1.0, "{foot:?}");
+}
+
+/// Card MOE-1360: the list of the settings had the colour of the window's frame, and what is under it the colour of a page.
+#[test]
+fn the_settings_of_a_phone_are_of_one_colour_down_to_the_edge() {
+    for dark in [true, false] {
+        let state = window(vec![TestHost::new(Scenario::Board).named("Exemplo")]);
+        let mut rt = app(state).headless_runtime((402.0, 874.0), Env::new(dark, 1.0));
+        rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
+        run(&mut rt, 0.5);
+        rt.update(|s, tx| form::open(s, tx.clock(), Some(Page::General)));
+        run(&mut rt, 0.8);
+        assert!(there(&rt, "set-nav") && !there(&rt, "nav-bar"));
+        // The last thing with a colour of its own at the left edge, where nothing is written.
+        let ground = |y: f32| {
+            let all = rt.elements().into_iter().filter(|e| {
+                let [x, top, w, h] = e.rect;
+                !e.exiting && x <= 1.0 && x + w > 1.0 && top <= y && top + h > y
+            });
+            let solid = all.filter_map(|e| e.effective_fill.filter(|f| f.a == 1.0));
+            solid.last().expect("a ground")
+        };
+        assert_eq!(ground(500.0), ground(872.0), "dark {dark}: a strip");
+    }
 }
 
 #[test]
