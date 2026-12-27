@@ -297,6 +297,7 @@ const MANY: &[Part] = &[
     Part::new("watcher-remove-"),
     Part::theirs("switch-"),
     Part::theirs("move-group-"),
+    Part::theirs("computer-"),
     Part::theirs("connection-"),
     Part::new("undo-"),
     Part::new("dismiss-"),

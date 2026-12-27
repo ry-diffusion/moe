@@ -96,9 +96,7 @@ pub(crate) fn computers(s: &State, k: &Kit) -> Option<El> {
         moe_kit::settings::said(k, said, k.c.text_muted).key(format!("away-{n}"))
     });
     let missing: Vec<El> = missing.collect();
-    let keys: Vec<String> = (0..names.len())
-        .map(|n| format!("connection-{n}"))
-        .collect();
+    let keys: Vec<String> = (0..names.len()).map(|n| format!("computer-{n}")).collect();
     let on = s.model.connection;
     let pick = |s: &mut State, to: usize, tx: &mut Tx| {
         if !away(s, to) {
