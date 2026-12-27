@@ -99,7 +99,7 @@ fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
                     let at = format!("{path:?}, dark: {dark}");
                     for key in path {
                         // The devices are under the account and the computers: below the edge of the window.
-                        rt.wheel(700.0, 500.0, 2000.0);
+                        rt.wheel(700.0, 500.0, -2000.0);
                         stop(&mut rt, &at);
                         click(&mut rt, key, &at);
                     }
