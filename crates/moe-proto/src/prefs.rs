@@ -62,6 +62,7 @@ pub enum Preference {
     RunTask(bool),
     AutoContinue(bool),
     IoWarning(bool),
+    /// Refused: Moe opens no design tool (card MOE-1364). It is here because nothing leaves a version of the protocol.
     StartDesignTool(bool),
     /// Joins the routine notices of a project's orchestrator.
     BatchNotices { project: String, on: bool },
@@ -106,6 +107,7 @@ pub struct Preferences {
     pub run_task: bool,
     pub auto_continue: bool,
     pub io_warning: bool,
+    /// Always false, as [`Preference::StartDesignTool`] is refused.
     pub start_design_tool: bool,
     /// Written by `SetBlastRadius`.
     pub blast_radius: bool,

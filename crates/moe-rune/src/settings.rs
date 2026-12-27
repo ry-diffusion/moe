@@ -149,7 +149,6 @@ impl Page {
             Page::Permissions => &["set-permissions-hint"],
             Page::Advanced => &[
                 "set-blast-radius",
-                "set-figcraft",
                 "set-run-task",
                 "set-auto-continue",
                 "set-io-warning",
@@ -631,7 +630,7 @@ pub(crate) fn apply(change: &Preference, p: &mut Preferences) {
         Preference::RunTask(v) => p.run_task = v,
         Preference::AutoContinue(v) => p.auto_continue = v,
         Preference::IoWarning(v) => p.io_warning = v,
-        Preference::StartDesignTool(v) => p.start_design_tool = v,
+        Preference::StartDesignTool(_) => {}
         Preference::BatchNotices { project, on } => {
             p.unbatched_projects.retain(|q| *q != project);
             if !on {

@@ -259,7 +259,7 @@ async fn preferences(h: &HostHandle) -> Result<Preferences, ProtoError> {
             auto_continue: h.auto_continue,
             io_warning: saved.io_warning.unwrap_or(false),
             push: saved.push_url.is_some_and(|u| crate::push_url::valid_url(&u).is_ok()),
-            start_design_tool: saved.start_figcraft.unwrap_or(false),
+            start_design_tool: false,
             blast_radius: h.blast_radius.load(Relaxed),
             permissions: h.perm_rules.clone(),
             bots: h.bot_views(),
@@ -354,7 +354,8 @@ fn in_the_file(p: &Preference) -> Result<Option<(&'static str, Value, Apply)>, P
         }
         Preference::AutoContinue(on) => ("auto_continue", on.into(), Box::new(move |h| h.auto_continue = on)),
         Preference::IoWarning(on) => ("io_warning", on.into(), nothing()),
-        Preference::StartDesignTool(on) => ("start_figcraft", on.into(), nothing()),
+        // A window from before MOE-1364 still has it.
+        Preference::StartDesignTool(_) => return Err(invalid("opening the design tool")),
         Preference::PushAddress(v) => {
             let url = v.map(|v| v.0.trim().to_string()).filter(|u| !u.is_empty());
             if let Some(u) = &url {

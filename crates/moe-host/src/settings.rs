@@ -57,9 +57,6 @@ pub struct Settings {
     pub icons: BTreeMap<String, String>,
     #[serde(deserialize_with = "lenient")]
     pub feat_blast_radius: Option<bool>,
-    /// Start `FigCraft` hidden with Moe for the Design tab (off unless turned on).
-    #[serde(deserialize_with = "lenient")]
-    pub start_figcraft: Option<bool>,
     /// Height of the Design tab's grid thumbnails (logical px).
     #[serde(deserialize_with = "lenient")]
     pub design_thumb_h: Option<f32>,
@@ -571,7 +568,6 @@ mod format_tests {
             names: BTreeMap::from([("/".to_string(), "Root".to_string())]),
             icons: BTreeMap::from([("/".to_string(), "rocket".to_string())]),
             feat_blast_radius: Some(true),
-            start_figcraft: Some(false),
             design_thumb_h: Some(96.5),
             limit_mode: Some("migrate".into()),
             auto_archive: Some(true),
@@ -591,7 +587,7 @@ mod format_tests {
     }
 
     /// What older versions wrote for `full()`: this text is frozen, a refactor must not change it.
-    const FULL_JSON: &str = "{\"lang\":\"pt-BR\",\"agent\":\"claude\",\"cwd\":\"/\",\"level\":\"highlights\",\"projects\":[\"/\"],\"plugins\":{\"a\":true,\"b\":false},\"plugin_approved\":{\"a\":[\"exec\",\"net\"]},\"thinking\":true,\"thinking_display\":\"summarized\",\"perm_mode\":\"plan\",\"inspector\":false,\"sidebar\":true,\"notifications\":false,\"names\":{\"/\":\"Root\"},\"icons\":{\"/\":\"rocket\"},\"feat_blast_radius\":true,\"start_figcraft\":false,\"design_thumb_h\":96.5,\"limit_mode\":\"migrate\",\"appearance\":\"dark\",\"auto_archive\":true,\"io_warning\":false,\"auto_continue\":true,\"push_url\":\"https://ntfy.sh/t\",\"collapsed\":[\"/x\"],\"keep_awake\":\"always\",\"progress_in_header\":false}";
+    const FULL_JSON: &str = "{\"lang\":\"pt-BR\",\"agent\":\"claude\",\"cwd\":\"/\",\"level\":\"highlights\",\"projects\":[\"/\"],\"plugins\":{\"a\":true,\"b\":false},\"plugin_approved\":{\"a\":[\"exec\",\"net\"]},\"thinking\":true,\"thinking_display\":\"summarized\",\"perm_mode\":\"plan\",\"inspector\":false,\"sidebar\":true,\"notifications\":false,\"names\":{\"/\":\"Root\"},\"icons\":{\"/\":\"rocket\"},\"feat_blast_radius\":true,\"design_thumb_h\":96.5,\"limit_mode\":\"migrate\",\"appearance\":\"dark\",\"auto_archive\":true,\"io_warning\":false,\"auto_continue\":true,\"push_url\":\"https://ntfy.sh/t\",\"collapsed\":[\"/x\"],\"keep_awake\":\"always\",\"progress_in_header\":false}";
 
     #[test]
     fn save_writes_the_same_bytes_as_before() {
@@ -599,7 +595,7 @@ mod format_tests {
         assert_eq!(Settings::default().to_json(), DEFAULT_JSON);
     }
 
-    const DEFAULT_JSON: &str = "{\"lang\":null,\"agent\":null,\"cwd\":null,\"level\":null,\"projects\":[],\"plugins\":{},\"plugin_approved\":{},\"thinking\":null,\"thinking_display\":null,\"perm_mode\":null,\"inspector\":null,\"sidebar\":null,\"notifications\":null,\"names\":{},\"icons\":{},\"feat_blast_radius\":null,\"start_figcraft\":null,\"design_thumb_h\":null,\"limit_mode\":null,\"appearance\":null,\"auto_archive\":null,\"io_warning\":null,\"auto_continue\":null,\"push_url\":null,\"collapsed\":[],\"keep_awake\":null,\"progress_in_header\":null}";
+    const DEFAULT_JSON: &str = "{\"lang\":null,\"agent\":null,\"cwd\":null,\"level\":null,\"projects\":[],\"plugins\":{},\"plugin_approved\":{},\"thinking\":null,\"thinking_display\":null,\"perm_mode\":null,\"inspector\":null,\"sidebar\":null,\"notifications\":null,\"names\":{},\"icons\":{},\"feat_blast_radius\":null,\"design_thumb_h\":null,\"limit_mode\":null,\"appearance\":null,\"auto_archive\":null,\"io_warning\":null,\"auto_continue\":null,\"push_url\":null,\"collapsed\":[],\"keep_awake\":null,\"progress_in_header\":null}";
 
     /// Card #1124: a client's project edit touches the Host's four keys and nothing else, even a key from a newer build.
     #[test]

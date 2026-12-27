@@ -138,10 +138,6 @@ impl Desk {
         if !moe_host::IN_MEMORY_STORE {
             let (of, desk) = (host.clone(), Arc::downgrade(self));
             on_a_thread("moe-desk-design", move || {
-                if moe_host::settings::Settings::load().start_figcraft == Some(true) {
-                    // Hidden, for its pane; nothing when it is not installed or already runs.
-                    moe_figcraft::start_app(&of.snapshot().projects);
-                }
                 crate::design::watch(&of, &desk);
             });
             on_a_thread("moe-desk-launch", move || {

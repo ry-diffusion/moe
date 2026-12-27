@@ -12,7 +12,7 @@ mod source;
 mod zoom;
 
 pub use client::Client;
-pub use discover::{Found, Token, control_dir, control_pids, discover, start_app};
+pub use discover::{Found, Token, control_dir, control_pids, discover};
 pub use layers::{Layer, facts, fractions, hit, parse_layers, to_page};
 pub use proto::{Error, parse_reply, request_line};
 pub use zoom::{ZOOM_MAX_REAL, clamp_pan, clamp_zoom, to_view, zoom_at};

@@ -510,11 +510,6 @@ fn all(page: Page) -> Vec<One> {
         Page::Advanced => vec![
             (
                 &[],
-                &["set-figcraft"],
-                set(Preference::StartDesignTool(true)),
-            ),
-            (
-                &[],
                 &["set-of-notices-/exemplo/proj-a"],
                 set(Preference::BatchNotices {
                     project: PROJECT.into(),

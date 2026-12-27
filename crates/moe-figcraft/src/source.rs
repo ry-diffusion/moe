@@ -73,6 +73,21 @@ impl Source {
         }
     }
 
+    /// The answer of a command that only reads: of the app or, without one, of the file as it is on the disk.
+    fn ask(&self, doc: &str, command: &str, params: &Value, within: Duration) -> Result<Value, Error> {
+        match self {
+            Source::App { main, .. } => main.call("engine.execute", &json!({"document": doc_param(doc), "command": command, "params": params}), within),
+            Source::Headless { cli, file } => {
+                let script = scratch("json");
+                std::fs::write(&script, json!([{"command": command, "params": params}]).to_string())?;
+                // With no `--out` it writes nothing.
+                let out = run(Command::new(cli).args(["run", "--in"]).arg(file_of(doc, file)).arg(&script));
+                let _ = std::fs::remove_file(&script);
+                parse_step(&out?)
+            }
+        }
+    }
+
     pub fn outline(&self, doc: &str) -> Result<Outline, Error> {
         match self {
             Source::App { main, .. } => {
@@ -80,6 +95,7 @@ impl Source {
                 parse_outline(&main.call("document.inspect", &p, QUICK)?)
             }
             Source::Headless { cli, file } => {
+                let file = file_of(doc, file);
                 let out = run(Command::new(cli).args(["info", "--json"]).arg(file))?;
                 let v: Value = serde_json::from_slice(&out).map_err(|e| Error::Cli(e.to_string()))?;
                 let pages = v["pages"].as_array().into_iter().flatten().map(|p| parse_page(p, "frames")).collect();
@@ -114,10 +130,9 @@ impl Source {
     }
 
     /// `inspect.designContext` (everything needed to build the frame) and `codeConnect.list` (the
-    /// code components its instances map to), as compact JSON text. App only.
+    /// code components its instances map to), as compact JSON text.
     pub fn design_brief(&self, doc: &str, frame: i64) -> Result<(String, String), Error> {
-        let Source::App { main, .. } = self else { return Err(Error::Cli("design context needs the FigCraft app".into())) };
-        let run = |command: &str, params: Value| main.call("engine.execute", &json!({"document": doc_param(doc), "command": command, "params": params}), RENDER);
+        let run = |command: &str, params: Value| self.ask(doc, command, &params, RENDER);
         let ctx = run("inspect.designContext", json!({"id": frame, "scope": "selection"}))?;
         // A file with nothing connected is normal: a failed mapping read must not lose the context.
         let map = run("codeConnect.list", json!({"ids": [frame]})).inspect_err(|e| tracing::warn!(error = %e, "code connect read failed")).unwrap_or(Value::Null);
@@ -133,10 +148,8 @@ impl Source {
                 base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| Error::Protocol(e.to_string()))
             }
             Source::Headless { cli, file } => {
-                // Unique per call: a frame's thumbnail and large render run at the same time.
-                static N: AtomicU64 = AtomicU64::new(0);
-                let tmp = std::env::temp_dir().join(format!("moe-figcraft-{}-{}.png", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-                let r = run(Command::new(cli).args(["export", "--node", &node.to_string(), "--scale", &scale.to_string(), "-o"]).arg(&tmp).arg(file));
+                let tmp = scratch("png");
+                let r = run(Command::new(cli).args(["export", "--node", &node.to_string(), "--scale", &scale.to_string(), "-o"]).arg(&tmp).arg(file_of(doc, file)));
                 let png = r.and_then(|_| std::fs::read(&tmp).map_err(Error::Io));
                 let _ = std::fs::remove_file(&tmp);
                 png
@@ -145,16 +158,12 @@ impl Source {
     }
 
     pub fn comments(&self, doc: &str) -> Result<Vec<Comment>, Error> {
-        let Source::App { main, .. } = self else { return Ok(vec![]) };
-        let v = main.call("engine.execute", &json!({"document": doc_param(doc), "command": "comment.list", "params": {}}), QUICK)?;
-        Ok(parse_comments(&v))
+        Ok(parse_comments(&self.ask(doc, "comment.list", &json!({}), QUICK)?))
     }
 
-    /// Frames and sections of `doc` marked ready for dev. Empty without the app.
+    /// Frames and sections of `doc` marked ready for dev.
     pub fn ready_for_dev(&self, doc: &str) -> Result<Vec<ReadyFrame>, Error> {
-        let Source::App { main, .. } = self else { return Ok(vec![]) };
-        let v = main.call("engine.execute", &json!({"document": doc_param(doc), "command": "inspect.readyForDev", "params": {"status": "readyForDev"}}), QUICK)?;
-        Ok(parse_ready(&v))
+        Ok(parse_ready(&self.ask(doc, "inspect.readyForDev", &json!({"status": "readyForDev"}), QUICK)?))
     }
 
     /// A fingerprint of one frame's own design (its layers' names, boxes relative to their parent, fills, text and corners),
@@ -249,6 +258,28 @@ fn parse_ready(v: &Value) -> Vec<ReadyFrame> {
 
 fn locate(o: &Outline, frame: i64) -> Option<(String, String, u64)> {
     o.pages.iter().find_map(|p| p.frames.iter().find(|f| f.id == frame).map(|f| (p.name.clone(), f.name.clone(), o.revision)))
+}
+
+/// A new file for one call: a frame's thumbnail and its large render are made at the same time.
+fn scratch(ext: &str) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    std::env::temp_dir().join(format!("moe-figcraft-{}-{}.{ext}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))
+}
+
+/// The design a card or a pane names, when it names a file that is there; else the first one of the project.
+fn file_of<'a>(doc: &'a str, first: &'a Path) -> &'a Path {
+    let named = Path::new(doc);
+    if named.is_absolute() && named.extension().is_some_and(|e| e == "figcraft") && named.is_file() { named } else { first }
+}
+
+/// The answer in what `figcraft-cli run` printed for a script of one step.
+fn parse_step(out: &[u8]) -> Result<Value, Error> {
+    let line = out.split(|b| *b == b'\n').find(|l| !l.is_empty()).unwrap_or_default();
+    let v: Value = serde_json::from_slice(line).map_err(|e| Error::Protocol(e.to_string()))?;
+    match v["ok"].as_bool() {
+        Some(true) => Ok(v["result"].clone()),
+        _ => Err(Error::Cli(v["error"].as_str().unwrap_or("the command failed").to_string())),
+    }
 }
 
 fn run(cmd: &mut Command) -> Result<Vec<u8>, Error> {
@@ -358,6 +389,31 @@ mod tests {
         assert_eq!(fingerprint_of(&tree(100, 5)), fingerprint_of(&tree(900, 5)));
         assert_ne!(fingerprint_of(&tree(100, 5)), fingerprint_of(&tree(100, 6)));
         assert_ne!(fingerprint_of(&tree(0, 0)), 0);
+    }
+
+    /// Card MOE-1364: with no app open, comments and the design context come from the file, which is not written.
+    #[cfg(unix)]
+    #[test]
+    fn without_the_app_what_only_reads_is_asked_of_the_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = moe_tmp::TempPath::new("moe-fc-headless", "");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cli, first, other) = (dir.join("cli"), dir.join("a.figcraft"), dir.join("b.figcraft"));
+        std::fs::write(&first, "a").unwrap();
+        std::fs::write(&other, "b").unwrap();
+        // It says what it was asked as the text of a comment.
+        let script = r#"#!/bin/sh
+printf '{"command":"x","ok":true,"result":{"comments":[{"id":1,"text":"%s %s %s of %s"}]},"step":0}\n' "$1" "$2" "$#" "$(cat "$3")"
+"#;
+        std::fs::write(&cli, script).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let source = Source::Headless { cli, file: first };
+        let said = |doc: &str| source.comments(doc).unwrap().remove(0).text;
+        assert_eq!(said("12"), "run --in 4 of a");
+        assert_eq!(said(&other.to_string_lossy()), "run --in 4 of b");
+        assert_eq!(said("/not/there.figcraft"), "run --in 4 of a");
+        assert!(matches!(parse_step(br#"{"ok":false,"error":"no such frame"}"#), Err(Error::Cli(e)) if e == "no such frame"));
+        assert!(matches!(parse_step(b""), Err(Error::Protocol(_))));
     }
 
     #[test]

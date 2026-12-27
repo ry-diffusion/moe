@@ -3,11 +3,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
-
-use crate::platform::{launch, pid_alive};
+use crate::platform::pid_alive;
 
 /// FigCraft's own secret, read from its file at connect time. Never printed, logged or stored.
 #[derive(Clone)]
@@ -73,42 +69,9 @@ pub fn control_pids(dir: &Path) -> Vec<u32> {
     files.filter_map(|e| std::fs::read_to_string(e.path()).ok()?.trim().parse().ok()).collect()
 }
 
-static LAUNCHED: AtomicBool = AtomicBool::new(false);
-
-/// Starts FigCraft hidden, once per Moe run, when it is installed, no live app is in the
-/// control dir and the first free port in 9230..9240 has nobody listening. `roots` are the
-/// folders the app may read and write. Returns whether a launch was attempted.
-pub fn start_app(roots: &[PathBuf]) -> bool {
-    let Some(dir) = control_dir() else { return false };
-    if !discover(&dir).is_empty() || LAUNCHED.swap(true, Ordering::SeqCst) {
-        return false;
-    }
-    let free = |p: &u16| TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, *p)), Duration::from_millis(300)).is_err();
-    let Some(port) = (9230..9240).find(free) else { return false };
-    let started = launch(&launch_args(port, roots));
-    tracing::info!(port, started, "FigCraft launch for the Design tab");
-    started
-}
-
-fn launch_args(port: u16, roots: &[PathBuf]) -> Vec<String> {
-    let mut a = vec!["--control".to_string(), port.to_string()];
-    for r in roots {
-        for flag in ["--automation-read-root", "--automation-write-root"] {
-            a.extend([flag.to_string(), r.to_string_lossy().into_owned()]);
-        }
-    }
-    a
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn launch_args_name_the_port_and_both_roots() {
-        let a = launch_args(9231, &[PathBuf::from("/p")]);
-        assert_eq!(a, ["--control", "9231", "--automation-read-root", "/p", "--automation-write-root", "/p"]);
-    }
 
     #[test]
     fn finds_only_live_apps_with_a_token() {

@@ -1,5 +1,4 @@
-//! OS-specific: is a process alive, and starting FigCraft hidden (ADR 0021: platform code
-//! lives here; platforms with no launcher skip it).
+//! OS-specific: is a process alive (ADR 0021: platform code lives here).
 
 #[cfg(unix)]
 mod unix;
@@ -7,6 +6,6 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub use unix::{launch, pid_alive};
+pub use unix::pid_alive;
 #[cfg(windows)]
-pub use windows::{launch, pid_alive};
+pub use windows::pid_alive;

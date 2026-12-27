@@ -19,11 +19,6 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
         setting(s, k, "set-blast-radius", p.blast_radius, |on| {
             Command::SetBlastRadius { on }
         }),
-        setting(s, k, "set-figcraft", p.start_design_tool, |on| {
-            Command::SetPreference {
-                preference: Preference::StartDesignTool(on),
-            }
-        }),
         setting(s, k, "set-run-task", p.run_task, |on| {
             Command::SetPreference {
                 preference: Preference::RunTask(on),
