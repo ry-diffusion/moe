@@ -1,13 +1,13 @@
 //! The devices of the person as one list (card MOE-1369): this computer, the others and the phones, with who opens whom. The ways to connect that
 //! the mesh made rare, and what each computer takes at once, are closed until somebody looks.
 
-use moe_kit::settings::{command, ends, group, marked, segments};
+use moe_kit::settings::{ends, group, marked, segments};
 use moe_kit::{IC_MD, SP_2, SP_3, SP_4, Width, icons, width};
 use moe_proto::{Command, DeviceInfo, MachineInfo, Machines, Peer, RemoteAccess, Through};
 use rune::{El, Icon, Tx, col, icon, row};
 use rune_kit::{Kit, Switch};
 
-use super::{Ask, State, copies, faint, form, machines, press, remote, shown, stale, warns, write};
+use super::{Ask, State, faint, form, machines, press, remote, shown, stale, warns, write};
 use crate::connection;
 use crate::machines::HERE;
 use crate::model::Event;

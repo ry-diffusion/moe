@@ -38,5 +38,10 @@ objc2-foundation = "0.3"
 moe-host = { workspace = true, features = ["test-support"] }
 moe-tmp = { path = "../moe-tmp" }
 
+# On the main thread, which AppKit wants and the usual harness does not give.
+[[test]]
+name = "lights"
+harness = false
+
 [lints]
 workspace = true

@@ -8,6 +8,8 @@ pub mod desk;
 #[cfg(target_os = "macos")]
 pub mod fall;
 pub mod launch;
+#[cfg(target_os = "macos")]
+pub mod lights;
 pub mod local_auth;
 pub mod notices;
 pub mod notify;

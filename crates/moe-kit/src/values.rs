@@ -94,6 +94,11 @@ pub const CHROME: rune::Chrome = rune::Chrome {
     traffic_lights: Some((21.0, 20.0)),
     drag_regions: true,
 };
+/// The same three one under the other, over the column of the projects (`crates/moe-app/src/lights.rs`): the top of the first, from one to the
+/// next, and the height the column leaves for them.
+pub const LIGHTS_TOP: f32 = 16.0;
+pub const LIGHTS_STEP: f32 = 22.0;
+pub const LIGHTS_H: f32 = LIGHTS_TOP + LIGHTS_STEP * 3.0;
 pub const BAR_GAP: f32 = z(2.0);
 /// The chip of what is in progress and its list: `progress_chip.rs`.
 pub const PROGRESS_CHIP_W: f32 = z(180.0);

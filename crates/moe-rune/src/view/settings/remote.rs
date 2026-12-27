@@ -1,6 +1,6 @@
 //! Whether other devices reach this Moe, the devices that may, what they did, and pairing a new one.
 
-use moe_kit::controls::{Tone, switch, tag};
+use moe_kit::controls::switch;
 use moe_kit::settings::{code, command, ends, group, line, marked, qr, segments};
 use moe_kit::{IC_MD, SP_2, SP_3, icons};
 use moe_proto::{Command, DeviceAction, DeviceInfo, RemoteAccess, WebAccess};

@@ -354,8 +354,11 @@ fn the_smallest_window_keeps_every_row_and_button_inside_and_the_sidebar_can_go(
     ];
     for key in parts.into_iter().map(String::from).chain(rows(&rt)) {
         let [x, _, w, _] = get(&rt, &key).unwrap_or_else(|| panic!("no {key}")).rect;
+        // Without a Mac's window buttons it is at the corner, over the column of the projects.
+        let corner = key == "sidebar-toggle" && !cfg!(target_os = "macos");
+        let from = if corner { 0.0 } else { side[0] };
         assert!(
-            x >= side[0] && x + w <= side[0] + side[2] + 0.5,
+            x >= from && x + w <= side[0] + side[2] + 0.5,
             "{key}: {x} {w}"
         );
     }

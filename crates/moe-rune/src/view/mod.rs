@@ -116,6 +116,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let side = (!alone(s, &k) && page.is_none() && set.is_none())
         .then(|| sidebar::sidebar(s, &k, &mut layer));
     let column = page.is_none().then(|| sidebar::rail(s, &k)).flatten();
+    if let Some(tell) = &s.lights {
+        tell(column.is_some() && sidebar::lights_stand(s, &k));
+    }
     // One that a finger takes away goes with it, and the one that was under it is there already.
     let by_hand = s.swipe.held || s.swipe.landed;
     let comes = |page| {

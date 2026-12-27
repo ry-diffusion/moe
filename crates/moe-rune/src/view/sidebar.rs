@@ -12,9 +12,9 @@ use moe_kit::tree::{
     project_mark, tree_note, tree_row, working_dot,
 };
 use moe_kit::{
-    BAR_GAP, BAR_H, BAR_LEFT, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_MD, IC_MD, LINE, PROJECT_ICON,
-    ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width, above, bar_h, code_pill,
-    icons, roles, width,
+    BAR_GAP, BAR_H, BAR_LEFT, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_MD, IC_MD, LIGHTS_H, LINE,
+    PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width, above,
+    bar_h, code_pill, icons, roles, width,
 };
 use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
@@ -107,6 +107,11 @@ fn at_corner(s: &State, k: &Kit) -> bool {
     !cfg!(target_os = "macos") && width(k) == Width::Expanded && !no_column(s, k)
 }
 
+/// With no list beside it the column is narrower than a Mac's three buttons in a row, which were over the page: there they stand in it.
+pub(super) fn lights_stand(s: &State, k: &Kit) -> bool {
+    cfg!(target_os = "macos") && super::alone(s, k) && !no_column(s, k)
+}
+
 /// The start of the window's bar: over the sidebar, or before the title when that is hidden. Then the search, which is in the sidebar, has a
 /// button here.
 pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -119,6 +124,8 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         // The column, when it is there, is already under the window's own buttons.
         .pl(if no_column(s, k) {
             BAR_LEFT
+        } else if lights_stand(s, k) {
+            SP_2
         } else {
             BAR_LEFT - GCOL_W
         }
@@ -253,7 +260,7 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
             .child(
                 row()
                     .w_full()
-                    .h(BAR_H)
+                    .h(if lights_stand(s, k) { LIGHTS_H } else { BAR_H })
                     .center()
                     .window_drag()
                     .children(at_corner(s, k).then(|| toggle(s, k)).flatten()),

@@ -298,6 +298,14 @@ pub fn run(args: &[String]) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         state.picker = Some(moe_app::picker::opens);
+        let column = moe_app::lights::Stand {
+            middle: f64::from(moe_kit::values::GCOL_W / 2.0),
+            top: f64::from(moe_kit::values::LIGHTS_TOP),
+            step: f64::from(moe_kit::values::LIGHTS_STEP),
+        };
+        state.lights = Some(Box::new(move |stand| {
+            moe_app::lights::stand(stand.then_some(column));
+        }));
     }
     let looks = Arc::new(Looks::default());
     accompany(&mut state, host.clone(), looks.clone());

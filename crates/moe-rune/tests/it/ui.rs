@@ -325,7 +325,13 @@ fn the_frame_and_the_sidebar_have_the_places_of_the_current_interface() {
     near("bar starts after the sidebar", bar[0], GCOL_W + SIDEBAR_W);
     near("bar", bar[3], BAR_H);
     let toggle = rect(&rt, "sidebar-toggle");
-    near("first button", toggle[0], BAR_LEFT.max(GCOL_W + SP_2));
+    // A Mac has the window's own buttons over the column of the projects; anywhere else this one is there.
+    let first = if cfg!(target_os = "macos") {
+        BAR_LEFT.max(GCOL_W + SP_2)
+    } else {
+        (GCOL_W - GLYPH_LG) / 2.0
+    };
+    near("first button", toggle[0], first);
     near("button, wide", toggle[2], GLYPH_LG);
     near("button, high", toggle[3], GLYPH_LG);
     near("button, middle", toggle[1] + toggle[3] / 2.0, BAR_H / 2.0);

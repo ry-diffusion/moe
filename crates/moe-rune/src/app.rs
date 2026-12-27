@@ -292,6 +292,8 @@ pub struct State {
     pub(crate) web: Option<(String, Box<dyn Fn(&str)>)>,
     /// Who paints what is around the canvas.
     pub(crate) around: Option<Box<dyn Fn(bool, bool)>>,
+    /// Told whether the window's own buttons stand in the column of the projects, which only a Mac has.
+    pub lights: Option<Box<dyn Fn(bool)>>,
     pub(crate) open_first: Option<String>,
     /// The column of who works on the project was turned away.
     pub team_hidden: bool,
@@ -452,6 +454,7 @@ impl State {
             through: None,
             web: None,
             around: None,
+            lights: None,
             open_first: None,
             team_hidden: false,
             inbox: false,
