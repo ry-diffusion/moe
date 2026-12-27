@@ -7,6 +7,8 @@ mod clipboard;
 mod nav;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod pages;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod person;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg(any(target_os = "macos", target_os = "linux"))]

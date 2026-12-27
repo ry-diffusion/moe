@@ -735,6 +735,8 @@ pub enum Event {
     Look(String),
     /// This write could not even be asked for, and why.
     Failed(&'static str, String),
+    /// A page of the browser saved this file in Downloads, or did not get to.
+    Downloaded(String, bool),
     /// The board of this project on GitHub is about to be read.
     Github(String),
     /// Shows the board of this project.
@@ -3196,6 +3198,11 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         Event::Failed(what, why) => {
             let error = ProtoError::new(ErrorCode::Internal, why);
             m.tell(0, None, what, End::Refused(error));
+            Effects::one(Effect::Redraw)
+        }
+        Event::Downloaded(name, done) => {
+            let until = done.then_some(now + UNDO_AFTER);
+            m.tell(0, until, writes::DOWNLOAD, End::Downloaded { name, done });
             Effects::one(Effect::Redraw)
         }
         Event::Github(project) => {

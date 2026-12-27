@@ -11,7 +11,8 @@ use objc2_foundation::{NSDictionary, NSNumber, NSString};
 use objc2_io_surface::IOSurfaceRef;
 use objc2_metal::{
     MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
-    MTLCreateSystemDefaultDevice, MTLDevice, MTLPixelFormat, MTLTexture, MTLTextureDescriptor,
+    MTLCreateSystemDefaultDevice, MTLDevice, MTLOrigin, MTLPixelFormat, MTLSize, MTLTexture,
+    MTLTextureDescriptor,
 };
 
 /// Moe shows one and holds the one before it while the next is written.
@@ -35,6 +36,19 @@ pub struct Ring {
     slots: Vec<Slot>,
     size: (usize, usize),
     next: usize,
+    /// Where the page's popup is, in pixels, its picture, and the slot of the last frame it goes over.
+    popup_at: Option<(usize, usize)>,
+    popup: Option<(Slot, (usize, usize))>,
+    last: Option<usize>,
+}
+
+impl Ring {
+    pub fn popup_at(&mut self, at: Option<(usize, usize)>) {
+        self.popup_at = at;
+        if at.is_none() {
+            self.popup = None;
+        }
+    }
 }
 
 impl Gpu {
@@ -84,38 +98,104 @@ impl Gpu {
         Some(Slot { surface, texture })
     }
 
-    /// Copies `from` (CEF's surface) into the next surface of the ring and gives that one, once the copy is done.
+    /// Copies `from` (CEF's surface) into the next surface of the ring, with the popup over it, and gives that one once the
+    /// copy is done.
     pub fn copy(
         &self,
         ring: &mut Ring,
         from: *const c_void,
         width: usize,
         height: usize,
-    ) -> Option<*const c_void> {
+    ) -> Option<(*const c_void, usize, usize)> {
         if ring.size != (width, height) {
             ring.slots = (0..SLOTS)
                 .map(|_| self.slot(width, height))
                 .collect::<Option<_>>()?;
-            ring.size = (width, height);
+            (ring.size, ring.last) = ((width, height), None);
         }
         // SAFETY: CEF's surface is alive for the whole callback, which is where this runs.
         let from: &IOSurfaceRef = unsafe { from.cast::<IOSurfaceRef>().as_ref() }?;
         let from = self.texture(from, width, height)?;
-        // One that something still reads is passed over.
+        self.frame(ring, &from)
+    }
+
+    /// Keeps the popup's picture and gives the last frame again with it over.
+    pub fn popup(
+        &self,
+        ring: &mut Ring,
+        from: *const c_void,
+        width: usize,
+        height: usize,
+    ) -> Option<(*const c_void, usize, usize)> {
+        // SAFETY: CEF's surface is alive for the whole callback, which is where this runs.
+        let from: &IOSurfaceRef = unsafe { from.cast::<IOSurfaceRef>().as_ref() }?;
+        let from = self.texture(from, width, height)?;
+        let slot = match ring.popup.take() {
+            Some((slot, size)) if size == (width, height) => slot,
+            _ => self.slot(width, height)?,
+        };
+        let commands = self.queue.commandBuffer()?;
+        let blit = commands.blitCommandEncoder()?;
+        copy_part(&blit, &from, &slot.texture, (width, height), (0, 0));
+        blit.endEncoding();
+        commands.commit();
+        commands.waitUntilCompleted();
+        ring.popup = Some((slot, (width, height)));
+        let last = ring.slots.get(ring.last?)?.texture.clone();
+        self.frame(ring, &last)
+    }
+
+    fn frame(
+        &self,
+        ring: &mut Ring,
+        from: &ProtocolObject<dyn MTLTexture>,
+    ) -> Option<(*const c_void, usize, usize)> {
+        let (width, height) = ring.size;
+        // One that something still reads is passed over, and never the one that is copied from.
         let at = (0..SLOTS)
             .map(|n| (ring.next + n) % SLOTS)
-            .find(|at| !ring.slots[*at].surface.is_in_use())
-            .unwrap_or(ring.next % SLOTS);
+            .find(|at| Some(*at) != ring.last && !ring.slots[*at].surface.is_in_use())
+            .unwrap_or_else(|| (ring.last.map_or(ring.next, |last| last + 1)) % SLOTS);
         ring.next = at + 1;
         let slot = &ring.slots[at];
         let commands = self.queue.commandBuffer()?;
         let blit = commands.blitCommandEncoder()?;
-        // SAFETY: both textures have this size and format.
-        unsafe { blit.copyFromTexture_toTexture(&from, &slot.texture) };
+        copy_part(&blit, from, &slot.texture, (width, height), (0, 0));
+        if let (Some((popup, size)), Some((x, y))) = (&ring.popup, ring.popup_at)
+            && x < width
+            && y < height
+        {
+            let size = (size.0.min(width - x), size.1.min(height - y));
+            copy_part(&blit, &popup.texture, &slot.texture, size, (x, y));
+        }
         blit.endEncoding();
         commands.commit();
         commands.waitUntilCompleted();
-        Some(std::ptr::from_ref::<IOSurfaceRef>(&slot.surface).cast())
+        ring.last = Some(at);
+        let surface = std::ptr::from_ref::<IOSurfaceRef>(&slot.surface).cast();
+        Some((surface, width, height))
+    }
+}
+
+/// The top left `size` of `from`, to `at` of `to`. Both hold it.
+fn copy_part(
+    blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,
+    from: &ProtocolObject<dyn MTLTexture>,
+    to: &ProtocolObject<dyn MTLTexture>,
+    size: (usize, usize),
+    at: (usize, usize),
+) {
+    let size = MTLSize {
+        width: size.0,
+        height: size.1,
+        depth: 1,
+    };
+    let origin = |(x, y)| MTLOrigin { x, y, z: 0 };
+    // SAFETY: the caller keeps the part inside both textures, which have one format.
+    unsafe {
+        blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+            from, 0, 0, origin((0, 0)), size, to, 0, 0, origin(at),
+        );
     }
 }
 

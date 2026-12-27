@@ -282,8 +282,15 @@ pub fn run(args: &[String]) -> Result<()> {
         state.goes_through(Box::new(move |_| through(remote.clone())));
     }
     state.disk = disk(open);
-    state.browser.opens = pages();
     let files = std::rc::Rc::new(engine::Files::new(&data));
+    state.browser.opens = pages();
+    // With the engine installed and on, the person's pages are its (ADR 0203).
+    #[cfg(target_os = "macos")]
+    if let Some(downloads) = state.disk.downloads.clone() {
+        let otherwise = state.browser.opens.take();
+        state.browser.opens =
+            otherwise.map(|o| crate::person::opens(&data, files.clone(), downloads, o));
+    }
     state.browser.agent.opens = agent_pages();
     state.views.surfaces = surfaces(views);
     state.browser.engine = Some(files);
@@ -350,32 +357,34 @@ mod tests {
 /// What reaches the Moe this one is on the line of. While there is no way to it, it is as a Moe that does not answer.
 /// The engine's own frames of a view, with no copy: one surface a view, kept, so that a still page is there when it is looked at again.
 #[cfg(target_os = "macos")]
-#[allow(unsafe_code)]
 fn surfaces(views: Arc<moe_daemon::views::Views>) -> Option<moe_rune::views::Surfaces> {
-    use rune::native_surface::{ColorInfo, macos::PixelBuffer};
     let made = RefCell::new(std::collections::HashMap::new());
     Some(std::rc::Rc::new(move |no, waker| {
         let mut made = made.borrow_mut();
         let surface = made.entry(no).or_insert_with(|| {
             let surface = rune::NativeSurface::new();
             surface.set_waker(waker);
-            let (to, number) = (surface.clone(), std::sync::atomic::AtomicU64::new(0));
-            views.paint(
-                no,
-                Box::new(move |frame| {
-                    // SAFETY: a live BGRA surface of the checked size. The engine writes another of its ring while this one is in use.
-                    let buffer =
-                        unsafe { PixelBuffer::from_iosurface(frame.raw(), ColorInfo::default()) };
-                    let n = number.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    if let Err(e) = buffer.and_then(|b| to.push(b, n)) {
-                        tracing::debug!(error = %e, "a frame of the engine was not shown");
-                    }
-                }),
-            );
+            views.paint(no, Box::new(shown_on(&surface)));
             surface
         });
         Some(surface.clone())
     }))
+}
+
+/// Puts each frame of the engine on this surface.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub(crate) fn shown_on(surface: &rune::NativeSurface) -> impl Fn(moe_engine::host::Surface) + use<> {
+    use rune::native_surface::{ColorInfo, macos::PixelBuffer};
+    let (to, number) = (surface.clone(), std::sync::atomic::AtomicU64::new(0));
+    move |frame| {
+        // SAFETY: a live BGRA surface of the checked size. The engine writes another of its ring while this one is in use.
+        let buffer = unsafe { PixelBuffer::from_iosurface(frame.raw(), ColorInfo::default()) };
+        let n = number.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if let Err(e) = buffer.and_then(|b| to.push(b, n)) {
+            tracing::debug!(error = %e, "a frame of the engine was not shown");
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

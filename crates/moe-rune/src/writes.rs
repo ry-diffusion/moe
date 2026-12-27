@@ -60,6 +60,11 @@ pub enum End {
     },
     /// Nothing was asked: the last run of the app ended by itself at this time.
     Fell(String),
+    /// Nothing was asked: a page of the browser saved a file, or did not get to.
+    Downloaded {
+        name: String,
+        done: bool,
+    },
 }
 
 const UNARCHIVE: &str = "write-unarchive";
@@ -71,6 +76,9 @@ pub(crate) const NEW_PROJECT: &str = "write-new-project";
 pub(crate) const OPEN_FILE: &str = "write-file-open";
 pub(crate) const SAVE_FILE: &str = "write-file-save";
 pub(crate) const COPY_PICTURE: &str = "write-picture-copy";
+/// What a page of the browser downloads, and the files it asks for.
+pub(crate) const DOWNLOAD: &str = "web-download";
+pub(crate) const WEB_FILES: &str = "web-files";
 pub(crate) const EDIT_PROJECT: &str = "write-edit-project";
 pub(crate) const ATTACH: &str = "write-attach";
 /// How a start may end without a worker.

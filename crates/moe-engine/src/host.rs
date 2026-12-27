@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CString;
 use std::fs::{DirBuilder, File};
 use std::io::{self, BufReader, Read as _};
-use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::wire::{self, Cast, FromEngine, Input, Nav, Size, ToEngine, VERSION};
+use crate::wire::{self, Cast, FromEngine, Hand, Input, Nav, News, Shape, Size, ToEngine, VERSION};
 
 #[cfg_attr(target_os = "macos", path = "host/mach.rs")]
 #[cfg_attr(target_os = "linux", path = "host/linux.rs")]
@@ -33,6 +33,18 @@ const WAITING: usize = 1024;
 const SHOT_MOST: usize = 2 << 20;
 /// Pages a page asked for and Moe did not take yet.
 const POPUPS: usize = 4;
+
+/// Downloads and file questions a page made and Moe did not take yet.
+const NEWS: usize = 16;
+
+/// What an engine for a person (ADR 0203) is started with. An agents' engine has none of it.
+pub struct Person {
+    /// Kept between runs, and of this user alone.
+    pub profile: PathBuf,
+    pub downloads: PathBuf,
+    /// A clipboard of the engine's own in place of the person's, for tests.
+    pub own_clipboard: bool,
+}
 
 /// Where a page's frames go, and what is called when there is something new to read.
 pub struct Sinks {
@@ -56,6 +68,11 @@ struct Page {
     /// The newest picture, and how many came.
     shot: Option<(u64, Arc<str>)>,
     popups: Vec<String>,
+    /// How much of a person's page is here while it is on its way, why it did not come, and the pointer over it.
+    loading: Option<f32>,
+    failed: Option<String>,
+    cursor: Shape,
+    news: Vec<News>,
 }
 
 impl Page {
@@ -73,6 +90,10 @@ impl Page {
             title: String::new(),
             shot: None,
             popups: Vec::new(),
+            loading: None,
+            failed: None,
+            cursor: Shape::Default,
+            news: Vec::new(),
         }
     }
 }
@@ -103,6 +124,17 @@ pub struct Engine {
 impl Engine {
     /// Starts `program` (the one inside the installed bundle) and waits until it is ready.
     pub fn start(program: &Path) -> io::Result<Self> {
+        Self::started(program, None)
+    }
+
+    /// An engine for the person's own pages (ADR 0203): the network is open and the profile is kept.
+    pub fn start_for_a_person(program: &Path, person: &Person) -> io::Result<Self> {
+        std::fs::create_dir_all(&person.profile)?;
+        std::fs::set_permissions(&person.profile, std::fs::Permissions::from_mode(0o700))?;
+        Self::started(program, Some(person))
+    }
+
+    fn started(program: &Path, person: Option<&Person>) -> io::Result<Self> {
         let name = random()?;
         let run = std::env::temp_dir().join(format!("moe-engine-{name}"));
         private_folder(&run)?;
@@ -116,8 +148,19 @@ impl Engine {
                 command.env(name, value);
             }
         }
+        match person {
+            None => {
+                command.arg(format!("--profile={}", run.display()));
+            }
+            Some(person) => {
+                command.arg(joined("--person=", &person.profile));
+                command.arg(joined("--downloads=", &person.downloads));
+                if person.own_clipboard {
+                    command.arg("--own-clipboard");
+                }
+            }
+        }
         let mut child = command
-            .arg(format!("--profile={}", run.display()))
             .arg(format!("--frames={service}"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -210,6 +253,7 @@ impl Engine {
             p.load += 1;
             p.refused = None;
             p.crashed = false;
+            (p.failed, p.loading) = (None, Some(0.0));
             p.load
         }) else {
             return;
@@ -246,11 +290,43 @@ impl Engine {
     }
 
     pub fn nav(&self, page: u64, nav: Nav) {
+        if let Some(p) = self.shared.pages().get_mut(&page) {
+            (p.failed, p.refused) = (None, None);
+        }
         self.say(ToEngine::Nav { page, nav });
     }
 
     pub fn freeze(&self, page: u64, frozen: bool) {
         self.say(ToEngine::Freeze { page, frozen });
+    }
+
+    pub fn hand(&self, page: u64, hand: Hand) {
+        self.say(ToEngine::Hand { page, hand });
+    }
+
+    /// Answers [`News::Files`]; with no path the person gave up.
+    pub fn chose(&self, page: u64, ask: u64, paths: Vec<String>) {
+        self.say(ToEngine::Chose { page, ask, paths });
+    }
+
+    pub fn loading(&self, page: u64) -> Option<f32> {
+        self.shared.pages().get(&page)?.loading
+    }
+
+    pub fn failed(&self, page: u64) -> Option<String> {
+        self.shared.pages().get(&page)?.failed.clone()
+    }
+
+    pub fn cursor(&self, page: u64) -> Shape {
+        let pages = self.shared.pages();
+        pages.get(&page).map(|p| p.cursor).unwrap_or_default()
+    }
+
+    pub fn news(&self, page: u64) -> Vec<News> {
+        let mut pages = self.shared.pages();
+        pages
+            .get_mut(&page)
+            .map_or_else(Vec::new, |p| std::mem::take(&mut p.news))
     }
 
     /// The newest picture, when it is not the one of number `seen`: its number and the JPEG in base64.
@@ -311,6 +387,12 @@ fn random() -> io::Result<String> {
     Ok(format!("{:032x}", u128::from_ne_bytes(bytes)))
 }
 
+fn joined(option: &str, path: &Path) -> std::ffi::OsString {
+    let mut all = std::ffi::OsString::from(option);
+    all.push(path);
+    all
+}
+
 /// Only this user may enter it, and one that is already there is somebody else's.
 fn private_folder(folder: &Path) -> io::Result<()> {
     DirBuilder::new().mode(0o700).create(folder)
@@ -355,7 +437,13 @@ fn take(pages: &mut HashMap<u64, Page>, said: FromEngine) {
         | FromEngine::Crashed { page }
         | FromEngine::Shot { page, .. }
         | FromEngine::At { page, .. }
-        | FromEngine::Popup { page, .. } => *page,
+        | FromEngine::Popup { page, .. }
+        | FromEngine::Loading { page, .. }
+        | FromEngine::Failed { page, .. }
+        | FromEngine::Cursor { page, .. }
+        | FromEngine::Downloaded { page, .. }
+        | FromEngine::Denied { page }
+        | FromEngine::Files { page, .. } => *page,
     };
     let Some(page) = pages.get_mut(&id) else {
         return;
@@ -397,6 +485,23 @@ fn take(pages: &mut HashMap<u64, Page>, said: FromEngine) {
             }
         }
         FromEngine::Popup { url, .. } if page.popups.len() < POPUPS => page.popups.push(short(url)),
+        FromEngine::Loading { progress, .. } => {
+            // A new load has not failed yet.
+            if progress.is_some() && page.loading.is_none() {
+                page.failed = None;
+            }
+            page.loading = progress.map(|done| done.clamp(0.0, 1.0));
+        }
+        FromEngine::Failed { why, .. } => (page.failed, page.loading) = (Some(short(why)), None),
+        FromEngine::Cursor { shape, .. } => page.cursor = shape,
+        FromEngine::Downloaded { name, done, .. } if page.news.len() < NEWS => {
+            let name = short(name);
+            page.news.push(News::Downloaded { name, done });
+        }
+        FromEngine::Denied { .. } if page.news.len() < NEWS => page.news.push(News::Denied),
+        FromEngine::Files { ask, many, .. } if page.news.len() < NEWS => {
+            page.news.push(News::Files { ask, many });
+        }
         _ => return,
     }
     (page.sinks.news)();

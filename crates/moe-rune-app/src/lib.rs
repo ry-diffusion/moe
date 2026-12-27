@@ -5,6 +5,8 @@
 
 mod engine;
 pub mod owner;
+#[cfg(target_os = "macos")]
+mod person;
 pub mod system;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod web;

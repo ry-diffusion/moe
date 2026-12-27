@@ -7,10 +7,12 @@ use std::io::Write as _;
 use std::os::raw::c_int;
 
 use cef::{args::Args, *};
+use moe_engine::person::{goes_to, loads, opens};
 use moe_engine::wire::{self, Cast, FromEngine, Input, Size, ToEngine, VERSION};
 use serde_json::{Value, json};
 
 use crate::nav::Nav;
+use crate::person;
 use crate::platform::{self, Ring};
 
 /// How long a script of an action may run.
@@ -34,7 +36,7 @@ enum Pace {
 }
 
 /// What the answer of a DevTools message is for.
-enum Step {
+pub(crate) enum Step {
     /// The script of this run, once the page's frame and then the world are known.
     Frame {
         seq: u64,
@@ -80,6 +82,8 @@ struct Page {
     offset: (f64, f64),
     /// When the last picture was, or will be, answered.
     answered: std::time::Instant,
+    /// A person's page only: the load did not come, so what Chromium shows of it is not told as one.
+    failed: bool,
 }
 
 thread_local! {
@@ -91,7 +95,7 @@ fn with<T>(id: u64, f: impl FnOnce(&mut Page) -> T) -> Option<T> {
     PAGES.with_borrow_mut(|p| p.get_mut(&id).map(f))
 }
 
-fn tell(what: &FromEngine) {
+pub(crate) fn tell(what: &FromEngine) {
     let mut out = std::io::stdout().lock();
     if wire::write(&mut out, what)
         .and_then(|()| out.flush())
@@ -122,18 +126,29 @@ fn allowed(address: &str) -> bool {
 }
 
 pub fn run() {
-    let Some(loaded) = platform::load() else {
-        std::process::exit(1)
-    };
-    let args = Args::new();
     let argv: Vec<String> = std::env::args().collect();
     let option = |name: &str| {
         argv.iter()
             .find_map(|a| a.strip_prefix(name).map(str::to_owned))
     };
-    let Some(profile) = option("--profile=") else {
-        std::process::exit(2)
+    // The kind is one or the other, chosen here and never again.
+    let (profile, kept) = match (option("--profile="), option("--person=")) {
+        (Some(profile), None) => (profile, false),
+        (None, Some(profile)) => {
+            let Some(downloads) = option("--downloads=") else {
+                std::process::exit(2)
+            };
+            let own = argv.iter().any(|a| a == "--own-clipboard");
+            (person::start(profile, downloads, own).profile.clone(), true)
+        }
+        _ => std::process::exit(2),
     };
+    // A person copies to their own clipboard; an agent's page never reaches it.
+    let apart = person::kept().is_none_or(|p| p.own_clipboard);
+    let Some(loaded) = platform::load(apart) else {
+        std::process::exit(1)
+    };
+    let args = Args::new();
     platform::frames_to(option("--frames="));
     let mut settings = Settings {
         windowless_rendering_enabled: 1,
@@ -144,6 +159,11 @@ pub fn run() {
         log_file: CefString::from(format!("{profile}/cef.log").as_str()),
         ..Default::default()
     };
+    if kept {
+        // The person's logins stay, and no log of where they went.
+        settings.cache_path = CefString::from(profile.as_str());
+        settings.log_severity = LogSeverity::DISABLE;
+    }
     platform::settings(&mut settings);
     let mut app = EngineApp::new(0);
     if initialize(
@@ -160,7 +180,9 @@ pub fn run() {
     shutdown();
     drop(loaded);
     // Moe removes it too, but not when it was killed.
-    let _ = std::fs::remove_dir_all(profile);
+    if !kept {
+        let _ = std::fs::remove_dir_all(profile);
+    }
 }
 
 wrap_app! {
@@ -171,10 +193,13 @@ wrap_app! {
             if !text(process_type).is_empty() {
                 return;
             }
-            platform::switches(line);
+            platform::switches(line, person::is());
             // Nothing of Chromium's own goes to the network.
             for switch in ["disable-background-networking", "disable-component-update", "disable-sync", "no-first-run"] {
                 line.append_switch(Some(&CefString::from(switch)));
+            }
+            if person::is() {
+                return;
             }
             // The request handler never sees WebRTC, DNS, WebSockets or Chromium's own requests: the network itself must refuse.
             // Each of the three has its test in moe-engine (ADR 0194).
@@ -199,7 +224,7 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             // The switch of the command line does not hold WebRTC (measured): the preference does, and every context takes it from the
             // global one. Without the other, `window.print()` opens a dialog on the screen. An engine that cannot set them opens nothing.
-            if !request_context_get_global_context().as_ref().is_some_and(keeps_to_itself) {
+            if !request_context_get_global_context().as_ref().is_some_and(prefers) {
                 std::process::exit(1);
             }
             tell(&FromEngine::Ready { version: VERSION });
@@ -241,7 +266,7 @@ fn asked(said: ToEngine) {
             size,
         } => open(page, load, &url, size),
         ToEngine::Go { page, load, url } => {
-            with(page, |p| p.load = load);
+            with(page, |p| (p.load, p.failed) = (load, false));
             navigate(page, &url);
         }
         ToEngine::Run { page, seq, body } => run_script(page, seq, body, false),
@@ -269,7 +294,10 @@ fn asked(said: ToEngine) {
             watch(page, cast);
         }
         ToEngine::Nav { page, nav } => {
-            let Some(browser) = with(page, |p| p.browser.clone()) else {
+            let Some(browser) = with(page, |p| {
+                p.failed = false;
+                p.browser.clone()
+            }) else {
                 return;
             };
             match nav {
@@ -283,6 +311,10 @@ fn asked(said: ToEngine) {
             if let Some(host) = with(page, |p| p.browser.clone()).and_then(|b| b.host()) {
                 host.was_hidden(frozen.into());
             }
+            // A person's page only stops being drawn: what it plays or sends goes on.
+            if person::is() {
+                return;
+            }
             cdp(
                 page,
                 "Page.setWebLifecycleState",
@@ -290,7 +322,15 @@ fn asked(said: ToEngine) {
                 None,
             );
         }
+        // An agents' engine takes neither.
+        ToEngine::Hand { page, hand } => {
+            if let Some(browser) = with(page, |p| p.browser.clone()).filter(|_| person::is()) {
+                person::hand(page, &browser, hand);
+            }
+        }
+        ToEngine::Chose { page, ask, paths } => person::chose(page, ask, &paths),
         ToEngine::Close { page } => {
+            person::forget(page);
             let gone = PAGES.with_borrow_mut(|p| p.remove(&page));
             if let Some(host) = gone.and_then(|p| p.browser.host()) {
                 host.close_browser(1);
@@ -302,7 +342,14 @@ fn asked(said: ToEngine) {
             for host in all.iter().filter_map(ImplBrowser::host) {
                 host.close_browser(1);
             }
-            quit_message_loop();
+            // What is kept goes to the disk first.
+            let mut flushed = person::Flushed::new(0);
+            let flushing = person::is()
+                && cookie_manager_get_global_manager(None)
+                    .is_some_and(|cookies| cookies.flush_store(Some(&mut flushed)) == 1);
+            if !flushing {
+                quit_message_loop();
+            }
         }
     }
 }
@@ -344,16 +391,32 @@ fn open(id: u64, load: u64, url: &str, size: Size) {
         background_color: 0xFFFF_FFFF,
         ..Default::default()
     };
-    // An empty cache path: the context lives in memory, and is this page's alone.
-    let mut context = request_context_create_context(
-        Some(&RequestContextSettings::default()),
-        None::<&mut RequestContextHandler>,
-    );
+    // An empty cache path: the context lives in memory, and is this page's alone. A person's pages share the kept one.
+    let mut context = (!person::is())
+        .then(|| {
+            request_context_create_context(
+                Some(&RequestContextSettings::default()),
+                None::<&mut RequestContextHandler>,
+            )
+        })
+        .flatten();
+    // An agent's page goes once it is watched; a person's goes at once, if it may.
+    let first = match url {
+        _ if !person::is() => "about:blank",
+        url if goes_to(url) => url,
+        url => {
+            tell(&FromEngine::Refused {
+                page: id,
+                url: url.into(),
+            });
+            "about:blank"
+        }
+    };
     let mut client = EngineClient::new(id);
     let browser = browser_host_create_browser_sync(
         Some(&window),
         Some(&mut client),
-        Some(&CefString::from("about:blank")),
+        Some(&CefString::from(first)),
         Some(&settings),
         None,
         context.as_mut(),
@@ -379,6 +442,7 @@ fn open(id: u64, load: u64, url: &str, size: Size) {
         scrolled: std::time::Instant::now(),
         offset: (0.0, 0.0),
         answered: std::time::Instant::now(),
+        failed: false,
     };
     PAGES.with_borrow_mut(|p| p.insert(id, page));
     let devtools = browser.host().and_then(|host| {
@@ -386,6 +450,10 @@ fn open(id: u64, load: u64, url: &str, size: Size) {
         host.add_dev_tools_message_observer(Some(&mut DevTools::new(id)))
     });
     with(id, |p| p._devtools = devtools);
+    // A person's page is not watched: no console, and its loads are CEF's to tell.
+    if person::is() {
+        return;
+    }
     // The console and what the browser itself says of a request that failed.
     cdp(id, "Runtime.enable", &json!({}), None);
     cdp(id, "Log.enable", &json!({}), None);
@@ -407,6 +475,15 @@ fn navigate(page: u64, url: &str) {
     }) else {
         return;
     };
+    if person::is() {
+        if !goes_to(url) {
+            let url = url.into();
+            tell(&FromEngine::Refused { page, url });
+        } else if let Some(frame) = with(page, |p| p.browser.clone()).and_then(|b| b.main_frame()) {
+            frame.load_url(Some(&CefString::from(url)));
+        }
+        return;
+    }
     cdp(
         page,
         "Page.navigate",
@@ -421,8 +498,8 @@ fn loaded(page: u64) {
     }
 }
 
-/// No UDP of WebRTC but through the proxy, which is not there, and no printing.
-fn keeps_to_itself(context: &RequestContext) -> bool {
+/// No printing; and, for agents, no UDP of WebRTC but through the proxy, which is not there.
+fn prefers(context: &RequestContext) -> bool {
     let set = |name: &str, put: &dyn Fn(&mut cef::Value)| {
         let Some(mut value) = value_create() else {
             return false;
@@ -436,15 +513,17 @@ fn keeps_to_itself(context: &RequestContext) -> bool {
             Some(&mut why),
         ) == 1
     };
-    set("webrtc.ip_handling_policy", &|v| {
-        v.set_string(Some(&CefString::from("disable_non_proxied_udp")));
-    }) && set("printing.enabled", &|v| {
+    (person::is()
+        || set("webrtc.ip_handling_policy", &|v| {
+            v.set_string(Some(&CefString::from("disable_non_proxied_udp")));
+        }))
+        && set("printing.enabled", &|v| {
         v.set_bool(0);
     })
 }
 
 /// Sends a DevTools message inside the process.
-fn cdp(page: u64, method: &str, params: &Value, then: Option<Step>) {
+pub(crate) fn cdp(page: u64, method: &str, params: &Value, then: Option<Step>) {
     let Some((browser, id)) = with(page, |p| {
         p.next += 1;
         if let Some(step) = then {
@@ -813,10 +892,15 @@ wrap_client! {
         fn load_handler(&self) -> Option<LoadHandler> { Some(Loads::new(self.id)) }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Life::new(self.id)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Names::new(self.id)) }
-        fn download_handler(&self) -> Option<DownloadHandler> { Some(NoDownloads::new(0)) }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(if person::is() { person::Downloads::new(self.id) } else { NoDownloads::new(0) })
+        }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { person::is().then(|| person::NoMenu::new(0)) }
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> { Some(NoDialogs::new(0)) }
-        fn dialog_handler(&self) -> Option<DialogHandler> { Some(NoFiles::new(0)) }
-        fn permission_handler(&self) -> Option<PermissionHandler> { Some(NoPermissions::new(0)) }
+        fn dialog_handler(&self) -> Option<DialogHandler> {
+            Some(if person::is() { person::Picks::new(self.id) } else { NoFiles::new(0) })
+        }
+        fn permission_handler(&self) -> Option<PermissionHandler> { Some(NoPermissions::new(self.id)) }
     }
 }
 
@@ -835,10 +919,30 @@ wrap_render_handler! {
         }
         fn on_accelerated_paint(&self, _b: Option<&mut Browser>, kind: PaintElementType, _dirty: Option<&[Rect]>, info: Option<&AcceleratedPaintInfo>) {
             let Some(info) = info else { return };
-            if kind != PaintElementType::VIEW {
+            // The popup of a page (a `<select>`) is drawn for a person, over the frame.
+            let popup = kind == PaintElementType::POPUP;
+            if popup && !person::is() {
                 return;
             }
-            platform::painted(|copy| { with(self.id, |p| copy(&mut p.ring, self.id)); }, info);
+            platform::painted(|copy| { with(self.id, |p| copy(&mut p.ring, self.id)); }, info, popup);
+        }
+        fn on_popup_show(&self, browser: Option<&mut Browser>, show: c_int) {
+            if show != 0 || !person::is() {
+                return;
+            }
+            with(self.id, |p| platform::popup_at(&mut p.ring, None));
+            // The frame without it.
+            if let Some(host) = browser.and_then(|b| b.host()) {
+                host.invalidate(PaintElementType::VIEW);
+            }
+        }
+        fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            let Some(rect) = rect.filter(|_| person::is()) else { return };
+            with(self.id, |p| {
+                let pixels = |n: c_int| (n.max(0) as f32 * p.size.scale) as usize;
+                let at = (pixels(rect.x), pixels(rect.y));
+                platform::popup_at(&mut p.ring, Some(at));
+            });
         }
     }
 }
@@ -849,6 +953,14 @@ wrap_request_handler! {
         fn on_before_browse(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _gesture: c_int, _redirect: c_int) -> c_int {
             let (Some(frame), Some(request)) = (frame, request) else { return 1 };
             let address = CefString::from(&request.url()).to_string();
+            if person::is() {
+                let main = frame.is_main() == 1;
+                if main {
+                    with(self.id, |p| p.failed = false);
+                }
+                // A link to a file or to another program goes nowhere, and the page stays.
+                return (main && !goes_to(&address)).into();
+            }
             if frame.is_main() == 1 && !allowed(&address) {
                 tell(&FromEngine::Refused { page: self.id, url: address });
                 return 1;
@@ -870,6 +982,7 @@ wrap_request_handler! {
                 p.world = None;
                 p.steps.clear();
             });
+            person::forget(self.id);
             tell(&FromEngine::Crashed { page: self.id });
         }
     }
@@ -879,7 +992,8 @@ wrap_resource_request_handler! {
     struct Resources { unused: u8 }
     impl ResourceRequestHandler {
         fn on_before_resource_load(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, request: Option<&mut Request>, _cb: Option<&mut Callback>) -> ReturnValue {
-            let ok = request.is_some_and(|r| allowed(&CefString::from(&r.url()).to_string()));
+            let rule = if person::is() { loads } else { allowed };
+            let ok = request.is_some_and(|r| rule(&CefString::from(&r.url()).to_string()));
             if ok { ReturnValue::CONTINUE } else { ReturnValue::CANCEL }
         }
     }
@@ -892,6 +1006,24 @@ wrap_load_handler! {
             if frame.is_some_and(|f| f.is_main() == 1) {
                 with(self.id, |p| p.world = None);
             }
+        }
+        fn on_loading_state_change(&self, _b: Option<&mut Browser>, is_loading: c_int, _back: c_int, _forward: c_int) {
+            if !person::is() || with(self.id, |p| p.failed) != Some(false) {
+                return;
+            }
+            let progress = (is_loading != 0).then_some(0.0);
+            tell(&FromEngine::Loading { page: self.id, progress });
+            if is_loading == 0 {
+                loaded(self.id);
+            }
+        }
+        fn on_load_error(&self, _b: Option<&mut Browser>, frame: Option<&mut Frame>, code: Errorcode, why: Option<&CefString>, _url: Option<&CefString>) {
+            // Aborted: stopped by another load, or the answer was a download.
+            if !person::is() || code == Errorcode::ABORTED || frame.is_none_or(|f| f.is_main() != 1) {
+                return;
+            }
+            with(self.id, |p| p.failed = true);
+            tell(&FromEngine::Failed { page: self.id, why: text(why) });
         }
     }
 }
@@ -911,6 +1043,18 @@ wrap_display_handler! {
         fn on_title_change(&self, _b: Option<&mut Browser>, title: Option<&CefString>) {
             tell(&FromEngine::At { page: self.id, url: None, title: Some(text(title)) });
         }
+        fn on_loading_progress_change(&self, _b: Option<&mut Browser>, progress: f64) {
+            if person::is() && progress < 1.0 && with(self.id, |p| p.failed) == Some(false) {
+                tell(&FromEngine::Loading { page: self.id, progress: Some(progress as f32) });
+            }
+        }
+        fn on_cursor_change(&self, _b: Option<&mut Browser>, _cursor: *mut u8, kind: CursorType, _custom: Option<&CursorInfo>) -> c_int {
+            if !person::is() {
+                return 0;
+            }
+            person::pointer(self.id, kind);
+            1
+        }
     }
 }
 
@@ -920,7 +1064,13 @@ wrap_life_span_handler! {
         fn on_before_popup(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, _popup: c_int, _target: Option<&CefString>, _name: Option<&CefString>, _disposition: WindowOpenDisposition, _gesture: c_int, _features: Option<&PopupFeatures>, _window: Option<&mut WindowInfo>, _client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>, _extra: Option<&mut Option<DictionaryValue>>, _no_js: Option<&mut c_int>) -> c_int {
             // No window of Chromium's: Moe opens a view beside this one, if it may go there.
             let url = text(_target);
-            if allowed(&url) {
+            if person::is() {
+                // In the same pane, and only for what the person pressed.
+                if _gesture != 0 && opens(&url) {
+                    let go = ToEngine::Go { page: self.id, load: with(self.id, |p| p.load).unwrap_or_default(), url };
+                    post_task(ThreadId::UI, Some(&mut Asked::new(RefCell::new(Some(go)))));
+                }
+            } else if allowed(&url) {
                 tell(&FromEngine::Popup { page: self.id, url });
             }
             1
@@ -967,19 +1117,27 @@ wrap_dialog_handler! {
     }
 }
 
+fn denied(page: u64) {
+    if person::is() {
+        tell(&FromEngine::Denied { page });
+    }
+}
+
 wrap_permission_handler! {
-    struct NoPermissions { unused: u8 }
+    struct NoPermissions { id: u64 }
     impl PermissionHandler {
         fn on_request_media_access_permission(&self, _b: Option<&mut Browser>, _f: Option<&mut Frame>, _origin: Option<&CefString>, _wanted: u32, callback: Option<&mut MediaAccessCallback>) -> c_int {
             if let Some(callback) = callback {
                 callback.cancel();
             }
+            denied(self.id);
             1
         }
         fn on_show_permission_prompt(&self, _b: Option<&mut Browser>, _prompt: u64, _origin: Option<&CefString>, _wanted: u32, callback: Option<&mut PermissionPromptCallback>) -> c_int {
             if let Some(callback) = callback {
                 callback.cont(PermissionRequestResult::DENY);
             }
+            denied(self.id);
             1
         }
     }

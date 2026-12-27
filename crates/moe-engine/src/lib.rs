@@ -2,6 +2,7 @@
 //! downloaded and put together, started and spoken with. Nothing here links CEF.
 
 pub mod install;
+pub mod person;
 pub mod playwright;
 pub mod wire;
 

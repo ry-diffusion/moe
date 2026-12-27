@@ -295,6 +295,10 @@ pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<Stri
             let at = crate::browser::name_of(*port, program);
             return (i.t(n.what), Some(at));
         }
+        End::Downloaded { name, done } => {
+            let end = if *done { "done" } else { "failed" };
+            return (i.t(&format!("{}-{end}", n.what)), Some(name.clone()));
+        }
         End::Fell(at) => {
             let title = i.ta("app-fell", &[("at", at.as_str().into())]);
             return (title, Some(i.t("app-fell-kept")));
@@ -346,8 +350,8 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
         let id = n.id;
         let (title, detail) = said(s, n);
         let tone = match &n.end {
-            End::Done { .. } => Tone::Success,
-            End::Refused(_) => Tone::Danger,
+            End::Done { .. } | End::Downloaded { done: true, .. } => Tone::Success,
+            End::Refused(_) | End::Downloaded { done: false, .. } => Tone::Danger,
             End::NotSent | End::Unknown | End::Fell(_) => Tone::Warning,
             End::Listens { .. } => Tone::Accent,
         };

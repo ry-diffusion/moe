@@ -3154,8 +3154,8 @@ set-more = Increase: { $name }
 gh-set-what = The issues here and the ones on GitHub stay together, both ways.
 gh-set-private = Specs and notes stay here unless you mark an issue's spec as public.
 set-grp-browser = Agents' browser
-set-browser-engine = Browser engine for agents
-set-browser-engine-hint = Agents' pages run on Chromium, in a program apart, with real clicks and typing. Off, or with the engine not downloaded, they use the system's web view.
+set-browser-engine = Chromium browser engine
+set-browser-engine-hint = Your pages and the agents' run on Chromium, each in a program apart. Off, or with the engine not downloaded, they use the system's web view. Sign-ins do not move from one to the other.
 set-browser-engine-files = Chromium engine
 set-browser-engine-absent = Downloads { $download } MB and takes about { $disk } MB on the disk.
 set-browser-engine-download = Download
@@ -3168,6 +3168,13 @@ set-browser-engine-none = There is no engine for this system yet.
 set-browser-engine-bare = This copy of Moe was built without the engine's programs.
 web-gone = The browser engine stopped. The page is lost.
 web-restart = Start it again
+web-refused = Moe opens only web addresses here (http and https).
+web-denied = The page asked for the camera, microphone, location or notifications. Moe does not give them yet.
+web-page = Web page
+web-files = Choose the file for the page
+web-files-failed = The file was not chosen
+web-download-done = Saved to Downloads
+web-download-failed = The download did not finish
 
 # The Hub (ADR 0198)
 hub-name = Hub

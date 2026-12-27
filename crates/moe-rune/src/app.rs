@@ -825,7 +825,9 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// What an input method finished goes to who has the keyboard: the page of a view, or the terminal.
 fn composed(s: &mut State, ime: &rune::Ime, tx: &mut Tx) -> bool {
-    crate::views::composed(s, ime) || term::composed(s, ime, tx)
+    crate::views::composed(s, ime)
+        || crate::browser::composed(s, ime)
+        || term::composed(s, ime, tx)
 }
 
 fn setup(s: &mut State, waker: Waker) {
