@@ -335,7 +335,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "more-account",
             "3",
-            "Olá, Ana! + Ana Clara Moreira + moe.example.com + more-account-page + more-account-leave",
+            "Olá, Ana! + Ana Clara Moreira + more-account-page + more-account-leave",
         ),
         ("long-names", "3", "Maria Eduarda"),
         ("one-project", "3", "go-board + team"),
@@ -749,7 +749,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "settings-account",
             "3",
-            "Confirme no navegador + set-account-open + set-account-leave",
+            "Sua conta + Confirme no navegador + set-account-open + set-account-leave",
         ),
         (
             "settings-connections",

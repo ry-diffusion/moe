@@ -368,7 +368,7 @@ fn shared() -> ViewInfo {
         title: "Pedidos do dia".into(),
         session_id: Some("s2".into()),
         shared: Some(ViewShare {
-            link: "https://moe.example.com/v/#m4c.exemplo-de-chave-que-nao-abre-nada".into(),
+            link: "https://moe.example.com/v/#m4c.ExemploDeChaveSemLugarParaQuebrar".into(),
             until: 1_800_000_000,
             guests: vec![guest(1, "Bia"), guest(2, "Caio")],
         }),

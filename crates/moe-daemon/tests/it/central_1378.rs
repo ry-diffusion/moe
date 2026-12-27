@@ -26,6 +26,8 @@ const TOKEN: &str = "the-session-of-the-person";
 
 struct Server {
     port: u16,
+    /// Where it listens, when `port` is only the way there.
+    inside: Option<u16>,
     dir: moe_tmp::TempPath,
     runs: Option<Child>,
 }
@@ -34,7 +36,7 @@ impl Server {
     fn start(&mut self) {
         let program = std::env::var("MOE_CENTRAL_BIN").expect("MOE_CENTRAL_BIN");
         let mut run = Program::new(program);
-        run.env("MOE_ADDRESS", self.address()).env("PORT", self.port.to_string()).env("MOE_DATA", self.dir.path()).env("MOE_SETUP", "UNUSED");
+        run.env("MOE_ADDRESS", self.address()).env("PORT", self.inside.unwrap_or(self.port).to_string()).env("MOE_DATA", self.dir.path()).env("MOE_SETUP", "UNUSED");
         self.runs = Some(run.spawn().unwrap());
         until("the central server is up", || self.says("GET", "/health").contains("200 OK"));
     }
@@ -129,7 +131,7 @@ fn projects(moe: &Moe) -> Option<Vec<String>> {
 #[ignore = "needs the central server, which is built with go"]
 fn central_1378_two_computers_of_an_account_open_each_other() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut server = Server { port, dir: moe_tmp::TempPath::dir("central-1378"), runs: None };
+    let mut server = Server { port, inside: None, dir: moe_tmp::TempPath::dir("central-1378"), runs: None };
     server.start();
     server.person();
     let (laptop, desk) = (Moe::new_in(server.dir.path().join("a"), "/laptop"), Moe::new_in(server.dir.path().join("b"), "/desk"));
@@ -172,8 +174,15 @@ impl Engine for App {
     }
     fn watch(&self, _: u64, _: Option<Cast>) {}
     fn shot(&self, _: u64, seen: u64) -> Option<(u64, std::sync::Arc<str>)> {
-        (seen < 1).then(|| (1, base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 9]).into()))
+        // The first is small, and the others are as large as the ones of a screen full of things.
+        let of = |n: u64| if n == 1 { vec![0xff, 0xd8, 9] } else { large(n) };
+        (seen < 12).then(|| (seen + 1, base64::engine::general_purpose::STANDARD.encode(of(seen + 1)).into()))
     }
+}
+
+fn large(n: u64) -> Vec<u8> {
+    let noise = (0..700_000_u64).map(|i| (i.wrapping_mul(2_654_435_761).wrapping_add(n) >> 7) as u8);
+    [0xff, 0xd8].into_iter().chain(noise).collect()
 }
 
 struct NoEngine;
@@ -184,6 +193,30 @@ impl Source for NoEngine {
     fn start(&self) -> Result<std::sync::Arc<dyn Engine>, String> {
         Err("no engine".into())
     }
+}
+
+/// The way there of a real network: everything comes in pieces, late and slowly, both ways. Its port.
+fn far_from(port: u16) -> u16 {
+    let near = TcpListener::bind("127.0.0.1:0").unwrap();
+    let here = near.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for from in near.incoming().flatten() {
+            let Ok(to) = TcpStream::connect(("127.0.0.1", port)) else { continue };
+            for (mut a, mut b) in [(from.try_clone().unwrap(), to.try_clone().unwrap()), (to, from)] {
+                std::thread::spawn(move || {
+                    let mut piece = [0; 8 * 1024];
+                    while let Ok(n @ 1..) = a.read(&mut piece) {
+                        std::thread::sleep(Duration::from_millis(4));
+                        if b.write_all(&piece[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = (a.shutdown(std::net::Shutdown::Both), b.shutdown(std::net::Shutdown::Both));
+                });
+            }
+        }
+    });
+    here
 }
 
 /// The page of somebody with a link and nothing else.
@@ -231,7 +264,8 @@ impl Guest {
 #[ignore = "needs the central server, which is built with go"]
 fn central_1379_a_guest_sees_and_touches_the_view_of_their_link() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut server = Server { port, dir: moe_tmp::TempPath::dir("central-1379"), runs: None };
+    // Everybody comes by the far end of a slow network, as they do to the real one.
+    let mut server = Server { port: far_from(port), inside: Some(port), dir: moe_tmp::TempPath::dir("central-1379"), runs: None };
     server.start();
     server.person();
     let desk = Moe::new_in(server.dir.path().join("a"), "/desk");
@@ -249,6 +283,11 @@ fn central_1379_a_guest_sees_and_touches_the_view_of_their_link() {
     ana.says(r#"{"Room":{"width":390,"height":700,"scale":2.0}}"#);
     let picture = ana.hears(|m| matches!(m, Message::Binary(_)).then(|| m.clone().into_data())).unwrap();
     assert_eq!(picture[..], [3, 0, 0, 0, 134, 1, 76, 3, 0xff, 0xd8, 9]);
+    for n in 2..=12 {
+        ana.says(r#""Got""#);
+        let picture = ana.hears(|m| matches!(m, Message::Binary(_)).then(|| m.clone().into_data())).unwrap();
+        assert!(picture[8..] == large(n), "picture {n} came with {} bytes", picture.len());
+    }
     ana.says(r#"{"Input":{"Down":{"x":5.0,"y":6.0}}}"#);
     until("the app is touched", || *app.0.lock().unwrap() == ["Down { x: 5.0, y: 6.0 }"]);
     let mut bia = Guest::comes(&server, &link, "Bia");
@@ -276,4 +315,43 @@ fn central_1379_a_guest_sees_and_touches_the_view_of_their_link() {
     assert_eq!(bia.hears(|_| None::<()>).unwrap_err(), "ended");
     assert_eq!(Guest::comes(&server, &link, "Ana").told("you").unwrap_err(), "ended");
     until("none is left", || desk.remote.auth().audit_lines(1000).iter().filter(|r| r.kind == "view_guest").count() >= 4);
+}
+
+/// To look at the page of a guest by hand: a view that moves, shared for `MOE_STAY` seconds, with its link in the file `MOE_LINK`.
+#[test]
+#[ignore = "by hand"]
+fn central_1379_stays_for_a_look() {
+    struct Moves(Vec<u8>, Instant);
+    impl Engine for Moves {
+        fn gone(&self) -> bool {
+            false
+        }
+        fn size(&self, _: u64, _: Size) {}
+        fn input(&self, _: u64, input: Input) {
+            println!("{:?} {input:?}", self.1.elapsed());
+        }
+        fn watch(&self, _: u64, cast: Option<Cast>) {
+            println!("{:?} {cast:?}", self.1.elapsed());
+        }
+        fn shot(&self, _: u64, seen: u64) -> Option<(u64, std::sync::Arc<str>)> {
+            let n = self.1.elapsed().as_millis() as u64 / 100 + 1;
+            (seen < n).then(|| (n, base64::engine::general_purpose::STANDARD.encode(&self.0).into()))
+        }
+    }
+    let var = |name: &str| std::env::var(name).expect(name);
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut server = Server { port: far_from(port), inside: Some(port), dir: moe_tmp::TempPath::dir("central-1379-look"), runs: None };
+    server.start();
+    server.person();
+    let desk = Moe::new_in(server.dir.path().join("a"), "/desk");
+    let views = Views::new(Box::new(NoEngine));
+    desk.remote.set_views(views.clone());
+    let app = std::sync::Arc::new(Moves(std::fs::read(var("MOE_PICTURE")).unwrap(), Instant::now()));
+    let no = views.show(ViewKind::App, app, "Loja".into(), Size { width: 1280, height: 800, scale: 2.0 }, None);
+    server.takes(&desk);
+    let share = || views.command(&Command::ShareView { view: no, on: true }, moe_daemon::policy::Scope::Control).unwrap();
+    until("there is a way to it", || share().is_ok());
+    std::fs::write(var("MOE_LINK"), views.list()[0].shared.clone().unwrap().link).unwrap();
+    std::thread::sleep(Duration::from_secs(var("MOE_STAY").parse().unwrap()));
+    println!("{:?}", desk.remote.auth().audit_lines(100).into_iter().filter(|r| r.kind == "view_guest").map(|r| r.target).collect::<Vec<_>>());
 }

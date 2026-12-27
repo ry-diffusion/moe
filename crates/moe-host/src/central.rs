@@ -86,12 +86,21 @@ pub struct Whose {
 }
 
 const WHOSE: &str = "account_whose";
+/// As it was read or kept last. Not in the cache of the settings: with a photo it is longer than what stays there (`SETTING_MAX_LEN`), and it
+/// was gone at the next refresh.
+static KNOWN: std::sync::Mutex<Option<Option<Whose>>> = std::sync::Mutex::new(None);
 /// Of the photo, in base64: the server takes 512 KB.
 const PHOTO_MOST: usize = 700 * 1024;
 
 impl Whose {
     pub fn now() -> Option<Self> {
-        serde_json::from_str(&crate::store::setting(WHOSE)?).ok()
+        let mut known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if known.is_none() {
+            // With no store yet it is asked again the next time.
+            let kept = crate::store::read("whose account this computer is in", |db| db.setting(WHOSE));
+            *known = kept.map(|v| serde_json::from_str(&v?).ok());
+        }
+        known.clone().flatten()
     }
 
     /// Whether it is another one than before. A photo that is no picture is left out: a client names it and asks for its bytes.
@@ -104,8 +113,9 @@ impl Whose {
         if whose == Self::now() {
             return false;
         }
-        let kept = whose.and_then(|w| serde_json::to_string(&w).ok()).unwrap_or_default();
+        let kept = whose.as_ref().and_then(|w| serde_json::to_string(w).ok()).unwrap_or_default();
         crate::store::set_setting("keep whose account this computer is in", WHOSE, &kept);
+        *KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(whose);
         true
     }
 
@@ -134,7 +144,30 @@ static TRUST: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
 
 #[cfg(test)]
 mod tests {
-    use super::Central;
+    use base64::Engine as _;
+
+    use super::{Central, KNOWN, Whose};
+
+    /// It was gone thirty seconds after it came: what is longer than a flag does not stay in the cache of the settings.
+    #[test]
+    fn whose_account_it_is_stays_known_with_a_photo_and_after_moe_starts_again() {
+        let photo = [&[0xff, 0xd8, 0xff, 0xe0][..], &[7; 40_000]].concat();
+        let ana = Whose { name: "Ana\n".into(), at: "https://moe.example.com".into(), photo: Some(base64::engine::general_purpose::STANDARD.encode(&photo)) };
+        assert!(Whose::keep(Some(ana.clone())));
+        assert!(!Whose::keep(Some(ana)), "nothing new");
+        // As at the next start, once what was written is there.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let again = loop {
+            *KNOWN.lock().unwrap() = None;
+            match Whose::now() {
+                None if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(10)),
+                now => break now,
+            }
+        };
+        let again = again.expect("it was not kept");
+        assert_eq!((again.name.as_str(), again.picture().map(|(_, bytes)| bytes)), ("Ana", Some(photo)));
+        assert!(Whose::keep(None) && Whose::now().is_none());
+    }
 
     #[test]
     fn an_address_is_https_and_a_host_and_nothing_after_it() {

@@ -277,6 +277,12 @@ impl Remote {
     /// Who `by` can open from here, and who it could when they were on the line. A device of another Moe is not told of that one: it came
     /// from there.
     pub(crate) fn peers(&self, by: &Actor) -> Vec<moe_proto::Peer> {
+        // Who came by the account goes on by it, and it knows the computers of the account alone: not the ones that dial this one.
+        if matches!(by, Actor::Device { id, .. } if id.starts_with("through-"))
+            && let Some(offer) = self.offer_slot().as_ref().filter(|o| o.is_of_account())
+        {
+            return offer.others();
+        }
         // The computers of the account are the person's from wherever they came: the central server opens each for any device of theirs.
         let others = |o: &Offer| if matches!(by, Actor::Local) || o.is_of_account() { o.others() } else { Vec::new() };
         let hub = self.offer_slot().as_ref().map(others).unwrap_or_default();

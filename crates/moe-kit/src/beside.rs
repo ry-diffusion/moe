@@ -460,6 +460,7 @@ pub fn address(k: &Kit, link: String) -> El {
         .font(k.ty.mono)
         .color(k.c.text_base)
         .wrap()
+        .wrap_anywhere()
         .w_full();
     row()
         .w_full()

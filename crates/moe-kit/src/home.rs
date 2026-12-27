@@ -32,7 +32,7 @@ pub fn hello(k: &Kit, hello: String, said: String, calls: bool) -> El {
 }
 
 /// Whose the menu under it is: their face, a word to them, and what they can do there.
-pub fn account(k: &Kit, face: El, hello: String, under: String, act: Option<El>) -> El {
+pub fn account(k: &Kit, face: El, hello: String, under: Option<String>, act: Option<El>) -> El {
     let big = rune::TextStyle::new(TXT_HEAD, 600.0).lh(LEAD_HEAD);
     let words = |said: String, font, ink| {
         text(said)
@@ -52,7 +52,7 @@ pub fn account(k: &Kit, face: El, hello: String, under: String, act: Option<El>)
         .pb(SP_3)
         .child(face)
         .child(words(hello, big, k.c.text_base))
-        .child(words(under, k.ty.small, k.c.text_muted))
+        .children(under.map(|under| words(under, k.ty.small, k.c.text_muted)))
         .children(act);
     // The menu is as wide as its longest line, and a sentence is not one of those.
     row().w_full().center().child(card)

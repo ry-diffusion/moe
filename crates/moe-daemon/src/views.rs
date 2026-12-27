@@ -1294,13 +1294,15 @@ mod tests {
         let views = Views::new(Box::new(Installed::new(&out.join("data"), true)));
         let no = views.open(&var("MOE_VIEW_URL"), None, None).unwrap();
         let mut look = views.look(no).unwrap();
-        look.say(Viewer::Room(Size { width: 1280, height: 800, scale: 1.0 }), true);
+        // As a large window of a dense screen.
+        look.say(Viewer::Room(Size { width: 1280, height: 800, scale: 2.0 }), true);
         let began = Instant::now();
         let mut last = Vec::new();
         while began.elapsed() < Duration::from_secs(12) {
             if let Ok(Some(picture)) = look.picture() {
                 last = picture;
                 println!("{} ms: {} bytes", began.elapsed().as_millis(), last.len());
+                assert!(last.ends_with(&[0xff, 0xd9]), "the picture is cut");
             }
             std::thread::sleep(Duration::from_millis(50));
         }

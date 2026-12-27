@@ -202,9 +202,17 @@ fn card_of(s: &State, k: &Kit) -> El {
     let (hello, under) = match of {
         Some(a) => (
             i.ta("account-hello", &[("name", first_of(&a.name).into())]),
-            a.at.split("://").nth(1).unwrap_or(&a.at).to_string(),
+            None,
         ),
-        None => (i.t("account-guest"), i.t("account-guest-why")),
+        // From far there is nothing to press: it is said at that computer.
+        None => {
+            let why = if s.model.local {
+                "account-guest-why"
+            } else {
+                "account-guest-far"
+            };
+            (i.t("account-guest"), Some(i.t(why)))
+        }
     };
     let act = actions::find(IN_CARD[usize::from(of.is_none())]);
     let act = act.filter(|a| a.is_listed(s)).map(|a| {

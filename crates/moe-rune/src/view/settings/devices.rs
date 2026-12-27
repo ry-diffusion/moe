@@ -91,7 +91,8 @@ fn account(s: &State, k: &Kit, of: &RemoteAccess) -> El {
         let lines = vec![ends([join])];
         return group(k, "set-account", title, Some(i.t("account-about")), lines);
     };
-    let host = now.machine.split("://").nth(1).unwrap_or(&now.machine);
+    let whose = s.model.grouped().and_then(|p| p.account.as_ref());
+    let whose = whose.map_or_else(|| i.t("account-mine"), |a| a.name.clone());
     let args = [("why", now.problem.clone().unwrap_or_default().into())];
     let says = match now {
         Through { open: Some(_), .. } => i.t("account-confirm"),
@@ -115,13 +116,7 @@ fn account(s: &State, k: &Kit, of: &RemoteAccess) -> El {
         let go = move |_: &mut State, tx: &mut Tx| form::browse(tx, &page);
         main_press(s, k, "set-account-open", i.t("account-open"), far, go)
     });
-    let line = marked(
-        k,
-        mark(k, &icons::GLOBE_SIMPLE),
-        host.into(),
-        Some(says),
-        None,
-    );
+    let line = marked(k, mark(k, &icons::GLOBE_SIMPLE), whose, Some(says), None);
     let lines = vec![line, ends(std::iter::once(leave).chain(open))];
     group(k, "set-account", title, None, lines)
 }
