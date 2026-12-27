@@ -22,7 +22,7 @@ fn desk_can_reach(vps: &Moe) {
 }
 
 /// Says all of this, and hears it out: the output, the errors, and the code or why there is none.
-fn hear(line: &mut Line, parts: &[Part]) -> (Vec<u8>, Vec<u8>, Result<i32, String>) {
+pub fn hear(line: &mut Line, parts: &[Part]) -> (Vec<u8>, Vec<u8>, Result<i32, String>) {
     for part in parts {
         line.write(&part.encode());
     }

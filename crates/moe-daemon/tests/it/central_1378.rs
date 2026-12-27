@@ -160,6 +160,39 @@ fn central_1378_two_computers_of_an_account_open_each_other() {
     assert!(laptop.remote.way_to(&id).is_none());
 }
 
+/// Card MOE-1385: what a task sends and gets goes through the server too, over a network that is late and slow, both ways at once.
+#[test]
+#[cfg(unix)]
+#[ignore = "needs the central server, which is built with go"]
+fn central_1385_a_command_of_one_computer_runs_on_the_other() {
+    use moe_host::run_task::line::Line;
+    use moe_host::ws_client::WsConfig;
+    use moe_proto::exec::Part;
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut server = Server { port: far_from(port), inside: Some(port), dir: moe_tmp::TempPath::dir("central-1385"), runs: None };
+    server.start();
+    server.person();
+    let (laptop, desk) = (Moe::new_in(server.dir.path().join("a"), "/laptop-1385"), Moe::new_in(server.dir.path().join("b"), "/desk-1385"));
+    server.takes(&laptop);
+    server.takes(&desk);
+    until("each hears of the other", || others(&laptop).len() == 1 && others(&desk).len() == 1);
+    let there = others(&desk).remove(0);
+    moe_host::orchestra::set_environment(std::path::Path::new("/desk-1385"), Some(&there.name));
+    let owner = moe_host::ownership::acquire(server.dir.path(), moe_host::ownership::Owner::Desktop).unwrap();
+    let here = moe_daemon::local::open_with(&owner, &desk.remote, moe_daemon::ports::Ports::off()).unwrap();
+
+    let all: Vec<u8> = (0..=255).cycle().take(3 * 1024 * 1024).collect();
+    let mut parts = vec![Part::Run("cat; echo beside >&2; exit 3".into())];
+    parts.extend(all.chunks(16 * 1024).map(|c| Part::In(c.to_vec())));
+    parts.push(Part::InEnds);
+    let began = Instant::now();
+    let mut line = Line::open(WsConfig::local(here.path().to_path_buf()), &format!("exec:{}", there.id));
+    let (out, err, code) = crate::exec_1385::hear(&mut line, &parts);
+    println!("3 MB there and back in {:?}", began.elapsed());
+    assert_eq!((String::from_utf8_lossy(&err), code), ("beside\n".into(), Ok(3)), "{} of {} bytes", out.len(), all.len());
+    assert!(out == all);
+}
+
 /// An app that draws itself, as far as the views see it.
 #[derive(Default)]
 struct App(std::sync::Mutex<Vec<String>>);

@@ -81,7 +81,8 @@ fn host_names() -> PathBuf {
 /// What a machine of the list calls itself, once a task ran there: the same computer may be in the account under that name.
 fn host_name(name: &str) -> Option<String> {
     let kept = std::fs::read_to_string(host_names().join(name)).ok()?;
-    Some(plain(&kept)).filter(|n| !n.is_empty())
+    // v263 kept what came before the name too.
+    kept.lines().map(plain).rfind(|n| !n.is_empty())
 }
 
 /// After a task ran on it: asks once what it calls itself.
@@ -89,8 +90,10 @@ pub fn learn_name(name: &str, target: &str) {
     if id_of(target).is_some() || host_name(name).is_some() || name.contains(['/', '\\']) {
         return;
     }
-    if let Ok(said) = ask(&ssh_program(), target, "hostname", Duration::from_secs(15)) {
-        let kept = std::fs::create_dir_all(host_names()).and_then(|()| std::fs::write(host_names().join(name), said.trim()));
+    let said = ask(&ssh_program(), target, r#"echo "moe-host $(hostname)""#, Duration::from_secs(15)).unwrap_or_default();
+    // The greeting of a shell may be around it.
+    if let Some(host) = said.lines().find_map(|l| l.strip_prefix("moe-host ")) {
+        let kept = std::fs::create_dir_all(host_names()).and_then(|()| std::fs::write(host_names().join(name), host.trim()));
         if let Err(error) = kept {
             tracing::warn!(%error, name, "what a machine calls itself was not kept");
         }

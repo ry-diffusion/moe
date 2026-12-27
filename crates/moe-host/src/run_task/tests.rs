@@ -579,7 +579,7 @@ fn fake_host(name: &str) -> (PathBuf, PathBuf, String) {
     std::fs::create_dir_all(repo.join("sub")).unwrap();
     std::fs::create_dir_all(&home).unwrap();
     // A real ssh carries none of this process's environment over; a gate in slot 2 of a machine runs with its build-dir set (card MOE-1178).
-    std::fs::write(&ssh, format!("#!/bin/sh\nunset CARGO_BUILD_BUILD_DIR\nwhile [ \"$1\" = -o ]; do shift 2; done\n# rsync asks as `-l user host`.\nif [ \"$1\" = -l ]; then to=\"$2@$3\"; shift 3; else to=$1; shift; fi\n[ \"$to\" = user@example.com ] || exit 255\nexport HOME='{0}'\ncd '{0}'\nexec /bin/sh -c \"$*\"\n", home.display())).unwrap();
+    std::fs::write(&ssh, format!("#!/bin/sh\nunset CARGO_BUILD_BUILD_DIR\nwhile [ \"$1\" = -o ]; do shift 2; done\n[ \"$1\" = -- ] && shift\n# rsync asks as `-l user host`.\nif [ \"$1\" = -l ]; then to=\"$2@$3\"; shift 3; else to=$1; shift; fi\n[ \"$to\" = user@example.com ] || exit 255\nexport HOME='{0}'\ncd '{0}'\nexec /bin/sh -c \"$*\"\n", home.display())).unwrap();
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
     git(&repo, "init -q -b main");
     (repo, home, ssh.display().to_string())
@@ -683,7 +683,7 @@ fn a_computer_in_both_lists_is_there_once_with_the_address_the_person_gave() {
     let dir = crate::settings::data_dir();
     std::fs::create_dir_all(dir.join("task-host-names")).unwrap();
     std::fs::write(remote::hosts_path(), "oficina = \"user@example.com\"\n").unwrap();
-    std::fs::write(dir.join("task-host-names/oficina"), "Vps-1.local\n").unwrap();
+    std::fs::write(dir.join("task-host-names/oficina"), "moe-probe\nVps-1.local\n").unwrap();
     remote::set_of_account(vec![("vps-1".into(), "x1".into()), ("mac".into(), "x2".into())]);
     let all = remote::places();
     remote::set_of_account(vec![]);
@@ -691,6 +691,24 @@ fn a_computer_in_both_lists_is_there_once_with_the_address_the_person_gave() {
     std::fs::remove_file(remote::hosts_path()).unwrap();
     assert_eq!(all.unwrap().into_iter().collect::<Vec<_>>(), [("mac".into(), remote::target_of("x2")), ("oficina".into(), "user@example.com".into())]);
     assert_eq!(alone.unwrap().len(), 1, "out of the account");
+}
+
+/// By a task that ran there, and not by a connection of its own before.
+#[cfg(unix)]
+#[test]
+fn what_a_machine_calls_itself_is_learnt_once_and_joins_the_two_lists() {
+    let (_, _, ssh) = fake_host("host-name");
+    *remote::FAKE_SSH.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ssh);
+    let called = String::from_utf8(std::process::Command::new("hostname").output().unwrap().stdout).unwrap().trim().to_string();
+    std::fs::create_dir_all(crate::settings::data_dir()).unwrap();
+    std::fs::write(remote::hosts_path(), "box = \"user@example.com\"\n").unwrap();
+    remote::set_of_account(vec![(called.clone(), "x1".into())]);
+    let before = remote::places().unwrap().len();
+    remote::learn_name("box", "user@example.com");
+    let after = remote::places().unwrap();
+    remote::set_of_account(vec![]);
+    std::fs::remove_file(remote::hosts_path()).unwrap();
+    assert_eq!((before, after.into_keys().collect::<Vec<_>>()), (2, vec!["box".into()]), "{called}");
 }
 
 // ---- more than one slot on a machine (card MOE-1167) ----
