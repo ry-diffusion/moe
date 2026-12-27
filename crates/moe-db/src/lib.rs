@@ -546,7 +546,29 @@ const MIGRATIONS: &[Migration] = &[
     // 14 -> 15: the few design matches among the log of every card (card MOE-1308): the board looks for them at each change, and read the
     // whole log to find them.
     design_index,
+    // 15 -> 16: the Views the agents saved, by project (card MOE-1351): most are in conversations that are archived, which nobody reads whole
+    // to find them.
+    views_table,
 ];
+
+fn views_table(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS views(id INTEGER PRIMARY KEY, project TEXT NOT NULL, session_key TEXT NOT NULL, title TEXT NOT NULL, author TEXT NOT NULL, at INTEGER NOT NULL, steps TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS views_project ON views(project, id);",
+    )?;
+    Ok(())
+}
+
+/// A saved View: `steps` is the Host's JSON, with each picture by its hash.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ViewRow {
+    pub id: i64,
+    pub session_key: String,
+    pub title: String,
+    pub author: String,
+    pub at: i64,
+    pub steps: String,
+}
 
 fn design_index(conn: &Connection) -> Result<()> {
     conn.execute_batch(&format!("CREATE INDEX IF NOT EXISTS card_events_design ON card_events(card_id) WHERE {};", kind_and_prefix("decision", DESIGN_MATCH)))?;
@@ -930,6 +952,7 @@ impl Db {
         conn.execute_batch(CODES_SCHEMA)?;
         github::create(&conn)?;
         design_index(&conn)?;
+        views_table(&conn)?;
         Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
 
@@ -968,6 +991,19 @@ impl Db {
             params![id, owner, project, body, updated],
         )?;
         Ok(())
+    }
+
+    /// Keeps a View of this project; its `id` is the database's.
+    pub fn view_put(&self, project: &str, v: &ViewRow) -> Result<()> {
+        self.conn.execute("INSERT INTO views(project, session_key, title, author, at, steps) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![project, v.session_key, v.title, v.author, v.at, v.steps])?;
+        Ok(())
+    }
+
+    /// The last `most` Views of a project, the newest first.
+    pub fn views_of(&self, project: &str, most: usize) -> Result<Vec<ViewRow>> {
+        let mut st = self.conn.prepare("SELECT id, session_key, title, author, at, steps FROM views WHERE project = ?1 ORDER BY id DESC LIMIT ?2")?;
+        let rows = st.query_map(params![project, most as i64], |r| Ok(ViewRow { id: r.get(0)?, session_key: r.get(1)?, title: r.get(2)?, author: r.get(3)?, at: r.get(4)?, steps: r.get(5)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn watcher_delete(&self, id: &str) -> Result<()> {
@@ -1186,7 +1222,7 @@ impl Db {
     /// must never delete on a partial view.
     fn referenced_hashes(&self) -> Result<std::collections::HashSet<String>> {
         let mut seen = std::collections::HashSet::new();
-        for sql in ["SELECT transcript FROM sessions", "SELECT body FROM session_chunks"] {
+        for sql in ["SELECT transcript FROM sessions", "SELECT body FROM session_chunks", "SELECT steps FROM views"] {
             let mut st = self.conn.prepare(sql)?;
             let mut rows = st.query([])?;
             while let Some(r) = rows.next()? {
@@ -1299,6 +1335,7 @@ impl Db {
     pub fn delete_session(&self, key: &str) -> Result<()> {
         self.conn.execute("DELETE FROM session_tokens WHERE key = ?1", [key])?;
         self.conn.execute("DELETE FROM session_chunks WHERE key = ?1", [key])?;
+        self.conn.execute("DELETE FROM views WHERE session_key = ?1", [key])?;
         self.conn.execute("DELETE FROM sessions WHERE key = ?1", [key])?;
         Ok(())
     }
@@ -2835,6 +2872,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 16 {
+            conn.execute_batch("DROP TABLE views").unwrap();
+        }
         if v < 15 {
             conn.execute_batch("DROP INDEX card_events_design").unwrap();
         }
@@ -2884,7 +2924,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 15, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 16, "append a step, then update this and the rewind helper");
     }
 
     /// Card MOE-1308: the board asks this at each change; it read the log of every card to find a handful of lines.
@@ -2957,6 +2997,23 @@ mod tests {
         assert_eq!(db.watchers_all().unwrap(), vec![("a".into(), "{\"v\":2}".into()), ("b".into(), "{}".into())]);
         db.watcher_delete("a").unwrap();
         assert_eq!(db.watchers_all().unwrap().len(), 1);
+    }
+
+    /// Card MOE-1351: the Views of a project outlive the reading of their conversation, keep their pictures and go with it.
+    #[test]
+    fn views_are_of_their_project_and_go_with_their_session() {
+        let db = Db::memory().unwrap();
+        let hash = "a".repeat(64);
+        let view = |of: &str, title: &str| ViewRow { session_key: of.into(), title: title.into(), steps: format!("[{{\"picture\":\"{hash}\"}}]"), ..ViewRow::default() };
+        db.view_put("/p", &view("s1", "one")).unwrap();
+        db.view_put("/p", &view("s2", "two")).unwrap();
+        db.view_put("/other", &view("s3", "three")).unwrap();
+        let titles = |of: &str, most| db.views_of(of, most).unwrap().into_iter().map(|v| v.title).collect::<Vec<_>>();
+        assert_eq!(titles("/p", 9), ["two", "one"]);
+        assert_eq!(titles("/p", 1), ["two"]);
+        assert!(db.referenced_hashes().unwrap().contains(&hash));
+        db.delete_session("s2").unwrap();
+        assert_eq!(titles("/p", 9), ["one"]);
     }
 
     /// Card #745: a card keeps the worker model it was added with, can change or clear it, and an old card has none.

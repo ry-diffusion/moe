@@ -1,0 +1,41 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: SavedViews(
+            SavedViews {
+                views: [
+                    SavedView {
+                        id: 12,
+                        session_id: "abc",
+                        title: "Buy with a coupon",
+                        by: "Claude Code",
+                        at: 1780000000,
+                        steps: [
+                            SavedStep {
+                                label: "Open the shop",
+                                picture: Some(
+                                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                ),
+                                ok: Some(
+                                    true,
+                                ),
+                            },
+                            SavedStep {
+                                label: "Pay",
+                                picture: None,
+                                ok: None,
+                            },
+                        ],
+                    },
+                ],
+            },
+        ),
+    },
+}

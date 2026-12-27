@@ -133,14 +133,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if let Some(of) = s.model.focused().filter(|_| s.inbox) {
         let page = inbox::page(s, &k, &mut layer, of);
         comes(page)
+    } else if s.views.page {
+        let page = views::page(s, &k, &mut layer);
+        comes(page)
     } else if list && wide == Width::Compact {
         let page = projects::page(s, &k, &mut layer, s.within.as_deref());
         comes(page)
     } else if list {
         let page = sidebar::sidebar(s, &k, &mut layer);
-        comes(page)
-    } else if s.views.page {
-        let page = views::page(s, &k, &mut layer);
         comes(page)
     } else if s.home {
         let page = home::page(s, &k, &mut layer);
@@ -608,6 +608,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Machines
         | Read::Engines
         | Read::Frames(_)
+        | Read::SavedViews(_)
         | Read::Map(_) => "read-retry",
         Read::Tasks(_) => "tasks-retry",
         Read::Output(..) => "output-retry",

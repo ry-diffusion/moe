@@ -46,6 +46,7 @@ Envelope {
                     turn_started: Some(
                         1780000100,
                     ),
+                    views: 0,
                 },
             ),
         },

@@ -70,6 +70,11 @@ async fn view_save(h: &HostHandle, from: Option<u64>, args: Value) -> Result<Str
     let root = h.call_async("mcp_view_root", move |host| host.session(sid).map(|s| s.cwd.clone())).await.ok_or(CLOSING)?.ok_or("calling session is gone")?;
     // Up to 50 MB read and hashed: not on the actor, which on the desktop is also the UI.
     let view = smol::unblock(move || moe_core::view::read(&root, &args)).await.map_err(|e| e.to_string())?;
+    // Kept by project too, for the list of its Views. Without it the View is still in the conversation.
+    let (view, row) = h.call_async("mcp_view_row", move |host| (host.view_row(sid, &view), view)).await.map(|(row, view)| (view, row)).ok_or(CLOSING)?;
+    if let Some((project, row)) = row {
+        crate::store::call("save view", move |db| db.view_put(&project, &row)).await;
+    }
     h.call_async("mcp_view_save", move |host| {
         let r = host.view_save(sid, view);
         if r.is_ok() {

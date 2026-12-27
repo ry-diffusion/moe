@@ -754,10 +754,12 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.decoded() | attach::arrived(s, now);
     for env in arrived {
         s.views.heard(&env);
-        changed |= matches!(env.event, Wire::ViewsChanged { .. });
+        if s.views.list != s.model.live_views {
+            changed |= s.send(now, Event::LiveViews(s.views.list.clone()));
+        }
         changed |= s.send(now, Event::Arrived(env));
     }
-    changed |= crate::views::follow(s);
+    changed |= crate::views::follow(s, now);
     if !std::mem::replace(&mut s.started, true) {
         changed |= s.send(now, Event::Connect(0));
         if let Some(key) = s.open_first.take() {
@@ -825,9 +827,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// What an input method finished goes to who has the keyboard: the page of a view, or the terminal.
 fn composed(s: &mut State, ime: &rune::Ime, tx: &mut Tx) -> bool {
-    crate::views::composed(s, ime)
-        || crate::browser::composed(s, ime)
-        || term::composed(s, ime, tx)
+    crate::views::composed(s, ime) || crate::browser::composed(s, ime) || term::composed(s, ime, tx)
 }
 
 fn setup(s: &mut State, waker: Waker) {
@@ -1581,6 +1581,19 @@ pub fn app(state: State) -> App<State> {
             }),
             ("views", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| fixture::beside::looks(s, None));
+            }),
+            ("project-views", |s| {
+                fixture::talk(s, Scenario::Beside, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::views::list(s);
+                });
+            }),
+            ("view-saved", |s| {
+                fixture::talk(s, Scenario::Beside, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    let one = fixture::board::saved_views().remove(0);
+                    crate::views::open(s, now, None, Some(one));
+                });
             }),
             ("view-live", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| {

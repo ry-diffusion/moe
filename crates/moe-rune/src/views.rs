@@ -8,13 +8,19 @@ use std::sync::Arc;
 use moe_engine::wire::{Input, PICTURE_HEADER, PICTURE_MOST, Size, VIEW_KIND, Viewer};
 use moe_proto::client::{Client, Link};
 use moe_proto::mux::{ClientMux, Out};
-use moe_proto::{Command, Envelope, Event, Reply, RequestId, ViewAct, ViewInfo};
+use moe_proto::{Command, Envelope, Event, Reply, RequestId, SavedView, ViewAct, ViewInfo};
 use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Waker};
 
 use crate::app::State;
+use crate::model::Event as Act;
+use crate::talk::Picture as Shown;
+use crate::tree::ViewId;
 
 /// Credit for a few pictures, so that one never waits for the answer of each piece of it.
 const WINDOW: u32 = 1 << 20;
+
+/// Of the saved ones in the list: a picture is a whole screen, and a phone may be far.
+const THUMBS: usize = 12;
 
 /// The engine's surface of a view, for a window that draws it itself.
 pub type Surfaces = Rc<dyn Fn(u16, Waker) -> Option<NativeSurface>>;
@@ -33,6 +39,8 @@ pub struct Views {
     pub page: bool,
     /// The one looked at there.
     pub open: Option<u16>,
+    /// Or one an agent saved.
+    pub saved: Option<SavedView>,
     /// The last picture of each view that was looked at, for the list.
     pub thumbs: HashMap<u16, Image>,
     pub shown: Option<Picture>,
@@ -285,9 +293,67 @@ impl Views {
         }
     }
 
+    /// One of them is looked at, and not the list.
+    pub(crate) fn inside(&self) -> bool {
+        self.open.is_some() || self.saved.is_some()
+    }
+
     pub(crate) fn info(&self) -> Option<&ViewInfo> {
         self.list.iter().find(|v| Some(v.view) == self.open)
     }
+}
+
+/// Shows the list of them.
+pub(crate) fn list(s: &mut State) {
+    (s.views.page, s.views.open, s.views.saved) = (true, None, None);
+}
+
+/// The first picture of each one at the top of the list, once it is known.
+fn thumbs(s: &mut State, now: f64) -> bool {
+    if !s.views.page || s.views.inside() {
+        return false;
+    }
+    let first = |v: &SavedView| {
+        let first = v.steps.iter().find_map(|p| p.picture.clone());
+        first.map(Shown::Content)
+    };
+    let all = s.model.saved_views().iter().take(THUMBS).filter_map(first);
+    let new = all.filter(|p| !s.model.pictures.contains_key(p));
+    let new: Vec<_> = new.collect();
+    new.into_iter()
+        .fold(false, |changed, p| changed | s.send(now, Act::Show(p)))
+}
+
+/// Shows one, over whatever is on screen.
+pub(crate) fn show(s: &mut State, now: f64, id: ViewId) {
+    let saved = s.model.saved_views().iter();
+    let (open, saved) = match id {
+        ViewId::Live(no) => (Some(no), None),
+        ViewId::Saved(id) => (None, saved.cloned().find(|v| v.id == id)),
+    };
+    self::open(s, now, open, saved);
+}
+
+pub(crate) fn open(s: &mut State, now: f64, open: Option<u16>, saved: Option<SavedView>) {
+    let pictures = saved.iter().flat_map(|v| &v.steps);
+    let pictures: Vec<_> = pictures.filter_map(|p| p.picture.clone()).collect();
+    crate::board::leave(s);
+    crate::settings::form::close(s);
+    // From the list of them, what that one is over stays under it.
+    if !s.views.page {
+        (s.inbox, s.home, s.list, s.files.shelf) = (false, false, false, None);
+    }
+    (s.views.page, s.views.open, s.views.saved) = (true, open, saved);
+    for picture in pictures {
+        s.send(now, Act::Show(Shown::Content(picture)));
+    }
+}
+
+/// From one back to the list of them, and from the list away. Whether there was anything to leave.
+pub(crate) fn leave(s: &mut State) -> bool {
+    let v = &mut s.views;
+    let one = v.page && (v.open.take().is_some() | v.saved.take().is_some());
+    one || std::mem::take(&mut v.page)
 }
 
 /// Words an input method finished, for the page that has the keyboard: accents and the like.
@@ -300,15 +366,16 @@ pub(crate) fn composed(s: &mut State, ime: &Ime) -> bool {
 }
 
 /// Before each frame.
-pub(crate) fn follow(s: &mut State) -> bool {
+pub(crate) fn follow(s: &mut State, now: f64) -> bool {
+    let thumbs = thumbs(s, now);
     let wanted = s.views.open.filter(|_| s.views.page);
     // The engine's surface is of this computer's pages only.
     let waker = s.waker.clone().filter(|_| s.model.local);
     let Some(client) = s.client.0.as_mut() else {
-        return false;
+        return thumbs;
     };
-    s.views
-        .follow(client.as_mut(), s.decoder.as_ref(), waker, wanted)
+    let decoder = s.decoder.as_ref();
+    thumbs | s.views.follow(client.as_mut(), decoder, waker, wanted)
 }
 
 /// Sends a command about the views, or an act on the one that is open.

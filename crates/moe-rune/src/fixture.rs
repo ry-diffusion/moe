@@ -2036,6 +2036,7 @@ pub fn session(i: usize) -> SessionInfo {
             failed: i == 1,
             failure: (i == 1).then(|| "O agente não respondeu.".into()),
             turn_started: i.is_multiple_of(5).then(|| ago(1)),
+            views: if i == 0 { 2 } else { 0 },
         }),
     }
 }

@@ -110,7 +110,7 @@ fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
         raised(k, list_row(k, "projects-ways", key, row))
     };
     let to = || of.to_string();
-    let (boss_of, issues_of, files_of, set_of) = (to(), to(), to(), to());
+    let (boss_of, issues_of, files_of, views_of, set_of) = (to(), to(), to(), to(), to());
     vec![
         way("projects-boss", &icons::CHAT_CIRCLE, "projects-boss", words)
             .on_press(move |s: &mut State, tx: &mut Tx| project::open(s, tx.clock(), &boss_of)),
@@ -133,6 +133,17 @@ fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
             s.send(tx.clock(), Event::Focus(Some(files_of.clone())));
             files::open(s, tx.clock(), Shelf::Decisions);
             stays(s, &files_of);
+        }),
+        way(
+            "projects-views",
+            &icons::LIST_CHECKS,
+            "view-title",
+            i.t("projects-views-about"),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.send(tx.clock(), Event::Focus(Some(views_of.clone())));
+            crate::views::list(s);
+            stays(s, &views_of);
         }),
         way(
             "projects-settings",

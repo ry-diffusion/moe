@@ -46,6 +46,7 @@ Envelope {
                         "The agent did not start.",
                     ),
                     turn_started: None,
+                    views: 0,
                 },
             ),
         },

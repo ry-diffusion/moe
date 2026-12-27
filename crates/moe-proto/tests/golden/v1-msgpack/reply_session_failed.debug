@@ -44,6 +44,7 @@ Envelope {
                     failed: true,
                     failure: None,
                     turn_started: None,
+                    views: 0,
                 },
             ),
         },

@@ -30,6 +30,12 @@ fn click(rt: &mut Runtime<State>, key: &str) {
     run(rt, 0.5);
 }
 
+fn there(rt: &Runtime<State>, key: &str) -> bool {
+    let all = rt.elements();
+    all.iter()
+        .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+}
+
 fn key_of(rt: &Runtime<State>, starts: &str) -> String {
     let all = rt.elements();
     let mut keys = all.iter().filter_map(|e| e.key.clone());
@@ -98,4 +104,23 @@ fn a_run_that_fell_is_said_once_the_list_is_there_and_until_it_is_closed() {
     let close = key_of(&rt, "dismiss-");
     click(&mut rt, &close);
     assert!(rt.state.model.notices.is_empty() && rt.state.fell.is_none());
+}
+
+/// Card MOE-1351: a View is a press away in the list of its project, and what it shows is over the board and the documents.
+#[test]
+fn a_view_opens_from_the_list_of_its_project_and_the_places_come_back() {
+    let mut rt = opened(|_| ());
+    click(&mut rt, &format!("rail-{A}"));
+    click(&mut rt, "view-saved-1");
+    assert!(there(&rt, "view-saved-page") && there(&rt, "picture-open-view-step-0"));
+    click(&mut rt, "go-board");
+    assert!(there(&rt, "board") && !there(&rt, "view-saved-page"));
+    click(&mut rt, "view-saved-2");
+    assert!(!there(&rt, "board") && there(&rt, "view-saved-page"));
+    click(&mut rt, "view-list");
+    assert!(there(&rt, "views-list") && !there(&rt, "view-saved-page"));
+    click(&mut rt, "view-saved-2");
+    click(&mut rt, "view-talk");
+    assert_eq!(rt.state.model.open.as_deref(), Some("s0"));
+    assert!(!rt.state.views.page, "the conversation it was saved in");
 }

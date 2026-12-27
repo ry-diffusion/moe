@@ -176,7 +176,7 @@ fn of_the_session(s: &State, k: &Kit) -> Option<El> {
     let no = view.view;
     let button = small(k, "web-view", s.i18n.t("web-agent"), |b| {
         b.on_press(move |s: &mut State, _: &mut Tx| {
-            (s.views.page, s.views.open) = (true, Some(no));
+            (s.views.page, s.views.open, s.views.saved) = (true, Some(no), None);
         })
     });
     Some(look::bar("web-view-bar", vec![button]))

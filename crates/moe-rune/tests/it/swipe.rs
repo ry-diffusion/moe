@@ -100,6 +100,7 @@ fn a_phone_goes_from_the_projects_to_one_and_from_it_to_all_it_has() {
     for (way, page) in [
         ("projects-issues", "board"),
         ("projects-docs", "files"),
+        ("projects-views", "views"),
         ("projects-settings", "set-nav"),
         ("projects-talk", "conversation"),
     ] {
@@ -115,6 +116,17 @@ fn a_phone_goes_from_the_projects_to_one_and_from_it_to_all_it_has() {
         rt.click(if menu { "project-back" } else { "nav-up" });
         run(&mut rt, 0.8);
         assert!(there(&rt, "project"), "{way}: and back to the project");
+    }
+    // One of the Views is over the list of them, and that one over the project.
+    for (press, page) in [
+        ("projects-views", "views-list"),
+        ("view-saved-1", "view-saved-page"),
+        ("nav-up", "views-list"),
+        ("nav-up", "project"),
+    ] {
+        rt.click(press);
+        run(&mut rt, 0.8);
+        assert!(there(&rt, page), "{press}: no {page}");
     }
     rt.click("nav-up");
     run(&mut rt, 0.8);

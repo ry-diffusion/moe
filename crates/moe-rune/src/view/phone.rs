@@ -69,6 +69,7 @@ fn over(s: &State) -> bool {
         || s.settings.page.is_some()
         || s.board.settings.is_some()
         || s.inbox
+        || s.views.page
 }
 
 /// On a phone, in the page of a project.
@@ -134,7 +135,7 @@ pub(super) fn lead(s: &State, k: &Kit) -> Option<El> {
         let name = s.i18n.t("nav-list");
         let look = IconButton::new(&icons::SIDEBAR_SIMPLE)
             .label(name.clone())
-            .on_press(|s: &mut State| (s.home, s.list) = (false, true));
+            .on_press(|s: &mut State| (s.home, s.list, s.views.page) = (false, true, false));
         quiet_icon(k, "nav-talks", look).help(name)
     };
     let list = || (width(k) == Width::Medium).then(list);
@@ -178,13 +179,17 @@ pub(super) fn beneath(s: &State, k: &Kit) -> Option<El> {
     let to = match here(s) {
         Some(_) => To::Home,
         None if s.settings.page.is_some() || s.files.path.is_some() => return None,
+        // The list of them is under it.
+        None if s.views.page && s.views.inside() => return None,
         None if board::page(s).is_some() && s.inbox => return None,
         None if s.inbox || s.model.create.shown => To::Home,
-        None if board::page(s).is_some() || s.files.shelf.is_some() => match (s.list, s.home) {
-            (true, _) => To::List,
-            (_, true) => To::Home,
-            _ => issues()?,
-        },
+        None if board::page(s).is_some() || s.files.shelf.is_some() || s.views.page => {
+            match (s.list, s.home) {
+                (true, _) => To::List,
+                (_, true) => To::Home,
+                _ => issues()?,
+            }
+        }
         None if s.board.settings.is_some() => issues()?,
         None => To::List,
     };
@@ -232,6 +237,8 @@ pub(crate) fn depth(s: &State) -> usize {
         board::page(s).is_some(),
         s.files.shelf.is_some(),
         s.files.path.is_some(),
+        s.views.page,
+        s.views.page && s.views.inside(),
         s.board.settings.is_some(),
     ];
     place + over.into_iter().filter(|is| *is).count()
@@ -242,7 +249,7 @@ fn leave(s: &mut State, tx: &mut Tx) {
     if std::mem::take(&mut s.settings.inside) {
     } else if s.settings.page.is_some() {
         crate::settings::form::close(s);
-    } else if board::leave(s) || crate::files::leave(s) {
+    } else if board::leave(s) || crate::files::leave(s) || crate::views::leave(s) {
     } else if s.board.settings.is_some() {
         board::turn_settings(s, tx.clock(), None);
     } else if std::mem::take(&mut s.inbox) || s.model.create.shown {

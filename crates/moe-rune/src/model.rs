@@ -15,9 +15,9 @@ use moe_proto::{
     FoundItems, GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp, Markdown,
     Mentions, Notice as HostNotice, NoticesReply, Peer, Peers, Places, PluginEffect, Preferences,
     ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError,
-    PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response, SearchHit,
-    SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus, SessionsReply,
-    StartState, TaskOutput, TasksReply, TermOpened, TranscriptPage, Watch,
+    PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response, SavedView,
+    SavedViews, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus,
+    SessionsReply, StartState, TaskOutput, TasksReply, TermOpened, TranscriptPage, ViewInfo, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -149,6 +149,8 @@ pub enum Read {
     Files(String),
     /// The copies of it where work goes on.
     Trees(String),
+    /// What its agents saved of what they tried.
+    SavedViews(String),
     Source(String, String),
     /// What is declared in the source of this project with these letters.
     Symbols(String, String),
@@ -271,6 +273,9 @@ impl Read {
             Read::Files(project) => Command::ListProjectFiles {
                 project: project.clone(),
             },
+            Read::SavedViews(project) => Command::ListSavedViews {
+                project: project.clone(),
+            },
             Read::Trees(project) => Command::ListWorktrees {
                 project: project.clone(),
             },
@@ -365,6 +370,14 @@ pub struct Fetch<T> {
     pub load: Load<T>,
     pub patience: Patience,
     since: f64,
+}
+
+/// The Views saved in one project, and how many its conversations said there are.
+#[derive(Debug, Default)]
+struct Saved {
+    of: Option<String>,
+    count: Option<u32>,
+    all: Fetch<Vec<SavedView>>,
 }
 
 // Derived, it would ask for a default of what is read.
@@ -548,6 +561,9 @@ pub struct Model {
     pub sheets: Sheets,
     /// The frames a card can be linked to, of the project they were asked for.
     pub frames: Option<(String, Fetch<DesignFrames>)>,
+    /// The pages the agents have open, as the Host last said.
+    pub live_views: Vec<ViewInfo>,
+    saved: Saved,
     /// The card that is open, over the board or over a conversation.
     pub card: Option<OpenCard>,
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
@@ -660,6 +676,8 @@ impl Default for Model {
             create: create::Create::default(),
             sheets: Sheets::default(),
             frames: None,
+            live_views: Vec::new(),
+            saved: Saved::default(),
             card: None,
             cards_rev: 0,
             github: Fetch::default(),
@@ -739,6 +757,8 @@ pub enum Event {
     Downloaded(String, bool),
     /// The board of this project on GitHub is about to be read.
     Github(String),
+    /// The pages that are open now.
+    LiveViews(Vec<ViewInfo>),
     /// Shows the board of this project.
     Board(String),
     /// This card is about to be read in full; `None` when it closes.
@@ -1035,7 +1055,36 @@ impl Model {
             folds: &self.folds,
             finished: &self.finished,
             focus: self.focused(),
+            live: &self.live_views,
+            saved: self.saved_views(),
         }
+    }
+
+    /// What the agents of the project of the list saved, the newest first.
+    pub fn saved_views(&self) -> &[SavedView] {
+        let here = self.saved.of.is_some() && self.saved.of.as_deref() == self.focused();
+        let all = self.saved.all.load.shown().filter(|_| here);
+        all.map_or(&[], Vec::as_slice)
+    }
+
+    /// Asks for them when the list is of another project, or its conversations have another number of them. Nothing else tells.
+    fn look_for_views(&mut self, now: f64) -> Effects<Effect> {
+        let Some(project) = self.focused().map(String::from) else {
+            return Effects::none();
+        };
+        let has = |s: &&SessionInfo| s.place.as_ref().is_some_and(|p| p.views > 0);
+        let all = self.listed().iter().filter(has);
+        let all = all.filter(|s| tree::project_of(s, self.grouped()) == project);
+        let n = all.filter_map(|s| Some(s.place.as_ref()?.views)).sum();
+        let same = self.saved.of.as_ref() == Some(&project);
+        if self.cut_off() || same && self.saved.count == Some(n) {
+            return Effects::none();
+        }
+        if !same {
+            self.saved = Saved::default();
+        }
+        (self.saved.of, self.saved.count) = (Some(project.clone()), Some(n));
+        self.ask(now, Read::SavedViews(project))
     }
 
     /// After anything that may change the lists. The rows keep their `Arc` when they are the same.
@@ -1271,6 +1320,7 @@ impl Model {
             | Read::Rules(_)
             | Read::Machines
             | Read::Engines => self.sheets.begin(&read, attempt, now),
+            Read::SavedViews(_) => self.saved.all.begin(attempt, now, Patience::Quiet),
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
             Read::DryRun(_) => self.dry_run.begin(attempt, now, Patience::Waiting),
             Read::Beside(ask) => {
@@ -1286,6 +1336,8 @@ impl Model {
     /// The two lists the sidebar is made of.
     fn ask_lists(&mut self, now: f64) -> Effects<Effect> {
         self.unsure = false;
+        // The answer may have been lost with the rest.
+        self.saved.count = None;
         let mut effects = self.ask(now, Read::Sessions);
         effects.extend(self.ask(now, Read::Projects));
         effects
@@ -1335,6 +1387,7 @@ impl Model {
         self.settings = Fetch::default();
         self.sheets = Sheets::default();
         self.frames = None;
+        (self.live_views, self.saved) = (Vec::new(), Saved::default());
         self.card = None;
         self.forget_github();
         self.beside = Beside::default();
@@ -2059,6 +2112,10 @@ impl Model {
             | Read::Rules(_)
             | Read::Machines
             | Read::Engines => self.sheets.finish(&read, attempt, answer),
+            Read::SavedViews(_) => {
+                let views = answer.and_then(decode::<SavedViews>).map(|v| v.views);
+                self.saved.all.load.finish(attempt, views)
+            }
             Read::Frames(project) => {
                 let frames = answer.and_then(decode::<DesignFrames>);
                 let of = self.frames.as_mut().filter(|f| f.0 == *project);
@@ -3078,6 +3135,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects
         }
         Event::Fold(key) => m.fold(now, key),
+        Event::LiveViews(views) => {
+            m.live_views = views;
+            Effects::one(Effect::Redraw)
+        }
         Event::Reveal(id) => {
             let Some(s) = m.session(&id) else {
                 return Effects::none();
@@ -3346,6 +3407,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects.extend(m.look_for_names(now));
             effects.extend(m.look_at_attached(now));
             effects.extend(m.ask_group(now));
+            effects.extend(m.look_for_views(now));
             effects.extend(m.see_hub(now));
             effects.extend(m.ask_setup(now));
             effects.extend(m.ask_progress(now));

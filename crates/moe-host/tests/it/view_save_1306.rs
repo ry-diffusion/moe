@@ -3,9 +3,11 @@
 use moe_acp::AgentKind;
 use moe_core::{Item, Level};
 use moe_host::actor::{HostActor, HostHandle};
+use moe_host::client_board::board_command;
 use moe_host::host::Host;
 use moe_host::mcp_serve::serve_prepared;
 use moe_host::session::Session;
+use moe_proto::{Command, Reply, SavedViews};
 use serde_json::{Value, json};
 
 fn start(cwd: &std::path::Path, role: &str) -> (HostActor, HostHandle) {
@@ -38,6 +40,8 @@ fn view_save_puts_a_view_in_the_chat_and_refuses_who_it_cannot_prove() {
     let call = json!({"title": "Login", "steps": [{"label": "open", "picture": "a.png", "ok": true}, {"label": "type"}]});
 
     let (_actor, h) = start(&root, "worker");
+    let project = root.clone();
+    h.test_call("project", move |host| host.projects.push(project)).unwrap();
     assert_eq!(save(&h, "view-key", call.clone()).unwrap(), "View saved and shown in the chat: 2 steps.");
     let e = save(&h, "view-key", json!({"title": "t", "steps": [{"label": "l", "picture": "/etc/hosts"}]})).unwrap_err();
     assert!(e.starts_with("step 1:") && e.contains("outside the session's folder"), "{e}");
@@ -47,6 +51,17 @@ fn view_save_puts_a_view_in_the_chat_and_refuses_who_it_cannot_prove() {
     assert_eq!((title.as_str(), by.as_str(), steps.len()), ("Login", "Claude Code", 2));
     assert!(*at > 0);
     assert_eq!(steps[0].picture.as_ref().map(|p| p.mime.as_str()), Some("image/png"));
+
+    // MOE-1351: the project's list has it, with the picture by its hash, and another project's has none.
+    let views = |of: &std::path::Path| {
+        let ask = Command::ListSavedViews { project: of.display().to_string() };
+        futures::executor::block_on(board_command(&h, &ask))
+    };
+    let Ok(Reply::SavedViews(SavedViews { views: all })) = views(&root) else { panic!("the list of saved views") };
+    let [view] = &all[..] else { panic!("one View: {all:?}") };
+    assert_eq!((view.session_id.as_str(), view.by.as_str(), view.title.as_str()), ("view-key", "Claude Code", "Login"));
+    assert_eq!(view.steps[0].picture.as_deref(), steps[0].picture.as_ref().map(moe_core::Img::sha256));
+    assert!(views(std::path::Path::new("/elsewhere")).is_err(), "a folder that is no project says nothing");
 
     let (_bot, h) = start(&root, "bot");
     assert!(save(&h, "view-key", call).unwrap_err().contains("cannot record a View"));

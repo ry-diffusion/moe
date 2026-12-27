@@ -5,7 +5,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use moe_core::sidebar_layout::project_folded;
 use moe_core::tiles::Pane;
-use moe_proto::{Command, Lane, LayoutOp, ProjectsReply, SessionInfo, SessionStatus, Slot};
+use moe_proto::{
+    Command, Lane, LayoutOp, ProjectsReply, SavedView, SessionInfo, SessionStatus, Slot,
+    ViewDriver, ViewInfo,
+};
 
 use crate::cards::{Card, Cards, inside};
 use crate::files::Shelf;
@@ -41,6 +44,8 @@ pub enum Part {
     Code,
     /// [`Tool::DOCS`].
     Docs,
+    /// The pages its agents have open, and what they saved of what they tried.
+    Views,
     /// Who works for it, and its other conversations.
     Talks,
 }
@@ -87,6 +92,13 @@ impl Tool {
     }
 }
 
+/// A View of a project: a page that is open now, or one an agent saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ViewId {
+    Live(u16),
+    Saved(i64),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
     /// The name of a part of the list of one project.
@@ -100,6 +112,14 @@ pub enum Row {
         tool: Tool,
         project: String,
         waits: usize,
+    },
+    /// `works`: an agent is using it now. `failed`: something it checked did not pass.
+    View {
+        id: ViewId,
+        project: String,
+        title: String,
+        works: bool,
+        failed: bool,
     },
     Section {
         /// `None` for the folders that are no project of the list.
@@ -192,6 +212,8 @@ pub fn project_key(path: &str) -> String {
     format!("{PROJECT}{path}")
 }
 
+pub const PART_VIEWS: &str = "part-views";
+
 /// Of the places of a project.
 pub const TOOL: &str = "go-";
 
@@ -222,9 +244,14 @@ impl Row {
             Row::Part { part, .. } => match part {
                 Part::Code => "part-code".into(),
                 Part::Docs => "part-docs".into(),
+                Part::Views => PART_VIEWS.into(),
                 Part::Talks => "part-talks".into(),
             },
             Row::Tool { tool, .. } => format!("{TOOL}{}", tool.slug()),
+            Row::View { id, .. } => match id {
+                ViewId::Live(no) => format!("view-live-{no}"),
+                ViewId::Saved(id) => format!("view-saved-{id}"),
+            },
         }
     }
 
@@ -236,7 +263,7 @@ impl Row {
             | Row::Part { folded, .. }
             | Row::Project { folded, .. }
             | Row::Workers { folded, .. } => Some(*folded),
-            Row::Session { .. } | Row::Nothing { .. } | Row::Tool { .. } => None,
+            Row::Session { .. } | Row::Nothing { .. } | Row::Tool { .. } | Row::View { .. } => None,
         }
     }
 }
@@ -254,6 +281,9 @@ pub struct Look<'a> {
     pub finished: &'a HashSet<String>,
     /// The project the list is narrowed to; `None` is all of them.
     pub focus: Option<&'a str>,
+    /// The pages that are open, of every project, and the Views saved in the one the list is narrowed to.
+    pub live: &'a [ViewInfo],
+    pub saved: &'a [SavedView],
 }
 
 pub fn running(s: &SessionInfo) -> bool {
@@ -355,6 +385,43 @@ pub fn activity(look: &Look) -> HashMap<String, (usize, bool)> {
         }
     }
     all
+}
+
+/// The pages that are open for the conversations of this project.
+pub fn live_in<'a>(
+    live: &'a [ViewInfo],
+    sessions: &'a [SessionInfo],
+    projects: Option<&'a ProjectsReply>,
+    project: &'a str,
+) -> impl Iterator<Item = &'a ViewInfo> {
+    live.iter().filter(move |v| {
+        let of = v.session_id.as_ref();
+        let of = of.and_then(|id| sessions.iter().find(|s| s.session_id == *id));
+        of.is_some_and(|s| project_of(s, projects) == project)
+    })
+}
+
+/// What an agent is using now comes first.
+fn views(look: &Look, path: &str) -> Vec<Row> {
+    let live = live_in(look.live, look.sessions, look.projects, path).map(|v| Row::View {
+        id: ViewId::Live(v.view),
+        project: path.into(),
+        title: if v.title.is_empty() {
+            v.url.clone()
+        } else {
+            v.title.clone()
+        },
+        works: v.driver == ViewDriver::Agent,
+        failed: false,
+    });
+    let saved = look.saved.iter().map(|v| Row::View {
+        id: ViewId::Saved(v.id),
+        project: path.into(),
+        title: v.title.clone(),
+        works: false,
+        failed: v.steps.iter().any(|s| s.ok == Some(false)),
+    });
+    live.chain(saved).collect()
 }
 
 pub fn build(look: &Look) -> Vec<Row> {
@@ -474,6 +541,7 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
     if !everything && nothing && under.orchestrator.is_none() {
         return Vec::new();
     }
+    let all = views(look, path);
     // A name of a part, and whether what is under it is drawn.
     let part = |out: &mut Vec<Row>, part| {
         let mut row = Row::Part {
@@ -481,8 +549,8 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
             project: path.into(),
             folded: false,
         };
-        // Read now and then, and long: it opens when asked for.
-        let shut = part == Part::Docs;
+        // Read now and then, and long: it opens when asked for. One with nothing in it takes no room.
+        let shut = part == Part::Docs || part == Part::Views && all.is_empty();
         let is = everything && look.folds.get(&row.key()).copied().unwrap_or(shut);
         if let Row::Part { folded, .. } = &mut row {
             *folded = is;
@@ -534,6 +602,14 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
                 waits: if *tool == Tool::Board { cards() } else { 0 },
             }));
         }
+    }
+    if everything && part(&mut out, Part::Views) {
+        if all.is_empty() {
+            out.push(Row::Nothing {
+                of: PART_VIEWS.into(),
+            });
+        }
+        out.extend(all.iter().cloned());
     }
     // The last, because it is the one that grows.
     let some = !sessions.is_empty() || !workers.is_empty();

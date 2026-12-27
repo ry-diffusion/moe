@@ -1948,13 +1948,10 @@ pub static ACTIONS: &[Action] = &[
         &["back"],
         &[BEFORE],
         |s, tx| {
-            // From one view back to the list of them, and from the list away.
-            if s.views.page && s.views.open.take().is_some() {
+            if crate::views::leave(s) {
                 return;
             }
-            let inbox = std::mem::take(&mut s.inbox)
-                | std::mem::take(&mut s.home)
-                | std::mem::take(&mut s.views.page);
+            let inbox = std::mem::take(&mut s.inbox) | std::mem::take(&mut s.home);
             if !board::leave(s) && !inbox && !crate::files::leave(s) && !panel::leave_page(s) {
                 s.send(tx.clock(), Event::Back);
             }
@@ -1966,9 +1963,7 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["more", "more-views"],
         &[],
-        |s, _| {
-            (s.views.page, s.views.open) = (true, None);
-        },
+        |s, _| crate::views::list(s),
     ),
     act(
         "nav-forward",

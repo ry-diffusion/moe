@@ -6,8 +6,8 @@ use moe_proto::{
     Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
     FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, ModelOpt,
-    PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, StartState, SymbolAt,
-    Symbols, WatcherView, Watchers, Worktree, Worktrees,
+    PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, SavedStep, SavedView,
+    SavedViews, StartState, SymbolAt, Symbols, WatcherView, Watchers, Worktree, Worktrees,
 };
 
 use super::{PROJECTS, Scenario, ago, cards};
@@ -17,6 +17,37 @@ pub const BUNDLE: i64 = 60;
 
 /// This many cards are done where a board is long.
 const LONG: i64 = 400;
+
+/// What the agents of the first project saved: one with a check that failed, and one that passed.
+pub(crate) fn saved_views() -> Vec<SavedView> {
+    let step = |label: &str, seen: bool, ok| SavedStep {
+        label: label.into(),
+        picture: seen.then(|| super::kinds::picture().sha256().to_string()),
+        ok,
+    };
+    let view = |id, title: &str, steps| SavedView {
+        id,
+        session_id: "s0".into(),
+        title: title.into(),
+        by: "Claude Code".into(),
+        at: 1_780_000_000 - id.unsigned_abs(),
+        steps,
+    };
+    let paid = vec![
+        step("Abrir a loja", true, None),
+        step("Pôr um item no carrinho", true, Some(true)),
+        step("Esperar o frete", false, Some(true)),
+        step("Aplicar o cupom: o total não mudou", true, Some(false)),
+    ];
+    let entered = vec![
+        step("Abrir a tela de entrada", true, None),
+        step("Senha errada: a mensagem aparece", true, Some(true)),
+    ];
+    vec![
+        view(1, "Compra com cupom", paid),
+        view(2, "Entrar com a senha errada", entered),
+    ]
+}
 
 pub(super) fn report() -> Report {
     let axis = |score, reason: &str| Axis {
@@ -206,6 +237,7 @@ pub(super) fn is_of_sheets(cmd: &Command) -> bool {
             | Command::GetProjectFile { .. }
             | Command::FindSymbols { .. }
             | Command::ListWorktrees { .. }
+            | Command::ListSavedViews { .. }
             | Command::GetProjectRules { .. }
             | Command::ListEngines
     )
@@ -319,6 +351,14 @@ impl Sheets {
             Command::ListProjectFiles { .. } => ProjectFiles {
                 files: FILES.map(String::from).into(),
                 more: false,
+            }
+            .into(),
+            Command::ListSavedViews { project } => SavedViews {
+                views: if project == PROJECTS[0] {
+                    saved_views()
+                } else {
+                    Vec::new()
+                },
             }
             .into(),
             Command::ListWorktrees { .. } => {

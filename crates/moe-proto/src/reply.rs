@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::{
     Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, GithubPreview,
-    GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, Symbols, Watchers, Worktrees,
+    GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, SavedViews, Symbols, Watchers, Worktrees,
 };
 use crate::devices::{Connections, DeviceHistory, PairingCode, Peers, RemoteAccess};
 use crate::group::{Group, ProjectCreated, ProjectPlan, ProjectSetup};
@@ -61,6 +61,7 @@ pub enum Reply {
     ProjectFiles(ProjectFiles),
     Symbols(Symbols),
     Worktrees(Worktrees),
+    SavedViews(SavedViews),
     Migrating(Migrating),
     GithubStatus(GithubStatus),
     GithubPreview(GithubPreview),
@@ -162,6 +163,7 @@ impl Reply {
         "project_files",
         "symbols",
         "worktrees",
+        "saved_views",
         "migrating",
         "github_status",
         "github_preview",
@@ -259,6 +261,7 @@ impl Reply {
             Reply::ProjectFiles(_) => "project_files",
             Reply::Symbols(_) => "symbols",
             Reply::Worktrees(_) => "worktrees",
+            Reply::SavedViews(_) => "saved_views",
             Reply::Migrating(_) => "migrating",
             Reply::GithubStatus(_) => "github_status",
             Reply::GithubPreview(_) => "github_preview",
@@ -387,6 +390,7 @@ responses! {
     ProjectFiles(ProjectFiles) = "project_files",
     Symbols(Symbols) = "symbols",
     Worktrees(Worktrees) = "worktrees",
+    SavedViews(SavedViews) = "saved_views",
     Migrating(Migrating) = "migrating",
     MachineWorkers(MachineWorkersList) = "machine_workers",
     Engines(Engines) = "engines",

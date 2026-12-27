@@ -114,31 +114,45 @@ pub(super) fn typed(k: &Kit, known: &Known, said: &str) -> El {
 
 /// A picture of the conversation, or why it is not there yet.
 pub(super) fn picture(t: Talk<'_>, of: &Picture, name: &str, high: f32) -> El {
-    let image = t.s.images.get(of);
-    let refused =
-        t.s.model
-            .pictures
-            .get(of)
-            .is_some_and(|p| p.error().is_some());
+    drawn(t.s, t.k, of, name, t.c.size_of(of), high)
+}
+
+fn drawn(s: &State, k: &Kit, of: &Picture, name: &str, room: Option<[u32; 2]>, high: f32) -> El {
+    let image = s.images.get(of);
+    let refused = s.model.pictures.get(of);
+    let refused = refused.is_some_and(|p| p.error().is_some());
     let broken = image.is_some_and(|i| i.error().is_some());
     let why = if refused || broken {
         "image-failed"
     } else {
         "image-loading"
     };
-    look::picture(t.k, name, image, t.c.size_of(of), high, t.i().t(why))
+    look::picture(k, name, image, room, high, s.i18n.t(why))
 }
 
 /// The same, and a press shows it large.
 pub(super) fn opens(t: Talk<'_>, which: String, of: &Picture, name: &str, high: f32) -> El {
-    let shown = picture(t, of, name, high);
-    let broken = t.s.images.get(of).is_some_and(|i| i.error().is_some());
-    let load = t.s.model.pictures.get(of);
+    opens_in(t.s, t.k, which, of, name, t.c.size_of(of), high)
+}
+
+/// The same outside of a conversation. `room`: its size, when it is known before it comes.
+pub(super) fn opens_in(
+    s: &State,
+    k: &Kit,
+    which: String,
+    of: &Picture,
+    name: &str,
+    room: Option<[u32; 2]>,
+    high: f32,
+) -> El {
+    let shown = drawn(s, k, of, name, room, high);
+    let broken = s.images.get(of).is_some_and(|i| i.error().is_some());
+    let load = s.model.pictures.get(of);
     if broken || load.is_some_and(|p| p.error().is_some()) {
         return shown;
     }
-    let says = t.i().t("act-picture-open");
-    acts::pressable(t.k, &which, shown.label(name.to_string()), of).help(says)
+    let says = s.i18n.t("act-picture-open");
+    acts::pressable(k, &which, shown.label(name.to_string()), of).help(says)
 }
 
 pub(super) fn pictures(t: Talk<'_>, key: String, all: &[(Picture, String)]) -> Option<El> {

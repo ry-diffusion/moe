@@ -468,6 +468,13 @@ pub(crate) fn came(s: &mut State, now: f64, file: &Picture, bytes: Result<Vec<u8
 
 /// The pictures of what is here of the conversation, in its order, each once, with the name of its file when it has one.
 pub(crate) fn gallery(s: &State) -> Vec<(Picture, Option<String>)> {
+    if let Some(v) = s.views.saved.as_ref().filter(|_| s.views.page) {
+        let of = |s: &moe_proto::SavedStep| {
+            let picture = Picture::Content(s.picture.clone()?);
+            Some((picture, Some(s.label.clone())))
+        };
+        return v.steps.iter().filter_map(of).collect();
+    }
     let (Some(c), Some(session)) = (open(s), &s.model.open) else {
         return Vec::new();
     };

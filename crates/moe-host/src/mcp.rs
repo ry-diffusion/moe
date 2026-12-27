@@ -179,12 +179,21 @@ impl Host {
 
     /// Where the lists of a client put the session (card #1101).
     fn session_place(&self, s: &Session) -> moe_proto::SessionPlace {
+        let (mut waiting, mut views) = (false, 0);
+        for item in s.t.items.iter() {
+            match item {
+                moe_core::Item::Permission(p) => waiting |= p.answer.is_none(),
+                moe_core::Item::View { .. } => views += 1,
+                _ => {}
+            }
+        }
         moe_proto::SessionPlace {
             role: s.role.clone(),
             card: s.card_id,
             project: s.card_id.and_then(|id| self.cards_by_id.get(&id)).map(|c| c.project.clone()),
             archived: s.archived,
-            waiting: s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none())),
+            waiting,
+            views,
             in_chats: s.cwd == crate::settings::data_dir().join("chats"),
             hub: self.hub_mark(s),
             // The same rows that say it in the current interface.
@@ -300,6 +309,16 @@ impl Host {
         tracing::info!(sid, files = n, "files presented");
         s.t.items.push(Item::Files { caption, files });
         Ok(format!("{n} file{} shown in the chat.", if n == 1 { "" } else { "s" }))
+    }
+
+    /// The project a View saved by this session is of, and what is kept of it there.
+    pub(crate) fn view_row(&self, sid: u64, view: &moe_core::view::Recorded) -> Option<(String, moe_db::ViewRow)> {
+        let (s, at) = (self.session(sid)?, self.project_of(sid)?);
+        let project = self.projects.iter().filter(|p| at.starts_with(p)).max_by_key(|p| p.as_os_str().len())?;
+        let step = |s: &moe_core::ViewStep| moe_proto::SavedStep { label: s.label.clone(), picture: s.picture.as_ref().map(|p| p.sha256().into()), ok: s.ok };
+        let steps: Vec<_> = view.steps.iter().map(step).collect();
+        let row = moe_db::ViewRow { id: 0, session_key: s.key.clone(), title: view.title.clone(), author: s.agent.name().into(), at: moe_db::now(), steps: serde_json::to_string(&steps).ok()? };
+        Some((crate::orchestra::project_key(project), row))
     }
 
     /// `view_save` once its pictures are read ([`moe_core::view::read`]): puts the item in the calling session's chat.

@@ -24,7 +24,11 @@ pub(crate) fn mark(s: &State) -> Option<HubMark> {
 /// Whether the Hub is what is on screen.
 pub(crate) fn is_open(s: &State) -> bool {
     let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
-    !s.home && !s.list && s.model.board.is_none() && open.is_some_and(|i| mark_of(i).is_some())
+    !s.home
+        && !s.list
+        && !s.views.page
+        && s.model.board.is_none()
+        && open.is_some_and(|i| mark_of(i).is_some())
 }
 
 /// Whether the list has no place beside the page in a wide window: the person hid it, or the Hub is there.

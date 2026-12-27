@@ -1,0 +1,31 @@
+{
+  "data": {
+    "data": {
+      "views": [
+        {
+          "at": 1780000000,
+          "by": "Claude Code",
+          "id": 12,
+          "session_id": "abc",
+          "steps": [
+            {
+              "label": "Open the shop",
+              "ok": true,
+              "picture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "label": "Pay"
+            }
+          ],
+          "title": "Buy with a coupon"
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "saved_views"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

@@ -34,7 +34,8 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{Filter, Mark, Part, Row, Times, Tool, drop_on, folder, unix_now};
+use crate::tree::{Filter, Mark, Part, Row, Times, Tool, ViewId, drop_on, folder, unix_now};
+use crate::views;
 
 const FILTER: &str = "filter";
 const TREE: &str = "sessions";
@@ -514,7 +515,11 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
         said.clone(),
         over,
         logo.is_some(),
-        matches!(line, Row::Tool { tool, .. } if shows_tool(s, *tool)),
+        match line {
+            Row::Tool { tool, .. } => shows_tool(s, *tool),
+            Row::View { id, .. } => shows_view(s, *id),
+            _ => false,
+        },
     );
     let (open_here, picked) = (look.1 || look.11, look.4);
     let alone = s.model.focused().is_some();
@@ -567,14 +572,26 @@ pub(super) fn tool_icon(tool: Tool) -> &'static str {
 pub(super) fn shows_tool(s: &State, tool: Tool) -> bool {
     match tool {
         Tool::Inbox => s.inbox,
-        Tool::Board => s.model.board.is_some() && !s.inbox && s.files.shelf.is_none(),
+        Tool::Board => {
+            s.model.board.is_some() && !s.inbox && !s.views.page && s.files.shelf.is_none()
+        }
         Tool::Shelf(shelf) => s.files.shelf == Some(shelf),
         Tool::Pane(pane) => crate::panel::is_visible(s, pane),
     }
 }
 
+fn shows_view(s: &State, id: ViewId) -> bool {
+    let v = &s.views;
+    v.page
+        && match id {
+            ViewId::Live(no) => v.open == Some(no),
+            ViewId::Saved(id) => v.saved.as_ref().is_some_and(|v| v.id == id),
+        }
+}
+
 /// Goes to a place of this project. A pane is beside a conversation: without one on screen, the orchestrator comes first.
 pub(super) fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
+    let views = std::mem::take(&mut s.views.page);
     match tool {
         Tool::Inbox => {
             crate::board::leave(s);
@@ -584,7 +601,7 @@ pub(super) fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
             s.home = false;
         }
         Tool::Shelf(shelf) => crate::files::open(s, tx.clock(), shelf),
-        Tool::Board if s.inbox || s.files.shelf.is_some() => {
+        Tool::Board if views || s.inbox || s.files.shelf.is_some() => {
             crate::board::open(s, tx.clock(), project.into())
         }
         // Its card is over it.
@@ -594,7 +611,7 @@ pub(super) fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
         }
         Tool::Board => crate::board::open(s, tx.clock(), project.into()),
         Tool::Pane(pane) => {
-            if s.model.open.is_none() || crate::panel::covered(s) {
+            if views || s.model.open.is_none() || crate::panel::covered(s) {
                 project::open(s, tx.clock(), project);
                 crate::panel::show(s, pane);
             } else {
@@ -657,6 +674,7 @@ fn draw(
             let words = match part {
                 Part::Code => "side-code",
                 Part::Docs => "side-docs",
+                Part::Views => "view-title",
                 Part::Talks => "side-talks",
             };
             if *part == Part::Talks {
@@ -669,6 +687,28 @@ fn draw(
             TreeRow {
                 calls: (*waits > 0).then(|| waits.to_string()),
                 ..TreeRow::new(Of::Place(icon), words)
+            }
+        }
+        Row::View {
+            id,
+            title,
+            works,
+            failed,
+            ..
+        } => {
+            let icon = match id {
+                ViewId::Live(_) => "globe-simple",
+                ViewId::Saved(..) => "list-checks",
+            };
+            let sign = match (works, failed) {
+                (true, _) => Some((Sign::Working, "view-agent")),
+                (_, true) => Some((Sign::Dot(Tone::Danger), "view-step-failed")),
+                _ => None,
+            };
+            said.extend(sign.as_ref().map(|(_, words)| i.t(words)));
+            TreeRow {
+                sign: sign.map(|s| s.0),
+                ..TreeRow::new(Of::Place(icon), title.clone())
             }
         }
         Row::Section {
@@ -845,6 +885,8 @@ fn draw(
             let group = of.starts_with("section-");
             let words = if group {
                 "rune-group-empty"
+            } else if of == crate::tree::PART_VIEWS {
+                "view-part-none"
             } else {
                 "set-connect-sessions-none"
             };
@@ -876,6 +918,11 @@ fn wired(e: El, line: &Row, key: String) -> El {
         let (tool, project) = (*tool, project.clone());
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
         return e.on_press(move |s: &mut State, tx: &mut Tx| go_to(s, tx, tool, &project));
+    }
+    if let Row::View { id, .. } = line {
+        let id = *id;
+        let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
+        return e.on_press(move |s: &mut State, tx: &mut Tx| views::show(s, tx.clock(), id));
     }
     if let Row::Part { .. } = line {
         let of = key.clone();

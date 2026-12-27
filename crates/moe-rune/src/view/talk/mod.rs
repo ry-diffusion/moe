@@ -35,6 +35,7 @@ mod words;
 pub(crate) use acts::typed;
 pub(super) use acts::{find_bar, over};
 pub(super) use artifact::icon_of as artifact_icon;
+pub(super) use items::saved_view;
 use steps::Goes;
 pub(super) use steps::{run_body, slots_of, whole};
 pub(super) use words::{Known, file_size};

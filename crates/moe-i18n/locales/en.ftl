@@ -3100,6 +3100,7 @@ projects-issues-calls = { $n ->
 }
 projects-docs = Documents
 projects-docs-about = Decisions, specs, plans and the logbook
+projects-views-about = Open pages and saved tests
 projects-settings-about = Agents, limits, rules and machine
 nav-search = Search
 nav-up = Back
@@ -3210,5 +3211,7 @@ view-untitled = Untitled
 view-agent = the agent is using it
 view-person = you are using it
 view-all = All views
+view-part-none = No Views yet
+view-open-talk = Open the conversation
 view-type = Type in the page
 view-erase = Delete

@@ -57,7 +57,9 @@ pub(crate) fn project(s: &State) -> Option<String> {
         let here = row.and_then(|r| match r {
             Row::Project { path, .. } => Some(path.clone()),
             Row::Session { project, .. } => project.clone(),
-            Row::Workers { project, .. } | Row::Tool { project, .. } => Some(project.clone()),
+            Row::Workers { project, .. }
+            | Row::Tool { project, .. }
+            | Row::View { project, .. } => Some(project.clone()),
             _ => None,
         });
         let open = s.model.open.as_deref().and_then(|id| s.model.session(id));

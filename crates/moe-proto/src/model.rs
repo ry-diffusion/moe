@@ -140,6 +140,9 @@ pub struct SessionPlace {
     /// Unix seconds of when the answer being written started.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_started: Option<i64>,
+    /// How many Views its agent saved in it. Another number is the sign to ask for `ListSavedViews` again.
+    #[serde(default, skip_serializing_if = "none_yet")]
+    pub views: u32,
 }
 
 /// The board's lanes (`board_move.lane`).
@@ -380,4 +383,8 @@ impl FromIterator<(String, String)> for Answers {
     fn from_iter<I: IntoIterator<Item = (String, String)>>(it: I) -> Self {
         Answers(it.into_iter().map(|(q, a)| (q, Choice::One(a))).collect())
     }
+}
+
+fn none_yet(n: &u32) -> bool {
+    *n == 0
 }

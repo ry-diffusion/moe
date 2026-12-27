@@ -12,11 +12,11 @@ use moe_kit::button::small;
 use moe_kit::controls::Tone;
 use moe_kit::talk::{self as look, Going, Word};
 use moe_kit::{LINE, PICTURE_H, RULE, SP_1, SP_2, board, icons};
-use moe_proto::{Command, Item};
+use moe_proto::{Command, Item, SavedView};
 use rune::{El, Tx, col, el, row, text};
-use rune_kit::ButtonVariant;
+use rune_kit::{ButtonVariant, Kit};
 
-use super::words::{Sent, copy, file_of, markdown, opens, pictures, sent};
+use super::words::{Sent, copy, file_of, markdown, opens_in, pictures, sent};
 use super::{Talk, acts, artifact, going_of, plain, steps, thought, turn};
 use crate::app::State;
 use crate::model::Event;
@@ -294,10 +294,47 @@ pub(super) fn trouble(t: Talk<'_>, at: usize, said: &str) -> El {
     )
 }
 
-/// A View: how its checks went, who says so, and the steps with their pictures.
+/// A View in the conversation it was saved in.
 fn recorded(t: Talk<'_>, at: usize, title: &str, by: &str, when: u64, steps: &[ViewStep]) -> El {
-    let (k, i) = (t.k, t.i());
-    let count = |ok| steps.iter().filter(|s| s.ok == Some(ok)).count();
+    let steps = steps.iter().map(|s| {
+        let picture = s.picture.as_ref().map(Picture::of);
+        (s.label.as_str(), picture, s.ok)
+    });
+    let steps: Vec<_> = steps.collect();
+    let room = |p: &Picture| t.c.size_of(p);
+    let key = format!("view-{at}");
+    let (head, cells) = view_parts(t.s, t.k, &key, by, when, &steps, &room);
+    let (chips, said) = head;
+    look::view(t.k, title.to_string(), chips, said, look::strip(key, cells))
+}
+
+/// One an agent saved, by itself: every step in sight.
+pub(in crate::view) fn saved_view(s: &State, k: &Kit, v: &SavedView) -> El {
+    let steps = v.steps.iter().map(|s| {
+        let picture = s.picture.clone().map(Picture::Content);
+        (s.label.as_str(), picture, s.ok)
+    });
+    let steps: Vec<_> = steps.collect();
+    let (head, cells) = view_parts(s, k, "view-step", &v.by, v.at, &steps, &|_| None);
+    let (chips, said) = head;
+    look::view(k, v.title.clone(), chips, said, look::wrapped(cells))
+}
+
+/// What was done, its picture, and whether it passed.
+type StepOf<'a> = (&'a str, Option<Picture>, Option<bool>);
+
+/// How the checks of a View went, who says so, and the steps with their pictures.
+fn view_parts(
+    s: &State,
+    k: &Kit,
+    key: &str,
+    by: &str,
+    when: u64,
+    steps: &[StepOf<'_>],
+    room: &dyn Fn(&Picture) -> Option<[u32; 2]>,
+) -> ((Vec<El>, String), Vec<El>) {
+    let i = &s.i18n;
+    let count = |ok| steps.iter().filter(|s| s.2 == Some(ok)).count();
     let of = |key: &str, n: usize| i.ta(key, &[("n", n.into())]);
     let chip =
         |drawn, key, n: usize, tone| (n > 0).then(|| board::chip(k, Some(drawn), of(key, n), tone));
@@ -316,13 +353,13 @@ fn recorded(t: Talk<'_>, at: usize, title: &str, by: &str, when: u64, steps: &[V
         Some(date) => format!("{said} · {date}"),
         None => said,
     };
-    let cells = steps.iter().enumerate().map(|(n, step)| {
-        let label = format!("{}. {}", n + 1, step.label);
-        let shown = step.picture.as_ref().map(|p| {
-            let key = format!("view-{at}-{n}");
-            opens(t, key, &Picture::of(p), &label, PICTURE_H)
+    let cells = steps.iter().enumerate().map(|(n, (words, picture, ok))| {
+        let label = format!("{}. {words}", n + 1);
+        let shown = picture.as_ref().map(|p| {
+            let which = format!("{key}-{n}");
+            opens_in(s, k, which, p, &label, room(p), PICTURE_H)
         });
-        let ok = step.ok.map(|ok| {
+        let ok = ok.map(|ok| {
             let word = if ok {
                 "view-step-passed"
             } else {
@@ -332,13 +369,8 @@ fn recorded(t: Talk<'_>, at: usize, title: &str, by: &str, when: u64, steps: &[V
         });
         look::view_step(k, shown, label, ok)
     });
-    look::view(
-        k,
-        title.to_string(),
-        chips.into_iter().chain([all]).flatten().collect(),
-        said,
-        look::strip(format!("view-{at}"), cells.collect()),
-    )
+    let chips = chips.into_iter().chain([all]).flatten().collect();
+    ((chips, said), cells.collect())
 }
 
 /// The files the agent gave: the pictures first, then the others as cards. A picture that did not come is a card like the rest.

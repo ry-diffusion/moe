@@ -5,36 +5,36 @@ use moe_kit::beside as look;
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::icons;
-use moe_kit::{BAR_H, TOUCH_SLOP, Width, above, width};
-use moe_proto::{Command, ViewAct, ViewDriver, ViewInfo};
+use moe_kit::{TOUCH_SLOP, Width, bar_h, width};
+use moe_proto::{Command, SavedView, ViewAct, ViewDriver, ViewInfo};
 use rune::{El, Icon, Key, Phase, PointerKind, SurfaceFit, Tx, col, el};
 use rune_kit::{IconButton, Kit, TextInput};
 
 use super::conversation::{bar_of, framed};
 use crate::app::State;
+use crate::model::Event;
+use crate::talk::Picture;
+use crate::tree::{ViewId, live_in};
 use crate::views as act;
 
 /// The part that has the keyboard.
 const SCREEN: &str = "view-screen";
 
 pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let bar = (width(k) != Width::Compact).then(|| bar_of(s, k, layer, Vec::new(), Vec::new()));
-    let inside = match s.views.info() {
-        Some(view) => one(s, k, view),
-        None => list(s, k),
+    let bar = bar_of(s, k, layer, Vec::new(), Vec::new());
+    let inside = match (s.views.info(), &s.views.saved) {
+        (Some(view), _) => one(s, k, view),
+        (_, Some(view)) => saved(s, k, view),
+        _ => list(s, k),
     };
     let body = col()
         .key("views-body")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .pt(if width(k) == Width::Compact {
-            above(k)
-        } else {
-            BAR_H
-        })
+        .pt(bar_h(k))
         .child(inside);
-    framed(s, k, "views", bar.unwrap_or_else(col), body)
+    framed(s, k, "views", bar, body)
 }
 
 fn name(s: &State, view: &ViewInfo) -> String {
@@ -62,14 +62,60 @@ fn about(s: &State, view: &ViewInfo) -> String {
     all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
+/// One an agent saved, with the way to the conversation it was saved in.
+fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
+    let i = &s.i18n;
+    let all = IconButton::new(&icons::COLUMNS)
+        .label(i.t("view-all"))
+        .on_press(|s: &mut State| s.views.saved = None);
+    let all = quiet_icon(k, "view-list", all).help(i.t("view-all"));
+    let of = view.session_id.clone();
+    let talk = small(k, "view-talk", i.t("view-open-talk"), |b| {
+        b.on_press(move |s: &mut State, tx: &mut Tx| {
+            s.send(tx.clock(), Event::Open(of.clone()));
+        })
+    });
+    let inside = col()
+        .w_full()
+        .child(look::bar("view-saved-bar", vec![all, talk]))
+        .child(look::lines(vec![super::talk::saved_view(s, k, view)]));
+    look::scrolls("view-saved-page", inside)
+}
+
+/// Of the project of the list, or of all of them when it is of all.
 fn list(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
     let title = look::part(k, i.t("view-title"), None);
-    if s.views.list.is_empty() {
+    let m = &s.model;
+    let live: Vec<&ViewInfo> = match m.focused() {
+        Some(of) => live_in(&s.views.list, m.listed(), m.grouped(), of).collect(),
+        None => s.views.list.iter().collect(),
+    };
+    let saved = m.saved_views();
+    if live.is_empty() && saved.is_empty() {
         let none = empty(k, "views-none", &icons::LAPTOP, i.t("view-none"), None);
         return col().w_full().child(title).child(none);
     }
-    let rows = s.views.list.iter().map(|view| {
+    let kept = saved.iter().map(|view| {
+        let id = ViewId::Saved(view.id);
+        let failed = view.steps.iter().filter(|s| s.ok == Some(false)).count();
+        let talk = m.session(&view.session_id).map(|t| t.title.clone());
+        let steps = i.ta("view-steps", &[("n", view.steps.len().into())]);
+        let failed = (failed > 0).then(|| i.ta("view-failed", &[("n", failed.into())]));
+        let about = [talk, Some(steps), failed].into_iter().flatten();
+        let row_of = ListRow {
+            title: view.title.clone(),
+            detail: Some(about.collect::<Vec<_>>().join(" · ")),
+            ..ListRow::default()
+        };
+        let key = format!("view-saved-{}", view.id);
+        let first = view.steps.iter().find_map(|s| s.picture.clone());
+        let first = first.and_then(|p| s.images.get(&Picture::Content(p)));
+        let row_of = list_row(k, "views", &key, row_of)
+            .on_press(move |s: &mut State, tx: &mut Tx| act::show(s, tx.clock(), id));
+        look::small_view(k, first, row_of)
+    });
+    let rows = live.into_iter().map(|view| {
         let no = view.view;
         let row_of = ListRow {
             title: name(s, view),
@@ -80,7 +126,7 @@ fn list(s: &State, k: &Kit) -> El {
             .on_press(move |s: &mut State| s.views.open = Some(no));
         look::small_view(k, s.views.thumbs.get(&no), row_of)
     });
-    let rows = rows.collect();
+    let rows = rows.chain(kept).collect();
     let all = col().w_full().child(title).child(look::lines(rows));
     look::scrolls("views-list", all)
 }

@@ -1173,6 +1173,12 @@ pub fn strip(key: String, pictures: Vec<El>) -> El {
         .children(pictures)
 }
 
+/// The same, all in sight: as many side by side as fit.
+pub fn wrapped(pictures: Vec<El>) -> El {
+    let all = row().w_full().min_w(0.0).flex_wrap().items_start();
+    all.gap(SP_4).children(pictures)
+}
+
 /// A recording of what was tried: its title, how the checks went, who says so, and the steps.
 pub fn view(k: &Kit, title: String, chips: Vec<El>, said: String, steps: El) -> El {
     let title = text(title)

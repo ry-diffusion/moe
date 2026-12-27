@@ -204,6 +204,35 @@ pub struct ProjectFiles {
     pub more: bool,
 }
 
+/// `ListSavedViews`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedViews {
+    pub views: Vec<SavedView>,
+}
+
+/// What an agent tried and saved (`view_save`), in the conversation it is in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SavedView {
+    pub id: i64,
+    pub session_id: String,
+    pub title: String,
+    pub by: String,
+    /// Unix seconds.
+    pub at: u64,
+    pub steps: Vec<SavedStep>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SavedStep {
+    pub label: String,
+    /// The SHA-256 of its picture, for `GetBlob`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// Passed, failed, or not a check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+}
+
 /// `ListWorktrees`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Worktrees {
