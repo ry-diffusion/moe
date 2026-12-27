@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "central/page/index.html"
+        ],
+        "createdAt": "2026-12-27T20:22:49.982Z",
+        "reason": "agent decided: .phone in site.css insets its text by clamp(28px,6vw,88px) on top and clamp(20px,6vw,88px) at the sides; only its bottom is 0, so that the two phones are cut by the edge"
+      }
+    ]
+  }
+}
