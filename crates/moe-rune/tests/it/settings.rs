@@ -1121,15 +1121,18 @@ fn the_other_moes_on_the_line_of_the_first_are_opened_through_it() {
     click(&mut rt, "computers");
     run(&mut rt, 0.3);
     assert!(says(&rt, "desconectado"));
-    click(&mut rt, "connection-1");
+    assert!(get(&rt, "connection-1").is_some_and(|e| e.disabled));
+    rt.click("connection-1");
+    run(&mut rt, 0.3);
     assert_eq!((laptop.connected(), hub.connected()), (1, 2));
+    rt.update(|s, _| s.surface = None);
     hub.away("d-1", false);
     run(&mut rt, 25.0);
     click(&mut rt, "computers");
     run(&mut rt, 0.3);
-    assert!(get(&rt, "connection-1").is_some() && !says(&rt, "desconectado"));
-    click(&mut rt, "computers");
-    run(&mut rt, 0.3);
+    assert!(get(&rt, "connection-1").is_some_and(|e| !e.disabled));
+    assert!(!says(&rt, "desconectado"));
+    rt.update(|s, _| s.surface = None);
     // It went away: the list is asked for again.
     hub.on_the_line(&[]);
     run(&mut rt, 25.0);
