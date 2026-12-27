@@ -282,9 +282,10 @@ mod tests {
         let waker: Waker = Arc::new(|| {});
         let mut running = Running::No;
         let data = moe_tmp::TempPath::dir("moe-person-engine");
-        let start = || {
-            let program = data.path().join("no-such-engine");
-            Ok((program, person(data.path(), data.path())))
+        let path = data.path().to_path_buf();
+        let start = move || {
+            let program = path.join("no-such-engine");
+            Ok((program, person(&path, &path)))
         };
         assert!(matches!(engine(&mut running, start, &waker), Ok(None)));
         let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
