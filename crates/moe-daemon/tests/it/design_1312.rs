@@ -1,6 +1,6 @@
 //! Card MOE-1312 (ADR 0196): a project's `.figcraft` in FigCraft's web page. FigCraft itself is stood in for: its page by a few files, its
-//! server by a script that answers `files add` and `links create` as it does and by a socket of this test on the server's port, and its
-//! command line by a script that answers as its MCP does. Nothing is downloaded and no real Moe is opened.
+//! server by a script that answers `files add` and `links create` as it does and by a socket of this test on the server's port. Nothing is
+//! downloaded and no real Moe is opened.
 
 #![allow(clippy::result_large_err)] // tungstenite's own refusal
 
@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use moe_daemon::auth::{Actor, Auth, AuthConfig, system_clock};
-use moe_daemon::design::install::{CLI, SERVER, VERSION, WEB_FILES};
+use moe_daemon::design::install::{SERVER, VERSION, WEB_FILES};
 use moe_daemon::policy::Scope;
 use moe_daemon::remote::Remote;
 use moe_host::hub::Hub;
@@ -85,24 +86,6 @@ case "$1 $2" in
 esac
 "#,
                 calls = calls.display()
-            ),
-        );
-        // It joins at the third look, and only then saves the file: before that it would be an empty document.
-        script(
-            &data.join(VERSION).join(CLI),
-            &format!(
-                r#"looks=0
-while read -r line; do
-  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-  case "$line" in
-  *collab.peers*) looks=$((looks+1)); if [ $looks -ge 3 ]; then s=live; else s=connecting; fi
-    text="{{\\\"status\\\":\\\"$s\\\",\\\"document\\\":1,\\\"syncing\\\":true}}" ;;
-  *save_file*) to=$(printf '%s' "$line" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p'); if [ $looks -ge 3 ]; then printf '{AFTER}' > "$to"; else printf '' > "$to"; fi; text=null ;;
-  *) text=null ;;
-  esac
-  printf '{{"jsonrpc":"2.0","id":%s,"result":{{"content":[{{"text":"%s"}}]}}}}\n' "$id" "$text"
-done
-"#
             ),
         );
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -329,11 +312,15 @@ fn only_a_figcraft_file_inside_a_known_project_opens() {
 }
 
 #[test]
-fn a_save_waits_for_the_editor_and_never_writes_over_a_file_that_changed() {
+fn a_save_is_what_the_page_has_and_never_goes_over_a_file_that_changed() {
     let rig = Rig::new("save");
+    let pages = Arc::new(Pages::default());
+    let views = moe_daemon::views::Views::new(Box::new(Browser(Some(pages.clone()))));
+    rig.remote.set_views(views.clone());
     let token = &rig.control.1;
     assert_eq!(rig.save(token, false).unwrap_err().reason, Some(Reason::NothingToChange), "never opened");
-    rig.open(token, "design/app.figcraft", true).unwrap();
+    // Nobody looked at it yet: its page opens to be asked.
+    as_view(&rig, token);
     assert_eq!(std::fs::read(rig.file()).unwrap(), BEFORE, "opening writes nothing");
     assert_eq!(rig.save(token, false).unwrap(), "design/app.figcraft");
     assert_eq!(std::fs::read_to_string(rig.file()).unwrap(), AFTER);
@@ -379,9 +366,9 @@ fn the_page_is_sandboxed_and_is_a_closed_set() {
     assert_eq!(rig.http("POST /view/design/").0, 404);
 }
 
-/// The engine as far as a view of a design goes: what it was told to open.
+/// The engine as far as a view of a design goes: what it was told to open, and what its page answers when it is asked for the file.
 #[derive(Default)]
-struct Pages(std::sync::Mutex<Vec<String>>);
+struct Pages(std::sync::Mutex<Vec<String>>, std::sync::Mutex<Option<String>>);
 
 impl moe_daemon::views::Engine for Pages {
     fn gone(&self) -> bool {
@@ -394,6 +381,21 @@ impl moe_daemon::views::Engine for Pages {
     }
     fn at(&self, _: u64) -> Option<(String, String)> {
         Some(("http://127.0.0.1/the-address".into(), "FigCraft".into()))
+    }
+    fn run(&self, _: u64, body: &str) -> u64 {
+        let file = base64::engine::general_purpose::STANDARD.encode(AFTER);
+        let said = match body.split_once(".slice(") {
+            None => format!("[{},\"\"]", file.len()),
+            Some((_, part)) => {
+                let (from, to) = part.trim_end_matches(");").split_once(", ").unwrap();
+                file[from.parse().unwrap()..to.parse::<usize>().unwrap().min(file.len())].into()
+            }
+        };
+        *self.1.lock().unwrap() = Some(said);
+        1
+    }
+    fn ran(&self, _: u64, _: u64) -> Option<String> {
+        self.1.lock().unwrap().take()
     }
     fn size(&self, _: u64, _: moe_engine::wire::Size) {}
     fn input(&self, _: u64, _: moe_engine::wire::Input) {}
@@ -542,5 +544,10 @@ fn a_real_design_is_drawn_in_a_view() {
         }
     }
     shows("joined", 4);
+    // What the page gives is the design: a file of FigCraft's, about as large as the one that was opened.
+    let (was, bytes) = (std::fs::metadata(rig.file()).unwrap().len(), views.saved(&rig.project(), "design/app.figcraft").unwrap().unwrap());
+    println!("saved: {} bytes, of {was}", bytes.len());
+    std::fs::write(out.join("saved.figcraft"), &bytes).unwrap();
+    assert!(bytes.len() as u64 > was / 2);
     views.shutdown();
 }

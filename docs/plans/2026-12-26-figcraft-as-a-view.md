@@ -198,7 +198,7 @@ Built since: the View itself (step 3), without an iframe. The engine of the Host
 
 So the page of a View is `?control`, with a script of ours that Moe serves in it (`IN` in `moe-daemon/src/design/mod.rs`): it runs `collab.join`, which does not ask, and closes the empty "Untitled". It took a file to the screen in 1.5 s on a Mac.
 
-Saving does not need `figcraft-cli` (122 of the 144 MB) while a View has the file open: `captureDownloads`, `file.save` and `readFile` give the bytes. Card MOE-1355.
+Saving does not need `figcraft-cli` (122 of the 144 MB that were downloaded): `file.saveAs {data: true}` gives the file in base64. Moe asks the page of the View for it (`Views::saved`), and opens the page when it sleeps. The program is not downloaded any more. Card MOE-1355.
 
 ## Decisions that are the person's
 
