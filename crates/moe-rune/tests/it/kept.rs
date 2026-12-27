@@ -138,6 +138,33 @@ fn a_tab_and_a_result_open_from_the_list_of_their_project() {
     assert!(!rt.state.views.page, "the conversation it was saved in");
 }
 
+/// Card MOE-1354: a result goes only after a question, and leaves every list; no is no.
+#[test]
+fn a_result_is_deleted_after_a_question() {
+    let mut rt = opened(|_| ());
+    click(&mut rt, &format!("rail-{A}"));
+    let ids = |rt: &Runtime<State>| {
+        let all = rt.state.model.saved_views().iter();
+        all.map(|v| v.id).collect::<Vec<_>>()
+    };
+    let had = ids(&rt);
+    let show = |rt: &mut Runtime<State>| {
+        let id = moe_rune::tree::ViewId::Saved(had[0]);
+        rt.update(|s, tx| moe_rune::views::show(s, tx.clock(), id));
+        run(rt, 0.5);
+        click(rt, "view-remove");
+    };
+    show(&mut rt);
+    assert!(there(&rt, "doubt-yes"));
+    click(&mut rt, "doubt-no");
+    assert!(ids(&rt) == had && there(&rt, "view-saved-page"));
+    show(&mut rt);
+    click(&mut rt, "doubt-yes");
+    assert_eq!(ids(&rt), had[1..]);
+    assert!(!there(&rt, "view-saved-page") && there(&rt, "results-list"));
+    assert!(!there(&rt, &format!("view-saved-{}", had[0])));
+}
+
 /// A new tab asks for its address, says what it does not open, and is looked at when it is there.
 #[test]
 fn a_new_tab_opens_at_the_address_that_is_typed() {

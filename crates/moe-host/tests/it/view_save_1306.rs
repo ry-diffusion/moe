@@ -67,6 +67,14 @@ fn view_save_puts_a_view_in_the_chat_and_refuses_who_it_cannot_prove() {
     assert_eq!(got.steps.iter().map(|s| (s.label.as_str(), s.ok)).collect::<Vec<_>>(), [("open", Some(true)), ("type", None)]);
     assert!(views(std::path::Path::new("/elsewhere")).is_err(), "a folder that is no project says nothing");
 
+    // MOE-1354: the person takes it away; the conversation keeps what the agent said, and the lists hear of it by another number.
+    let count = || h.test_read("count", |h| h.sessions.iter().find(|s| s.key == "view-key").map(|s| s.tests_kept)).unwrap();
+    let (before, gone) = (count(), Command::RemoveSavedView { project: root.display().to_string(), id: view.id });
+    assert!(matches!(futures::executor::block_on(board_command(&h, &gone)), Ok(Reply::Ack)));
+    assert!(matches!(views(&root), Ok(Reply::SavedViews(SavedViews { views })) if views.is_empty()));
+    assert!(futures::executor::block_on(board_command(&h, &gone)).is_err(), "it is gone already");
+    assert!(count() != before && items(&h).len() == 1);
+
     let (_bot, h) = start(&root, "bot");
     assert!(save(&h, "view-key", call).unwrap_err().contains("cannot record a View"));
     assert!(items(&h).is_empty());

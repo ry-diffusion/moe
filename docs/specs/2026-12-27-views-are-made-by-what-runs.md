@@ -36,6 +36,8 @@ In all of them:
 
 `+` still opens a page by its address.
 
+When a program makes a page, Moe says so once, with a button to open it. If the computer does not have the browser yet, the button downloads it: what is missing is asked for where and when it is needed, with its size, and nothing is downloaded before the press (the person, 2026-12-27: "pq n faz o app pedir qnd alguem criar a view?"). The page of that View and the page of a new tab ask the same. When the browser is there the page opens by itself. What already ran when Moe opened is not news.
+
 What tests and agents keep (`view_save`, `moe browser test`) is a result, not a View. It is under **Results**, and only when there is some.
 
 ## What it does not do
@@ -71,4 +73,3 @@ What is left for each: the second needs the socket of `moe view run` and the cra
 
 - Should an iOS Simulator that is booted be a View by itself, or only when an agent or a task starts an app on it?
 - Is it right that a View is in the project of what started it, and in no other?
-- When the browser engine is not installed on the computer, the line is there and opening it says what is missing. Is that better than no line?

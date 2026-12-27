@@ -488,6 +488,11 @@ pub(in crate::view) fn doubt(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f
             i.ta("res-remove-body", &[("card", code.as_str().into())]),
             "res-remove",
         ),
+        Some(Doubt::Forget { title, .. }) => (
+            "view-remove-title",
+            i.ta("view-remove-body", &[("title", title.as_str().into())]),
+            "view-remove",
+        ),
         None => ("res-kill-title", String::new(), "res-kill"),
     };
     let ask = session::Ask {

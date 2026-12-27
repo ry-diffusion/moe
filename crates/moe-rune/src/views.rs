@@ -459,7 +459,7 @@ fn pictures(s: &mut State, now: f64) -> bool {
 }
 
 /// Shows one, over whatever is on screen.
-pub(crate) fn show(s: &mut State, now: f64, id: ViewId) {
+pub fn show(s: &mut State, now: f64, id: ViewId) {
     let saved = s.model.saved_views().iter();
     let (open, saved) = match id {
         ViewId::Live(no) => (Some(no), None),

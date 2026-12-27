@@ -1030,6 +1030,12 @@ impl Db {
         Ok(self.conn.query_row(&format!("{VIEW_SELECT} WHERE project = ?1 AND id = ?2"), params![project, id], view_row).optional()?)
     }
 
+    /// Takes one away, and says whose session it was of. Its pictures go with the next [`Db::gc_blobs`], unless something else has them.
+    pub fn view_delete(&self, project: &str, id: i64) -> Result<Option<String>> {
+        let sql = "DELETE FROM views WHERE project = ?1 AND id = ?2 RETURNING session_key";
+        Ok(self.conn.query_row(sql, params![project, id], |r| r.get(0)).optional()?)
+    }
+
     pub fn watcher_delete(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM watchers WHERE id = ?1", [id])?;
         Ok(())
@@ -3048,6 +3054,11 @@ mod tests {
         assert_eq!(all.iter().map(|v| (v.ran, v.commit.as_str())).collect::<Vec<_>>(), [(true, "b2"), (false, "")]);
         assert_eq!(db.view("/p", all[0].id).unwrap().as_ref(), Some(&all[0]));
         assert_eq!(db.view("/other", all[0].id).unwrap(), None);
+        // Card MOE-1354: the person takes one away, of this project and only that one.
+        assert_eq!(db.view_delete("/other", all[0].id).unwrap(), None);
+        assert_eq!(db.view_delete("/p", all[0].id).unwrap().as_deref(), Some("s1"));
+        assert_eq!(db.views_of("/p", 9).unwrap(), all[1..]);
+        assert!(db.referenced_hashes().unwrap().contains(&hash), "another one has the same picture");
     }
 
     /// Card #745: a card keeps the worker model it was added with, can change or clear it, and an old card has none.

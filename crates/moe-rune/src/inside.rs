@@ -85,6 +85,12 @@ pub enum Doubt {
         card: i64,
         code: String,
     },
+    /// A result that is kept.
+    Forget {
+        project: String,
+        id: i64,
+        title: String,
+    },
 }
 
 impl Doubt {
@@ -98,6 +104,7 @@ impl Doubt {
                 lane: None,
             },
             Doubt::Remove { card, .. } => Command::RemoveWorktree { card },
+            Doubt::Forget { project, id, .. } => Command::RemoveSavedView { project, id },
         }
     }
 }
@@ -111,6 +118,10 @@ pub(crate) fn ask(s: &mut State, doubt: Doubt) {
 pub(crate) fn yes(s: &mut State, now: f64) {
     s.surface = None;
     if let Some(doubt) = s.inside.doubt.take() {
+        // Its page has nothing to show any more: the list is behind it.
+        if matches!(doubt, Doubt::Forget { .. }) {
+            s.views.saved = None;
+        }
         s.send(now, Event::Write(doubt.command()));
     }
 }

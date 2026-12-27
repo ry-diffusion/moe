@@ -531,6 +531,7 @@ fn panel_control(session: &str) -> Vec<Command> {
         Command::GetBlastRadius { session_id: id() },
         Command::EndProcess { pid: 1, name: "init".into() },
         Command::RemoveWorktree { card: -1 },
+        Command::RemoveSavedView { project: project(), id: -1 },
         Command::GetDesign { project: project(), doc: None },
         Command::RenderDesign { project: project(), doc: "1".into(), frame: 1, scale: 1. },
         Command::GetDesignLayers { project: project(), doc: "1".into(), frame: 1 },

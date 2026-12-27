@@ -72,6 +72,7 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::ListWorktrees { .. }
             | Command::ListSavedViews { .. }
             | Command::GetSavedView { .. }
+            | Command::RemoveSavedView { .. }
             | Command::SetBaseBranch { .. }
             | Command::MigrateSessions { .. }
             | Command::GetGithubBoard { .. }
@@ -354,6 +355,17 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             let dir = on(h, move |h| h.listed(&project)).await?;
             let row = crate::store::read_async("saved view", move |db| db.view(&project_key(&dir), id)).await.flatten();
             row.map(|v| SavedSteps { steps: crate::saved_views::steps(&v) }.into()).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::ViewNotFound, "that View is not kept any more"))
+        }
+        Command::RemoveSavedView { project, id } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let of = crate::store::call("remove view", move |db| db.view_delete(&project_key(&dir), id)).await.flatten();
+            let key = of.ok_or_else(|| refuse(ErrorCode::NotFound, Reason::ViewNotFound, "that View is not kept any more"))?;
+            // Another number is how every list hears of it.
+            on(h, move |h| {
+                h.sessions.iter_mut().filter(|s| s.key == key).for_each(|s| s.tests_kept += 1);
+                Ok(Reply::Ack)
+            })
+            .await
         }
         Command::FindSymbols { project, query } => {
             let dir = on(h, move |h| h.listed(&project)).await?;

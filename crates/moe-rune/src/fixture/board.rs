@@ -238,6 +238,7 @@ pub(super) struct Sheets {
     watchers: Vec<WatcherView>,
     council: Vec<CouncilDecisionView>,
     rules: String,
+    views: Vec<SavedView>,
 }
 
 /// A command that reads something of a sheet.
@@ -276,6 +277,7 @@ pub(super) fn is_setting(cmd: &Command) -> bool {
             | Command::WatchPr { .. }
             | Command::PauseWatcher { .. }
             | Command::RemoveWatcher { .. }
+            | Command::RemoveSavedView { .. }
             | Command::CouncilOverturn { .. }
     )
 }
@@ -328,6 +330,7 @@ impl Sheets {
                 decision(1, None, 300, "Usar uma biblioteca de datas?", "Não"),
             ],
             rules: "gates = \"cargo test\"\nmin_free_gb = 5\n".into(),
+            views: saved_views(),
         };
         if !empty {
             return sheets;
@@ -341,6 +344,7 @@ impl Sheets {
             watchers: vec![],
             council: vec![],
             rules: String::new(),
+            views: sheets.views,
         }
     }
 
@@ -375,7 +379,7 @@ impl Sheets {
             .into(),
             Command::ListSavedViews { project } => SavedViews {
                 views: if project == PROJECTS[0] {
-                    saved_views()
+                    self.views.clone()
                 } else {
                     Vec::new()
                 },
@@ -487,6 +491,7 @@ impl Sheets {
                 one.state = if *paused { "paused" } else { "watching" }.into();
             }
             Command::RemoveWatcher { id } => self.watchers.retain(|w| w.id != *id),
+            Command::RemoveSavedView { id, .. } => self.views.retain(|v| v.id != *id),
             Command::CouncilOverturn { decision } => {
                 let mut all = self.council.iter_mut();
                 let one = all.find(|d| d.id == *decision && !d.overturned);

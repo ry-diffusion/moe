@@ -179,6 +179,7 @@ pub fn need(c: &Command) -> Need {
         | Command::MeasureDisk
         | Command::EndProcess { .. }
         | Command::RemoveWorktree { .. }
+        | Command::RemoveSavedView { .. }
         | Command::GetDesign { .. }
         | Command::RenderDesign { .. }
         | Command::GetDesignLayers { .. }
@@ -335,6 +336,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ListWorktrees { project }
         | Command::ListSavedViews { project }
         | Command::GetSavedView { project, .. }
+        | Command::RemoveSavedView { project, .. }
         | Command::SetBaseBranch { project, .. }
         | Command::MigrateSessions { project, .. }
         | Command::GetGithubBoard { project }
