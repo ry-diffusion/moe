@@ -386,6 +386,7 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
             lead: Some(drawn(!here(n))),
             head: (n == 0).then(|| i.t("machine-where")),
             on: Some(now),
+            off: crate::connection::away(s, n).then(|| i.t("machine-disconnected")),
             ..Choice::default()
         };
         let act = if now { Act::Nothing } else { Act::Connect(n) };

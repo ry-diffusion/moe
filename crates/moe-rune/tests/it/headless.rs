@@ -289,7 +289,7 @@ fn every_state_is_drawn(of: &str) {
     // What has to be there, with " + " between the parts: the words that only this scene shows are looked at nowhere else.
     let states = [
         ("ready", "3", "session-s0"),
-        ("computers", "3", "connection-2 + Oficina"),
+        ("computers", "3", "connection-2 + Oficina + desconectado"),
         ("conversation", "3", "item-4999"),
         ("view", "3", "Compra com cupom + picture-open-view-1-0"),
         ("card", "3", "card-state + Comentários e atividade"),

@@ -1115,6 +1115,21 @@ fn the_other_moes_on_the_line_of_the_first_are_opened_through_it() {
     assert!(get(&rt, "connection-1").is_some());
     click(&mut rt, "connection-0");
     assert_eq!(hub.connected(), 2);
+    // Off the line for a while (card MOE-1361): it stays there, and is not opened.
+    hub.away("d-1", true);
+    run(&mut rt, 25.0);
+    click(&mut rt, "computers");
+    run(&mut rt, 0.3);
+    assert!(says(&rt, "desconectado"));
+    click(&mut rt, "connection-1");
+    assert_eq!((laptop.connected(), hub.connected()), (1, 2));
+    hub.away("d-1", false);
+    run(&mut rt, 25.0);
+    click(&mut rt, "computers");
+    run(&mut rt, 0.3);
+    assert!(get(&rt, "connection-1").is_some() && !says(&rt, "desconectado"));
+    click(&mut rt, "computers");
+    run(&mut rt, 0.3);
     // It went away: the list is asked for again.
     hub.on_the_line(&[]);
     run(&mut rt, 25.0);

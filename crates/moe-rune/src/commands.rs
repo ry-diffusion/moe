@@ -220,6 +220,7 @@ fn computers(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             key: format!("connection-{n}"),
             label,
             on: Some(n == on),
+            off: crate::connection::away(s, n).then(|| i.t("machine-disconnected")),
             ..Choice::default()
         })
         .collect();

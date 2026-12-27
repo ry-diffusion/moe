@@ -15,6 +15,7 @@ Envelope {
                         id: "d-1",
                         name: "Laptop",
                         since: 1780000000,
+                        away: false,
                     },
                 ],
             },

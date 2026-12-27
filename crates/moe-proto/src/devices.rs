@@ -63,8 +63,11 @@ pub struct Peers {
 pub struct Peer {
     pub id: String,
     pub name: String,
-    /// When it came on the line.
+    /// When it came on the line; of one that is away, when it was last here.
     pub since: i64,
+    /// It is not on the line now, and cannot be opened until it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

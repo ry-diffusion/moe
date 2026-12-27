@@ -272,6 +272,31 @@ fn what_was_left_on_comes_back_at_the_next_start_and_nothing_else_does() {
     unpaired.remote.resume(|_| panic!("it stays off"));
 }
 
+/// Card MOE-1361: with no word of it, a computer whose network was off was just missing from the phone.
+#[test]
+fn a_computer_that_fell_off_the_line_stays_in_the_list_until_it_is_taken_off() {
+    let (hub, phone) = hub();
+    let mut here = open(&hub, "/v1", &phone).unwrap();
+    let mut listed = || match here.ask(1, Command::ListPeers) {
+        Ok(Reply::Peers(p)) => p.peers.into_iter().map(|p| (p.name, p.away)).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert!(listed().is_empty(), "a phone is no computer");
+    let laptop = Moe::new("/laptop");
+    let to = laptop.joins(&hub, "Laptop");
+    assert_eq!(listed(), [("Laptop".into(), false)]);
+    laptop.remote.stop();
+    until("the hub sees it go", || hub.peer("Laptop").is_none());
+    assert_eq!(listed(), [("Laptop".into(), true)]);
+    assert_eq!(open(&hub, &format!("/v1/to/{to}"), &phone).err(), Some(404));
+    // It paired again, and the old pairing is still there: one computer.
+    let again = Moe::new("/laptop").joins(&hub, "Laptop");
+    assert_eq!(listed(), [("Laptop".into(), false)]);
+    hub.remote.revoke(&to).unwrap();
+    hub.remote.revoke(&again).unwrap();
+    until("it was taken off", || listed().is_empty());
+}
+
 #[test]
 fn turning_it_off_closes_what_came_through_and_a_no_opens_nothing() {
     let (hub, phone) = hub();

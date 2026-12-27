@@ -23,6 +23,13 @@ pub(crate) fn why(s: &State, error: &LoadError) -> String {
     }
 }
 
+/// Whether this one was on the line of the first connection and is not now: it cannot be opened.
+pub(crate) fn away(s: &State, n: usize) -> bool {
+    let peers = s.model.peers.shown();
+    let peer = n.checked_sub(1).and_then(|n| peers?.get(n));
+    peer.is_some_and(|p| p.away) && n != s.model.connection
+}
+
 /// What each computer this window opens is called.
 pub(crate) fn names(s: &State) -> Vec<String> {
     let names = s.connections.iter().map(|c| match c.open_host {
@@ -38,16 +45,28 @@ pub(crate) fn computers(s: &State, k: &Kit) -> Option<El> {
         return None;
     }
     let names = names(s);
+    // What is missing is said under them, with what to do about it.
+    let missing = names.iter().enumerate().filter(|(n, _)| away(s, *n));
+    let missing = missing.map(|(n, name)| {
+        let said = s
+            .i18n
+            .ta("computer-away", &[("name", name.as_str().into())]);
+        moe_kit::settings::said(k, said, k.c.text_muted).key(format!("away-{n}"))
+    });
+    let missing: Vec<El> = missing.collect();
     let keys: Vec<String> = (0..names.len())
         .map(|n| format!("connection-{n}"))
         .collect();
     let on = s.model.connection;
     let pick = |s: &mut State, to: usize, tx: &mut Tx| {
-        s.send(tx.clock(), Event::Connect(to));
+        if !away(s, to) {
+            s.send(tx.clock(), Event::Connect(to));
+        }
     };
     let called = s.i18n.t("act-group-connection");
     let all = segments(k, "connections", &called, (&names, &keys), on, false, pick);
-    Some(row().w_full().child(all))
+    let all = row().w_full().child(all);
+    Some(col().w_full().gap(SP_2).child(all).children(missing))
 }
 
 /// What is wrong with the connection. While it connects the skeletons already say that something is on its way.

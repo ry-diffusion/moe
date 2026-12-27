@@ -143,6 +143,9 @@ pub struct DeviceView {
     pub last_addr: Option<String>,
 }
 
+/// The setting with the ids of the devices that are Moes, as a JSON array.
+const MOES: &str = "daemon.moes";
+
 fn view(d: &DeviceRow) -> DeviceView {
     DeviceView { id: d.id.clone(), name: d.name.clone(), scope: Scope::parse(&d.scope).unwrap_or(Scope::Read), created_at: d.created_at, last_seen: d.last_seen, last_addr: d.last_addr.clone() }
 }
@@ -217,6 +220,34 @@ impl Auth {
 
     pub fn devices(&self) -> Vec<DeviceView> {
         self.db().devices().map_or_default(|d| d.iter().map(view).collect())
+    }
+
+    /// The devices that were on the line to be opened through this one (ADR 0192): the Moes of other computers. The last one seen comes first.
+    pub(crate) fn moes(&self) -> Vec<DeviceView> {
+        let ids = self.moe_ids();
+        let mut all = self.devices();
+        all.retain(|d| ids.contains(&d.id));
+        all.sort_by_key(|d| std::cmp::Reverse(d.last_seen));
+        all
+    }
+
+    pub(crate) fn is_a_moe(&self, id: &str) {
+        let mut ids = self.moe_ids();
+        if ids.iter().any(|i| i == id) {
+            return;
+        }
+        // The ones that were taken off are not kept.
+        let known = self.devices();
+        ids.retain(|i| known.iter().any(|d| d.id == *i));
+        ids.push(id.into());
+        if let Err(e) = self.db().set_setting(MOES, &serde_json::json!(ids).to_string()) {
+            tracing::warn!(error = %e, "a computer will not be listed when it is away");
+        }
+    }
+
+    fn moe_ids(&self) -> Vec<String> {
+        let kept = self.db().setting(MOES).ok().flatten();
+        kept.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
     pub fn device_count(&self) -> usize {

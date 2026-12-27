@@ -252,10 +252,20 @@ impl Remote {
         self.offer_slot().as_ref().and_then(Offer::hub)
     }
 
-    /// Who `by` can open from here. A device of another Moe is not told of that one: it came from there.
+    /// Who `by` can open from here, and who it could when they were on the line. A device of another Moe is not told of that one: it came
+    /// from there.
     pub(crate) fn peers(&self, by: &Actor) -> Vec<moe_proto::Peer> {
-        let hub = matches!(by, Actor::Local).then(|| self.offer_slot().as_ref().and_then(Offer::as_peer)).flatten();
-        hub.into_iter().chain(self.links.peers()).collect()
+        let hub = matches!(by, Actor::Local).then(|| self.offer_slot().as_ref().map(Offer::as_peer)).flatten();
+        let mut all = self.links.peers();
+        for d in self.auth.moes() {
+            let name = crate::links::called(&d.name);
+            // A computer that paired again is the same one, under another id.
+            if !all.iter().any(|p| p.id == d.id || p.name == name) {
+                all.push(moe_proto::Peer { id: d.id, name, since: d.last_seen, away: true });
+            }
+        }
+        all.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        hub.into_iter().chain(all).collect()
     }
 
     pub fn through(&self) -> Option<moe_proto::Through> {

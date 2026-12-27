@@ -695,6 +695,7 @@ fn scene_on(s: &mut State, host: &TestHost, open: bool) {
 pub(crate) fn computers(s: &mut State) {
     let host = TestHost::new(Scenario::Ready);
     host.on_the_line(&[("d-1", "Notebook"), ("d-2", "Oficina")]);
+    host.away("d-2", true);
     scene_on(s, &host, false);
     s.goes_through(Box::new(move |_| host.named("").connect));
 }
@@ -958,8 +959,17 @@ impl TestHost {
             id: (*id).into(),
             name: (*name).into(),
             since: 0,
+            away: false,
         };
         self.with(|h| h.peers = all.iter().map(peer).collect());
+    }
+
+    /// The one of this id is not on the line for now, or is again.
+    pub fn away(&self, id: &str, away: bool) {
+        self.with(|h| {
+            let peer = h.peers.iter_mut().find(|p| p.id == id);
+            peer.expect("it was on the line").away = away;
+        });
     }
 
     pub fn named(&self, name: &str) -> Connection {

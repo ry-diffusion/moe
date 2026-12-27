@@ -112,7 +112,8 @@ fn through(s: &State, k: &Kit, of: &RemoteAccess) -> El {
                     } else {
                         "set-through-problem"
                     };
-                    i.ta(id, &[("why", why.as_str().into())])
+                    let machine = m.name.as_str().into();
+                    i.ta(id, &[("why", why.as_str().into()), ("machine", machine)])
                 }
             },
         };

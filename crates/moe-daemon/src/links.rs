@@ -50,6 +50,11 @@ fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The name of the computer of a paired Moe: `moe-daemon devbox` pairs with this before it.
+pub(crate) fn called(device: &str) -> String {
+    device.strip_prefix("Moe on ").unwrap_or(device).to_string()
+}
+
 // ---- the hub -----------------------------------------------------------------------------------------------------------------
 
 /// The Moes that offer themselves through this one.
@@ -85,7 +90,7 @@ pub(crate) struct Way {
 
 impl Links {
     pub fn peers(&self) -> Vec<Peer> {
-        let mut all: Vec<Peer> = hold(&self.0).online.iter().map(|(id, o)| Peer { id: id.clone(), name: o.name.clone(), since: o.since }).collect();
+        let mut all: Vec<Peer> = hold(&self.0).online.iter().map(|(id, o)| Peer { id: id.clone(), name: o.name.clone(), since: o.since, away: false }).collect();
         all.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
         all
     }
@@ -124,8 +129,7 @@ impl Links {
         inner.last += 1;
         let arrival = inner.last;
         // One that was there loses its sender, and its thread ends by that.
-        // `moe-daemon devbox` pairs with this before the name.
-        let name = session.name.strip_prefix("Moe on ").unwrap_or(&session.name).to_string();
+        let name = called(&session.name);
         inner.online.insert(session.device_id.clone(), Online { name, since: moe_db::now(), arrival, ask, alive: alive.clone() });
         (arrival, asked, alive)
     }
@@ -150,6 +154,7 @@ fn heard(ws: &mut Ws) -> Result<Option<Message>, ()> {
 
 /// The line of a Moe that offers itself, on the hub, until one of the two goes. The socket's read timeout is the caller's.
 pub(crate) fn serve_line(mut ws: Ws, session: &Session, links: &Links, stop: &AtomicBool, revalidate: Duration) {
+    session.auth().is_a_moe(&session.device_id);
     let (arrival, asks, alive) = links.arrive(session);
     session.auth().audit_for(session, "link", AuditResult::Ok, Some("open".into()), None);
     tracing::info!(peer = %session.device_id, "another Moe can be opened through this one");
@@ -351,9 +356,9 @@ impl Offer {
         s.hub.as_ref().map(|(addr, token)| WsConfig::new(addr.to_string(), token.clone()))
     }
 
-    pub(crate) fn as_peer(&self) -> Option<Peer> {
+    pub(crate) fn as_peer(&self) -> Peer {
         let s = hold(&self.state);
-        s.hub.is_some().then(|| Peer { id: HUB.into(), name: self.machine.clone(), since: s.since })
+        Peer { id: HUB.into(), name: self.machine.clone(), since: s.since, away: !s.linked }
     }
 
     pub fn through(&self) -> Through {
@@ -422,7 +427,9 @@ pub(crate) fn resume(remote: &Arc<Remote>) {
 fn dial(addr: SocketAddr, path: &str, token: &Secret) -> Result<Ws, Fell> {
     use tungstenite::client::IntoClientRequest as _;
     let lost = |e: String| Fell::Lost(e);
-    let tcp = TcpStream::connect_timeout(&addr, ANSWER_WITHIN).map_err(|e| lost(e.to_string()))?;
+    // `addr` is the near end of an `ssh` that never got through.
+    let no_way = |e: std::io::Error| if e.kind() == ErrorKind::ConnectionRefused { "ssh does not get there".into() } else { e.to_string() };
+    let tcp = TcpStream::connect_timeout(&addr, ANSWER_WITHIN).map_err(|e| lost(no_way(e)))?;
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(ANSWER_WITHIN));
     let _ = tcp.set_write_timeout(Some(STALL));
