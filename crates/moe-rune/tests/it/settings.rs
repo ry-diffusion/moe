@@ -1211,6 +1211,34 @@ fn this_computer_is_opened_through_one_machine_at_a_time_and_only_from_here() {
     assert!(get(&far, &one).is_some_and(|e| e.disabled));
 }
 
+/// Card MOE-1378.
+#[test]
+fn this_computer_goes_into_the_account_that_the_person_types_and_waits_for_their_yes() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::Devices);
+    assert!(get(&rt, "set-account-join").is_some_and(|e| e.disabled));
+    types(&mut rt, "account/address", " https://moe.example.com/ ");
+    click(&mut rt, "set-account-join");
+    let on = Command::OfferThrough {
+        machine: Some("https://moe.example.com".into()),
+    };
+    assert_eq!(host.wrote().last(), Some(&on));
+    assert!(says(&rt, "Confirme no navegador"));
+    assert!(get(&rt, "set-account-open").is_some());
+    // No machine of the list is the way in then.
+    let through = |k: &str| k.starts_with("set-through-");
+    let keys = rt.elements().into_iter().filter_map(|e| e.key);
+    assert!(!keys.into_iter().any(|k| through(&k)));
+    click(&mut rt, "set-account-leave");
+    let off = Command::OfferThrough { machine: None };
+    assert_eq!(host.wrote().last(), Some(&off));
+    assert!(get(&rt, "set-account-join").is_some());
+    let mut far = open_in(remote(&TestHost::new(Scenario::Ready)));
+    go(&mut far, Page::Devices);
+    assert!(get(&far, "set-account-join").is_some_and(|e| e.disabled));
+}
+
 #[test]
 fn on_a_phone_each_control_is_inside_of_its_own_line() {
     for &page in Page::PARTS.iter().flat_map(|(_, pages)| *pages) {

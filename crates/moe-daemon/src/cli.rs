@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use moe_host::central::Central;
+
 use crate::auth::{Actor, AdminError, Auth, AuthConfig, DeviceView, system_clock};
 use crate::net::{self, Config, Role};
 use crate::policy::Scope;
@@ -21,6 +23,27 @@ pub fn audit_file(data_dir: &Path) -> PathBuf {
 pub fn open_auth() -> Result<Arc<Auth>, String> {
     let db = moe_db::Db::open_default().map_err(|e| format!("open the store: {e}"))?;
     Ok(Auth::new(db, system_clock(), AuthConfig::default(), Some(audit_file(&moe_db::data_dir()))))
+}
+
+/// Puts this computer in the person's account at `address`, or takes it off (`off`). The daemon goes on the line, or leaves it, at its next start.
+pub fn account(address: &str, out: &mut impl Write) -> Result<(), String> {
+    let db = moe_db::Db::open_default().map_err(|e| format!("open the store: {e}"))?;
+    let keep = |machine: &str| db.set_setting(crate::remote::THROUGH, machine).map_err(|e| format!("the store: {e}"));
+    let tokens = moe_host::token_store::TokenStore::system(&moe_db::data_dir());
+    let mut say = |words: String| writeln!(out, "{words}").and_then(|()| out.flush()).map_err(|e| e.to_string());
+    if address == "off" {
+        let had = db.setting(crate::remote::THROUGH).ok().flatten().unwrap_or_default();
+        if let Some(central) = Central::parse(&had) {
+            keep("")?;
+            tokens.delete(&central.address()).map_err(|e| e.to_string())?;
+        }
+        return say("This computer is in no account. Restart the daemon, and take the computer off in the page of the account.".into());
+    }
+    let central = Central::parse(address).ok_or("the address is https:// and a host, like https://moe.example.com")?;
+    say(format!("Whoever controls the account at {} will control this computer.", central.address()))?;
+    crate::links::sign_in(&central, &tokens, &|page| println!("Open this in a browser that is signed in, and say yes:\n\n  {page}\n"))?;
+    keep(&central.address())?;
+    say("This computer is in the account. Restart the daemon for it to go on the line.".into())
 }
 
 /// A pairing code as a QR for a terminal: two rows of the code per text row.

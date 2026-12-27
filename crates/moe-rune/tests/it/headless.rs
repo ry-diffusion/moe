@@ -536,7 +536,11 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "file-in-docs/adr/0002-precos.md + O servidor soma",
         ),
-        ("diagram", "3", "Diagramas + stateDiagram-v2 + O que não encaixa"),
+        (
+            "diagram",
+            "3",
+            "Diagramas + stateDiagram-v2 + O que não encaixa",
+        ),
         ("source", "3", "folder-in-docs + files-search"),
         ("docs-empty", "3", "files-pick + docs/plans"),
         ("list", "3", "session-s0"),
@@ -719,6 +723,11 @@ fn every_state_is_drawn(of: &str) {
             "settings-devices",
             "3",
             "Na malha: abre em qualquer aparelho que entra em oficina + Tablet da sala + set-revoke-all + Entra por oficina + set-pair-as-control",
+        ),
+        (
+            "settings-account",
+            "3",
+            "Confirme no navegador + set-account-open + set-account-leave",
         ),
         (
             "settings-connections",

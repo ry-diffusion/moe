@@ -43,6 +43,7 @@ Envelope {
                         linked: true,
                         problem: None,
                         stopped: false,
+                        open: None,
                     },
                 ),
                 paired_there: None,

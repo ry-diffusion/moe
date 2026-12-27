@@ -135,7 +135,12 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
                 }
                 remote
             }
-            None => Remote::headless(auth, hub.clone(), roots),
+            None => {
+                let remote = Remote::headless(auth, hub.clone(), roots);
+                // Only an account, which who has a shell here put it in (`moe-daemon account`).
+                crate::links::resume(&remote);
+                remote
+            }
         }
     });
     if let Ok(remote) = &remote {

@@ -294,6 +294,32 @@ pub fn save_connection(s: &mut State, now: f64) {
     save(s, now, "connection/", Command::EditConnections { edit });
 }
 
+/// The address of the central server, while it is typed.
+pub const ACCOUNT: &str = "account/address";
+
+/// Asks for this computer to be of the person's account. They type the host, as they would in a browser.
+pub fn join_account(s: &mut State, now: f64) {
+    let typed = s.settings.now(ACCOUNT, "").trim().to_string();
+    if typed.is_empty() {
+        return;
+    }
+    let near = typed.starts_with("http://");
+    let host = typed.trim_start_matches("https://").trim_end_matches('/');
+    let machine = Some(if near {
+        typed.clone()
+    } else {
+        format!("https://{host}")
+    });
+    write(s, now, Command::OfferThrough { machine });
+}
+
+/// Opens a page in the person's browser.
+pub fn browse(tx: &mut Tx, page: &str) {
+    if let Err(error) = tx.open_url(page) {
+        tracing::warn!(?error, "the page of the account did not open");
+    }
+}
+
 /// Saves the machine whose fields are open: a new one, or `from` with what was changed.
 pub fn save_machine(s: &mut State, now: f64, from: Option<MachineAddress>) {
     let start = machine(from.as_ref().map(|m| m.name.as_str()));

@@ -26,6 +26,8 @@ pub enum Stream {
     Tcp(TcpStream),
     #[cfg(unix)]
     Unix(UnixStream),
+    /// To the central server (`crate::central`).
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
 }
 
 impl Stream {
@@ -34,6 +36,7 @@ impl Stream {
             Self::Tcp(s) => s.set_read_timeout(wait),
             #[cfg(unix)]
             Self::Unix(s) => s.set_read_timeout(wait),
+            Self::Tls(s) => s.sock.set_read_timeout(wait),
         }
     }
 
@@ -42,6 +45,7 @@ impl Stream {
             Self::Tcp(s) => s.set_write_timeout(wait),
             #[cfg(unix)]
             Self::Unix(s) => s.set_write_timeout(wait),
+            Self::Tls(s) => s.sock.set_write_timeout(wait),
         }
     }
 }
@@ -52,6 +56,7 @@ impl Read for Stream {
             Self::Tcp(s) => s.read(buf),
             #[cfg(unix)]
             Self::Unix(s) => s.read(buf),
+            Self::Tls(s) => s.read(buf),
         }
     }
 }
@@ -62,6 +67,7 @@ impl Write for Stream {
             Self::Tcp(s) => s.write(buf),
             #[cfg(unix)]
             Self::Unix(s) => s.write(buf),
+            Self::Tls(s) => s.write(buf),
         }
     }
 
@@ -70,6 +76,7 @@ impl Write for Stream {
             Self::Tcp(s) => s.flush(),
             #[cfg(unix)]
             Self::Unix(s) => s.flush(),
+            Self::Tls(s) => s.flush(),
         }
     }
 }

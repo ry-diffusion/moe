@@ -323,11 +323,17 @@ impl Kept {
                 self.remote.address = on.then(|| "127.0.0.1:7777".into());
             }
             Command::OfferThrough { machine } => {
-                self.remote.through = machine.map(|machine| Through {
-                    machine,
-                    linked: true,
-                    problem: None,
-                    stopped: false,
+                self.remote.through = machine.map(|machine| {
+                    // A server of an account waits for the person; a machine of theirs does not.
+                    let open = machine.contains("://");
+                    let open = open.then(|| format!("{machine}/#machine=ABCDEFGHJK"));
+                    Through {
+                        machine,
+                        linked: open.is_none(),
+                        problem: None,
+                        stopped: false,
+                        open,
+                    }
                 });
             }
             Command::PairDevice { scope, .. } => {

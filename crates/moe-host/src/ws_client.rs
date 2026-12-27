@@ -64,6 +64,8 @@ pub struct WsConfig {
     pub token: Secret,
     /// The local channel's socket; `addr` and `token` are not used then.
     pub local: Option<PathBuf>,
+    /// The central server that `addr`, a path, is of: another computer of the account.
+    pub central: Option<crate::central::Central>,
     pub client: ClientKind,
     /// The pause before the first retry, doubled up to `backoff_max`.
     pub backoff_min: Duration,
@@ -78,7 +80,12 @@ impl std::fmt::Debug for WsConfig {
 
 impl WsConfig {
     pub fn new(addr: impl Into<String>, token: Secret) -> Self {
-        Self { addr: addr.into(), token, local: None, client: ClientKind::Desktop, backoff_min: Duration::from_millis(250), backoff_max: Duration::from_secs(10) }
+        Self { addr: addr.into(), token, local: None, central: None, client: ClientKind::Desktop, backoff_min: Duration::from_millis(250), backoff_max: Duration::from_secs(10) }
+    }
+
+    /// The computer `id` of the account at `central`, as the one whose token this is.
+    pub fn of_account(central: crate::central::Central, id: &str, token: Secret) -> Self {
+        Self { central: Some(central), ..Self::new(format!("/v1/to/{id}"), token) }
     }
 
     /// The Moe that owns the store on this computer, by its socket ([`crate::local::socket_path`]). Trying costs next to nothing, so it tries often.
@@ -416,16 +423,21 @@ impl Ctx {
         if let Some(socket) = &self.cfg.local {
             return open_local(socket);
         }
-        let addr = self.cfg.addr.to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or_else(|| Ended::Refused(Refusal::Other(format!("{:?} is not an address (use host:port)", self.cfg.addr))))?;
-        let tcp = TcpStream::connect_timeout(&addr, HANDSHAKE_WITHIN).map_err(|e| Ended::Lost(e.to_string()))?;
-        let _ = tcp.set_nodelay(true);
-        let _ = tcp.set_read_timeout(Some(HANDSHAKE_WITHIN));
-        let _ = tcp.set_write_timeout(Some(HANDSHAKE_WITHIN));
-        let mut req = tungstenite::client::IntoClientRequest::into_client_request(format!("ws://{addr}/v1")).map_err(|e| Ended::Refused(Refusal::Other(e.to_string())))?;
+        let (url, stream) = if let Some(central) = &self.cfg.central {
+            (central.socket(&self.cfg.addr), central.connect(HANDSHAKE_WITHIN).map_err(|e| Ended::Lost(e.to_string()))?)
+        } else {
+            let addr = self.cfg.addr.to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or_else(|| Ended::Refused(Refusal::Other(format!("{:?} is not an address (use host:port)", self.cfg.addr))))?;
+            let tcp = TcpStream::connect_timeout(&addr, HANDSHAKE_WITHIN).map_err(|e| Ended::Lost(e.to_string()))?;
+            let _ = tcp.set_nodelay(true);
+            let _ = tcp.set_read_timeout(Some(HANDSHAKE_WITHIN));
+            let _ = tcp.set_write_timeout(Some(HANDSHAKE_WITHIN));
+            (format!("ws://{addr}/v1"), Stream::Tcp(tcp))
+        };
+        let mut req = tungstenite::client::IntoClientRequest::into_client_request(url).map_err(|e| Ended::Refused(Refusal::Other(e.to_string())))?;
         let mut value = tungstenite::http::HeaderValue::from_str(&format!("Bearer {}", self.cfg.token.expose())).map_err(|_| Ended::Refused(Refusal::Token))?;
         value.set_sensitive(true);
         req.headers_mut().insert("Authorization", value);
-        upgrade(req, Stream::Tcp(tcp))
+        upgrade(req, stream)
     }
 
     /// The daemon's `welcome` (or its typed refusal of the `hello`). Returns the head `seq`.

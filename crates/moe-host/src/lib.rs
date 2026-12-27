@@ -24,6 +24,7 @@ pub mod bots;
 pub mod participants;
 pub mod board;
 pub mod cargo_shim;
+pub mod central;
 pub mod checkpoint;
 pub mod check_watches;
 pub mod checks;

@@ -1,6 +1,7 @@
 //! The integration tests of moe-daemon as one test binary (card #820, ADR 0118): each file was its own binary that linked the
 //! whole crate (~60 MB each), so every test build linked dozens of them. The files left in tests/ are in nextest's run-alone
 //! group, read outside the crate or re-run their own binary by name (`ports_607`), so the test cache (ADR 0117) can still keep this binary.
+mod central_1378;
 mod browser_543;
 mod devbox_605;
 #[cfg(unix)]

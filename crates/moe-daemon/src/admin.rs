@@ -75,6 +75,11 @@ pub fn answer(remote: &std::sync::Arc<Remote>, by: &Actor, cmd: &Command) -> Res
         }
         Command::OfferThrough { machine: Some(machine) } => {
             may_connect()?;
+            if machine.contains("://") {
+                let central = moe_host::central::Central::parse(machine).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::AddressInvalid, "the address of an account is https:// and a host"))?;
+                let reach = crate::links::by_account(&std::sync::Arc::downgrade(remote), central.clone());
+                return remote.offer(&central.address(), reach).map(|()| Reply::Ack).map_err(not_enabled);
+            }
             let host = crate::machines::address(machine)?;
             let reach = crate::links::by_ssh(&std::sync::Arc::downgrade(remote), host);
             remote.offer(machine, reach).map(|()| Reply::Ack).map_err(not_enabled)

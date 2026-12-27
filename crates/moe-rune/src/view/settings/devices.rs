@@ -7,7 +7,9 @@ use moe_proto::{Command, DeviceInfo, MachineInfo, Machines, Peer, RemoteAccess, 
 use rune::{El, Icon, Tx, col, icon, row};
 use rune_kit::{Kit, Switch};
 
-use super::{Ask, State, faint, form, machines, press, remote, shown, stale, warns, write};
+use super::{
+    Ask, State, faint, form, input, machines, main_press, press, remote, shown, stale, warns, write,
+};
 use crate::connection;
 use crate::machines::HERE;
 use crate::model::Event;
@@ -44,6 +46,7 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
     let old = stale(s, k, &set.remote, Ask::Remote);
     let old = old.or_else(|| stale(s, k, &set.machines, Ask::Machines));
     let mut out: Vec<El> = old.into_iter().collect();
+    out.extend(of.filter(|_| OTHER_MOES).map(|of| account(s, k, of)));
     if !lines.is_empty() {
         out.push(group(k, "set-mesh", s.i18n.t("mesh-title"), None, lines));
     }
@@ -60,8 +63,78 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
     out
 }
 
-/// The machine whose Moe opens this one, or the one that could.
+/// The central server this Moe is in, which is no machine of the list (card MOE-1378).
+fn is_account(t: &Through) -> bool {
+    t.machine.contains("://")
+}
+
+/// The person's account: the way for this computer to open on every device of theirs, with no code and no private network.
+fn account(s: &State, k: &Kit, of: &RemoteAccess) -> El {
+    let i = &s.i18n;
+    let far = !s.model.local;
+    let title = i.t("account-title");
+    let Some(now) = of.through.as_ref().filter(|t| is_account(t)) else {
+        let asks = |c: &Command| matches!(c, Command::OfferThrough { machine: Some(m) } if m.contains("://"));
+        let asking = s.model.any_leaves(asks);
+        let empty = s.settings.now(form::ACCOUNT, "").trim().is_empty();
+        let join = main_press(
+            s,
+            k,
+            "set-account-join",
+            i.t(if asking {
+                "set-remote-asking"
+            } else {
+                "account-join"
+            }),
+            far || asking || empty || !of.available,
+            |s, tx| form::join_account(s, tx.clock()),
+        );
+        let at = input(s, k, form::ACCOUNT, &i.t("account-at"), "", |t| {
+            t.placeholder("moe.example.com")
+        });
+        let lines = vec![at, ends([join])];
+        return group(k, "set-account", title, Some(i.t("account-about")), lines);
+    };
+    let host = now.machine.split("://").nth(1).unwrap_or(&now.machine);
+    let args = [("why", now.problem.clone().unwrap_or_default().into())];
+    let says = match now {
+        Through { open: Some(_), .. } => i.t("account-confirm"),
+        Through { linked: true, .. } => i.t("account-on"),
+        Through { stopped: true, .. } => i.t("account-stopped"),
+        Through { problem: None, .. } => i.t("set-through-trying"),
+        _ => i.ta("account-problem", &args),
+    };
+    let leave = press(
+        s,
+        k,
+        "set-account-leave",
+        i.t("account-leave"),
+        far,
+        |s, tx| {
+            write(s, tx.clock(), Command::OfferThrough { machine: None });
+        },
+    );
+    let page = now.open.clone();
+    let open = page.map(|page| {
+        let go = move |_: &mut State, tx: &mut Tx| form::browse(tx, &page);
+        main_press(s, k, "set-account-open", i.t("account-open"), far, go)
+    });
+    let line = marked(
+        k,
+        mark(k, &icons::GLOBE_SIMPLE),
+        host.into(),
+        Some(says),
+        None,
+    );
+    let lines = vec![line, ends(std::iter::once(leave).chain(open))];
+    group(k, "set-account", title, None, lines)
+}
+
+/// The machine whose Moe opens this one, or the one that could. In an account no machine has to.
 fn hub<'a>(of: Option<&'a RemoteAccess>, all: &'a [MachineInfo]) -> Option<&'a str> {
+    if of?.through.as_ref().is_some_and(is_account) {
+        return None;
+    }
     let now = of?.through.as_ref().map(|t| t.machine.as_str());
     now.or_else(|| all.first().map(|m| m.name.as_str()))
 }
@@ -107,6 +180,7 @@ fn here(s: &State, k: &Kit, of: Option<&RemoteAccess>, all: &Machines) -> El {
     let by = hub(of, &all.machines).filter(|_| OTHER_MOES);
     let says = match by {
         None if !s.model.local => i.t("mesh-far"),
+        None if now.is_some_and(is_account) => i.t("mesh-account"),
         None => i.t("mesh-alone"),
         Some(by) => in_mesh(s, by, now),
     };

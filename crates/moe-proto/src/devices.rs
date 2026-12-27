@@ -54,6 +54,9 @@ pub struct Through {
     /// The other Moe took this one off, so it does not try again by itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
+    /// Where the person says yes, in a browser, while a central server waits for it (card MOE-1378).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
 }
 
 /// `ListPeers`: the Moes that can be opened through this one, at `/v1/to/<id>`.

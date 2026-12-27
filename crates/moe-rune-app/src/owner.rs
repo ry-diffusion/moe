@@ -278,8 +278,8 @@ pub fn run(args: &[String]) -> Result<()> {
     };
     let mut state = State::new(lang, vec![here]);
     if let Some(remote) = remote {
-        // Only the hub of this Moe's own line can be opened from this window (ADR 0192).
-        state.goes_through(Box::new(move |_| through(remote.clone())));
+        // The hub of this Moe's own line (ADR 0192), or the other computers of the account.
+        state.goes_through(Box::new(move |id| through(remote.clone(), id.to_string())));
     }
     state.disk = disk(open);
     let files = std::rc::Rc::new(engine::Files::new(&data));
@@ -405,10 +405,10 @@ fn surfaces(_: Arc<moe_daemon::views::Views>) -> Option<moe_rune::views::Surface
     None
 }
 
-fn through(remote: Arc<Remote>) -> Connect {
+fn through(remote: Arc<Remote>, id: String) -> Connect {
     Box::new(move |waker| {
         let nowhere = || WsConfig::new("127.0.0.1:1", Secret::new(""));
-        let cfg = remote.hub_of_offer().unwrap_or_else(nowhere);
+        let cfg = remote.way_to(&id).unwrap_or_else(nowhere);
         Box::new(WsClient::connect(cfg, Some(waker)))
     })
 }

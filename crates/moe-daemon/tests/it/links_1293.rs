@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moe_daemon::auth::{Auth, AuthConfig, system_clock};
-use moe_daemon::links::{Reach, Reached};
+use moe_daemon::links::{Asking, Place, Reach, Reached};
 use moe_daemon::policy::Scope;
 use moe_daemon::remote::{EnableError, LocalAuth, LocalAuthResult, Remote};
 use moe_host::hub::Hub;
@@ -25,15 +25,19 @@ impl LocalAuth for Prompt {
     }
 }
 
-struct Moe {
-    remote: Arc<Remote>,
+pub struct Moe {
+    pub remote: Arc<Remote>,
     auth: Arc<Auth>,
     prompt: Arc<Prompt>,
 }
 
 impl Moe {
     /// `project` is what its host answers when asked for its projects, so a test sees which Moe it is talking to.
-    fn new(project: &'static str) -> Self {
+    pub fn new(project: &'static str) -> Self {
+        Self::new_in(moe_host::settings::data_dir(), project)
+    }
+
+    pub fn new_in(dir: std::path::PathBuf, project: &'static str) -> Self {
         let auth = Auth::new(moe_db::Db::memory().unwrap(), system_clock(), AuthConfig::default(), None);
         let hub = Hub::default();
         let host = hub.clone();
@@ -47,7 +51,7 @@ impl Moe {
             }
         });
         let prompt = Arc::new(Prompt(Mutex::new(LocalAuthResult::Approved)));
-        let remote = Remote::new(auth.clone(), hub, Arc::new(move || vec![project.into()]), 0, prompt.clone(), true);
+        let remote = Remote::new_in(dir, auth.clone(), hub, Arc::new(move || vec![project.into()]), 0, prompt.clone(), true);
         Self { remote, auth, prompt }
     }
 
@@ -75,10 +79,10 @@ impl Moe {
 
 fn reach(addr: SocketAddr, token: &str) -> Reach {
     let token = token.to_string();
-    Reach { to: Box::new(move || Ok(Reached { addr, token: Secret::new(&token), tunnel: None })), forget: Box::new(|| ()) }
+    Reach { to: Box::new(move |_| Ok(Reached { at: Place::Moe(addr), token: Secret::new(&token), tunnel: None })), forget: Box::new(|| ()) }
 }
 
-fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub fn until(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !done() {
         assert!(Instant::now() < end, "never: {what}");
@@ -324,9 +328,9 @@ fn turning_it_off_closes_what_came_through_and_a_no_opens_nothing() {
 fn the_one_that_offers_itself_opens_the_hub_too_and_does_not_tell_its_devices_of_it() {
     let (hub, phone) = hub();
     let laptop = Moe::new("/laptop");
-    assert!(laptop.remote.hub_of_offer().is_none());
+    assert!(laptop.remote.way_to("hub").is_none());
     let to = laptop.joins(&hub, "Laptop");
-    let way = laptop.remote.hub_of_offer().expect("the hub");
+    let way = laptop.remote.way_to("hub").expect("the hub");
     let mut there = open_at(way.addr.parse().unwrap(), "/v1", way.token.expose()).unwrap();
     assert_eq!(there.projects(), ["/hub"]);
     let peers = |by: &moe_daemon::auth::Actor| match moe_daemon::admin::answer(&laptop.remote, by, &Command::ListPeers) {
@@ -340,7 +344,7 @@ fn the_one_that_offers_itself_opens_the_hub_too_and_does_not_tell_its_devices_of
         other => panic!("{other:?}"),
     }
     laptop.remote.withdraw();
-    assert!(laptop.remote.hub_of_offer().is_none());
+    assert!(laptop.remote.way_to("hub").is_none());
 }
 
 #[test]
@@ -350,7 +354,7 @@ fn it_comes_back_after_the_line_falls() {
     let token = hub.pair(Scope::Control, "Laptop");
     let at = Arc::new(Mutex::new(hub.remote.addr().unwrap()));
     let where_ = at.clone();
-    let to = move || Ok(Reached { addr: *where_.lock().unwrap(), token: Secret::new(&token), tunnel: None });
+    let to = move |_: &Asking| Ok(Reached { at: Place::Moe(*where_.lock().unwrap()), token: Secret::new(&token), tunnel: None });
     let reach = Reach { to: Box::new(to), forget: Box::new(|| ()) };
     laptop.remote.offer("hub", reach).unwrap();
     until("on the line", || hub.peer("Laptop").is_some());

@@ -353,7 +353,7 @@ pub fn open_tunnel(setup: &Setup, held: Option<&str>) -> Result<Tunnel, Error> {
 }
 
 /// The name this Moe has among the devices of another one.
-fn this_computer() -> String {
+pub(crate) fn this_computer() -> String {
     // On macOS the host name is the computer's own with hyphens for spaces.
     let mut asks = if cfg!(target_os = "macos") { Command::new("/usr/sbin/scutil") } else { Command::new("hostname") };
     if cfg!(target_os = "macos") {

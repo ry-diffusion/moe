@@ -38,6 +38,9 @@ moe-db.workspace = true
 moe-term.workspace = true
 # Card #604: the native client's WebSocket transport (ADR 0063).
 tungstenite.workspace = true
+# The way to the central server (`central.rs`), the only thing Moe reaches over HTTPS itself.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 # Card #542: the device token lives in the OS keychain (ADR 0049 section 7.5). Optional: the daemon-only build does not link it.
 keyring = { version = "4", optional = true }
 # Already in the lockfile through GPUI; only the process table is needed here.

@@ -583,7 +583,7 @@ fn replies() -> Vec<Reply> {
             web: web_access(),
             fixed_origins: vec![s("https://other.example.com")],
             fixed_hosts: vec![s("other.example.com")],
-            through: Some(Through { machine: s("box"), linked: true, problem: None, stopped: false }),
+            through: Some(Through { machine: s("box"), linked: true, problem: None, stopped: false, open: None }),
             paired_there: None,
         }),
         Reply::PairingCode(PairingCode { code: s("AAAAA-BBBBB"), uri: s("moe-pair://127.0.0.1:50000/#AAAAA-BBBBB"), address: s("127.0.0.1:50000"), scope: s("read"), expires_at: 1_780_000_120 }),

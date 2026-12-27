@@ -1708,6 +1708,13 @@ pub fn app(state: State) -> App<State> {
                     settings::form::write(s, now, Command::OfferThrough { machine });
                 });
             }),
+            ("settings-account", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Devices);
+                    let machine = Some("https://moe.example.com".into());
+                    settings::form::write(s, now, Command::OfferThrough { machine });
+                });
+            }),
             ("settings-connections", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
                     fixture::settings::opens(s, now, Page::Connections);

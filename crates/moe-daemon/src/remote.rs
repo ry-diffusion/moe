@@ -97,7 +97,7 @@ pub enum EnableError {
 }
 
 /// The setting with the name of the machine this Moe is opened through, kept between two starts.
-const THROUGH: &str = "open_through";
+pub(crate) const THROUGH: &str = "open_through";
 
 pub struct Remote {
     auth: Arc<Auth>,
@@ -130,7 +130,11 @@ impl Remote {
     /// `available` is whether this build may open the listener at all: the desktop passes `true` since the token is kept in the
     /// Keychain (#542) and the browser path is closed by default (#543). `port` 0 picks a free one.
     pub fn new(auth: Arc<Auth>, hub: Hub, roots: RootsFn, port: u16, local: Arc<dyn LocalAuth>, available: bool) -> Arc<Self> {
-        let data_dir = moe_host::settings::data_dir();
+        Self::new_in(moe_host::settings::data_dir(), auth, hub, roots, port, local, available)
+    }
+
+    /// With its own files in `data_dir`: two of them in one process are two computers.
+    pub fn new_in(data_dir: PathBuf, auth: Arc<Auth>, hub: Hub, roots: RootsFn, port: u16, local: Arc<dyn LocalAuth>, available: bool) -> Arc<Self> {
         // A test reaches no machine: it gives a script of its own.
         let ssh = if moe_host::IN_MEMORY_STORE { "/nonexistent/ssh" } else { "ssh" };
         let designs = crate::design::Designs::new(&data_dir);
@@ -209,7 +213,8 @@ impl Remote {
     /// At the start of Moe: opens through the machine the person left on, without asking again. `reach` is the way there, and `None` when this
     /// Moe has no token of that machine: only what was confirmed and paired before comes back by itself.
     pub fn resume(self: &Arc<Self>, reach: impl FnOnce(&str) -> Option<crate::links::Reach>) {
-        let Some(machine) = moe_host::store::setting(THROUGH).filter(|m| self.available && !m.is_empty()) else { return };
+        let may = |m: &String| !m.is_empty() && (self.available || moe_host::central::Central::parse(m).is_some());
+        let Some(machine) = moe_host::store::setting(THROUGH).filter(may) else { return };
         let Ok(_one_at_a_time) = self.enabling.try_lock() else { return };
         if self.offer_slot().is_some() {
             return;
@@ -249,15 +254,17 @@ impl Remote {
         }
     }
 
-    /// The Moe this one is opened through, for the window here to open it.
-    pub fn hub_of_offer(&self) -> Option<moe_host::ws_client::WsConfig> {
-        self.offer_slot().as_ref().and_then(Offer::hub)
+    /// Another Moe of the list ([`Remote::peers`]), for the window here to open it.
+    pub fn way_to(&self, id: &str) -> Option<moe_host::ws_client::WsConfig> {
+        self.offer_slot().as_ref().and_then(|o| o.way_to(id))
     }
 
     /// Who `by` can open from here, and who it could when they were on the line. A device of another Moe is not told of that one: it came
     /// from there.
     pub(crate) fn peers(&self, by: &Actor) -> Vec<moe_proto::Peer> {
-        let hub = matches!(by, Actor::Local).then(|| self.offer_slot().as_ref().map(Offer::as_peer)).flatten();
+        // The computers of the account are the person's from wherever they came: the central server opens each for any device of theirs.
+        let others = |o: &Offer| if matches!(by, Actor::Local) || o.is_of_account() { o.others() } else { Vec::new() };
+        let hub = self.offer_slot().as_ref().map(others).unwrap_or_default();
         let mut all = self.links.peers();
         for (d, kind) in self.auth.moes() {
             let name = crate::links::called(&d.name);

@@ -17,6 +17,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use moe_host::central::Central;
 use moe_host::local::Stream;
 use moe_host::ws_client::{Secret, WsConfig};
 use moe_proto::{LinkAsk, Peer, Through};
@@ -283,19 +284,33 @@ pub(crate) fn join(a: &TcpStream, b: &TcpStream, mut over: impl FnMut() -> bool)
 
 // ---- the Moe that offers itself ----------------------------------------------------------------------------------------------
 
-/// How the hub is reached this time: its listener as seen from here, and the token this Moe has there.
+/// Where the hub is: its listener as seen from here, or the central server of the person's account (card MOE-1378), which is no Moe. The first
+/// carries the bytes of a connection, the second its messages.
+#[derive(Clone, Debug)]
+pub enum Place {
+    Moe(SocketAddr),
+    Central(Central),
+}
+
+/// How the hub is reached this time, and the token this Moe has there.
 pub struct Reached {
-    pub addr: SocketAddr,
+    pub at: Place,
     pub token: Secret,
     pub tunnel: Option<Tunnel>,
 }
 
 /// The way to the hub.
 pub struct Reach {
-    /// Asked before each attempt; it may take as long as `ssh` does.
-    pub to: Box<dyn Fn() -> Result<Reached, String> + Send>,
+    /// Asked before each attempt; it may take as long as `ssh` does, or as the person does to say yes in a browser.
+    pub to: Box<dyn Fn(&Asking) -> Result<Reached, String> + Send>,
     /// The hub refused the token: the next time the person turns this on, it pairs again.
     pub forget: Box<dyn Fn() + Send>,
+}
+
+/// What a [`Reach`] that has to ask the person does meanwhile: whether it still has to, and where they say yes (`None`: they did).
+pub struct Asking<'a> {
+    stop: &'a AtomicBool,
+    open: &'a dyn Fn(Option<&str>),
 }
 
 /// This Moe on the line of another one. Dropping it hangs up, and with that ends every connection that came through.
@@ -312,7 +327,11 @@ struct State {
     problem: Option<String>,
     stopped: bool,
     /// How the hub was reached the last time. The way stays the same while this offer lasts, so a client of it comes back by itself.
-    hub: Option<(SocketAddr, Secret)>,
+    hub: Option<(Place, Secret)>,
+    /// The other computers of the account, as the central server says them.
+    others: Vec<Peer>,
+    /// Where the person says yes.
+    open: Option<String>,
     /// What the hub runs on, as it said when the line opened.
     kind: Option<&'static str>,
     /// Here so that hanging up ends `ssh` even while the thread waits for it.
@@ -338,7 +357,21 @@ impl Offer {
             let mut wait = RETRY_FIRST;
             while !stop.load(Ordering::Acquire) {
                 let began = Instant::now();
-                let fell = match (reach.to)() {
+                let open = |page: Option<&str>| {
+                    {
+                        let mut s = hold(&state);
+                        s.open = page.map(Into::into);
+                        s.problem = None;
+                    }
+                    // They pressed for it a moment ago, at this computer.
+                    if let Some(page) = page
+                        && !moe_host::IN_MEMORY_STORE
+                        && let Err(error) = moe_host::platform::open_path(page.as_ref())
+                    {
+                        tracing::info!(%error, "the page of the account did not open by itself");
+                    }
+                };
+                let fell = match (reach.to)(&Asking { stop: &stop, open: &open }) {
                     Ok(at) => stay(&remote, &machine, at, &stop, &state),
                     Err(why) => Fell::Lost(why),
                 };
@@ -348,6 +381,8 @@ impl Offer {
                     let mut s = hold(&state);
                     s.linked = false;
                     s.tunnel = None;
+                    s.open = None;
+                    s.others.iter_mut().for_each(|p| p.away = true);
                     s.problem = Some(why.clone());
                     s.stopped = refused;
                     if refused {
@@ -374,20 +409,34 @@ impl Offer {
         Ok(offer)
     }
 
-    /// The hub, for the window of this Moe: with the token this one has there, the person here is one of its devices.
-    pub fn hub(&self) -> Option<WsConfig> {
+    /// Another Moe, for the window of this one, by its id in [`Offer::others`]: with the token this one has at the hub, the person here is one
+    /// of its devices.
+    pub fn way_to(&self, id: &str) -> Option<WsConfig> {
         let s = hold(&self.state);
-        s.hub.as_ref().map(|(addr, token)| WsConfig::new(addr.to_string(), token.clone()))
+        match s.hub.as_ref()? {
+            (Place::Moe(addr), token) if id == HUB => Some(WsConfig::new(addr.to_string(), token.clone())),
+            (Place::Central(at), token) if s.others.iter().any(|p| p.id == id) => Some(WsConfig::of_account(at.clone(), id, token.clone())),
+            _ => None,
+        }
     }
 
-    pub(crate) fn as_peer(&self) -> Peer {
+    /// Who else is on the other side: the hub, or the computers of the account.
+    pub(crate) fn others(&self) -> Vec<Peer> {
         let s = hold(&self.state);
-        Peer { id: HUB.into(), name: self.machine.clone(), since: s.since, away: !s.linked, kind: s.kind.map(Into::into) }
+        if Central::parse(&self.machine).is_some() {
+            return s.others.clone();
+        }
+        vec![Peer { id: HUB.into(), name: self.machine.clone(), since: s.since, away: !s.linked, kind: s.kind.map(Into::into) }]
+    }
+
+    /// Whether this Moe is in an account, and not on the line of another Moe.
+    pub(crate) fn is_of_account(&self) -> bool {
+        Central::parse(&self.machine).is_some()
     }
 
     pub fn through(&self) -> Through {
         let s = hold(&self.state);
-        Through { machine: self.machine.clone(), linked: s.linked, problem: s.problem.clone(), stopped: s.stopped }
+        Through { machine: self.machine.clone(), linked: s.linked, problem: s.problem.clone(), stopped: s.stopped, open: s.open.clone() }
     }
 }
 
@@ -410,7 +459,7 @@ pub(crate) fn by_ssh(remote: &Weak<Remote>, host: String) -> Reach {
     };
     // One port for as long as this lasts: whoever is on the hub through it finds it again after `ssh` starts over.
     let port = std::cell::OnceCell::new();
-    let to = move || {
+    let to = move |_: &Asking| {
         let (ssh, tokens, dir) = {
             let r = remote.upgrade().ok_or("this Moe is closing")?;
             (r.ssh(), Arc::new(r.tokens()), r.data_dir().to_path_buf())
@@ -427,9 +476,80 @@ pub(crate) fn by_ssh(remote: &Weak<Remote>, host: String) -> Reach {
         };
         let tunnel = devbox::open_tunnel(&setup, Some("cat")).map_err(|e| e.to_string())?;
         let _ = port.set(tunnel.local_port);
-        Ok(Reached { addr: SocketAddr::from(([127, 0, 0, 1], tunnel.local_port)), token, tunnel: Some(tunnel) })
+        Ok(Reached { at: Place::Moe(SocketAddr::from(([127, 0, 0, 1], tunnel.local_port))), token, tunnel: Some(tunnel) })
     };
     Reach { to: Box::new(to), forget: Box::new(forget) }
+}
+
+/// The way to the central server of the person's account. With no token of it there is nothing to reach yet: the person says yes in a browser,
+/// signed in there, and this waits for it.
+pub(crate) fn by_account(remote: &Weak<Remote>, central: Central) -> Reach {
+    let (remote, theirs, there) = (remote.clone(), remote.clone(), central.address());
+    let forget = move || {
+        if let Some(r) = theirs.upgrade()
+            && let Err(e) = r.tokens().delete(&there)
+        {
+            tracing::warn!(error = %e, "the token the central server refused could not be forgotten");
+        }
+    };
+    let to = move |asking: &Asking| {
+        let tokens = remote.upgrade().ok_or("this Moe is closing")?.tokens();
+        let had = tokens.get(&central.address()).map_err(|e| e.to_string())?;
+        let token = match had {
+            Some(t) => t,
+            None => {
+                let token = join_account(&central, asking)?;
+                tokens.set(&central.address(), &token).map_err(|e| e.to_string())?;
+                token
+            }
+        };
+        Ok(Reached { at: Place::Central(central.clone()), token, tunnel: None })
+    };
+    Reach { to: Box::new(to), forget: Box::new(forget) }
+}
+
+/// `moe-daemon account <address>`: the same for a computer with no screen. The page is told with `tell`, to be opened anywhere, and the token kept
+/// for the daemon, which goes on the line when it starts.
+pub fn sign_in(central: &Central, tokens: &moe_host::token_store::TokenStore, tell: &dyn Fn(&str)) -> Result<(), String> {
+    let open = |page: Option<&str>| page.into_iter().for_each(tell);
+    let token = join_account(central, &Asking { stop: &AtomicBool::new(false), open: &open })?;
+    tokens.set(&central.address(), &token).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Asks to be of the account of whoever says yes, and gives the token of this computer there.
+fn join_account(central: &Central, asking: &Asking) -> Result<Secret, String> {
+    #[derive(serde::Deserialize)]
+    struct Said {
+        open: Option<String>,
+        token: Option<String>,
+    }
+    let ended = |_: Fell| "the server of the account does not answer".to_string();
+    let (mut ws, _) = dial(&Place::Central(central.clone()), "/v1/ask", None).map_err(ended)?;
+    let _ = ws.get_ref().set_read_timeout(Some(LOOK));
+    let hello = serde_json::json!({ "name": crate::devbox::this_computer(), "kind": kind_here() });
+    ws.send(Message::text(hello.to_string())).map_err(|e| e.to_string())?;
+    let mut last = Instant::now();
+    while !asking.stop.load(Ordering::Acquire) && last.elapsed() < SILENCE {
+        match heard(&mut ws) {
+            Err(()) | Ok(Some(Message::Close(_))) => return Err("nobody said yes in time".into()),
+            Ok(Some(Message::Text(text))) => {
+                last = Instant::now();
+                match serde_json::from_str::<Said>(&text) {
+                    // It is opened in a browser: only an address of that very server.
+                    Ok(Said { open: Some(open), .. }) if open.starts_with(&format!("{}/#", central.address())) => (asking.open)(Some(&open)),
+                    Ok(Said { token: Some(token), .. }) if !token.is_empty() => {
+                        (asking.open)(None);
+                        return Ok(Secret::new(token));
+                    }
+                    _ => return Err("the server of the account said something this Moe does not know; update Moe".into()),
+                }
+            }
+            Ok(Some(_)) => last = Instant::now(),
+            Ok(None) => {}
+        }
+        let _ = ws.flush();
+    }
+    Err("turned off".into())
 }
 
 /// At the start of Moe, away from its thread: the keychain may take a moment. See [`Remote::resume`].
@@ -437,6 +557,10 @@ pub(crate) fn resume(remote: &Arc<Remote>) {
     let remote = remote.clone();
     let start = move || {
         remote.resume(|machine| {
+            if let Some(central) = Central::parse(machine) {
+                let known = remote.tokens().get(&central.address()).ok()?.is_some();
+                return known.then(|| by_account(&Arc::downgrade(&remote), central));
+            }
             let host = crate::machines::address(machine).ok()?;
             let known = devbox::saved_token(&remote.tokens(), remote.data_dir(), &host).ok()?.0.is_some();
             known.then(|| by_ssh(&Arc::downgrade(&remote), host))
@@ -448,21 +572,29 @@ pub(crate) fn resume(remote: &Arc<Remote>) {
 }
 
 /// Dials `path` of the hub. The answer to the upgrade is the last thing the hub says before what `path` is for.
-fn dial(addr: SocketAddr, path: &str, token: &Secret) -> Result<(Ws, Option<&'static str>), Fell> {
+fn dial(at: &Place, path: &str, token: Option<&Secret>) -> Result<(Ws, Option<&'static str>), Fell> {
     use tungstenite::client::IntoClientRequest as _;
     let lost = |e: String| Fell::Lost(e);
-    // `addr` is the near end of an `ssh` that never got through.
-    let no_way = |e: std::io::Error| if e.kind() == ErrorKind::ConnectionRefused { "ssh does not get there".into() } else { e.to_string() };
-    let tcp = TcpStream::connect_timeout(&addr, ANSWER_WITHIN).map_err(|e| lost(no_way(e)))?;
-    let _ = tcp.set_nodelay(true);
-    let _ = tcp.set_read_timeout(Some(ANSWER_WITHIN));
-    let _ = tcp.set_write_timeout(Some(STALL));
-    let mut req = format!("ws://{addr}{path}").into_client_request().map_err(|e| lost(e.to_string()))?;
-    let mut value = tungstenite::http::HeaderValue::from_str(&format!("Bearer {}", token.expose())).map_err(|_| Fell::Refused("the token is not one".into()))?;
-    value.set_sensitive(true);
-    req.headers_mut().insert("Authorization", value);
+    let (url, stream) = match at {
+        Place::Central(central) => (central.socket(path), central.connect(ANSWER_WITHIN).map_err(|e| lost(e.to_string()))?),
+        Place::Moe(addr) => {
+            // `addr` is the near end of an `ssh` that never got through.
+            let no_way = |e: std::io::Error| if e.kind() == ErrorKind::ConnectionRefused { "ssh does not get there".into() } else { e.to_string() };
+            let tcp = TcpStream::connect_timeout(addr, ANSWER_WITHIN).map_err(|e| lost(no_way(e)))?;
+            let _ = tcp.set_nodelay(true);
+            let _ = tcp.set_read_timeout(Some(ANSWER_WITHIN));
+            (format!("ws://{addr}{path}"), Stream::Tcp(tcp))
+        }
+    };
+    let _ = stream.set_write_timeout(Some(STALL));
+    let mut req = url.into_client_request().map_err(|e| lost(e.to_string()))?;
+    if let Some(token) = token {
+        let mut value = tungstenite::http::HeaderValue::from_str(&format!("Bearer {}", token.expose())).map_err(|_| Fell::Refused("the token is not one".into()))?;
+        value.set_sensitive(true);
+        req.headers_mut().insert("Authorization", value);
+    }
     req.headers_mut().insert(KIND, tungstenite::http::HeaderValue::from_static(kind_here()));
-    match tungstenite::client(req, Stream::Tcp(tcp)) {
+    match tungstenite::client::client_with_config(req, stream, Some(config())) {
         Ok((ws, said)) => Ok((ws, kind_said(said.headers()))),
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => match r.status().as_u16() {
             401 | 403 => Err(Fell::Refused("the other Moe does not take this one any more".into())),
@@ -474,18 +606,18 @@ fn dial(addr: SocketAddr, path: &str, token: &Secret) -> Result<(Ws, Option<&'st
 }
 
 /// A `ssh` that was just started takes a moment to listen.
-fn dial_retrying(addr: SocketAddr, token: &Secret, stop: &AtomicBool) -> Result<(Ws, Option<&'static str>), Fell> {
+fn dial_retrying(at: &Place, token: &Secret, stop: &AtomicBool) -> Result<(Ws, Option<&'static str>), Fell> {
     let end = Instant::now() + ANSWER_WITHIN;
     loop {
-        match dial(addr, net::LINK_PATH, token) {
-            Err(Fell::Lost(_)) if Instant::now() < end && !stop.load(Ordering::Acquire) => std::thread::sleep(LOOK),
+        match dial(at, net::LINK_PATH, Some(token)) {
+            Err(Fell::Lost(_)) if matches!(at, Place::Moe(_)) && Instant::now() < end && !stop.load(Ordering::Acquire) => std::thread::sleep(LOOK),
             other => return other,
         }
     }
 }
 
 fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool>, state: &Mutex<State>) -> Fell {
-    let Reached { addr, token, tunnel } = at;
+    let Reached { at, token, tunnel } = at;
     {
         let mut s = hold(state);
         s.tunnel = tunnel;
@@ -494,7 +626,7 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
             s.tunnel = None;
         }
     }
-    let (mut ws, kind) = match dial_retrying(addr, &token, stop) {
+    let (mut ws, kind) = match dial_retrying(&at, &token, stop) {
         Ok(on) => on,
         Err(fell) => return fell,
     };
@@ -504,7 +636,7 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
         s.linked = true;
         s.since = moe_db::now();
         s.problem = None;
-        s.hub = Some((addr, token.clone()));
+        s.hub = Some((at.clone(), token.clone()));
         s.kind = kind;
     }
     tracing::info!(%machine, "this Moe can be opened through the other one");
@@ -530,9 +662,13 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
             }
             Ok(Some(Message::Text(text))) => {
                 last = Instant::now();
+                if let Ok(Computers { machines }) = serde_json::from_str(&text) {
+                    hold(state).others = machines.into_iter().filter(|m| !m.here).map(Into::into).collect();
+                    continue;
+                }
                 let Ok(ask) = serde_json::from_str::<LinkAsk>(&text) else { continue };
-                let (remote, machine, token, over) = (remote.clone(), machine.to_string(), token.clone(), up.0.clone());
-                let work = move || answer(&remote, &machine, addr, &token, &ask, &over);
+                let (remote, machine, at, token, over) = (remote.clone(), machine.to_string(), at.clone(), token.clone(), up.0.clone());
+                let work = move || answer(&remote, &machine, &at, &token, &ask, &over);
                 if let Err(e) = std::thread::Builder::new().name("moe-link-conn".into()).spawn(work) {
                     tracing::error!(error = %e, "no thread for a device that came through the other Moe");
                 }
@@ -546,22 +682,55 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
     }
 }
 
+/// The computers of the account, as the central server says them on the line whenever one comes or goes.
+#[derive(serde::Deserialize)]
+struct Computers {
+    machines: Vec<Computer>,
+}
+
+#[derive(serde::Deserialize)]
+struct Computer {
+    id: String,
+    label: String,
+    kind: String,
+    on: bool,
+    at: i64,
+    #[serde(default)]
+    here: bool,
+}
+
+impl From<Computer> for Peer {
+    fn from(c: Computer) -> Self {
+        let kind = KINDS.contains(&c.kind.as_str()).then_some(c.kind);
+        Self { id: c.id, name: c.label, since: c.at / 1000, away: !c.on, kind }
+    }
+}
+
+fn config() -> WebSocketConfig {
+    WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME))
+}
+
 /// Dials back for one device and serves it, with this Moe's own rules, for as long as the line is up.
-fn answer(remote: &Weak<Remote>, machine: &str, addr: SocketAddr, token: &Secret, ask: &LinkAsk, over: &AtomicBool) {
+fn answer(remote: &Weak<Remote>, machine: &str, at: &Place, token: &Secret, ask: &LinkAsk, over: &AtomicBool) {
     let Some(scope) = Scope::parse(&ask.scope) else { return };
-    let ws = match dial(addr, &format!("{}{}", net::BACK_PATH, ask.open), token) {
+    let ws = match dial(at, &format!("{}{}", net::BACK_PATH, ask.open), Some(token)) {
         Ok((ws, _)) => ws,
         Err(Fell::Lost(why) | Fell::Refused(why)) => return tracing::info!(%machine, %why, "could not dial back for a device"),
     };
-    let mut stream = ws.into_inner();
-    if stream.write_all(&[GO]).and_then(|()| stream.flush()).is_err() {
-        return;
-    }
+    // A Moe carries the bytes, so the device is at the other end of this very socket. The central server passes messages on.
+    let ws = match at {
+        Place::Central(_) => ws,
+        Place::Moe(_) => {
+            let mut stream = ws.into_inner();
+            if stream.write_all(&[GO]).and_then(|()| stream.flush()).is_err() {
+                return;
+            }
+            WebSocket::from_raw_socket(stream, Role::Server, Some(config()))
+        }
+    };
     let Some(remote) = remote.upgrade() else { return };
     let session = remote.auth().guest_session(&ask.device, &format!("{} ({machine})", ask.name), scope);
     let (hub, cfg) = (remote.hub().clone(), crate::remote::config(&remote));
     drop(remote);
-    let config = WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME));
-    let ws = WebSocket::from_raw_socket(stream, Role::Server, Some(config));
     net::serve_guest(ws, session, &hub, &cfg, over);
 }
