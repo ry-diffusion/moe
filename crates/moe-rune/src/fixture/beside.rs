@@ -650,7 +650,7 @@ pub(super) fn answer(cmd: &Command, held: &mut Held) -> Result<Reply, ProtoError
                     bytes: 2_400_000,
                 })
                 .into(),
-            download: 137_000_000,
+            download: 22_000_000,
             unsupported: false,
         }
         .into(),

@@ -11,12 +11,11 @@ pub mod install;
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -32,7 +31,7 @@ use crate::policy::Scope;
 use crate::remote::Remote;
 use crate::secret::sha256_hex;
 use crate::web::{self, Head, Response};
-use install::{CLI, SERVER, VERSION, WEB_FILES};
+use install::{SERVER, VERSION, WEB_FILES};
 
 /// The page and its files.
 pub const PAGE_PATH: &str = "/view/design/";
@@ -54,14 +53,27 @@ const MOST_ENTRIES: usize = 20_000;
 const DEEPEST: usize = 6;
 const SKIPPED: [&str; 4] = ["node_modules", "target", "deps", "_build"];
 
-/// Goes into the file by the page's own channel (`?control`, `window.figcraft`), and puts away the empty document the page starts with.
+/// Goes into the file by the page's own channel (`?control`, `window.figcraft`), and puts away the empty document the page starts with. Asked by
+/// [`crate::views::Views::saved`], it leaves the file as it is now where the engine's scripts, which do not see the page's, can read it.
 const IN: &str = r##"
 const link = decodeURIComponent(location.hash.slice("#to=".length));
 const again = () => new Promise((r) => setTimeout(r, 50));
 while (!window.figcraft) await again();
-await figcraft.execute("collab.join", { link });
-while ((await figcraft.execute("collab.peers", {})).status !== "live") await again();
-await figcraft.execute("file.close", { index: 0, force: true });
+const inside = (async () => {
+  await figcraft.execute("collab.join", { link });
+  // Until the file is here, what would be saved is an empty document.
+  while ((await figcraft.execute("collab.peers", {})).status !== "live") await again();
+  await figcraft.execute("file.close", { index: 0, force: true });
+})();
+document.addEventListener("moe-save", async () => {
+  const said = document.documentElement.dataset;
+  try {
+    await inside;
+    said.moeSaved = (await figcraft.execute("file.saveAs", { data: true })).data;
+  } catch (e) {
+    said.moeFailed = String(e?.message ?? e);
+  }
+});
 "##;
 
 /// The way back to Moe, over the page.
@@ -179,10 +191,6 @@ impl Designs {
         self.root().join(VERSION).join("web")
     }
 
-    fn cli(&self) -> PathBuf {
-        self.root().join(VERSION).join(CLI)
-    }
-
     fn server_program(&self) -> PathBuf {
         self.root().join(VERSION).join(SERVER)
     }
@@ -193,7 +201,7 @@ impl Designs {
 
     fn download(&self) -> u64 {
         let version = self.root().join(VERSION);
-        let pins = [(Some(&install::WEB), version.join("web")), (install::SERVER_PIN.as_ref(), version.join(SERVER)), (install::CLI_PIN.as_ref(), version.join(CLI))];
+        let pins = [(Some(&install::WEB), version.join("web")), (install::SERVER_PIN.as_ref(), version.join(SERVER))];
         pins.iter().filter(|(_, at)| !at.exists()).filter_map(|(pin, _)| pin.map(|p| p.bytes)).sum()
     }
 
@@ -378,12 +386,11 @@ impl Designs {
 
     /// Writes the server's copy over the project's file, or beside it with `copy`. Over it only while the file is the one last read or
     /// written here. Returns the file written, from the project's folder.
-    pub(crate) fn save(self: &Arc<Self>, project: &Path, rel: &str, copy: bool) -> Result<String, ProtoError> {
-        if !self.installed() || !self.cli().is_file() {
-            return Err(missing());
-        }
+    /// `edited` has the file as the editor has it now.
+    pub(crate) fn save(self: &Arc<Self>, project: &Path, rel: &str, copy: bool, edited: impl FnOnce() -> Result<Vec<u8>, ProtoError>) -> Result<String, ProtoError> {
         let path = inside(project, rel)?;
-        let _busy = self.busy();
+        // Before the work is held: a page that slept takes it to open.
+        let bytes = edited()?;
         let _work = hold(&self.work);
         let Some(mut known) = self.known(&path) else { return Err(ProtoError::because(ErrorCode::NotFound, Reason::NothingToChange, "this design was not opened here")) };
         let changed = || ProtoError::because(ErrorCode::Busy, Reason::DesignChanged, "the file changed on the disk since the editor opened it; nothing was written");
@@ -395,17 +402,6 @@ impl Designs {
                 return Err(ProtoError::because(ErrorCode::NotAvailable, Reason::AppNewer, "the FigCraft installed here is newer than the editor; save a copy"));
             }
         }
-        let port = self.serve()?;
-        let (link, token) = self.link(port, &known.id, true)?;
-        let dir = Scratch::new(&self.root()).map_err(failed);
-        let saved = dir.and_then(|dir| {
-            // The editor names the document after the file it saves.
-            let out = dir.0.join(path.file_name().unwrap_or_default());
-            export(&self.cli(), port, &format!("{}?file={}&token={token}", Self::url(port), known.id), &dir.0, &out).map_err(failed)?;
-            read_bounded(&out)
-        });
-        self.revoke(port, &known.id, &link);
-        let bytes = saved?;
         if bytes.is_empty() {
             return Err(failed("the editor wrote an empty file; nothing was saved"));
         }
@@ -508,7 +504,12 @@ pub(crate) fn answer(remote: &Arc<Remote>, by: &Actor, cmd: &Command) -> Result<
             designs.open(by, scope, &project(p)?, path, *edit, local).map(Into::into)
         }
         Command::SaveDesignFile { project: p, path, copy } => {
-            let written = designs.save(&project(p)?, path, *copy)?;
+            let views = remote.views().ok_or_else(missing)?;
+            let edited = || match views.saved(p, path) {
+                Some(bytes) => bytes.map_err(failed),
+                None => Err(ProtoError::because(ErrorCode::NotFound, Reason::NothingToChange, "this design is not open here")),
+            };
+            let written = designs.save(&project(p)?, path, *copy, edited)?;
             Ok(moe_proto::MessageReply { message: written }.into())
         }
         _ => Err(refuse(ErrorCode::BadRequest, "not a command about designs")),
@@ -684,70 +685,6 @@ fn run(mut program: Process) -> io::Result<String> {
 fn word_after<'a>(text: &'a str, mark: &str) -> Option<&'a str> {
     let word = text.split_once(mark)?.1.split_whitespace().next()?;
     word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_').then_some(word)
-}
-
-/// Joins the live file at `link` with the headless `figcraft-cli` and saves it as `to`.
-fn export(cli: &Path, port: u16, link: &str, dir: &Path, to: &Path) -> io::Result<()> {
-    let mut program = tool(cli);
-    program.args(["mcp", "--headless", "--automation-allow-server", &Designs::url(port), "--automation-read-root"]).arg(dir).arg("--automation-write-root").arg(dir);
-    let mut child = program.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let done = talk(&mut child, link, to);
-    let _ = child.kill();
-    let _ = child.wait();
-    done
-}
-
-fn talk(child: &mut Child, link: &str, to: &Path) -> io::Result<()> {
-    let (mut input, output) = child.stdin.take().zip(child.stdout.take()).ok_or_else(|| io::Error::other("no pipe"))?;
-    let (send, lines) = channel();
-    std::thread::Builder::new().spawn(move || {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            if send.send(line).is_err() {
-                break;
-            }
-        }
-    })?;
-    let mut last = 0;
-    let mut call = |method: &str, params: Value| -> io::Result<Value> {
-        last += 1;
-        writeln!(input, "{}", json!({"jsonrpc": "2.0", "id": last, "method": method, "params": params}))?;
-        answered(&lines, last)
-    };
-    let mut ask = |name: &str, arguments: Value| -> io::Result<Value> {
-        let result = call("tools/call", json!({"name": name, "arguments": arguments}))?;
-        if result.get("isError").and_then(Value::as_bool).unwrap_or(false) {
-            return Err(io::Error::other(format!("{name} was refused by the editor")));
-        }
-        let text = result.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("null");
-        Ok(serde_json::from_str(text).unwrap_or(Value::Null))
-    };
-    ask("run_command", json!({"command": "collab.join", "params": {"link": link}}))?;
-    // Joining answers at once: until the file is here, a save would write an empty document over the person's.
-    let end = Instant::now() + TOOL;
-    loop {
-        let state = ask("run_command", json!({"command": "collab.peers"}))?;
-        // `live` comes with the whole file. (`syncing` stays true for as long as the session is shared.)
-        if state.get("status").and_then(Value::as_str) == Some("live") && state.get("document").is_some_and(|d| !d.is_null()) {
-            break;
-        }
-        if Instant::now() > end {
-            return Err(io::Error::other("the editor did not join the design"));
-        }
-        std::thread::sleep(LOOK);
-    }
-    ask("save_file", json!({"path": to}))?;
-    Ok(())
-}
-
-fn answered(lines: &Receiver<String>, id: u64) -> io::Result<Value> {
-    let end = Instant::now() + TOOL;
-    loop {
-        let line = lines.recv_timeout(end.saturating_duration_since(Instant::now())).map_err(|_| io::Error::other("the editor did not answer"))?;
-        let Ok(mut v) = serde_json::from_str::<Value>(&line) else { continue };
-        if v.get("id").and_then(Value::as_u64) == Some(id) {
-            return v.get_mut("result").map(Value::take).ok_or_else(|| io::Error::other("the editor refused"));
-        }
-    }
 }
 
 /// Ends the tickets nobody used and, when nobody uses it, the server `pid`.

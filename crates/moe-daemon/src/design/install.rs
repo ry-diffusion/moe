@@ -14,7 +14,6 @@ pub const VERSION: &str = "0.21.0";
 /// The files of the page, as the release names them.
 pub const WEB_FILES: [&str; 4] = ["index.html", "figcraft-web-46858eec654a3805.js", "figcraft-web-7c2672a1fabf0e32_bg.wasm.bin", "snippets/eframe-d31a8450ea12dfc1/inline0.js"];
 pub const SERVER: &str = "figcraft-server";
-pub const CLI: &str = "figcraft-cli";
 
 pub struct Pin {
     pub url: &'static str,
@@ -32,17 +31,6 @@ pub const SERVER_PIN: Option<Pin> = if cfg!(all(target_os = "linux", target_arch
     Some(Pin { url: "https://github.com/storytold/figcraft/releases/download/v0.21.0/figcraft-server-0.21.0-linux-aarch64.tar.gz", bytes: 6_616_699, sha256: "92f32026f94d6c948eb83111d92d155d9d32d796568e4d35f532b482485002bb" })
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     Some(Pin { url: "https://github.com/ry-diffusion/figcraft/releases/download/figcraft-server-macos-0.21.0/figcraft-server-0.21.0-macos-aarch64.tar.gz", bytes: 6_959_833, sha256: "9748d64d1ca98b0469ddca4c56cc1b4321649e1af0affd39c0eae03cf946bd4f" })
-} else {
-    None
-};
-
-/// The command line program, which is what writes a design to a file. On Linux it comes only inside the app's archive.
-pub const CLI_PIN: Option<Pin> = if cfg!(target_os = "macos") {
-    Some(Pin { url: "https://github.com/storytold/figcraft/releases/download/v0.21.0/figcraft-cli-0.21.0-macos-universal.zip", bytes: 122_560_796, sha256: "e07575ec28a6d822f2233983c6024c3457c151a453e27b486255443e1289a21f" })
-} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-    Some(Pin { url: "https://github.com/storytold/figcraft/releases/download/v0.21.0/figcraft-0.21.0-linux-x86_64.tar.gz", bytes: 144_344_396, sha256: "89efe1ee3cfdd1db99afe319428045041509a1dec1e64addcdd3e06662e567b7" })
-} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-    Some(Pin { url: "https://github.com/storytold/figcraft/releases/download/v0.21.0/figcraft-0.21.0-linux-aarch64.tar.gz", bytes: 137_446_385, sha256: "f289aa79c0720b2979a54aa8b8886fe1a7b86017c3d3ad086c16c6a6ca5fcd75" })
 } else {
     None
 };
@@ -159,7 +147,7 @@ pub fn untar_gz(archive: &Path, wanted: Wanted) -> io::Result<usize> {
 
 /// Downloads what is missing into `<root>/<VERSION>`: each part is made aside and renamed, so it is whole or not there.
 pub fn install(root: &Path) -> io::Result<()> {
-    let (Some(server), Some(cli)) = (SERVER_PIN, CLI_PIN) else { return Err(refused("FigCraft has no server for this system")) };
+    let Some(server) = SERVER_PIN else { return Err(refused("FigCraft has no server for this system")) };
     let version = root.join(VERSION);
     let partial = root.join(".partial");
     let _ = fs::remove_dir_all(&partial);
@@ -181,18 +169,14 @@ pub fn install(root: &Path) -> io::Result<()> {
             }
             fs::rename(&web, version.join("web"))?;
         }
-        for (pin, name) in [(server, SERVER), (cli, CLI)] {
-            if version.join(name).is_file() {
-                continue;
-            }
-            fetch(&pin, &archive)?;
-            let to = partial.join(name);
-            let wanted = |entry: &str| entry.ends_with(&format!("/{name}")).then(|| to.clone());
-            let n = if pin.url.ends_with(".zip") { unzip(&archive, &wanted, true)? } else { untar_gz(&archive, &wanted)? };
+        if !version.join(SERVER).is_file() {
+            fetch(&server, &archive)?;
+            let to = partial.join(SERVER);
+            let n = untar_gz(&archive, &|entry| entry.ends_with(&format!("/{SERVER}")).then(|| to.clone()))?;
             if n != 1 {
-                return Err(refused(format!("{} has no {name}", pin.url)));
+                return Err(refused(format!("{} has no {SERVER}", server.url)));
             }
-            fs::rename(&to, version.join(name))?;
+            fs::rename(&to, version.join(SERVER))?;
         }
         Ok(())
     })();

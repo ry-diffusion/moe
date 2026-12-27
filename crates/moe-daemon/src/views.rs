@@ -330,6 +330,47 @@ impl Views {
         Ok(no)
     }
 
+    /// The file a design is now, from its page, which is opened when it sleeps. `None`: no view is of it.
+    pub fn saved(&self, project: &str, path: &str) -> Option<Result<Vec<u8>, String>> {
+        let same = |v: &&View| v.design.as_ref().is_some_and(|d| d.project == project && d.path == path);
+        let no = lock(&self.state).views.iter().find(same)?.no;
+        Some(self.file_of(no))
+    }
+
+    fn file_of(&self, no: u16) -> Result<Vec<u8>, String> {
+        // It is in the page's hands by `moe-save`, and comes in pieces: what a script says has an end.
+        const ASK: &str = r#"
+const said = document.documentElement.dataset;
+delete said.moeSaved;
+delete said.moeFailed;
+document.dispatchEvent(new Event("moe-save"));
+for (let n = 0; n < 160 && said.moeSaved === undefined && said.moeFailed === undefined; n++) await new Promise((r) => setTimeout(r, 50));
+return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
+        const PIECE: usize = 1 << 19;
+        let until = Instant::now() + LOAD_WAIT;
+        let (whole, why) = loop {
+            // A page that is still loading has nobody to hear it.
+            match serde_json::from_str::<(usize, String)>(&self.asked(no, ASK)?) {
+                Ok((0, why)) if why.is_empty() && Instant::now() < until => {}
+                Ok(said) => break said,
+                Err(_) if Instant::now() < until => std::thread::sleep(POLL),
+                Err(_) => break (0, String::new()),
+            }
+        };
+        if whole == 0 {
+            return Err(if why.is_empty() { "the editor did not answer".into() } else { why });
+        }
+        let mut all = String::with_capacity(whole);
+        while all.len() < whole {
+            let piece = self.asked(no, &format!("return document.documentElement.dataset.moeSaved.slice({}, {});", all.len(), all.len() + PIECE))?;
+            if piece.is_empty() {
+                return Err("the editor did not give the whole file".into());
+            }
+            all.push_str(&piece);
+        }
+        base64::engine::general_purpose::STANDARD.decode(all).map_err(|e| e.to_string())
+    }
+
     /// A program under Moe serves this page: it is a view from now on, and is opened only when somebody looks (card MOE-1352).
     pub fn serve(&self, port: u16, url: &str, title: String, session: Option<String>) {
         let mut state = lock(&self.state);
@@ -827,10 +868,13 @@ impl Views {
     }
 
     fn script(&self, no: u16, body: &str) -> Result<String, String> {
-        let (page, seq) = self.with(no, |engine, page, view| {
-            view.agent = true;
-            (page, engine.run(page, body))
-        })?;
+        self.with(no, |_, _, view| view.agent = true)?;
+        self.asked(no, body)
+    }
+
+    /// What a script says in the page; nothing when it does not end.
+    fn asked(&self, no: u16, body: &str) -> Result<String, String> {
+        let (page, seq) = self.with(no, |engine, page, _| (page, engine.run(page, body)))?;
         let engine = self.engine()?;
         let until = Instant::now() + LOAD_WAIT;
         loop {
