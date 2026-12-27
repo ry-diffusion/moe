@@ -251,7 +251,7 @@ fn run(r: &mut Record, also: Option<&Path>) -> i32 {
             };
             let ssh = super::remote::ssh_program();
             let views = format!("export {}=\"$HOME/{}\"; ", saved_views::ENV, super::remote::views(&r.id));
-            line = super::remote::script(&ssh, target, &top, &sub, &format!("{views}{from}{line}"), None, slot);
+            line = super::remote::script(&ssh, target, &top, &sub, &format!("{}{views}{from}{line}", super::remote::MOE_THERE), None, slot);
             line.push_str(&super::remote::fetch(&ssh, target, &top, slot, &r.outputs));
             dir = top;
             // Held open by `child` until the run ends: closing it is what stops the command on the host.
@@ -266,7 +266,7 @@ fn run(r: &mut Record, also: Option<&Path>) -> i32 {
     let mut cmd = std::process::Command::new("/bin/sh");
     cmd.arg("-c").arg(format!("exec 2>&1\n{line}")).current_dir(&dir).stdin(stdin).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     let shim = crate::cargo_shim::shim_dir();
-    let path = std::env::split_paths(&std::ffi::OsString::from(moe_acp::search_path())).filter(|d| *d != shim).collect::<Vec<_>>();
+    let path = std::env::split_paths(&std::ffi::OsString::from(moe_acp::search_path())).filter(|d| *d != shim).chain(crate::cargo_shim::for_runs()).collect::<Vec<_>>();
     if let Ok(p) = std::env::join_paths(path) {
         cmd.env("PATH", p);
     }

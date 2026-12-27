@@ -211,6 +211,14 @@ pub fn fetch(ssh: &str, target: &str, top: &Path, slot: usize, outputs: &[String
         .collect()
 }
 
+/// `moe browser` for a run on a host with Moe's daemon: only that, at the end of its PATH, as here (`cargo_shim::for_runs`).
+pub const MOE_THERE: &str = r#"d=$(command -v moe-daemon || echo "$HOME/.local/share/moe/bin/moe-daemon"); m="$HOME/.cache/moe/bin"
+if [ -x "$d" ]; then
+  [ -x "$m/moe" ] || { mkdir -p "$m" && printf '#!/bin/sh\n[ "$1" = browser ] || exit 2\nexec "%s" "$@"\n' "$d" >"$m/moe.$$" && chmod 755 "$m/moe.$$" && mv "$m/moe.$$" "$m/moe"; }
+  export PATH="$PATH:$m"
+fi
+"#;
+
 /// Where a run's tests leave their Views on the host, from its home.
 pub fn views(run: &str) -> String {
     format!(".cache/moe/views/{run}")

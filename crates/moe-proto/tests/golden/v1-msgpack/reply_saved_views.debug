@@ -17,22 +17,13 @@ Envelope {
                         title: "Buy with a coupon",
                         by: "Claude Code",
                         at: 1780000000,
-                        steps: [
-                            SavedStep {
-                                label: "Open the shop",
-                                picture: Some(
-                                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                                ),
-                                ok: Some(
-                                    true,
-                                ),
-                            },
-                            SavedStep {
-                                label: "Pay",
-                                picture: None,
-                                ok: None,
-                            },
-                        ],
+                        ran: true,
+                        commit: "3f2a1b9",
+                        steps: 2,
+                        failed: 1,
+                        picture: Some(
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        ),
                     },
                 ],
             },

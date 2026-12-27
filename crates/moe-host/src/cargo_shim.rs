@@ -81,24 +81,22 @@ fn write_shim(dir: &Path, exe: &Path) -> std::io::Result<()> {
         task_queue::ensure_private(base)?;
     }
     std::fs::create_dir_all(dir)?;
-    let path = dir.join("cargo");
-    let body = script(exe);
-    if std::fs::read_to_string(&path).ok().as_deref() == Some(body.as_str()) {
-        return Ok(());
-    }
-    let tmp = dir.join(format!("cargo.{}", std::process::id()));
-    std::fs::write(&tmp, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-    }
-    std::fs::rename(tmp, path)?;
+    write_script(dir, "cargo", &script(exe))?;
     // Card #824: npm, pnpm, yarn and bun shims refuse a declared task run directly (they only check, never queue).
     for program in crate::run_task::guard::SHIMMED {
         write_script(dir, program, &crate::run_task::guard::script(exe, program))?;
     }
     write_script(dir, "moe", &moe_script(exe))
+}
+
+/// The folder a run of `run_task` has at the end of its PATH: only `moe browser` is in it, none of the agents' shims. `None` when it
+/// cannot be written.
+pub fn for_runs() -> Option<PathBuf> {
+    let dir = task_queue::base().join("bin-run");
+    let exe = std::env::current_exe().ok()?;
+    let done = std::fs::create_dir_all(&dir).and_then(|()| write_script(&dir, "moe", &moe_script(&exe)));
+    done.map_err(|e| tracing::warn!(error = %e, "a run has no `moe browser`")).ok()?;
+    Some(dir)
 }
 
 fn write_script(dir: &Path, name: &str, body: &str) -> std::io::Result<()> {
@@ -242,6 +240,9 @@ mod tests {
         let before = std::fs::metadata(&p).unwrap().modified().unwrap();
         write_shim(&dir, Path::new("/x/moe")).unwrap();
         assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), before);
+        // Card MOE-1318: one that came with a later version is written beside the ones that were there.
+        std::fs::remove_file(dir.join("moe")).unwrap();
+        write_shim(&dir, Path::new("/x/moe")).unwrap();
         let none = std::process::Command::new(dir.join("moe")).output().unwrap();
         assert_eq!(none.status.code(), Some(2), "it never opens the app");
         let _ = std::fs::remove_dir_all(dir);

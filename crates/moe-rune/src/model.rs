@@ -1095,7 +1095,12 @@ impl Model {
             return Effects::none();
         }
         if !same {
-            self.saved = Saved::default();
+            // One that is open already waits for its steps.
+            let one = self.saved.one.take();
+            self.saved = Saved {
+                one,
+                ..Saved::default()
+            };
         }
         (self.saved.of, self.saved.count) = (Some(project.clone()), Some(n));
         self.ask(now, Read::SavedViews(project))

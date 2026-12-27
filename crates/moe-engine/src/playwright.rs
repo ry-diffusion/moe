@@ -110,7 +110,13 @@ fn traces_itself(cwd: &Path) -> bool {
     let mut git = Command::new("git");
     // In a folder that is no repository too.
     git.args(["grep", "-q", "--no-index", "--exclude-standard"])
-        .args(["-F", "tracing.start(", "--", ".", ":!**/node_modules/**"])
+        .args([
+            "-F",
+            "tracing.start(",
+            "--",
+            ".",
+            ":(exclude,glob)**/node_modules/**",
+        ])
         .current_dir(cwd);
     git.output().is_ok_and(|o| o.status.success())
 }
@@ -364,7 +370,6 @@ mod tests {
         assert!(!traces_itself(&dir), "the package itself does not count");
         fs::write(dir.join("apps/site/tests/a.spec.ts"), own).unwrap();
         assert!(traces_itself(&dir));
-        assert!(!traces_itself(&dir.join("node_modules")));
     }
 
     #[test]

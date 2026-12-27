@@ -1,0 +1,32 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: SavedSteps(
+            SavedSteps {
+                steps: [
+                    SavedStep {
+                        label: "Open the shop",
+                        picture: Some(
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        ),
+                        ok: Some(
+                            true,
+                        ),
+                    },
+                    SavedStep {
+                        label: "Pay",
+                        picture: None,
+                        ok: None,
+                    },
+                ],
+            },
+        ),
+    },
+}

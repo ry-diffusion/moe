@@ -77,7 +77,7 @@ Proved with `scripts/moe-reporter.js`.
 ## Steps
 
 1. `moe browser`: find Playwright, download and check the headless shell, write the registry folder, pass through, errors. Test: a project like the proof's passes. **Useful alone.**
-2. The reporter and `view_save` (first slice of the views plan).
+2. Done (MOE-1318, MOE-1351): the reporter. A run of `run_task` names a folder in `MOE_VIEWS`, `moe browser test` leaves a View of each test there, and the Host keeps them by project when the run ends, here or on another machine. The View says Moe ran it and on which commit; a later run of the same test takes its place. A run outside of `run_task` leaves none. Found on the way: `--trace=on` makes a test that starts a trace of its own fail, so a project with `tracing.start(` gets steps without pictures.
 3. Live frames.
 4. The agent rule, with a test that a public address and a test's own proxy are both refused.
 5. Headed: Chrome for Testing on first use.
