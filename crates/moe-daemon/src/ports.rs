@@ -71,15 +71,54 @@ pub fn moe_started() -> Roots {
     Arc::new(move |table| h(table).into_iter().chain(s(table)).collect())
 }
 
-/// What the Moe with this Host started: the holders of its own sessions, its terminal tabs, and [`shells`]. It waits for the Host's thread.
+/// What Claude Code puts in the environment of all it runs: the conversation, by its own id.
+const TALK: &str = "CLAUDE_CODE_SESSION_ID=";
+
+/// The processes under nobody. A server that an agent left running (`nohup`, `&`) is one when the shell that started it ends.
+fn orphans(table: &[Proc]) -> impl Iterator<Item = &Proc> {
+    // Of a person's own `systemd`, which takes them in as process 1 does.
+    let keeps: HashSet<u32> = table.iter().filter(|p| p.name == "systemd").map(|p| p.pid).chain([0, 1]).collect();
+    table.iter().filter(move |p| p.pid > 1 && keeps.contains(&p.ppid))
+}
+
+/// The conversation each of these was started from. An environment has secrets: this one word is taken from it, and the rest is let go.
+fn talks_of(pids: &[u32]) -> HashMap<u32, String> {
+    let pids: Vec<_> = pids.iter().map(|p| sysinfo::Pid::from_u32(*p)).collect();
+    let mut sys = sysinfo::System::new();
+    let what = sysinfo::ProcessRefreshKind::new().with_environ(sysinfo::UpdateKind::Always);
+    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&pids), what);
+    let talk = |p: &sysinfo::Process| p.environ().iter().find_map(|v| v.to_str()?.strip_prefix(TALK).map(String::from));
+    pids.iter().filter_map(|pid| Some((pid.as_u32(), talk(sys.process(*pid)?)?))).collect()
+}
+
+/// What was read of the orphans, once for each: a process does not change where it came from.
+#[derive(Default)]
+struct Left(HashMap<(u32, String), Option<String>>);
+
+impl Left {
+    fn turn(&mut self, table: &[Proc], talks_of: impl Fn(&[u32]) -> HashMap<u32, String>) -> Vec<(u32, String)> {
+        let now: HashSet<(u32, String)> = orphans(table).map(|p| (p.pid, p.name.clone())).collect();
+        self.0.retain(|k, _| now.contains(k));
+        let new: Vec<_> = now.into_iter().filter(|k| !self.0.contains_key(k)).collect();
+        if !new.is_empty() {
+            let mut talks = talks_of(&new.iter().map(|k| k.0).collect::<Vec<_>>());
+            self.0.extend(new.into_iter().map(|k| (k.clone(), talks.remove(&k.0))));
+        }
+        self.0.iter().filter_map(|((pid, _), talk)| Some((*pid, talk.clone()?))).collect()
+    }
+}
+
+/// What the Moe with this Host started: the holders of its own sessions, its terminal tabs, [`shells`], and what the agents of its sessions
+/// left running. It waits for the Host's thread.
 pub fn of_host(handle: &moe_host::actor::HostHandle) -> Roots {
-    let (h, holders, streams) = (handle.clone(), holders(), shells());
+    let (h, holders, streams, left) = (handle.clone(), holders(), shells(), Mutex::new(Left::default()));
     Arc::new(move |table| {
         let known = h.read("port_roots", |host| {
             let sessions: HashMap<u64, String> = host.sessions.iter().map(|s| (s.id, s.key.clone())).collect();
-            (sessions, host.terminals.lock().shells())
+            let talks: HashMap<String, String> = host.sessions.iter().filter_map(|s| Some((s.acp_id.clone()?, s.key.clone()))).collect();
+            (sessions, talks, host.terminals.lock().shells())
         });
-        let Some((sessions, tabs)) = known else { return Vec::new() };
+        let Some((sessions, talks, tabs)) = known else { return Vec::new() };
         // Another Moe on this computer has holders too.
         let ours = holders(table).into_iter().filter(|r| sessions.values().any(|key| r.session.as_ref() == Some(key)));
         let tabs = tabs.into_iter().map(|(owner, pid, _)| {
@@ -89,7 +128,9 @@ pub fn of_host(handle: &moe_host::actor::HostHandle) -> Roots {
         // A run of `run_task` is a process of its own, under nobody.
         let runs = moe_host::run_task::tracked().into_iter().filter(|r| !r.state.ended());
         let runs = runs.filter_map(|r| Some(Root { pid: r.pid?, session: r.session }));
-        ours.chain(tabs).chain(runs).chain(streams(table)).collect()
+        let left = left.lock().unwrap_or_else(PoisonError::into_inner).turn(table, talks_of);
+        let left = left.into_iter().filter_map(|(pid, talk)| Some(Root { pid, session: Some(talks.get(&talk)?.clone()) }));
+        ours.chain(tabs).chain(runs).chain(streams(table)).chain(left).collect()
     })
 }
 
@@ -623,6 +664,60 @@ mod tests {
             ports.open("d", 80).err().map(|e| e.code),
             Some(ErrorCode::Forbidden)
         );
+    }
+
+    /// Card MOE-1362: two servers an agent had started with `nohup` were in no list.
+    #[test]
+    fn what_an_agent_left_running_is_found_by_its_conversation_and_read_once() {
+        let proc = |pid, ppid, name: &str| Proc { pid, ppid, name: name.into(), argv: Vec::new() };
+        let mut table = vec![proc(1, 0, "launchd"), proc(20, 1, "npm"), proc(21, 20, "node"), proc(30, 1, "Finder"), proc(40, 1, "systemd"), proc(41, 40, "vite")];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let talks = |pids: &[u32]| {
+            let mut pids = pids.to_vec();
+            pids.sort_unstable();
+            asked.borrow_mut().push(pids);
+            HashMap::from([(20, "talk-a".to_string()), (41, "talk-b".to_string())])
+        };
+        let mut left = Left::default();
+        let mut turn = |table: &[Proc]| {
+            let mut all = left.turn(table, talks);
+            all.sort_unstable();
+            all
+        };
+        let both = [(20, "talk-a".to_string()), (41, "talk-b".to_string())];
+        assert_eq!(turn(&table), both);
+        assert_eq!(turn(&table), both);
+        assert_eq!(*asked.borrow(), [vec![20, 30, 40, 41]], "each is asked once, and only the ones under nobody");
+        table.retain(|p| p.pid != 20);
+        assert_eq!(turn(&table), both[1..]);
+    }
+
+    #[test]
+    #[ignore = "it is what the next test starts"]
+    fn waits() {
+        std::thread::sleep(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn the_conversation_is_read_from_the_environment_of_a_process() {
+        let start = |talk: Option<&str>| {
+            let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+            c.args(["--ignored", "--exact", "ports::tests::waits"]).env_remove("CLAUDE_CODE_SESSION_ID").env("A_SECRET", "x");
+            c.envs(talk.map(|t| ("CLAUDE_CODE_SESSION_ID", t))).stdout(std::process::Stdio::null()).spawn().unwrap()
+        };
+        let mut all = [start(Some("talk-a")), start(None)];
+        let pids = all.each_ref().map(std::process::Child::id);
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut read = talks_of(&pids);
+        while read.is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            read = talks_of(&pids);
+        }
+        for p in &mut all {
+            let _ = p.kill();
+            let _ = p.wait();
+        }
+        assert_eq!(read, HashMap::from([(pids[0], "talk-a".to_string())]));
     }
 
     #[test]
