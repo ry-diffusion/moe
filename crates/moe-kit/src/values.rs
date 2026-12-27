@@ -471,9 +471,9 @@ pub const HANDLE_INK: f32 = 0.4;
 
 /// Less than this is no keyboard: none of a phone is so low.
 pub const KEYBOARD_MIN: f32 = 120.0;
-/// The bar of glass over the keyboard of an iPhone (iOS 26 on) has this much of nothing over it, which is counted as keyboard (card MOE-1367:
-/// the page ended at 476 of 912, and the bar began at 507).
-pub const KEYBOARD_AIR: f32 = 31.0;
+/// The bar of glass over the keyboard of an iPhone (iOS 26 on) has nothing over it that is counted as keyboard (card MOE-1367: the page ended
+/// at 476 of 912, and the bar began at 507). Of those 31 points the page takes these, and the rest is between the two.
+pub const KEYBOARD_AIR: f32 = 26.0;
 
 /// The bar at the foot of a phone: its height, the pill of the place in use, the dot of what waits and its words ("label medium").
 pub const NAV_BAR_H: f32 = 72.0;

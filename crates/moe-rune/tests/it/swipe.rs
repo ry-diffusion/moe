@@ -196,8 +196,8 @@ fn a_page_of_a_phone_is_the_whole_screen_and_a_strip_is_no_keyboard() {
 
 /// Card MOE-1367, with the numbers of the phone it was seen on.
 #[test]
-fn over_the_keyboard_of_an_iphone_the_page_ends_where_its_bar_begins() {
-    for (air, end) in [(0.0, 476.0), (moe_kit::KEYBOARD_AIR, 507.0)] {
+fn over_the_keyboard_of_an_iphone_the_page_ends_just_over_its_bar() {
+    for (air, end) in [(0.0, 476.0), (moe_kit::KEYBOARD_AIR, 502.0)] {
         let mut state = window(vec![TestHost::new(Scenario::Board).named("Exemplo")]);
         state.keyboard_air = air;
         let mut rt = app(state).headless_runtime((420.0, 912.0), Env::new(true, 1.0));
