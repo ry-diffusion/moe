@@ -9,5 +9,6 @@ CommandFrame {
         project: "/work/demo",
         path: "design/app.figcraft",
         edit: true,
+        view: false,
     },
 }

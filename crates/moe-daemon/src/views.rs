@@ -104,6 +104,16 @@ pub trait Source: Send + Sync {
     fn start(&self) -> Result<Arc<dyn Engine>, String>;
 }
 
+/// Says where a page is each time it is opened: its address is good once.
+pub type Door = Box<dyn Fn() -> Result<String, String> + Send + Sync>;
+
+/// A design of a project, in the editor's own page (ADR 0196).
+struct Design {
+    project: String,
+    path: String,
+    door: Door,
+}
+
 struct View {
     no: u16,
     /// `None`: asleep, or the engine ended. Looking or driving opens it again.
@@ -130,6 +140,9 @@ struct View {
     kind: ViewKind,
     /// What draws it, when it is not a page.
     own: Option<Arc<dyn Engine>>,
+    design: Option<Arc<Design>>,
+    /// Why it did not open for the last who looked.
+    trouble: Option<String>,
 }
 
 impl View {
@@ -155,6 +168,8 @@ impl View {
             slot: Slot::default(),
             kind: ViewKind::Page,
             own: None,
+            design: None,
+            trouble: None,
         }
     }
 
@@ -171,17 +186,22 @@ impl View {
         };
         // What a program puts after the "?" may be its key: who looks has no use for it.
         let url = self.url.split('?').next().filter(|_| self.served.is_some());
+        let design = self.design.as_ref();
         ViewInfo {
             view: self.no,
-            url: url.unwrap_or(&self.url).to_string(),
+            // Whoever has the address of a design is let in.
+            url: if design.is_some() { String::new() } else { url.unwrap_or(&self.url).to_string() },
             title: self.title.clone(),
             session_id: self.session.clone(),
             from: self.from,
             driver,
             kind: self.kind,
             shape: self.shape,
+            project: design.map(|d| d.project.clone()),
+            design: design.map(|d| d.path.clone()),
             served: self.served.is_some(),
             blocked: false,
+            trouble: self.trouble.clone(),
         }
     }
 }
@@ -281,19 +301,30 @@ impl Views {
         let url = agent_address(url)?;
         self.engine()?;
         let mut state = lock(&self.state);
-        if state.views.iter().filter(|v| v.served.is_none()).count() >= VIEWS {
-            let free = |v: &View| v.served.is_none() && !v.taken && v.looking.is_empty();
-            let at = state.views.iter().position(free).ok_or("too many views are open")?;
-            let gone = state.views.remove(at);
-            if let (Some(engine), Some(page)) = (&state.engine, gone.page) {
-                engine.close(page);
-            }
-        }
+        make_room(&mut state)?;
         state.next = state.next.wrapping_add(1).max(1);
         let no = state.next;
         let size = if shape == ViewShape::Phone { PHONE } else { SIZE };
         state.views.push(View { from, shape, size, ..View::new(no, url, session) });
         wake(&mut state, no);
+        drop(state);
+        self.changed();
+        Ok(no)
+    }
+
+    /// A design of a project: the view there is of it, or a new one, which opens when somebody looks.
+    pub fn design(&self, project: &str, path: &str, door: Door) -> Result<u16, String> {
+        let mut state = lock(&self.state);
+        let same = |v: &&View| v.design.as_ref().is_some_and(|d| d.project == project && d.path == path);
+        if let Some(there) = state.views.iter().find(same) {
+            return Ok(there.no);
+        }
+        make_room(&mut state)?;
+        state.next = state.next.wrapping_add(1).max(1);
+        let no = state.next;
+        let title = std::path::Path::new(path).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let design = Design { project: project.into(), path: path.into(), door };
+        state.views.push(View { kind: ViewKind::App, title, design: Some(Arc::new(design)), ..View::new(no, String::new(), None) });
         drop(state);
         self.changed();
         Ok(no)
@@ -318,6 +349,46 @@ impl Views {
         if std::mem::replace(was, now).is_some_and(|was| Some(was) != now) {
             self.changed();
         }
+    }
+
+    fn is_awake(&self, no: u16) -> bool {
+        lock(&self.state).views.iter().any(|v| v.no == no && v.page.is_some() && !v.frozen)
+    }
+
+    /// The page as `me` sees it: in its room when it drives, and with pictures when it wants them.
+    fn draw_for(&self, no: u16, me: Mine) {
+        let mut state = lock(&self.state);
+        let engine = state.engine.clone();
+        let Some(v) = state.views.iter_mut().find(|v| v.no == no) else { return };
+        let Some(engine) = v.drawn_by(engine.as_ref()) else { return };
+        let pixels = |s: Size| {
+            let side = |points: u32| ((points as f32 * s.scale) as u32).min(CAST_SIDE);
+            (side(s.width), side(s.height))
+        };
+        if let Some(mine) = v.looking.iter_mut().find(|(id, _)| *id == me.id) {
+            mine.1 = me.room.filter(|_| me.pictures).map(pixels);
+        }
+        let Some(page) = v.page else { return };
+        let drives = v.hand == Some(me.id) || (v.hand.is_none() && !v.agent && !v.taken);
+        if let Some(room) = me.room.filter(|_| drives && v.shape == ViewShape::Computer)
+            && room != v.size
+        {
+            v.size = room;
+            engine.size(page, room);
+        }
+        recast(engine.as_ref(), page, v);
+    }
+
+    /// Whoever looks hears why there is nothing to see, or that there is now.
+    fn failed(&self, no: u16, why: Option<String>) {
+        let mut state = lock(&self.state);
+        let Some(view) = state.views.iter_mut().find(|v| v.no == no && v.trouble != why) else { return };
+        if let Some(why) = &why {
+            tracing::warn!(view = no, why, "a view did not open");
+        }
+        view.trouble = why;
+        drop(state);
+        self.changed();
     }
 
     /// Its program is gone.
@@ -346,8 +417,15 @@ impl Views {
     /// Makes sure the view's page is there and awake, then hands it over.
     fn with<T>(&self, no: u16, f: impl FnOnce(&dyn Engine, u64, &mut View) -> T) -> Result<T, String> {
         let own = lock(&self.state).views.iter().find(|v| v.no == no).and_then(|v| v.own.clone());
+        let asleep = |v: &&View| v.no == no && v.page.is_none();
+        let design = lock(&self.state).views.iter().find(asleep).and_then(|v| v.design.clone());
+        // It starts the editor's server: not with the views held, and before the engine, which is let go while it has no page.
+        let url = design.filter(|_| self.ready()).map(|d| (d.door)()).transpose()?;
         let engine = own.map_or_else(|| self.engine(), Ok)?;
         let mut state = lock(&self.state);
+        if let Some((view, url)) = state.views.iter_mut().find(|v| v.no == no).zip(url) {
+            view.url = url;
+        }
         wake(&mut state, no);
         let view = state.views.iter_mut().find(|v| v.no == no).ok_or("there is no such view")?;
         let page = view.page.ok_or("the page did not open")?;
@@ -368,7 +446,7 @@ impl Views {
     }
 
     fn act(&self, no: u16, act: &ViewAct) -> Result<(), String> {
-        let page = lock(&self.state).views.iter().any(|v| v.no == no && v.own.is_none());
+        let page = lock(&self.state).views.iter().any(|v| v.no == no && v.own.is_none() && v.design.is_none());
         if !page && !matches!(act, ViewAct::Give) {
             return Err("it is not a page".into());
         }
@@ -458,7 +536,8 @@ impl Views {
         let mut popups = Vec::new();
         for v in &mut state.views {
             let Some(page) = v.page.filter(|_| v.own.is_none()) else { continue };
-            if let Some((url, title)) = engine.at(page) {
+            // A design has the name of its file, and its address is nobody's to see.
+            if let Some((url, title)) = engine.at(page).filter(|_| v.design.is_none()) {
                 if !url.is_empty() && url != v.url {
                     (v.url, changed) = (url, true);
                 }
@@ -494,6 +573,20 @@ impl Views {
             self.changed();
         }
     }
+}
+
+/// One more fits: the first that nobody has or looks at goes when there are too many.
+fn make_room(state: &mut State) -> Result<(), String> {
+    if state.views.iter().filter(|v| v.served.is_none()).count() < VIEWS {
+        return Ok(());
+    }
+    let free = |v: &View| v.served.is_none() && !v.taken && v.looking.is_empty();
+    let at = state.views.iter().position(free).ok_or("too many views are open")?;
+    let gone = state.views.remove(at);
+    if let (Some(engine), Some(page)) = (&state.engine, gone.page) {
+        engine.close(page);
+    }
+    Ok(())
 }
 
 /// Opens the page of a view that has none and lets a frozen one run.
@@ -543,12 +636,24 @@ pub struct Looking {
     seen: u64,
 }
 
+/// What a viewer said of itself.
+#[derive(Clone, Copy)]
+struct Mine {
+    id: u64,
+    room: Option<Size>,
+    pictures: bool,
+}
+
 fn bounded(room: Size) -> Size {
     let scale = if room.scale.is_finite() { room.scale.clamp(1.0, 3.0) } else { 1.0 };
     Size { width: room.width.clamp(200, 2048), height: room.height.clamp(200, 2048), scale }
 }
 
 impl Looking {
+    fn mine(&self) -> Mine {
+        Mine { id: self.id, room: self.room, pictures: self.pictures }
+    }
+
     /// `may`: whether the device may touch, as its scope is now.
     pub fn say(&mut self, said: Viewer, may: bool) {
         match said {
@@ -557,8 +662,18 @@ impl Looking {
             Viewer::Input(input) if may => return self.touch(input),
             Viewer::Input(_) => return,
         }
-        let _ = self.views.with(self.no, |_, _, _| ());
-        self.draw_for();
+        let (no, mine, views) = (self.no, self.mine(), self.views.clone());
+        let work = move || {
+            let why = views.with(no, |_, _, _| ()).err();
+            views.failed(no, why);
+            views.draw_for(no, mine);
+        };
+        // Starting an engine or an editor takes a second, and who looks may be the thread that draws the window.
+        if self.views.is_awake(self.no) {
+            work();
+        } else if let Err(e) = std::thread::Builder::new().name("moe-view-opens".into()).spawn(work) {
+            tracing::error!(error = %e, "no thread to open a view");
+        }
     }
 
     /// A touch takes the page, and from then on it is drawn for who touched.
@@ -577,7 +692,7 @@ impl Looking {
         let Ok((news, hand)) = done else { return };
         // After the touch, which was said in the points of the page as it was.
         if hand {
-            self.draw_for();
+            self.views.draw_for(self.no, self.mine());
         }
         if news {
             self.views.changed();
@@ -586,29 +701,6 @@ impl Looking {
 
     /// The page's size is the one of who has the hand, or of any viewer while nobody drives it; the pictures are as large as the largest
     /// room of who looks.
-    fn draw_for(&self) {
-        let mut state = lock(&self.views.state);
-        let engine = state.engine.clone();
-        let Some(v) = state.views.iter_mut().find(|v| v.no == self.no) else { return };
-        let Some(engine) = v.drawn_by(engine.as_ref()) else { return };
-        let pixels = |s: Size| {
-            let side = |points: u32| ((points as f32 * s.scale) as u32).min(CAST_SIDE);
-            (side(s.width), side(s.height))
-        };
-        if let Some(mine) = v.looking.iter_mut().find(|(id, _)| *id == self.id) {
-            mine.1 = self.room.filter(|_| self.pictures).map(pixels);
-        }
-        let Some(page) = v.page else { return };
-        let drives = v.hand == Some(self.id) || (v.hand.is_none() && !v.agent && !v.taken);
-        if let Some(room) = self.room.filter(|_| drives && v.shape == ViewShape::Computer)
-            && room != v.size
-        {
-            v.size = room;
-            engine.size(page, room);
-        }
-        recast(engine.as_ref(), page, v);
-    }
-
     /// The newest picture this viewer has not had, with its header. `Err`: the view is gone.
     pub fn picture(&mut self) -> Result<Option<Vec<u8>>, ()> {
         let state = lock(&self.views.state);
@@ -1078,6 +1170,31 @@ mod tests {
         there.store(true, Ordering::Relaxed);
         views.follow_engine(&mut was);
         assert!(views.version() > before && says(&views) == (true, false));
+    }
+
+    /// A page in the real engine, by hand: MOE_ENGINE_PROGRAM, MOE_VIEW_URL, MOE_VIEW_OUT.
+    #[test]
+    #[ignore = "needs the engine installed"]
+    fn a_page_of_the_real_engine_is_drawn() {
+        let var = |name: &str| std::env::var(name).expect(name);
+        let out = std::path::PathBuf::from(var("MOE_VIEW_OUT"));
+        let views = Views::new(Box::new(Installed::new(&out.join("data"), true)));
+        let no = views.open(&var("MOE_VIEW_URL"), None, None).unwrap();
+        let mut look = views.look(no).unwrap();
+        look.say(Viewer::Room(Size { width: 1280, height: 800, scale: 1.0 }), true);
+        let began = Instant::now();
+        let mut last = Vec::new();
+        while began.elapsed() < Duration::from_secs(12) {
+            if let Ok(Some(picture)) = look.picture() {
+                last = picture;
+                println!("{} ms: {} bytes", began.elapsed().as_millis(), last.len());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let console = views.with(no, |engine, page, _| engine.console(page)).unwrap();
+        println!("{console:?}");
+        std::fs::write(out.join("page.jpg"), &last[moe_engine::wire::PICTURE_HEADER..]).unwrap();
+        views.shutdown();
     }
 
     /// What `moe browser` says on another machine is what the Host looks for in the log.

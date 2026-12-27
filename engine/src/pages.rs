@@ -1048,7 +1048,7 @@ wrap_display_handler! {
                 tell(&FromEngine::Loading { page: self.id, progress: Some(progress as f32) });
             }
         }
-        fn on_cursor_change(&self, _b: Option<&mut Browser>, _cursor: *mut u8, kind: CursorType, _custom: Option<&CursorInfo>) -> c_int {
+        fn on_cursor_change(&self, _b: Option<&mut Browser>, _cursor: platform::Pointer, kind: CursorType, _custom: Option<&CursorInfo>) -> c_int {
             if !person::is() {
                 return 0;
             }

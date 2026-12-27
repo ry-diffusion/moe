@@ -424,7 +424,14 @@ pub enum Command {
     InstallDesignEditor,
     /// A way into one design: where its page is and the socket it may open once. `edit` asks to change it; a device that only reads is
     /// answered with `edit: false`.
-    OpenDesignFile { project: String, path: String, edit: bool },
+    OpenDesignFile {
+        project: String,
+        path: String,
+        edit: bool,
+        /// As a view of this Host's engine, which every client sees and touches: the answer says which.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        view: bool,
+    },
     /// Writes what the editor has over the file, or beside it with `copy`.
     SaveDesignFile {
         project: String,

@@ -62,7 +62,7 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
 }
 
 /// The project's `.figcraft` files: each opens in `FigCraft`'s own page, and what was edited there is saved from here.
-fn files(s: &State, k: &Kit, project: &str) -> El {
+pub(in crate::view) fn files(s: &State, k: &Kit, project: &str) -> El {
     let i = &s.i18n;
     let ask = Ask::DesignFiles(project.into());
     let Some(Answer::DesignFiles(known)) = s.model.beside.answer(&ask) else {
@@ -111,37 +111,44 @@ fn files(s: &State, k: &Kit, project: &str) -> El {
             project: project.into(),
             path: path.clone(),
             edit,
-        };
-        let save = |copy| Command::SaveDesignFile {
-            project: project.into(),
-            path: path.clone(),
-            copy,
+            view: true,
         };
         let mut ends = vec![button(
             k,
             &format!("design-open-{path}"),
             Button::new(i.t("design-file-open")).on_press(send(open)),
         )];
-        if edit {
-            let look = Button::new(i.t("design-save")).variant(ButtonVariant::Ghost);
-            ends.push(button(
-                k,
-                &format!("design-save-{path}"),
-                look.on_press(send(save(false))),
-            ));
-        }
-        if s.model.panes.design_copy.as_ref() == Some(&path) {
-            let look = Button::new(i.t("design-save-copy")).variant(ButtonVariant::Ghost);
-            ends.push(button(
-                k,
-                &format!("design-copy-{path}"),
-                look.on_press(send(save(true))),
-            ));
+        // There is something to save only while it is open.
+        let is_it = |v: &moe_proto::ViewInfo| {
+            v.project.as_deref() == Some(project) && v.design.as_ref() == Some(&path)
+        };
+        if s.views.list.iter().any(is_it) {
+            ends.extend(saves(s, k, project, &path));
         }
         look::file(k, path, ends)
     });
     all.push(look::parts(rows.collect()));
     col().w_full().children(all)
+}
+
+/// What was drawn goes to the file of the project at a press, and beside it when the file is another by now.
+pub(in crate::view) fn saves(s: &State, k: &Kit, project: &str, path: &str) -> Vec<El> {
+    let one = |key: &str, name: &str, copy| {
+        let save = Command::SaveDesignFile {
+            project: project.into(),
+            path: path.into(),
+            copy,
+        };
+        let look = Button::new(s.i18n.t(name)).variant(ButtonVariant::Ghost);
+        let look = look.on_press(move |s: &mut State, tx: &mut Tx| {
+            s.send(tx.clock(), Event::Write(save.clone()));
+        });
+        button(k, &format!("{key}-{path}"), look)
+    };
+    let changed = s.model.panes.design_copy.as_deref() == Some(path);
+    let copy = changed.then(|| one("design-copy", "design-save-copy", true));
+    let save = one("design-save", "design-save", false);
+    [Some(save), copy].into_iter().flatten().collect()
 }
 
 fn bar(s: &State, k: &Kit, d: &Design) -> El {

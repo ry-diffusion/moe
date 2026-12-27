@@ -136,6 +136,14 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= side::follow(s, &mut asks);
     }
     changed |= design::follow(s, &mut asks);
+    // A new tab may be of a design of the project.
+    let fresh = s.views.page && s.views.fresh;
+    asks.extend(
+        s.model
+            .focused()
+            .filter(|_| fresh)
+            .map(|of| Ask::DesignFiles(of.into())),
+    );
     changed |= browser::follow(s, tx);
     changed |= agent_browser::follow(s, tx);
     plugins::follow(s, now, &mut asks);

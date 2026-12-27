@@ -480,31 +480,20 @@ pub fn reply_edit(s: &mut State) -> &mut TextEdit {
     &mut s.inside.design.reply.edit
 }
 
-/// The address of a design's page, as a browser at `origin` opens it: the socket goes in the fragment, which no server sees.
-pub fn page_address(origin: &str, o: &DesignOpened) -> String {
-    let socket = format!("{}{}", origin.replacen("http", "ws", 1), o.socket);
-    let mut join = String::new();
-    for b in socket.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-            join.push(char::from(b));
-        } else {
-            join.push_str(&format!("%{b:02X}"));
-        }
-    }
-    format!("{origin}{}#join={join}", o.page)
-}
-
-/// Takes the person to the page: this very tab in a browser, the system's browser from a window on this computer.
+/// Takes the person to the page: a view, or, from a Host that makes none, this very tab in a browser and the system's browser from a window.
 pub(crate) fn show_page(s: &mut State, tx: &mut Tx, o: &DesignOpened) {
     s.inside.design.no_door = false;
+    if let Some(view) = o.view {
+        return crate::views::show(s, tx.clock(), crate::tree::ViewId::Live(view));
+    }
     if let Some((origin, go)) = &s.web {
-        return go(&page_address(origin, o));
+        return go(&o.address(origin));
     }
     let Some(local) = &o.local else {
         s.inside.design.no_door = true;
         return;
     };
-    let address = page_address(&format!("http://{local}"), o);
+    let address = o.address(&format!("http://{local}"));
     if let Err(error) = tx.open_url(&address) {
         tracing::warn!(%error, "the design's page did not open");
         s.inside.design.no_door = true;
@@ -522,9 +511,10 @@ mod tests {
             socket: "/view/s/t1/?file=f&token=k".into(),
             local: None,
             edit: false,
+            view: None,
         };
         assert_eq!(
-            page_address("https://moe.example", &o),
+            o.address("https://moe.example"),
             "https://moe.example/view/design/embed#join=wss%3A%2F%2Fmoe.example%2Fview%2Fs%2Ft1%2F%3Ffile%3Df%26token%3Dk"
         );
     }

@@ -7,36 +7,38 @@ import { readFileSync } from "node:fs";
 const boot = readFileSync(new URL("../crates/moe-rune-web/web/boot.js", import.meta.url), "utf8");
 
 async function starts(change = {}) {
-  const done = [], errors = [], timers = [];
-  const element = () => ({ remove() {}, hidden: true, offsetHeight: 912, getBoundingClientRect: () => ({ height: 912 }) });
+  const done = [], errors = [];
+  const size = { inner: 844 };
+  const element = () => ({ style: {}, content: "viewport-fit=cover, x", remove() {}, hidden: true, getBoundingClientRect: () => ({ height: 912 }) });
   const world = {
-    document: { cookie: "moe_csrf=1", visibilityState: "visible", documentElement: element(), body: { appendChild: element }, createElement: element, getElementById: element, querySelector: element, addEventListener() {} },
-    screen: { width: 420, height: 912 }, navigator: { standalone: true }, innerHeight: 844,
-    getComputedStyle: () => ({ paddingTop: "68px", paddingBottom: "34px" }),
-    addEventListener() {}, clearTimeout() {}, setTimeout: (f) => timers.push(f), fetch: (url) => { done.push(url); return Promise.resolve({ ok: false }); },
+    document: { cookie: "moe_csrf=1", visibilityState: "visible", documentElement: element(), body: element(), getElementById: element, querySelector: element, addEventListener() {} },
+    screen: { width: 420, height: 912 }, navigator: { standalone: true, userAgent: "Version/26.2 Mobile" }, innerWidth: 420, scrollY: 0, scrollTo: () => (size.inner = 912),
+    addEventListener() {}, setTimeout: (f) => queueMicrotask(f), fetch: (url) => { done.push(url); return Promise.resolve({ ok: false }); },
     history: { replaceState() {} }, location: { protocol: "https:", host: "moe.example", pathname: "/", reload() {} }, performance: { getEntriesByType: () => [] },
     console: { error: (e) => errors.push(e) },
     glue: async () => ({ default: async () => done.push("loaded"), start: (url) => done.push(url) }), ...change,
   };
-  const text = boot.replace('import("/assets/__GLUE__")', "glue()").replaceAll("import.meta.url", '"boot-0.js"');
+  const text = boot.replace('import("/assets/__GLUE__")', "glue()").replaceAll("import.meta.url", '"boot-0.js"').replaceAll("innerHeight", "size.inner");
   const AsyncFunction = (async () => {}).constructor;
-  await new AsyncFunction(...Object.keys(world), text)(...Object.values(world));
-  timers.forEach((f) => f());
-  return { done, errors };
+  await new AsyncFunction(...Object.keys(world), "size", text)(...Object.values(world), size);
+  await new Promise((r) => setImmediate(r));
+  const said = done.filter((d) => d.startsWith("/assets/screen/")).map((d) => d.slice("/assets/screen/".length));
+  return { opened: done.filter((d) => !d.startsWith("/assets/screen/")), said, errors };
 }
 
 const OPEN = ["loaded", "wss://moe.example/v1"];
 
-test("the app opens, from the first line of the file to the last, and an iPhone says its sizes", async () => {
-  const { done, errors } = await starts();
-  assert.deepEqual(done, [...OPEN, "/assets/screen/420x912-in844-lvh912-t68-b34-root912-canvas912"]);
+test("the app opens, and an iPhone tries each way to the whole screen until one is", async () => {
+  const { opened, said, errors } = await starts();
+  assert.deepEqual(opened, OPEN);
+  assert.deepEqual(said, [0, 1].map((n) => `ios26.2-fit${n}-420x912-in844-root912-y0`).concat("ios26.2-fit2-420x912-in912-root912-y0"));
   assert.deepEqual(errors, []);
 });
 
-test("a page of a browser says nothing", async () => assert.deepEqual((await starts({ navigator: {} })).done, OPEN));
+test("a page of a browser is left as it is", async () => assert.deepEqual((await starts({ navigator: {} })).said, []));
 
-test("a phone that cannot be measured opens it too", async () => {
-  const { done, errors } = await starts({ document: { cookie: "moe_csrf=1", getElementById: () => ({ remove() {} }), addEventListener() {}, createElement: undefined } });
-  assert.deepEqual(done, OPEN);
+test("a phone where it cannot be tried opens it too", async () => {
+  const { opened, errors } = await starts({ document: { cookie: "moe_csrf=1", getElementById: () => ({ remove() {} }), addEventListener() {} } });
+  assert.deepEqual(opened, OPEN);
   assert.equal(errors.length, 1);
 });

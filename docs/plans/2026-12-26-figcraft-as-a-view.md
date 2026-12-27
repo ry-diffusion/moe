@@ -172,6 +172,8 @@ It stays. It is native, reads the desktop app's control socket (ADRs 0025, 0026)
 | A dev server's page (`localhost`) | port forwarding exists on `/v1`; showing it in the phone's browser needs a path like this one, always sandboxed. Later |
 | `custom` panels | the same rule as Design: sandboxed path, a ticket, no `/v1` |
 
+Built since: the View itself (step 3), without an iframe. The engine of the Host opens the page and every client gets it as any other View, so a phone needs no WebGPU and the 14.8 MB stay on the Host.
+
 ## Steps
 
 1. **Look at a design from the phone** (most useful first): pinned download of the zip and the server (Linux, or our Mac build), `/view/design/` with its CSP, ticket and socket route, `OpenView` for one `.figcraft` of a project, opened as a full page with the **view** link on `embed`. Tests: route table, `Origin: null` only on that route, a revoked device loses the socket, a read device never gets an edit link.
@@ -182,6 +184,21 @@ It stays. It is native, reads the desktop app's control socket (ADRs 0025, 0026)
    **Stop if** Rune's overlay cannot keep the frame in place or give it input; keep the full page.
 4. The mesh.
 5. Cache the wasm through the parent page, if the download hurts.
+
+## What the page takes from its address (read in the source of v0.21.0, 2026-12-27)
+
+| Where | What | What it is for |
+|---|---|---|
+| `?control` | installs `window.figcraft`: `execute(command, params)`, `request`, `commands()`, `screenshot()`, `openFile(name, bytes)`, `captureDownloads(true)`, `readFile(name)` | every command of the editor, from the page. Off without it |
+| `?webgl` | WebGL2 in the place of WebGPU | a computer where the adapter of WebGPU says nothing |
+| `?host=parent`, `data-host="page"` | the page around it gives the file and gets what is saved (`&save=managed` waits for its answer, `&author=` is a name) | no server at all, for one person. Needs the same origin, which a sandboxed page has not |
+| `#join=<link>` | opens the Join dialog with the link in it | asks on purpose: anybody may send a link |
+| path ending in `/embed`, `#join=<view link>` | joins at once | looking only |
+| `#present=<file>&start=<frame>` | only presents | the page's own site |
+
+So the page of a View is `?control`, with a script of ours that Moe serves in it (`IN` in `moe-daemon/src/design/mod.rs`): it runs `collab.join`, which does not ask, and closes the empty "Untitled". It took a file to the screen in 1.5 s on a Mac.
+
+Saving does not need `figcraft-cli` (122 of the 144 MB) while a View has the file open: `captureDownloads`, `file.save` and `readFile` give the bytes. Card MOE-1355.
 
 ## Decisions that are the person's
 

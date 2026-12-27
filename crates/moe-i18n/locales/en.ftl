@@ -3222,6 +3222,7 @@ results-about = What the tests and the agents kept
 view-title = Views
 view-none = No tab open. Open one with +, or wait: when an agent opens a page, it is here, live.
 view-waiting = Waiting for the picture of the page…
+view-trouble = It did not open: { $why }
 view-refused = A View opens only addresses of the computer where Moe runs, like localhost:3000.
 view-untitled = Untitled
 view-agent = the agent is using it

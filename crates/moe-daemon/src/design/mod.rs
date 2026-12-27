@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 
 use crate::audit::AuditResult;
 use crate::auth::{Actor, Session};
-use crate::net::Config;
+use crate::net::{self, Config, Role};
 use crate::policy::Scope;
 use crate::remote::Remote;
 use crate::secret::sha256_hex;
@@ -53,6 +53,19 @@ const MOST_FILES: usize = 200;
 const MOST_ENTRIES: usize = 20_000;
 const DEEPEST: usize = 6;
 const SKIPPED: [&str; 4] = ["node_modules", "target", "deps", "_build"];
+
+/// Goes into the file by the page's own channel (`?control`, `window.figcraft`), and puts away the empty document the page starts with.
+const IN: &str = r##"
+const link = decodeURIComponent(location.hash.slice("#to=".length));
+const again = () => new Promise((r) => setTimeout(r, 50));
+while (!window.figcraft) await again();
+await figcraft.execute("collab.join", { link });
+while ((await figcraft.execute("collab.peers", {})).status !== "live") await again();
+await figcraft.execute("file.close", { index: 0, force: true });
+"##;
+
+/// The way back to Moe, over the page.
+const BACK: &str = "<a href=\"/\" style=\"position:fixed;left:max(8px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));z-index:9;padding:12px 16px;border-radius:24px;background:#222;color:#fff;font:14px system-ui,sans-serif;text-decoration:none\">&#8592; Moe</a>\n</body>";
 
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -114,6 +127,8 @@ pub struct Designs {
     work: Mutex<()>,
     installing: Mutex<()>,
     pages: Mutex<Option<Arc<Pages>>>,
+    /// Where this computer's own engine gets the page of a view.
+    door: Mutex<Option<net::Server>>,
 }
 
 /// Keeps the server up.
@@ -140,6 +155,7 @@ impl Designs {
             work: Mutex::new(()),
             installing: Mutex::new(()),
             pages: Mutex::new(None),
+            door: Mutex::new(None),
         })
     }
 
@@ -344,7 +360,20 @@ impl Designs {
         tickets.insert(ticket, Ticket { actor: actor.clone(), scope, edit, target, file, link, until: Instant::now() + TICKET_LIFE });
         // `edit: false` asked is a phone, which gets the canvas alone.
         let page = if asked { PAGE_PATH.to_owned() } else { format!("{PAGE_PATH}embed") };
-        Ok(DesignOpened { page, socket, local, edit })
+        Ok(DesignOpened { page, socket, local, edit, view: None })
+    }
+
+    /// The address of a design for this computer's own engine. It is good once.
+    fn address(self: &Arc<Self>, remote: &Arc<Remote>, project: &Path, rel: &str) -> Result<String, ProtoError> {
+        let opened = self.open(&Actor::Local, Scope::Control, project, rel, true, None)?;
+        let mut door = hold(&self.door);
+        if door.is_none() {
+            let cfg = Config { role: Role::Design, ..crate::remote::config(remote) };
+            *door = Some(net::start(remote.hub().clone(), 0, cfg).map_err(failed)?);
+        }
+        let addr = door.as_ref().map(net::Server::addr).ok_or_else(|| failed("no door"))?;
+        // `#join=` asks before it goes in, which is right for a link that anybody may send. This one is Moe's own: see `IN`.
+        Ok(opened.address(&format!("http://{addr}")).replacen("#join=", "?control#to=", 1))
     }
 
     /// Writes the server's copy over the project's file, or beside it with `copy`. Over it only while the file is the one last read or
@@ -402,7 +431,8 @@ impl Designs {
         pages.clone()
     }
 
-    pub(crate) fn respond(&self, head: &Head) -> Response {
+    /// `back`: for a tab of a browser, with the way back to Moe. A view has that around it, and goes into its file by itself.
+    pub(crate) fn respond(&self, head: &Head, back: bool) -> Response {
         let get = head.method == "GET";
         let name = head.path.strip_prefix(PAGE_PATH).unwrap_or_default();
         let name = if name.is_empty() || name == "embed" { "index.html" } else { name };
@@ -422,6 +452,10 @@ impl Designs {
         r.headers.push(("Access-Control-Allow-Origin", "*".into()));
         r.headers.push(("Content-Type", (*content_type).into()));
         r.body.clone_from(body);
+        if name == "index.html" {
+            let more = if back { BACK.to_owned() } else { format!("<script type=\"module\">{IN}</script></body>") };
+            r.body = String::from_utf8_lossy(body).replacen("</body>", &more, 1).into_bytes();
+        }
         r
     }
 }
@@ -453,7 +487,22 @@ pub(crate) fn answer(remote: &Arc<Remote>, by: &Actor, cmd: &Command) -> Result<
             *hold(&designs.pages) = None;
             Ok(Reply::Ack)
         }
-        Command::OpenDesignFile { project: p, path, edit } => {
+        // It is this computer's engine that opens it, whoever asked, and it opens when somebody looks: the browser may not be here yet.
+        Command::OpenDesignFile { project: p, path, view: true, .. } if scope == Scope::Control && remote.views().is_some() => {
+            if !designs.installed() {
+                return Err(missing());
+            }
+            let (name, project, rel, weak) = (p, project(p)?, path.clone(), Arc::downgrade(remote));
+            inside(&project, path)?;
+            let door = move || {
+                let remote = weak.upgrade().ok_or("Moe is closing")?;
+                remote.designs().address(&remote, &project, &rel).map_err(|e| e.message)
+            };
+            let views = remote.views().ok_or_else(|| failed("no views"))?;
+            let view = views.design(name, path, Box::new(door)).map_err(|why| refuse(ErrorCode::Busy, &why))?;
+            Ok(DesignOpened { page: String::new(), socket: String::new(), local: None, edit: true, view: Some(view) }.into())
+        }
+        Command::OpenDesignFile { project: p, path, edit, .. } => {
             // A window on this computer has no address of its own to go by.
             let local = matches!(by, Actor::Local).then(|| remote.addr().map(|a: SocketAddr| a.to_string())).flatten();
             designs.open(by, scope, &project(p)?, path, *edit, local).map(Into::into)
@@ -750,15 +799,14 @@ impl Pages {
             };
             files.insert(name.to_owned(), (content_type, fs::read(dir.join(name))?));
         }
-        let index = files.get_mut("index.html").ok_or_else(|| io::Error::other("no page"))?;
+        let index = files.get("index.html").ok_or_else(|| io::Error::other("no page"))?;
         let html = String::from_utf8(index.1.clone()).map_err(io::Error::other)?;
-        // The one inline script of the pinned page is named by its hash; nothing else inline runs.
+        // The one inline script of the pinned page is named by its hash, and so is ours; nothing else inline runs.
         let script = html.split_once("<script type=\"module\">").and_then(|(_, t)| t.split_once("</script>")).map_or("", |(s, _)| s);
-        let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(script.as_bytes()));
-        let back = "<a href=\"/\" style=\"position:fixed;left:max(8px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));z-index:9;padding:12px 16px;border-radius:24px;background:#222;color:#fff;font:14px system-ui,sans-serif;text-decoration:none\">&#8592; Moe</a>\n</body>";
-        index.1 = html.replacen("</body>", back, 1).into_bytes();
+        let hash = |script: &str| base64::engine::general_purpose::STANDARD.encode(Sha256::digest(script.as_bytes()));
+        let (hash, ours) = (hash(script), hash(IN));
         let csp = format!(
-            "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-{hash}'; style-src 'unsafe-inline'; \
+            "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-{hash}' 'sha256-{ours}'; style-src 'unsafe-inline'; \
              connect-src 'self' data: blob:; img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; object-src 'none'"
         );
         Ok(Self { files, csp })

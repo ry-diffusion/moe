@@ -14,6 +14,7 @@ Envelope {
                 socket: "/view/s/t1/?file=f1&token=k1",
                 local: None,
                 edit: true,
+                view: None,
             },
         ),
     },

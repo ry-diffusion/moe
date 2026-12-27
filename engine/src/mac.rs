@@ -73,6 +73,9 @@ pub fn frames_to(service: Option<String>) {
 
 pub fn settings(_: &mut Settings) {}
 
+/// What CEF says a pointer is here.
+pub type Pointer = *mut u8;
+
 pub fn switches(line: &mut CommandLine, _person: bool) {
     // No Keychain item.
     line.append_switch(Some(&CefString::from("use-mock-keychain")));

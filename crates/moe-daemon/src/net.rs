@@ -99,11 +99,13 @@ impl Route {
 pub enum Role {
     Main,
     Pairing,
+    /// The page of a design and its socket, for the engine of this computer, and nothing else: it is there with remote access off too.
+    Design,
 }
 
 impl Role {
     fn serves(self, a: Access) -> bool {
-        matches!((self, a), (Role::Main, Access::Token | Access::Static | Access::Ticket) | (Role::Pairing, Access::PairingCode | Access::PairingPage))
+        matches!((self, a), (Role::Main, Access::Token | Access::Static | Access::Ticket) | (Role::Pairing, Access::PairingCode | Access::PairingPage) | (Role::Design, Access::Ticket))
     }
 }
 
@@ -624,7 +626,7 @@ mod server {
         };
         let parsed = Head::parse(&buf[..end]);
         // A design's socket is not an upgrade of the protocol's: its ticket lets it in, and its bytes are carried as they are.
-        let design = cfg.role == Role::Main && parsed.as_ref().is_some_and(|h| h.path.starts_with(crate::design::SOCKET_PATH));
+        let design = cfg.role != Role::Pairing && parsed.as_ref().is_some_and(|h| h.path.starts_with(crate::design::SOCKET_PATH));
         if !design && parsed.as_ref().is_some_and(|h| h.websocket) {
             return false;
         }
@@ -639,10 +641,11 @@ mod server {
             return true;
         }
         let response = match (parsed, cfg.role) {
-            (Some(h), Role::Main) if h.path.starts_with(crate::design::PAGE_PATH) => match cfg.remote.upgrade() {
-                Some(remote) => remote.designs().respond(&h),
+            (Some(h), Role::Main | Role::Design) if h.path.starts_with(crate::design::PAGE_PATH) => match cfg.remote.upgrade() {
+                Some(remote) => remote.designs().respond(&h, cfg.role == Role::Main),
                 None => web::respond(None, &h),
             },
+            (Some(h), Role::Design) => web::respond(None, &h),
             (Some(h), Role::Main) => {
                 if let Some(said) = web::screen_said(&h.path) {
                     tracing::info!(said, "the screen of a phone");

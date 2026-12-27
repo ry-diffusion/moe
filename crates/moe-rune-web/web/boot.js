@@ -17,24 +17,33 @@ async function pair() {
   location.replace("/pair");
 }
 
-// The sizes an installed page has on an iPhone, said to the server's log as the name of a file that is not there: until its foot was seen right on
-// a real one (MOE-1336). The page is measured when what changes them is over.
-function measures() {
+// An iPhone starts an installed page shorter than the screen by the strip of the clock, and gives it the rest when the page changes in some way
+// that is not the same on each iOS (MOE-1336). app.css has the one that was enough for others; here each of the known ones is tried on top of the
+// last, until one is, and the server's log is told which, as the name of a file that is not there.
+async function fits() {
   if (navigator.standalone !== true) return;
-  const probe = document.body.appendChild(document.createElement("div"));
-  probe.className = "inset";
-  let told, settled;
-  const says = () => {
-    const { paddingTop, paddingBottom } = getComputedStyle(probe);
-    const root = document.documentElement.getBoundingClientRect().height;
-    const canvas = document.querySelector("canvas")?.getBoundingClientRect().height ?? 0;
-    const now = `${screen.width}x${screen.height}-in${innerHeight}-lvh${probe.offsetHeight}-t${parseFloat(paddingTop)}-b${parseFloat(paddingBottom)}-root${Math.round(root)}-canvas${Math.round(canvas)}`;
-    if (now !== told) fetch(`/assets/screen/${told = now}`).catch(() => {});
-  };
-  const again = () => { clearTimeout(settled); settled = setTimeout(says, 500); };
-  for (const what of ["resize", "pageshow"]) addEventListener(what, again);
-  document.addEventListener("visibilitychange", again);
-  again();
+  const all = [
+    () => {},
+    (root, body) => { root.style.overflow = body.style.overflow = "visible"; },
+    (root, body) => { root.style.minHeight = body.style.minHeight = `${screen.height}px`; scrollTo(0, 1); scrollTo(0, 0); },
+    (root, body) => { body.style.display = "none"; void body.offsetHeight; body.style.display = ""; },
+    async (root, body, meta, wait) => { const was = meta.content; meta.content = was.replace("viewport-fit=cover, ", ""); await wait(100); meta.content = was; },
+  ];
+  const root = document.documentElement, body = document.body, meta = document.querySelector("meta[name=viewport]");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // A keyboard takes more than the strip of the clock.
+  const lacks = () => innerWidth < innerHeight && screen.height - innerHeight > 0 && screen.height - innerHeight < 120;
+  const ios = navigator.userAgent?.match(/Version\/([\d.]+)/)?.[1] ?? "0";
+  const says = (what) => fetch(`/assets/screen/ios${ios}-${what}-${screen.width}x${screen.height}-in${innerHeight}-root${Math.round(root.getBoundingClientRect().height)}-y${Math.round(scrollY)}`).catch(() => {});
+  if (!lacks()) return says("whole");
+  for (const [n, fit] of all.entries()) {
+    await fit(root, body, meta, wait);
+    await wait(1200);
+    says(`fit${n}`);
+    if (!lacks()) return;
+  }
+  // None: a page that moves under the finger is worse than the strip.
+  for (const one of [root, body]) one.style.overflow = one.style.minHeight = "";
 }
 
 // An app of the home screen is kept for days as it was: back on the screen, it takes the version the server has now. What was written is kept.
@@ -47,7 +56,7 @@ async function renews() {
 
 async function open() {
   // The size of the page is worth less than the page.
-  try { measures(); } catch (e) { console.error(e); }
+  fits().catch((e) => console.error(e));
   document.addEventListener("visibilitychange", renews);
   const { default: init, start } = await import("/assets/__GLUE__");
   // The entries of a page that was loaded before are not of this one.

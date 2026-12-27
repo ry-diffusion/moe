@@ -120,6 +120,7 @@ const EVERY_WAY: &[&str] = &[
     "views",
     "view-live",
     "view-needs",
+    "view-design",
     "view-served",
     "project-views",
     "view-saved",
@@ -404,6 +405,11 @@ fn every_state_is_drawn(of: &str) {
             "view-needs + set-browser-engine-get + 141",
         ),
         (
+            "view-design",
+            "3",
+            "view-screen + view-live-7 + design-save-design/loja.figcraft + view-give",
+        ),
+        (
             "view-served",
             "3",
             "vitest abriu uma página + open-view- + Baixar",
@@ -416,7 +422,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "view-new",
             "3",
-            "view-new-page + view-new-address + localhost:3000",
+            "view-new-page + view-new-address + localhost:3000 + design-open-design/loja.figcraft",
         ),
         (
             "results",

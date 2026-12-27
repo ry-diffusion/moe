@@ -138,6 +138,43 @@ fn a_tab_and_a_result_open_from_the_list_of_their_project() {
     assert!(!rt.state.views.page, "the conversation it was saved in");
 }
 
+/// Card MOE-1312: a design of the project opens from the page of a new tab as a view, which is in the list of the project and has the way to
+/// save it.
+#[test]
+fn a_design_opens_as_a_view_from_the_new_tab() {
+    let host = TestHost::new(Scenario::Beside).at_rest();
+    let state = window(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(true, 1.0));
+    run(&mut rt, 0.5);
+    click(&mut rt, &format!("rail-{A}"));
+    click(&mut rt, "view-new-in");
+    run(&mut rt, 0.5);
+    click(&mut rt, "design-open-design/loja.figcraft");
+    assert_eq!(rt.state.views.open, Some(7));
+    host.emit(moe_proto::Event::ViewsChanged {
+        views: vec![moe_proto::ViewInfo {
+            view: 7,
+            title: "loja".into(),
+            kind: moe_proto::ViewKind::App,
+            project: Some(A.into()),
+            design: Some("design/loja.figcraft".into()),
+            ..moe_proto::ViewInfo::default()
+        }],
+    });
+    run(&mut rt, 0.5);
+    assert!(there(&rt, "view-screen") && there(&rt, "view-live-7"));
+    assert!(!there(&rt, "view-address"), "it has no address to show");
+    click(&mut rt, "design-save-design/loja.figcraft");
+    let save = moe_proto::Command::SaveDesignFile {
+        project: A.into(),
+        path: "design/loja.figcraft".into(),
+        copy: false,
+    };
+    assert!(host.wrote().contains(&save), "{:?}", host.wrote());
+    click(&mut rt, &format!("rail-{B}"));
+    assert!(!there(&rt, "view-live-7"), "it is of its project");
+}
+
 /// Card MOE-1354: a result goes only after a question, and leaves every list; no is no.
 #[test]
 fn a_result_is_deleted_after_a_question() {

@@ -12,8 +12,10 @@ use rune::{El, Icon, Key, Phase, PointerKind, SurfaceFit, Tx, col, el};
 use rune_kit::{IconButton, Kit, TextInput};
 
 use super::conversation::{bar_of, framed};
+use super::panel::design;
 use super::settings::general::engine_files;
 use crate::app::State;
+use crate::beside::{Answer, Ask};
 use crate::browser::EngineHas;
 use crate::inside::Doubt;
 use crate::model::Event;
@@ -61,6 +63,7 @@ fn about(s: &State, view: &ViewInfo) -> String {
         ViewDriver::Nobody => None,
     };
     let url = Some(view.url.clone()).filter(|_| view.kind.is_page());
+    let url = url.or(view.design.clone());
     let all = [session.map(|r| r.title.clone()), driver, url];
     all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
@@ -167,7 +170,11 @@ fn fresh(s: &State, k: &Kit) -> El {
     let bar = [Some(all), Some(address), shapes].into_iter().flatten();
     let bar = look::bar("view-new-bar", bar.collect());
     let under = needs.unwrap_or_else(|| look::hint(k, said));
-    let inside = col().w_full().child(bar).child(under);
+    let of = s.model.focused().unwrap_or_default();
+    let known = s.model.beside.answer(&Ask::DesignFiles(of.into()));
+    let some = matches!(known, Some(Answer::DesignFiles(f)) if !f.files.is_empty());
+    let designs = some.then(|| design::files(s, k, of));
+    let inside = col().w_full().child(bar).child(under).children(designs);
     look::scrolls("view-new-page", inside)
 }
 
@@ -292,8 +299,13 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
     // An app has no address, and goes nowhere.
     let bars = if !view.kind.is_page() {
         let title = look::part(k, name(s, view), None).grow(1.0).shrink();
-        let all = [Some(list), Some(title), give, Some(close)];
-        vec![look::bar("view-bar", all.into_iter().flatten().collect())]
+        let design = view.project.as_deref().zip(view.design.as_deref());
+        let saves = design.map(|(of, path)| design::saves(s, k, of, path));
+        let mut all = vec![list, title];
+        all.extend(give);
+        all.extend(saves.into_iter().flatten());
+        all.push(close);
+        vec![look::bar("view-bar", all)]
     // A phone has no room for all of it in one line.
     } else if width(k) == Width::Compact {
         // Its own room is the one of a phone already.
@@ -322,13 +334,13 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
             // Until the first picture of now comes, the last one there was.
             let now = s.views.shown.as_ref().filter(|p| p.view == no);
             let last = now.map(|p| &p.image).or(s.views.thumbs.get(&no));
-            let said = if view.blocked {
-                "view-no-engine"
-            } else {
-                "view-waiting"
+            let said = match &view.trouble {
+                _ if view.blocked => i.t("view-no-engine"),
+                Some(why) => i.ta("view-trouble", &[("why", why.as_str().into())]),
+                None => i.t("view-waiting"),
             };
-            let waits = last.is_none();
-            look::live(last).children(waits.then(|| look::hint(k, i.t(said))))
+            let waits = last.is_none() || view.trouble.is_some();
+            look::live(last).children(waits.then(|| look::hint(k, said)))
         }
     };
     let needs = view.blocked.then(|| needs(s, k)).flatten();

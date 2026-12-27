@@ -209,7 +209,7 @@ fn commands() -> Vec<Command> {
         Command::ListDesignFrames { project: s("/work/demo") },
         Command::ListDesignFiles { project: s("/work/demo") },
         Command::InstallDesignEditor,
-        Command::OpenDesignFile { project: s("/work/demo"), path: s("design/app.figcraft"), edit: true },
+        Command::OpenDesignFile { project: s("/work/demo"), path: s("design/app.figcraft"), edit: true, view: false },
         Command::SaveDesignFile { project: s("/work/demo"), path: s("design/app.figcraft"), copy: false },
         Command::LinkDesign { card: 7, design: vec![DesignRef { doc: s("doc-1"), frame: 12 }] },
         Command::MarkDesignSeen { card: 7 },
@@ -434,7 +434,7 @@ fn github_board() -> GithubBoard {
 }
 
 fn view_sample() -> ViewInfo {
-    ViewInfo { view: 1, url: s("http://localhost:3000/"), title: s("Home"), session_id: Some(s("k1")), from: None, driver: ViewDriver::Agent, kind: ViewKind::Page, shape: ViewShape::Computer, served: false, blocked: false }
+    ViewInfo { view: 1, url: s("http://localhost:3000/"), title: s("Home"), session_id: Some(s("k1")), from: None, driver: ViewDriver::Agent, kind: ViewKind::Page, shape: ViewShape::Computer, project: None, design: None, served: false, blocked: false, trouble: None }
 }
 
 /// One sample per [`Reply`] kind, in `Reply::KINDS` order.
@@ -477,7 +477,7 @@ fn replies() -> Vec<Reply> {
         Reply::CardLog(CardLog { card: 7, entries: vec![CardLogEntry { at: 1_780_000_000, kind: s("decision"), text: s("Use a flag.") }] }),
         Reply::DesignFrames(DesignFrames { frames: vec![DesignFrame { doc: s("doc-1"), page: s("Page 1"), frame: 12, name: s("Home") }] }),
         Reply::DesignFiles(DesignFiles { files: vec![DesignFile { path: s("design/app.figcraft"), bytes: 58_167 }], download: 0, unsupported: false }),
-        Reply::DesignOpened(DesignOpened { page: s("/view/design/"), socket: s("/view/s/t1/?file=f1&token=k1"), local: None, edit: true }),
+        Reply::DesignOpened(DesignOpened { page: s("/view/design/"), socket: s("/view/s/t1/?file=f1&token=k1"), local: None, edit: true, view: None }),
         Reply::Watchers(Watchers { watchers: vec![WatcherView { id: s("w-1"), target: s("owner/repo#7"), triggers: vec![s("checks_finished")], state: s("watching"), owner: s("board"), last_event: 1_780_000_000 }] }),
         Reply::BoardSettings(BoardSettings { base: Some(s("main")), queue: true, worker_limit: 3, global_worker_limit: 4, autopilot: true, gate: true, fsd: false, team: [(s("worker"), TeamPick { agent: Some(s("claude")), model: None })].into(), council: [(s("risk"), TeamPick::default())].into() }),
         Reply::CardStart(CardStart { card: 7, state: StartState::Queued, session_id: None, position: Some(2), message: s("queued") }),
@@ -765,7 +765,7 @@ fn the_shape_of_a_view_is_additive() {
     let act = Command::ActOnView { view: 1, act: ViewAct::Shape(ViewShape::Phone) };
     assert_eq!(serde_json::to_value(&act).unwrap()["data"]["act"], serde_json::json!({ "shape": "phone" }));
     let page = serde_json::to_value(view_sample()).unwrap();
-    assert!(["shape", "kind", "served", "blocked"].iter().all(|new| page.get(new).is_none()), "{page}");
+    assert!(["shape", "kind", "project", "design", "served", "blocked", "trouble"].iter().all(|new| page.get(new).is_none()), "{page}");
     let app = ViewInfo { kind: ViewKind::App, ..view_sample() };
     assert_eq!(serde_json::to_value(&app).unwrap()["kind"], "app");
 }

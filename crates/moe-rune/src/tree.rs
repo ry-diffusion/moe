@@ -407,6 +407,9 @@ pub fn live_in<'a>(
     project: &'a str,
 ) -> impl Iterator<Item = &'a ViewInfo> {
     live.iter().filter(move |v| {
+        if v.project.is_some() {
+            return v.project.as_deref() == Some(project);
+        }
         let of = v.session_id.as_ref();
         let of = of.and_then(|id| sessions.iter().find(|s| s.session_id == *id));
         v.session_id.is_none() || of.is_some_and(|s| project_of(s, projects) == project)

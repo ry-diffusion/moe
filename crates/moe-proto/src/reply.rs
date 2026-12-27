@@ -755,12 +755,21 @@ pub struct ViewInfo {
     pub kind: ViewKind,
     #[serde(default, skip_serializing_if = "crate::ViewShape::is_computer")]
     pub shape: crate::ViewShape,
+    /// The project it is of, when it is of no session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The design of that project it shows, as a path inside it: what `SaveDesignFile` takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<String>,
     /// A program serves it: nobody asked for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub served: bool,
     /// It cannot be opened: the computer has no browser engine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
+    /// Why it did not open the last time somebody looked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
 }
 
 /// `OpenStream`.

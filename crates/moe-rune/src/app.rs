@@ -1621,6 +1621,7 @@ pub fn app(state: State) -> App<State> {
                     (s.views.page, s.views.open) = (true, Some(6));
                 });
             }),
+            ("view-design", fixture::beside::designs),
             ("view-served", |s| {
                 fixture::beside::serves(s, |s, now| {
                     let title = "vitest".into();

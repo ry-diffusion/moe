@@ -62,7 +62,8 @@ pub struct DesignFile {
     pub bytes: u64,
 }
 
-/// `OpenDesignFile`: the page, and the address of its socket on the same listener, which works once and for a few seconds.
+/// `OpenDesignFile`: the page, and the address of its socket on the same listener, which works once and for a few seconds. With `view`, only
+/// that says something.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignOpened {
     pub page: String,
@@ -71,6 +72,25 @@ pub struct DesignOpened {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<String>,
     pub edit: bool,
+    /// The view it is, when it was asked for as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<u16>,
+}
+
+impl DesignOpened {
+    /// The address of the page, as a browser at `origin` opens it: the socket goes in the fragment, which no server sees.
+    pub fn address(&self, origin: &str) -> String {
+        let socket = format!("{}{}", origin.replacen("http", "ws", 1), self.socket);
+        let mut join = String::new();
+        for b in socket.bytes() {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                join.push(char::from(b));
+            } else {
+                join.push_str(&format!("%{b:02X}"));
+            }
+        }
+        format!("{origin}{}#join={join}", self.page)
+    }
 }
 
 /// A watched pull request.

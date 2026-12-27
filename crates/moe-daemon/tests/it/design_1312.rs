@@ -141,7 +141,7 @@ done
     }
 
     fn open(&self, token: &str, path: &str, edit: bool) -> Result<DesignOpened, ProtoError> {
-        match ask(self.addr(), token, Command::OpenDesignFile { project: self.project(), path: path.into(), edit })? {
+        match ask(self.addr(), token, Command::OpenDesignFile { project: self.project(), path: path.into(), edit, view: false })? {
             Reply::DesignOpened(o) => Ok(o),
             other => panic!("{other:?}"),
         }
@@ -316,7 +316,7 @@ fn only_a_figcraft_file_inside_a_known_project_opens() {
     for path in ["../outside.figcraft", "out.figcraft", "up/outside.figcraft", "notes.txt", "/etc/hosts", "design/../design/app.figcraft", "design", ""] {
         assert_eq!(rig.open(token, path, true).unwrap_err().code, ErrorCode::NotFound, "{path:?}");
     }
-    let elsewhere = Command::OpenDesignFile { project: rig.tmp.path().display().to_string(), path: "outside.figcraft".into(), edit: true };
+    let elsewhere = Command::OpenDesignFile { project: rig.tmp.path().display().to_string(), path: "outside.figcraft".into(), edit: true, view: false };
     assert_eq!(ask(rig.addr(), token, elsewhere).unwrap_err().reason, Some(Reason::ProjectNotFound));
     let big = rig.tmp.path().join("project/big.figcraft");
     std::fs::File::create(&big).unwrap().set_len(moe_daemon::design::MAX_FILE + 1).unwrap();
@@ -377,4 +377,170 @@ fn the_page_is_sandboxed_and_is_a_closed_set() {
         assert_eq!(rig.http(&format!("GET {path}")).0, 404, "{path}");
     }
     assert_eq!(rig.http("POST /view/design/").0, 404);
+}
+
+/// The engine as far as a view of a design goes: what it was told to open.
+#[derive(Default)]
+struct Pages(std::sync::Mutex<Vec<String>>);
+
+impl moe_daemon::views::Engine for Pages {
+    fn gone(&self) -> bool {
+        false
+    }
+    fn open(&self, url: &str, _: moe_engine::wire::Size, _: moe_daemon::views::Slot) -> u64 {
+        let mut all = self.0.lock().unwrap();
+        all.push(url.into());
+        all.len() as u64
+    }
+    fn at(&self, _: u64) -> Option<(String, String)> {
+        Some(("http://127.0.0.1/the-address".into(), "FigCraft".into()))
+    }
+    fn size(&self, _: u64, _: moe_engine::wire::Size) {}
+    fn input(&self, _: u64, _: moe_engine::wire::Input) {}
+    fn watch(&self, _: u64, _: Option<moe_engine::wire::Cast>) {}
+    fn shot(&self, _: u64, _: u64) -> Option<(u64, Arc<str>)> {
+        None
+    }
+}
+
+/// `None`: the browser is not on this computer.
+struct Browser(Option<Arc<Pages>>);
+
+impl moe_daemon::views::Source for Browser {
+    fn ready(&self) -> bool {
+        self.0.is_some()
+    }
+    fn start(&self) -> Result<Arc<dyn moe_daemon::views::Engine>, String> {
+        self.0.clone().map(|p| p as _).ok_or_else(|| "no engine".into())
+    }
+}
+
+fn as_view(rig: &Rig, token: &str) -> DesignOpened {
+    let asked = Command::OpenDesignFile { project: rig.project(), path: "design/app.figcraft".into(), edit: true, view: true };
+    match ask(rig.addr(), token, asked).unwrap() {
+        Reply::DesignOpened(o) => o,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The host and what comes after it, and the socket that the fragment names.
+fn parts_of(url: &str) -> (SocketAddr, String, String) {
+    let (page, join) = url.strip_prefix("http://").unwrap().split_once("?control#to=").unwrap();
+    let (host, path) = page.split_once('/').unwrap();
+    let socket = join.replace("%3A", ":").replace("%2F", "/").replace("%3F", "?").replace("%3D", "=").replace("%26", "&");
+    let socket = socket.strip_prefix(&format!("ws://{host}")).expect("the socket is at the same door").to_owned();
+    (host.parse().unwrap(), format!("/{path}"), socket)
+}
+
+#[test]
+fn a_design_is_a_view_that_opens_by_itself_when_somebody_looks() {
+    let rig = Rig::new("view");
+    let pages = Arc::new(Pages::default());
+    let views = moe_daemon::views::Views::new(Box::new(Browser(Some(pages.clone()))));
+    rig.remote.set_views(views.clone());
+    let o = as_view(&rig, &rig.control.1);
+    assert!(o.page.is_empty() && o.socket.is_empty() && o.view.is_some(), "{o:?}");
+    assert_eq!(as_view(&rig, &rig.control.1).view, o.view, "one file is one view");
+    let told = |blocked| {
+        let info = views.list().remove(0);
+        assert_eq!((info.title.as_str(), info.url.as_str(), info.kind), ("app", "", moe_proto::ViewKind::App), "its address is nobody's to see");
+        assert_eq!((info.project, info.design.as_deref(), info.blocked), (Some(rig.project()), Some("design/app.figcraft"), blocked));
+    };
+    told(false);
+    assert!(pages.0.lock().unwrap().is_empty() && !rig.remote.designs().is_running(), "nobody looks at it yet");
+
+    let mut look = views.look(o.view.unwrap()).unwrap();
+    look.say(moe_engine::wire::Viewer::Room(moe_engine::wire::Size { width: 900, height: 700, scale: 1.0 }), true);
+    until("the page opens", || !pages.0.lock().unwrap().is_empty());
+    let url = pages.0.lock().unwrap()[0].clone();
+    let (door, page, socket) = parts_of(&url);
+    assert_ne!(door, rig.addr(), "a door of its own, which is there with remote access off too");
+    let get = |path: &str| {
+        let mut s = TcpStream::connect(door).unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        (answer.split(' ').nth(1).unwrap().parse::<u16>().unwrap(), answer)
+    };
+    let (status, html) = get(&page);
+    assert!(status == 200 && html.contains("start()") && html.contains("sandbox allow-scripts") && html.contains("collab.join") && !html.contains("Moe</a>"), "{html}");
+    assert!(rig.http("GET /view/design/").1.contains("Moe</a>"), "a tab of a browser has the way back");
+    for path in ["/", "/assets/x.js", "/pair", "/v1"] {
+        assert_eq!(get(path).0, 404, "{path}");
+    }
+    let join = |path: &str| {
+        let mut req = format!("ws://{door}{path}").into_client_request().unwrap();
+        req.headers_mut().insert("Origin", "null".parse().unwrap());
+        tungstenite::client(req, TcpStream::connect(door).unwrap()).map(|(ws, _)| ws).map_err(|e| match e {
+            tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) => r.status().as_u16(),
+            other => panic!("{other}"),
+        })
+    };
+    assert_eq!(join("/v1").err(), Some(404), "it is no way into Moe");
+    let mut ws = join(&socket).unwrap();
+    ws.send(Message::Binary(vec![7].into())).unwrap();
+    assert_eq!(ws.read().unwrap().into_data().as_ref(), [7]);
+    assert_eq!(join(&socket).err(), Some(401), "once");
+    std::thread::sleep(Duration::from_millis(400));
+    told(false);
+    assert!(views.close(o.view.unwrap()));
+}
+
+#[test]
+fn a_design_waits_for_the_browser_and_a_reader_still_gets_the_page() {
+    let rig = Rig::new("waits");
+    let views = moe_daemon::views::Views::new(Box::new(Browser(None)));
+    rig.remote.set_views(views.clone());
+    let o = as_view(&rig, &rig.control.1);
+    assert!(o.view.is_some() && views.list()[0].blocked, "the view is there and says what is missing");
+    let mut look = views.look(o.view.unwrap()).unwrap();
+    look.say(moe_engine::wire::Viewer::Room(moe_engine::wire::Size { width: 900, height: 700, scale: 1.0 }), true);
+    until("whoever looks hears why", || views.list()[0].trouble.as_deref() == Some("no engine"));
+    drop(look);
+    let o = as_view(&rig, &rig.read.1);
+    assert!(o.view.is_none() && !o.edit && o.page == "/view/design/", "{o:?}");
+}
+
+/// The real editor in the real engine, by hand: MOE_ENGINE_PROGRAM, MOE_FIGCRAFT (a folder as `install` leaves it), MOE_DESIGN (a
+/// `.figcraft` file) and MOE_VIEW_OUT, where the pictures go.
+#[test]
+#[ignore = "needs the engine and FigCraft installed"]
+fn a_real_design_is_drawn_in_a_view() {
+    use moe_engine::wire::{Input, PICTURE_HEADER, Size, Viewer};
+    let var = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+    let rig = Rig::new("real");
+    let out = var("MOE_VIEW_OUT");
+    std::fs::copy(var("MOE_DESIGN"), rig.file()).unwrap();
+    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
+    rig.remote.designs().set_up(var("MOE_FIGCRAFT"), port, Duration::from_secs(60), out.join("none"));
+    let views = moe_daemon::views::Views::new(Box::new(moe_daemon::views::Installed::new(&out.join("data"), true)));
+    rig.remote.set_views(views.clone());
+    let view = as_view(&rig, &rig.control.1).view.unwrap();
+    let mut look = views.look(view).unwrap();
+    let began = Instant::now();
+    look.say(Viewer::Room(Size { width: 1280, height: 800, scale: 1.0 }), true);
+    let mut shows = |name: &str, secs: u64| {
+        let end = Instant::now() + Duration::from_secs(secs);
+        let mut last = Vec::new();
+        while Instant::now() < end {
+            if let Ok(Some(picture)) = look.picture() {
+                println!("{name}: {} ms, {} bytes", began.elapsed().as_millis(), picture.len());
+                last = picture;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        if !last.is_empty() {
+            std::fs::write(out.join(format!("{name}.jpg")), &last[PICTURE_HEADER..]).unwrap();
+        }
+    };
+    shows("asks", 6);
+    assert_eq!(views.list()[0].trouble, None);
+    let mut touch = views.look(view).unwrap();
+    if let Some((x, y)) = std::env::var("MOE_TAP").ok().and_then(|at| at.split_once(',').map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap()))) {
+        for said in [Input::Move { x, y }, Input::Down { x, y }, Input::Up { x, y }] {
+            touch.say(Viewer::Input(said), true);
+        }
+    }
+    shows("joined", 4);
+    views.shutdown();
 }

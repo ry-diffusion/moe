@@ -2,9 +2,9 @@
 
 use moe_proto::{
     BuildSize, Command, Design, DesignComment, DesignComments, DesignDoc, DesignFile, DesignFiles,
-    DesignImage, DesignLayer, DesignLayers, DesignPage, DesignPageFrame, DesignReply, DiskSizes,
-    ErrorCode, Item, MachineUse, MessageReply, OwnerKind, OwnerUse, PluginActed, PluginBadge,
-    PluginBand, PluginBlock, PluginButton, PluginButtonStyle, PluginChip, PluginColor,
+    DesignImage, DesignLayer, DesignLayers, DesignOpened, DesignPage, DesignPageFrame, DesignReply,
+    DiskSizes, ErrorCode, Item, MachineUse, MessageReply, OwnerKind, OwnerUse, PluginActed,
+    PluginBadge, PluginBand, PluginBlock, PluginButton, PluginButtonStyle, PluginChip, PluginColor,
     PluginEffect, PluginFact, PluginNotice, PluginRow, PluginSection, PluginStat, PluginUi,
     PluginView, PluginViewInfo, ProcessEnded, ProcessUse, ProtoError, Reason, Reply, SideChat,
     ViewDriver, ViewInfo, ViewKind, ViewsReply, WorktreeInfo, WorktreeSize,
@@ -30,7 +30,8 @@ pub(super) struct Held {
     comments: Vec<DesignComment>,
     pub side: bool,
     on: bool,
-    serves: bool,
+    /// Views that only one scene has.
+    more: Vec<ViewInfo>,
 }
 
 impl Held {
@@ -44,7 +45,7 @@ impl Held {
             comments: comments(),
             side: false,
             on: true,
-            serves: false,
+            more: Vec::new(),
         }
     }
 }
@@ -295,10 +296,36 @@ fn served() -> ViewInfo {
     }
 }
 
+/// A design of the project, in the editor's page.
+fn designed() -> ViewInfo {
+    ViewInfo {
+        view: 7,
+        title: "loja".into(),
+        kind: ViewKind::App,
+        driver: ViewDriver::Person,
+        project: Some(PROJECTS[0].into()),
+        design: Some("design/loja.figcraft".into()),
+        ..ViewInfo::default()
+    }
+}
+
+/// The page of a design.
+pub fn designs(s: &mut State) {
+    let host = super::TestHost::new(super::Scenario::Beside);
+    host.with(|h| h.beside.more.push(designed()));
+    super::scene_on(s, &host, true);
+    s.once_listed = Some(|s, now| {
+        s.send(now, crate::model::Event::Focus(Some(PROJECTS[0].into())));
+        (s.views.page, s.views.open) = (true, Some(7));
+        let page = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="1280" height="800" fill="#1e1e1e"/><rect width="280" height="800" fill="#2c2c2c"/><rect x="1040" width="240" height="800" fill="#2c2c2c"/><rect x="460" y="120" width="360" height="560" rx="8" fill="#f4f1ea"/></svg>"##;
+        s.views.came(7, drawing(page).bytes.to_vec(), (1280, 800));
+    });
+}
+
 /// A program makes a page on a computer without the engine of the browser.
 pub fn serves(s: &mut State, then: fn(&mut State, f64)) {
     let host = super::TestHost::new(super::Scenario::Beside);
-    host.with(|h| h.beside.serves = true);
+    host.with(|h| h.beside.more.push(served()));
     super::scene_on(s, &host, true);
     s.browser.engine = Some(std::rc::Rc::new(NoEngine));
     s.once_listed = Some(then);
@@ -538,6 +565,7 @@ pub(super) fn is_read(cmd: &Command) -> bool {
             | Command::GetDesign { .. }
             | Command::ListDesignFiles { .. }
             | Command::ListViews
+            | Command::OpenDesignFile { .. }
             | Command::OpenView { .. }
             | Command::RenderDesign { .. }
             | Command::GetDesignLayers { .. }
@@ -553,6 +581,7 @@ pub(super) fn is_write(cmd: &Command) -> bool {
         cmd,
         Command::EndProcess { .. }
             | Command::RemoveWorktree { .. }
+            | Command::SaveDesignFile { .. }
             | Command::AddDesignComment { .. }
             | Command::ReplyDesignComment { .. }
             | Command::ResolveDesignComment { .. }
@@ -627,7 +656,7 @@ pub(super) fn answer(cmd: &Command, held: &mut Held) -> Result<Reply, ProtoError
         .into(),
         Command::ListViews => {
             let mut views = views();
-            views.extend(held.serves.then(served));
+            views.extend(held.more.iter().cloned());
             Reply::Views(ViewsReply { views })
         }
         Command::OpenView {
@@ -645,10 +674,25 @@ pub(super) fn answer(cmd: &Command, held: &mut Held) -> Result<Reply, ProtoError
             });
             Reply::Views(ViewsReply { views })
         }
+        Command::OpenDesignFile { view: true, .. } => {
+            held.more = vec![designed()];
+            DesignOpened {
+                page: String::new(),
+                socket: String::new(),
+                local: None,
+                edit: true,
+                view: Some(7),
+            }
+            .into()
+        }
         Command::RenderDesign { frame, .. } => shot(*frame).into(),
         Command::GetDesignLayers { frame, .. } => layers(*frame).into(),
         Command::PickDesignLayer { .. } => MessageReply {
             message: "312×56, fundo #2a753e, raio 12".into(),
+        }
+        .into(),
+        Command::SaveDesignFile { path, .. } => MessageReply {
+            message: path.clone(),
         }
         .into(),
         Command::AddDesignComment {

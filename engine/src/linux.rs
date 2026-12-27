@@ -35,6 +35,9 @@ pub fn settings(settings: &mut Settings) {
     }
 }
 
+/// What CEF says a pointer is here.
+pub type Pointer = u64;
+
 pub fn switches(line: &mut CommandLine, person: bool) {
     // No X and no Wayland, no graphics card, and no keyring to ask on D-Bus. With no display there is no clipboard of a
     // person: what a page copies stays in the engine's memory.
@@ -42,6 +45,9 @@ pub fn switches(line: &mut CommandLine, person: bool) {
     // `allow-pre-commit-input`: a click right after a load, before the first paint, would be dropped without it. It lets
     // input reach a document before the person could have seen it, so it is only for pages agents drive.
     line.append_switch(Some(&CefString::from("disable-gpu")));
+    // WebGL is then drawn by the processor: FigCraft's page needs it, and so do maps and games. Chromium calls it unsafe for pages of anybody;
+    // here they are only this computer's.
+    line.append_switch(Some(&CefString::from("enable-unsafe-swiftshader")));
     if !person {
         line.append_switch(Some(&CefString::from("allow-pre-commit-input")));
     }
