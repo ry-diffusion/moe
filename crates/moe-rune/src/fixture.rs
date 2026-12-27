@@ -697,6 +697,8 @@ pub(crate) fn computers(s: &mut State) {
     host.on_the_line(&[("d-1", "Notebook"), ("d-2", "Oficina")]);
     host.away("d-2", true);
     scene_on(s, &host, false);
+    // As a page of the web is: at no computer of the person's own.
+    s.connections[0].open_host = None;
     s.goes_through(Box::new(move |_| host.named("").connect));
 }
 

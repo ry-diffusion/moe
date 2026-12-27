@@ -18,12 +18,12 @@ fn is_iphone() -> bool {
 }
 
 /// Paints what is around the canvas in the window's own colour: the strip of the clock, and what shows while the page bounces. The theme is the
-/// one chosen in Moe, which may not be the system's.
-fn paint_around(dark: bool) {
+/// one chosen in Moe, which may not be the system's. `framed`: at the edge there is the frame of the window, and not a page.
+fn paint_around(dark: bool, framed: bool) {
     let Some(page) = web_sys::window().and_then(|w| w.document()) else {
         return;
     };
-    let colour = moe_kit::ground(dark);
+    let colour = moe_kit::ground(dark, framed);
     if let Ok(all) = page.query_selector_all("meta[name=theme-color]") {
         for meta in (0..all.length()).filter_map(|n| all.item(n)) {
             if let Ok(meta) = meta.dyn_into::<web_sys::Element>() {
@@ -66,9 +66,10 @@ pub fn start(url: String) {
     state.goes_through(Box::new(move |id| to(format!("{url}/to/{id}"))));
     state.swipe.history = !is_iphone();
     let painted = Cell::new(None);
-    state.tells_theme(Box::new(move |dark| {
-        if painted.replace(Some(dark)) != Some(dark) {
-            paint_around(dark);
+    state.tells_theme(Box::new(move |dark, framed| {
+        let now = Some((dark, framed));
+        if painted.replace(now) != now {
+            paint_around(dark, framed);
         }
     }));
     if let Some(location) = web_sys::window().map(|w| w.location())

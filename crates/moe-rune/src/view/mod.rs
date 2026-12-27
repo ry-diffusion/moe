@@ -73,7 +73,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     k.set_ext(wide);
     s.phone.set(wide == Width::Compact);
     if let Some(tell) = &s.around {
-        tell(k.dark);
+        tell(k.dark, wide != Width::Compact);
     }
     let window = cx.window_size();
     k.set_ext(team::Fits(team::fits(s, window)));

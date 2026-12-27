@@ -1018,9 +1018,15 @@ fn every<T: Copy>(m: T) -> BySize<T> {
 /// A finger that went further than this on a live page is scrolling, not pressing.
 pub const TOUCH_SLOP: f32 = 6.0;
 
-/// The colour of a page as the web writes it, for what is around the canvas: the strips of the clock and of the foot of an iPhone.
-pub fn ground(dark: bool) -> &'static str {
-    if dark { "#161616" } else { "#ffffff" }
+/// The colour of what is at the edge of the canvas as the web writes it, for what is around it: the strips of the clock and of the foot. It is
+/// the one of a page on a phone, and of the frame where the page is a sheet inside of it.
+pub fn ground(dark: bool, framed: bool) -> &'static str {
+    match (dark, framed) {
+        (true, false) => "#161616",
+        (false, false) => "#ffffff",
+        (true, true) => "#1f1f1f",
+        (false, true) => "#f4f4f4",
+    }
 }
 
 #[cfg(test)]
@@ -1139,10 +1145,11 @@ mod tests {
 
     /// The page of the web paints around the canvas before there is one.
     #[test]
-    fn the_ground_of_the_web_is_the_colour_of_a_page() {
+    fn the_ground_of_the_web_is_the_colour_at_the_edge() {
+        let read = |c: &str| Color::srgb(u32::from_str_radix(&c[1..], 16).unwrap());
         for dark in [false, true] {
-            let want = u32::from_str_radix(&ground(dark)[1..], 16).unwrap();
-            assert_eq!(colours(dark).content, Color::srgb(want));
+            assert_eq!(colours(dark).content, read(ground(dark, false)));
+            assert_eq!(colours(dark).chrome, read(ground(dark, true)));
         }
     }
 }

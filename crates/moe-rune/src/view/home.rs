@@ -49,8 +49,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let gear = width(k) == Width::Compact;
     let gear = gear.then(|| action_button(s, k, "settings", &icons::GEAR_SIX));
     let gear = gear.flatten();
-    // The list beside it has them already.
-    let computers = width(k) == Width::Compact;
+    // The list beside it has them behind an icon: at a computer that is not the person's own, which one is open comes first.
+    let computers = width(k) == Width::Compact || !s.model.local;
     let computers = computers
         .then(|| crate::connection::computers(s, k))
         .flatten();
@@ -71,8 +71,11 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .px(SP_5)
         .pt(if width(k) == Width::Compact {
             above(k)
-        } else {
+        } else if super::alone(s, k) {
             BAR_H
+        } else {
+            // Nothing is at the start of the bar while the list is there.
+            SP_2
         })
         .pb(SP_5)
         .items_center()
