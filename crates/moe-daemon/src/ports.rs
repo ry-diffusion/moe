@@ -74,11 +74,22 @@ pub fn moe_started() -> Roots {
 /// What Claude Code puts in the environment of all it runs: the conversation, by its own id.
 const TALK: &str = "CLAUDE_CODE_SESSION_ID=";
 
-/// The processes under nobody. A server that an agent left running (`nohup`, `&`) is one when the shell that started it ends.
-fn orphans(table: &[Proc]) -> impl Iterator<Item = &Proc> {
-    // Of a person's own `systemd`, which takes them in as process 1 does.
-    let keeps: HashSet<u32> = table.iter().filter(|p| p.name == "systemd").map(|p| p.pid).chain([0, 1]).collect();
-    table.iter().filter(move |p| p.pid > 1 && keeps.contains(&p.ppid))
+/// The processes under nobody, and all that is under them but for the trees of `known`. A server that an agent left running (`nohup`, `&`) is
+/// there when the shell that started it ends. Its own parent may say nothing: `npm` writes its title over its environment.
+fn under_nobody<'a>(table: &'a [Proc], known: &[Root]) -> Vec<&'a Proc> {
+    let known: HashSet<u32> = known.iter().map(|r| r.pid).collect();
+    let mut kids: HashMap<u32, Vec<&Proc>> = HashMap::new();
+    for p in table.iter().filter(|p| p.pid > 1 && p.pid != p.ppid && !known.contains(&p.pid)) {
+        kids.entry(p.ppid).or_default().push(p);
+    }
+    let (mut all, mut next) = (Vec::new(), vec![0, 1]);
+    while let Some(pid) = next.pop() {
+        for p in kids.remove(&pid).unwrap_or_default() {
+            next.push(p.pid);
+            all.push(p);
+        }
+    }
+    all
 }
 
 /// The conversation each of these was started from. An environment has secrets: this one word is taken from it, and the rest is let go.
@@ -91,13 +102,13 @@ fn talks_of(pids: &[u32]) -> HashMap<u32, String> {
     pids.iter().filter_map(|pid| Some((pid.as_u32(), talk(sys.process(*pid)?)?))).collect()
 }
 
-/// What was read of the orphans, once for each: a process does not change where it came from.
+/// What was read of the processes under nobody, once for each: one does not change where it came from.
 #[derive(Default)]
 struct Left(HashMap<(u32, String), Option<String>>);
 
 impl Left {
-    fn turn(&mut self, table: &[Proc], talks_of: impl Fn(&[u32]) -> HashMap<u32, String>) -> Vec<(u32, String)> {
-        let now: HashSet<(u32, String)> = orphans(table).map(|p| (p.pid, p.name.clone())).collect();
+    fn turn(&mut self, table: &[Proc], known: &[Root], talks_of: impl Fn(&[u32]) -> HashMap<u32, String>) -> Vec<(u32, String)> {
+        let now: HashSet<(u32, String)> = under_nobody(table, known).into_iter().map(|p| (p.pid, p.name.clone())).collect();
         self.0.retain(|k, _| now.contains(k));
         let new: Vec<_> = now.into_iter().filter(|k| !self.0.contains_key(k)).collect();
         if !new.is_empty() {
@@ -128,9 +139,10 @@ pub fn of_host(handle: &moe_host::actor::HostHandle) -> Roots {
         // A run of `run_task` is a process of its own, under nobody.
         let runs = moe_host::run_task::tracked().into_iter().filter(|r| !r.state.ended());
         let runs = runs.filter_map(|r| Some(Root { pid: r.pid?, session: r.session }));
-        let left = left.lock().unwrap_or_else(PoisonError::into_inner).turn(table, talks_of);
-        let left = left.into_iter().filter_map(|(pid, talk)| Some(Root { pid, session: Some(talks.get(&talk)?.clone()) }));
-        ours.chain(tabs).chain(runs).chain(streams(table)).chain(left).collect()
+        let mut all: Vec<Root> = ours.chain(tabs).chain(runs).chain(streams(table)).collect();
+        let left = left.lock().unwrap_or_else(PoisonError::into_inner).turn(table, &all, talks_of);
+        all.extend(left.into_iter().filter_map(|(pid, talk)| Some(Root { pid, session: Some(talks.get(&talk)?.clone()) })));
+        all
     })
 }
 
@@ -670,26 +682,23 @@ mod tests {
     #[test]
     fn what_an_agent_left_running_is_found_by_its_conversation_and_read_once() {
         let proc = |pid, ppid, name: &str| Proc { pid, ppid, name: name.into(), argv: Vec::new() };
-        let mut table = vec![proc(1, 0, "launchd"), proc(20, 1, "npm"), proc(21, 20, "node"), proc(30, 1, "Finder"), proc(40, 1, "systemd"), proc(41, 40, "vite")];
+        let mut table = vec![proc(1, 0, "launchd"), proc(20, 1, "npm"), proc(21, 20, "node"), proc(30, 1, "Finder"), proc(40, 1, "moe"), proc(41, 40, "claude")];
+        // The holder of a session is under nobody too, and what is below it is known without this.
+        let known = [Root { pid: 40, session: Some("s1".into()) }];
         let asked = std::cell::RefCell::new(Vec::new());
         let talks = |pids: &[u32]| {
             let mut pids = pids.to_vec();
             pids.sort_unstable();
             asked.borrow_mut().push(pids);
-            HashMap::from([(20, "talk-a".to_string()), (41, "talk-b".to_string())])
+            // `npm` lost the mark, and what it runs has it.
+            HashMap::from([(21, "talk-a".to_string())])
         };
         let mut left = Left::default();
-        let mut turn = |table: &[Proc]| {
-            let mut all = left.turn(table, talks);
-            all.sort_unstable();
-            all
-        };
-        let both = [(20, "talk-a".to_string()), (41, "talk-b".to_string())];
-        assert_eq!(turn(&table), both);
-        assert_eq!(turn(&table), both);
-        assert_eq!(*asked.borrow(), [vec![20, 30, 40, 41]], "each is asked once, and only the ones under nobody");
-        table.retain(|p| p.pid != 20);
-        assert_eq!(turn(&table), both[1..]);
+        assert_eq!(left.turn(&table, &known, talks), [(21, "talk-a".to_string())]);
+        assert_eq!(left.turn(&table, &known, talks), [(21, "talk-a".to_string())]);
+        assert_eq!(*asked.borrow(), [[20, 21, 30]], "each is asked once");
+        table.retain(|p| p.pid != 21);
+        assert!(left.turn(&table, &known, talks).is_empty());
     }
 
     #[test]
