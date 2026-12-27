@@ -3160,8 +3160,8 @@ set-more = Aumentar: { $name }
 gh-set-what = As issues daqui e as do GitHub andam juntas, nos dois sentidos.
 gh-set-private = Specs e notas ficam aqui, a não ser que você marque o spec de uma issue como público.
 set-grp-browser = Navegador dos agentes
-set-browser-engine = Motor de navegação dos agentes
-set-browser-engine-hint = As páginas dos agentes rodam em Chromium, num programa à parte, com cliques e digitação de verdade. Desligado, ou sem o motor baixado, elas usam a web view do sistema.
+set-browser-engine = Navegador com motor Chromium
+set-browser-engine-hint = As suas páginas e as dos agentes rodam no Chromium, cada uma num programa à parte. Desligado, ou sem o motor baixado, usam o navegador do sistema. Os logins de um não passam para o outro.
 set-browser-engine-files = Motor Chromium
 set-browser-engine-absent = Baixa { $download } MB e ocupa cerca de { $disk } MB no disco.
 set-browser-engine-download = Baixar
@@ -3174,6 +3174,13 @@ set-browser-engine-none = Ainda não há motor para este sistema.
 set-browser-engine-bare = Esta cópia do Moe foi feita sem os programas do motor.
 web-gone = O motor de navegação parou. A página se perdeu.
 web-restart = Iniciar de novo
+web-refused = Aqui o Moe abre só endereços da internet (http e https).
+web-denied = A página pediu câmera, microfone, localização ou notificações. O Moe ainda não libera.
+web-page = Página da internet
+web-files = Escolha o arquivo para a página
+web-files-failed = O arquivo não foi escolhido
+web-download-done = Salvo em Downloads
+web-download-failed = O download não terminou
 
 # The Hub (ADR 0198)
 hub-name = Hub

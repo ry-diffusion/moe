@@ -7,12 +7,12 @@ use moe_kit::containers::empty;
 use moe_kit::floating::toolbar;
 use moe_kit::icons;
 use moe_kit::nav::tight;
-use rune::{El, Icon, Key, NativeSurface, Phase, SurfaceFit, Tx, col, el, text};
+use rune::{Cursor, El, Icon, Key, NativeSurface, Phase, SurfaceFit, Tx, col, el, text};
 use rune_kit::{IconButton, Kit, TextInput};
 
 use crate::agent_browser::{self as agents, PageInput};
 use crate::app::State;
-use crate::browser::{self as act, Failed, Go};
+use crate::browser::{self as act, Failed, Go, Hand, Held, Shape};
 
 pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
     let i = &s.i18n;
@@ -142,14 +142,25 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
         toolbar(k, "web-tools", name, does),
     ];
     let bar = look::bar("web-bar", bar);
-    let under = match b.slot() {
-        Some(slot) => look::page(slot),
-        None => look::scrolls(&format!("web-start-{key}"), start(s, k)),
+    let drawn = b.surface().filter(|_| b.failed.is_none());
+    let under = match (b.slot(), drawn) {
+        _ if b.gone => {
+            let again = small(k, "web-restart", i.t("web-restart"), |b| {
+                b.on_press(|s: &mut State, tx: &mut Tx| act::restart(s, tx.clock()))
+            });
+            let said = i.t("web-gone");
+            empty(k, "web-gone", &icons::WARNING_CIRCLE, said, Some(again))
+        }
+        (_, Some(surface)) => persons(s, &surface),
+        (Some(slot), None) => look::page(slot),
+        (None, None) => look::scrolls(&format!("web-start-{key}"), start(s, k)),
     };
+    let denied = b.denied.then(|| look::note(k, i.t("web-denied")));
     let goes = look::goes(k, i.t("web-opening"), b.goes.filter(|_| b.failed.is_none()));
     let whole = col().w_full().h_full().min_h(0.0).child(bar);
     whole
         .child(goes)
+        .children(denied)
         .children(of_the_session(s, k))
         .child(under)
 }
@@ -222,6 +233,120 @@ fn drawn_here(surface: &NativeSurface, session: &str) -> El {
     look::framed_page(page)
 }
 
+/// The person's page where it is drawn off screen (ADR 0203): all they do over it goes to it, but Moe's own shortcuts.
+fn persons(s: &State, surface: &NativeSurface) -> El {
+    fn say(s: &mut State, hand: Hand) {
+        s.browser.with_page(|p| p.hand(hand));
+    }
+    fn held(tx: &Tx) -> Held {
+        let mods = tx.mods();
+        Held {
+            shift: mods.shift,
+            ctrl: mods.ctrl,
+            alt: mods.alt,
+            meta: mods.cmd,
+        }
+    }
+    let b = &s.browser;
+    let page = el()
+        // A new page in the same place has to be told its size.
+        .key(format!("web-drawn-{}", b.made))
+        .w_full()
+        .h_full()
+        .native_surface(surface, SurfaceFit::Fill)
+        .label(s.i18n.t("web-page"))
+        .focusable(true)
+        .cursor(cursor(b.cursor))
+        .on_focus_change(|s: &mut State, there, _: &mut Tx| s.browser.focused = there)
+        .on_layout_tx(|s: &mut State, [_, _, width, height], tx| {
+            let scale = tx.scale();
+            s.browser.with_page(|p| p.resize(width, height, scale));
+        })
+        .on_key(|s: &mut State, e, _| {
+            let hand = act::key_of(&e.key, e.mods);
+            let taken = hand.is_some();
+            if let Some(hand) = hand {
+                say(s, hand);
+            }
+            taken
+        })
+        .on_wheel(|s: &mut State, w, tx| {
+            // Rune says where the content goes, the page where the view goes.
+            let (x, y, dx, dy) = (w.x, w.y, -w.dx, -w.dy);
+            let held = held(tx);
+            say(s, Hand::Wheel { x, y, dx, dy, held });
+            true
+        })
+        .on_pointer_move_local(|s: &mut State, p, tx| {
+            // While a button is down the drag says where it is.
+            if !p.pressing {
+                let (x, y, down) = (p.x, p.y, false);
+                let held = held(tx);
+                say(s, Hand::Move { x, y, down, held });
+            }
+        })
+        .on_drag(|s: &mut State, d, tx| {
+            let (x, y, held) = (d.x, d.y, held(tx));
+            let clicks = u8::try_from(d.clicks).unwrap_or(u8::MAX);
+            let button = |up| Hand::Button {
+                x,
+                y,
+                right: false,
+                up,
+                clicks,
+                held,
+            };
+            match d.phase {
+                Phase::Down => say(s, button(false)),
+                Phase::Up => say(s, button(true)),
+                Phase::Move => say(
+                    s,
+                    Hand::Move {
+                        x,
+                        y,
+                        down: true,
+                        held,
+                    },
+                ),
+            }
+        })
+        .on_secondary_press_local(|s: &mut State, p, tx| {
+            let (x, y, held) = (p.x, p.y, held(tx));
+            for up in [false, true] {
+                say(
+                    s,
+                    Hand::Button {
+                        x,
+                        y,
+                        right: true,
+                        up,
+                        clicks: 1,
+                        held,
+                    },
+                );
+            }
+        });
+    // Only while it has the keyboard does the input method write into it.
+    let page = if b.focused { page.ime_cursor() } else { page };
+    look::framed_page(page)
+}
+
+fn cursor(shape: Shape) -> Cursor {
+    match shape {
+        Shape::Default => Cursor::Default,
+        Shape::Pointer => Cursor::Pointer,
+        Shape::Text => Cursor::Text,
+        Shape::Grab => Cursor::Grab,
+        Shape::Grabbing => Cursor::Grabbing,
+        Shape::NotAllowed => Cursor::NotAllowed,
+        Shape::Move => Cursor::Move,
+        Shape::ResizeEw => Cursor::ResizeEw,
+        Shape::ResizeNs => Cursor::ResizeNs,
+        Shape::ResizeNwse => Cursor::ResizeNwse,
+        Shape::ResizeNesw => Cursor::ResizeNesw,
+    }
+}
+
 /// What there is before a page is open.
 fn start(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
@@ -231,6 +356,7 @@ fn start(s: &State, k: &Kit) -> El {
             let said = match why {
                 Failed::Silent(at) => i.ta("web-silent", &[("at", at.as_str().into())]),
                 Failed::Other(why) => i.ta("web-failed", &[("why", why.as_str().into())]),
+                Failed::Refused => i.t("web-refused"),
             };
             let again = small(k, "web-again", i.t("web-again"), |b| {
                 b.on_press(|s: &mut State, tx: &mut Tx| act::go(s, tx.clock()))

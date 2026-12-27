@@ -27,16 +27,21 @@ thread_local! {
 /// The framework, loaded, and the private clipboard: dropped when CEF is shut down.
 pub struct Loaded {
     _framework: cef::library_loader::LibraryLoader,
+    /// Whether the clipboard is one of the engine's own.
+    apart: bool,
 }
 
 impl Drop for Loaded {
     fn drop(&mut self) {
-        clipboard::forget();
+        // Never the person's: letting that one go would take it from every program.
+        if self.apart {
+            clipboard::forget();
+        }
     }
 }
 
-/// Loads the framework, makes the application object and keeps the person's clipboard apart.
-pub fn load() -> Option<Loaded> {
+/// Loads the framework, makes the application object and, with `apart`, keeps the person's clipboard apart.
+pub fn load(apart: bool) -> Option<Loaded> {
     let exe = std::env::current_exe().ok()?;
     let loader = cef::library_loader::LibraryLoader::new(&exe, false);
     if !loader.load() {
@@ -44,7 +49,10 @@ pub fn load() -> Option<Loaded> {
     }
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     app_object::init();
-    clipboard::keep_the_persons().then_some(Loaded { _framework: loader })
+    (!apart || clipboard::keep_the_persons()).then_some(Loaded {
+        _framework: loader,
+        apart,
+    })
 }
 
 /// The same for a helper process, where the sandbox goes on before the framework is loaded.
@@ -65,13 +73,21 @@ pub fn frames_to(service: Option<String>) {
 
 pub fn settings(_: &mut Settings) {}
 
-pub fn switches(line: &mut CommandLine) {
+pub fn switches(line: &mut CommandLine, _person: bool) {
     // No Keychain item.
     line.append_switch(Some(&CefString::from("use-mock-keychain")));
 }
 
-/// Hands Moe a copy of the frame CEF painted.
-pub fn painted(ring: impl FnOnce(&mut dyn FnMut(&mut Ring, u64)), info: &AcceleratedPaintInfo) {
+pub fn popup_at(ring: &mut Ring, at: Option<(usize, usize)>) {
+    ring.popup_at(at);
+}
+
+/// Hands Moe a copy of the frame CEF painted, or of the last one with the page's popup over it.
+pub fn painted(
+    ring: impl FnOnce(&mut dyn FnMut(&mut Ring, u64)),
+    info: &AcceleratedPaintInfo,
+    popup: bool,
+) {
     let from = info.shared_texture_io_surface as *const c_void;
     let (width, height) = (info.extra.coded_size.width, info.extra.coded_size.height);
     let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
@@ -81,14 +97,19 @@ pub fn painted(ring: impl FnOnce(&mut dyn FnMut(&mut Ring, u64)), info: &Acceler
     GPU.with(|gpu| {
         let Some(gpu) = gpu else { return };
         ring(&mut |ring, page| {
-            if let Some(own) = gpu.copy(ring, from, width as usize, height as usize) {
+            let own = if popup {
+                gpu.popup(ring, from, width as usize, height as usize)
+            } else {
+                gpu.copy(ring, from, width as usize, height as usize)
+            };
+            if let Some((own, width, height)) = own {
                 ring::send(
                     PORT.get().copied().unwrap_or(0),
                     own,
                     page,
                     number,
-                    width,
-                    height,
+                    width as u32,
+                    height as u32,
                 );
             }
         });

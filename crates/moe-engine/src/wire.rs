@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Both sides are built from this file; an engine of another one is not spoken with.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const LONGEST_LINE: u64 = 4 << 20;
 /// Of a frame, in pixels, each way.
 pub const WIDEST: u32 = 8192;
@@ -51,6 +51,91 @@ pub enum Input {
         x: f32,
         y: f32,
     },
+}
+
+/// The modifiers held with what a person does.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Held {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub meta: bool,
+}
+
+/// An editing command of the person, done by the page's focused frame.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Edit {
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    Undo,
+    Redo,
+}
+
+/// What the person does in their own page (ADR 0203), in the page's points. An engine started for agents takes none of it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum Hand {
+    /// `down`: with the main button held.
+    Move {
+        x: f32,
+        y: f32,
+        down: bool,
+        held: Held,
+    },
+    /// `clicks` is 1, then 2 and 3 for the ones that follow at once.
+    Button {
+        x: f32,
+        y: f32,
+        right: bool,
+        up: bool,
+        clicks: u8,
+        held: Held,
+    },
+    /// Where the view goes.
+    Wheel {
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+        held: Held,
+    },
+    /// A name of the DOM (`Enter`, `ArrowLeft`) or one character.
+    Key {
+        key: String,
+        held: Held,
+    },
+    /// Words an input method finished, or an emoji.
+    Text(String),
+    Edit(Edit),
+}
+
+/// The pointer's shape over the person's page.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Shape {
+    #[default]
+    Default,
+    Pointer,
+    Text,
+    Grab,
+    Grabbing,
+    NotAllowed,
+    Move,
+    ResizeEw,
+    ResizeNs,
+    ResizeNwse,
+    ResizeNesw,
+}
+
+/// Something a person's page did that Moe says or answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    /// The file's name in the Downloads folder, and whether it is whole there.
+    Downloaded { name: String, done: bool },
+    /// Camera, microphone, location or notifications were refused.
+    Denied,
+    /// The page waits for files: [`ToEngine::Chose`] with this number.
+    Files { ask: u64, many: bool },
 }
 
 /// How the pictures of a page are made while somebody looks: JPEG, no wider and no taller than this.
@@ -112,6 +197,17 @@ pub enum ToEngine {
     Close {
         page: u64,
     },
+    /// Only for a person's engine.
+    Hand {
+        page: u64,
+        hand: Hand,
+    },
+    /// The answer of [`FromEngine::Files`]; no path is the person giving up.
+    Chose {
+        page: u64,
+        ask: u64,
+        paths: Vec<String>,
+    },
     Quit,
 }
 
@@ -157,6 +253,36 @@ pub enum FromEngine {
     Popup {
         page: u64,
         url: String,
+    },
+    /// The rest is said only by a person's engine. `None`: the page is there.
+    Loading {
+        page: u64,
+        progress: Option<f32>,
+    },
+    /// The page did not come, and why.
+    Failed {
+        page: u64,
+        why: String,
+    },
+    Cursor {
+        page: u64,
+        shape: Shape,
+    },
+    /// A file of the page is now in the Downloads folder, or did not get there.
+    Downloaded {
+        page: u64,
+        name: String,
+        done: bool,
+    },
+    /// The page asked for the camera, the microphone, the location or notifications, and was refused.
+    Denied {
+        page: u64,
+    },
+    /// The page asked for files of the person; [`ToEngine::Chose`] answers it.
+    Files {
+        page: u64,
+        ask: u64,
+        many: bool,
     },
 }
 

@@ -54,7 +54,7 @@ pub fn parse_picked_payload(body: &str) -> Option<PickedElement> {
     Some(PickedElement { selector, tag, text, html })
 }
 
-const PICK_START_JS: &str = r"(function(){
+pub const PICK_START_JS: &str = r"(function(){
 if(window.__moePickStop){window.__moePickStop();}
 var box=document.createElement('div');
 box.setAttribute('data-moe-pick','1');
@@ -130,7 +130,7 @@ document.addEventListener('click',onClick,true);
 document.addEventListener('keydown',onKey,true);
 })();";
 
-const PICK_STOP_JS: &str = "if(window.__moePickStop){window.__moePickStop();}";
+pub const PICK_STOP_JS: &str = "if(window.__moePickStop){window.__moePickStop();}";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

@@ -15,13 +15,13 @@ pub const SHARED_TEXTURE: i32 = 0;
 /// Nothing to hold: the library was linked, and Chromium puts the sandbox on.
 pub struct Loaded;
 
-pub fn load() -> Option<Loaded> {
+pub fn load(_apart: bool) -> Option<Loaded> {
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     Some(Loaded)
 }
 
 pub fn load_helper(_: &Args) -> Option<Loaded> {
-    load()
+    load(true)
 }
 
 pub fn frames_to(_: Option<String>) {}
@@ -35,20 +35,21 @@ pub fn settings(settings: &mut Settings) {
     }
 }
 
-pub fn switches(line: &mut CommandLine) {
+pub fn switches(line: &mut CommandLine, person: bool) {
     // No X and no Wayland, no graphics card, and no keyring to ask on D-Bus. With no display there is no clipboard of a
     // person: what a page copies stays in the engine's memory.
     //
     // `allow-pre-commit-input`: a click right after a load, before the first paint, would be dropped without it. It lets
-    // input reach a document before the person could have seen it, so it is for pages only agents drive. Every page of the
-    // engine is one today and the switch is for the whole process: before the engine opens a page for a person, it has to
-    // be told apart (an engine of its own, or this switch off).
-    for switch in ["disable-gpu", "allow-pre-commit-input"] {
-        line.append_switch(Some(&CefString::from(switch)));
+    // input reach a document before the person could have seen it, so it is only for pages agents drive.
+    line.append_switch(Some(&CefString::from("disable-gpu")));
+    if !person {
+        line.append_switch(Some(&CefString::from("allow-pre-commit-input")));
     }
     for (name, value) in [("ozone-platform", "headless"), ("password-store", "basic")] {
         line.append_switch_with_value(Some(&CefString::from(name)), Some(&CefString::from(value)));
     }
 }
 
-pub fn painted(_: impl FnOnce(&mut dyn FnMut(&mut Ring, u64)), _: &AcceleratedPaintInfo) {}
+pub fn popup_at(_: &mut Ring, _: Option<(usize, usize)>) {}
+
+pub fn painted(_: impl FnOnce(&mut dyn FnMut(&mut Ring, u64)), _: &AcceleratedPaintInfo, _: bool) {}

@@ -756,6 +756,27 @@ pub fn carried_programs() -> Option<std::path::PathBuf> {
     moe_engine::install::PROGRAMS.iter().all(|p| dir.join(p).is_file()).then_some(dir)
 }
 
+/// The installed engine's program, with the programs this Moe carries put in it, for who starts one.
+pub fn engine_program(data: &std::path::Path, headless: bool) -> Result<std::path::PathBuf, String> {
+    use moe_engine::install;
+    // The agents' engine and the person's may be started at once, and putting the programs signs them.
+    static ONE: Mutex<()> = Mutex::new(());
+    if let Some(program) = std::env::var_os("MOE_ENGINE_PROGRAM") {
+        return Ok(program.into());
+    }
+    let pin = install::pin().ok_or("there is no engine for this system yet")?;
+    let root = install::root(data);
+    let program = install::installed(&root, &pin).ok_or("the engine is not installed")?;
+    let _one = lock(&ONE);
+    // A newer Moe brings newer programs.
+    if let Some(programs) = carried_programs() {
+        install::refresh(&root, &pin, &programs).map_err(|e| e.to_string())?;
+    } else if !headless {
+        return Err("this Moe does not carry the engine programs".into());
+    }
+    Ok(program)
+}
+
 impl Source for Installed {
     fn ready(&self) -> bool {
         if !cfg!(any(target_os = "macos", target_os = "linux")) {
@@ -773,23 +794,8 @@ impl Source for Installed {
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn start(&self) -> Result<Arc<dyn Engine>, String> {
-        use moe_engine::{host, install};
-        let program = match std::env::var_os("MOE_ENGINE_PROGRAM") {
-            Some(program) => program.into(),
-            None => {
-                let pin = install::pin().ok_or("there is no engine for this system yet")?;
-                let root = install::root(&self.data);
-                let program = install::installed(&root, &pin).ok_or("the engine is not installed")?;
-                // A newer Moe brings newer programs.
-                if let Some(programs) = carried_programs() {
-                    install::refresh(&root, &pin, &programs).map_err(|e| e.to_string())?;
-                } else if !self.headless {
-                    return Err("this Moe does not carry the engine programs".into());
-                }
-                program
-            }
-        };
-        Ok(Arc::new(host::Engine::start(&program).map_err(|e| e.to_string())?))
+        let program = engine_program(&self.data, self.headless)?;
+        Ok(Arc::new(moe_engine::host::Engine::start(&program).map_err(|e| e.to_string())?))
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
