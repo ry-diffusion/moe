@@ -101,6 +101,12 @@ fn no_column(s: &State, k: &Kit) -> bool {
     width(k) == Width::Expanded && s.sidebar_hidden && crate::hub::no_list(s)
 }
 
+/// Only a Mac has the window's own buttons over the column of the projects. Anywhere else the button that hides the list stands there, at the
+/// corner, and not after an empty place (an iPad, card MOE-1366).
+fn at_corner(s: &State, k: &Kit) -> bool {
+    !cfg!(target_os = "macos") && width(k) == Width::Expanded && !no_column(s, k)
+}
+
 /// The start of the window's bar: over the sidebar, or before the title when that is hidden. Then the search, which is in the sidebar, has a
 /// button here.
 pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -121,12 +127,16 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(BAR_GAP)
         .items_center()
         .window_drag()
-        .children(action_button(s, k, "sidebar", &icons::SIDEBAR_SIMPLE))
+        .children((!at_corner(s, k)).then(|| toggle(s, k)).flatten())
         .children(new)
         .children(search.flatten())
         .children(action_button(s, k, "nav-back", &icons::CARET_LEFT))
         .children(action_button(s, k, "nav-forward", &icons::CARET_RIGHT))
         .children(space)
+}
+
+fn toggle(s: &State, k: &Kit) -> Option<El> {
+    action_button(s, k, "sidebar", &icons::SIDEBAR_SIMPLE)
 }
 
 /// The column of the projects at the left of the sidebar, under the window's bar: all of them, then each in the order of the list, with a rule
@@ -240,7 +250,14 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
             .w(GCOL_W)
             .h_full()
             .min_h(0.0)
-            .child(el().w_full().h(BAR_H).window_drag())
+            .child(
+                row()
+                    .w_full()
+                    .h(BAR_H)
+                    .center()
+                    .window_drag()
+                    .children(at_corner(s, k).then(|| toggle(s, k)).flatten()),
+            )
             .child(inner),
     )
 }
