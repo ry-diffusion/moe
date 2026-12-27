@@ -360,6 +360,9 @@ mod tests {
 fn surfaces(views: Arc<moe_daemon::views::Views>) -> Option<moe_rune::views::Surfaces> {
     let made = RefCell::new(std::collections::HashMap::new());
     Some(std::rc::Rc::new(move |no, waker| {
+        if !views.is_of_engine(no) {
+            return None;
+        }
         let mut made = made.borrow_mut();
         let surface = made.entry(no).or_insert_with(|| {
             let surface = rune::NativeSurface::new();

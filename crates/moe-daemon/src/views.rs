@@ -60,6 +60,10 @@ pub trait Engine: Send + Sync {
     fn input(&self, page: u64, input: Input);
     /// `None`: nobody looks, so nothing has to be drawn.
     fn watch(&self, page: u64, cast: Option<Cast>);
+    /// Whether a touch does something: a test that runs is only looked at.
+    fn takes(&self) -> bool {
+        true
+    }
     /// The newest picture, when it is not number `seen`: its number and the JPEG in base64.
     fn shot(&self, page: u64, seen: u64) -> Option<(u64, Arc<str>)>;
 
@@ -396,7 +400,8 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         lock(&self.state).views.iter().any(|v| v.no == no && v.page.is_some() && !v.frozen)
     }
 
-    /// The page as `me` sees it: in its room when it drives, and with pictures when it wants them.
+    /// The page's size is the one of who has the hand, or of any viewer while nobody drives it; the pictures are as large as the largest
+    /// room of who looks.
     fn draw_for(&self, no: u16, me: Mine) {
         let mut state = lock(&self.state);
         let engine = state.engine.clone();
@@ -555,6 +560,11 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         view.looking.push((id, None));
         view.used = Instant::now();
         Some(Looking { views, no, id, room: None, pictures: false, seen: 0 })
+    }
+
+    /// Whether the engine's own frames are what it is drawn with: not one that draws itself, which gives pictures.
+    pub fn is_of_engine(&self, no: u16) -> bool {
+        lock(&self.state).views.iter().any(|v| v.no == no && v.own.is_none())
     }
 
     /// The engine's own frames of a view go to `paint`, for a window in this process.
@@ -722,6 +732,9 @@ impl Looking {
         // Moving a pointer over a page takes nothing.
         let takes = !matches!(input, Input::Move { .. });
         let done = self.views.with(self.no, |engine, page, view| {
+            if !engine.takes() {
+                return (false, false);
+            }
             engine.input(page, input);
             let news = takes && !view.taken;
             if takes {
@@ -740,8 +753,6 @@ impl Looking {
         }
     }
 
-    /// The page's size is the one of who has the hand, or of any viewer while nobody drives it; the pictures are as large as the largest
-    /// room of who looks.
     /// The newest picture this viewer has not had, with its header. `Err`: the view is gone.
     pub fn picture(&mut self) -> Result<Option<Vec<u8>>, ()> {
         let state = lock(&self.views.state);
