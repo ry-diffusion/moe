@@ -121,6 +121,8 @@ pub enum Row {
         works: bool,
         failed: bool,
     },
+    /// Goes to the page of all the Views of the project.
+    AllViews { project: String, count: usize },
     Section {
         /// `None` for the folders that are no project of the list.
         slot: Option<Slot>,
@@ -248,6 +250,7 @@ impl Row {
                 Part::Talks => "part-talks".into(),
             },
             Row::Tool { tool, .. } => format!("{TOOL}{}", tool.slug()),
+            Row::AllViews { .. } => "view-all-of".into(),
             Row::View { id, .. } => match id {
                 ViewId::Live(no) => format!("view-live-{no}"),
                 ViewId::Saved(id) => format!("view-saved-{id}"),
@@ -263,7 +266,11 @@ impl Row {
             | Row::Part { folded, .. }
             | Row::Project { folded, .. }
             | Row::Workers { folded, .. } => Some(*folded),
-            Row::Session { .. } | Row::Nothing { .. } | Row::Tool { .. } | Row::View { .. } => None,
+            Row::Session { .. }
+            | Row::Nothing { .. }
+            | Row::Tool { .. }
+            | Row::View { .. }
+            | Row::AllViews { .. } => None,
         }
     }
 }
@@ -401,7 +408,10 @@ pub fn live_in<'a>(
     })
 }
 
-/// What an agent is using now comes first.
+/// How many Views are under their name; the others are in the page of all of them.
+pub const VIEWS_SHOWN: usize = 8;
+
+/// What an agent is using now comes first, then what failed.
 fn views(look: &Look, path: &str) -> Vec<Row> {
     let live = live_in(look.live, look.sessions, look.projects, path).map(|v| Row::View {
         id: ViewId::Live(v.view),
@@ -414,14 +424,25 @@ fn views(look: &Look, path: &str) -> Vec<Row> {
         works: v.driver == ViewDriver::Agent,
         failed: false,
     });
-    let saved = look.saved.iter().map(|v| Row::View {
+    let (failed, passed): (Vec<_>, Vec<_>) = look.saved.iter().partition(|v| v.failed > 0);
+    let saved = failed.into_iter().chain(passed).map(|v| Row::View {
         id: ViewId::Saved(v.id),
         project: path.into(),
         title: v.title.clone(),
         works: false,
-        failed: v.steps.iter().any(|s| s.ok == Some(false)),
+        failed: v.failed > 0,
     });
-    live.chain(saved).collect()
+    let mut all: Vec<Row> = live.chain(saved).collect();
+    // One more line for one more View would be the same room.
+    if all.len() > VIEWS_SHOWN + 1 {
+        let count = all.len();
+        all.truncate(VIEWS_SHOWN);
+        all.push(Row::AllViews {
+            project: path.into(),
+            count,
+        });
+    }
+    all
 }
 
 pub fn build(look: &Look) -> Vec<Row> {

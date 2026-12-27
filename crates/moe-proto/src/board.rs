@@ -210,7 +210,7 @@ pub struct SavedViews {
     pub views: Vec<SavedView>,
 }
 
-/// What an agent tried and saved (`view_save`), in the conversation it is in.
+/// What an agent tried and saved (`view_save`), or a test Moe ran, without its steps: `GetSavedView` has them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SavedView {
     pub id: i64,
@@ -219,6 +219,22 @@ pub struct SavedView {
     pub by: String,
     /// Unix seconds.
     pub at: u64,
+    /// Moe ran it, on this commit; else it is what the agent says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ran: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub commit: String,
+    pub steps: u32,
+    #[serde(default)]
+    pub failed: u32,
+    /// The SHA-256 of the picture that says most: of the check that failed, else the last one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+/// `GetSavedView`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSteps {
     pub steps: Vec<SavedStep>,
 }
 

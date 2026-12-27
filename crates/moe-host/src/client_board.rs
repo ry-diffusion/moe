@@ -14,7 +14,7 @@ use moe_core::migrate::BatchScope;
 use moe_db::{Card, CardEdit};
 use moe_core::machines::ProjectLoad;
 use moe_core::tasks::view::OnMachine;
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, RequestId, SavedView, SavedViews, StartState, TeamPick, WatcherView, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, RequestId, SavedSteps, SavedViews, StartState, TeamPick, WatcherView, Watchers};
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
@@ -71,6 +71,7 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::FindSymbols { .. }
             | Command::ListWorktrees { .. }
             | Command::ListSavedViews { .. }
+            | Command::GetSavedView { .. }
             | Command::SetBaseBranch { .. }
             | Command::MigrateSessions { .. }
             | Command::GetGithubBoard { .. }
@@ -346,8 +347,13 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
         }
         Command::ListSavedViews { project } => {
             let dir = on(h, move |h| h.listed(&project)).await?;
-            let rows = crate::store::read_async("saved views", move |db| db.views_of(&project_key(&dir), SAVED_VIEWS)).await;
-            Ok(SavedViews { views: rows.unwrap_or_default().into_iter().map(saved_view).collect() }.into())
+            let rows = crate::store::read_async("saved views", move |db| db.views_of(&project_key(&dir), crate::saved_views::MOST)).await;
+            Ok(SavedViews { views: rows.unwrap_or_default().into_iter().map(crate::saved_views::listed).collect() }.into())
+        }
+        Command::GetSavedView { project, id } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let row = crate::store::read_async("saved view", move |db| db.view(&project_key(&dir), id)).await.flatten();
+            row.map(|v| SavedSteps { steps: crate::saved_views::steps(&v) }.into()).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::ViewNotFound, "that View is not kept any more"))
         }
         Command::FindSymbols { project, query } => {
             let dir = on(h, move |h| h.listed(&project)).await?;
@@ -585,13 +591,6 @@ async fn integrate_card(h: &HostHandle, id: i64) -> Answer {
 }
 
 /// Where a project keeps its gates and the rules of its integrations.
-/// Of the list of the saved Views of a project.
-const SAVED_VIEWS: usize = 60;
-
-fn saved_view(v: moe_db::ViewRow) -> SavedView {
-    SavedView { id: v.id, session_id: v.session_key, title: v.title, by: v.author, at: v.at.unsigned_abs(), steps: serde_json::from_str(&v.steps).unwrap_or_default() }
-}
-
 const RULES: &str = ".moe/worktree.toml";
 
 /// Checks and writes the rules. Blocking (git).

@@ -211,6 +211,24 @@ pub fn fetch(ssh: &str, target: &str, top: &Path, slot: usize, outputs: &[String
         .collect()
 }
 
+/// Where a run's tests leave their Views on the host, from its home.
+pub fn views(run: &str) -> String {
+    format!(".cache/moe/views/{run}")
+}
+
+/// Brings them here, and removes them there.
+pub fn fetch_views(target: &str, run: &str, to: &Path) {
+    let (ssh, there) = (ssh_program(), views(run));
+    let rsh = format!("{} {SSH_OPTIONS}", quote(&ssh));
+    let line = format!("mkdir -p {to} && rsync -rtz -e {} {} {to}/ && {rsh} {} {}", quote(&rsh), quote(&format!("{target}:{there}/")), quote(target), quote(&format!("rm -rf {}", quote(&there))), to = quote(&to.display().to_string()));
+    let done = std::process::Command::new("/bin/sh").arg("-c").arg(line).stdin(std::process::Stdio::null()).output();
+    match done {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => tracing::warn!(run, said = %String::from_utf8_lossy(&o.stderr).trim(), "the Views of a run did not come"),
+        Err(e) => tracing::warn!(run, error = %e, "the Views of a run did not come"),
+    }
+}
+
 // ---- testing a machine (card #917) -------------------------------------------------------------------------------------------
 
 /// How long a test may take in all: past it the ssh is killed.

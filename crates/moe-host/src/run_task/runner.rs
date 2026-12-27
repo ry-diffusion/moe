@@ -18,6 +18,7 @@ use moe_core::tasks::progress::{Parser, Throttle};
 use moe_core::tasks::record::{Record, State, Why, summary_text};
 
 use super::{cancel_path, read_record, write_record};
+use crate::saved_views;
 use crate::task_queue::{self, Hold, Priority, Queue, Refusal};
 
 /// Starts `exe task-run <record>` detached: a new session, no terminal, stdio to /dev/null. The child is not waited for.
@@ -249,7 +250,8 @@ fn run(r: &mut Record, also: Option<&Path>) -> i32 {
                 format!("export MOE_LOCAL_TOP={}{head}; ", moe_core::tasks::shell::quote(&top.display().to_string()))
             };
             let ssh = super::remote::ssh_program();
-            line = super::remote::script(&ssh, target, &top, &sub, &format!("{from}{line}"), None, slot);
+            let views = format!("export {}=\"$HOME/{}\"; ", saved_views::ENV, super::remote::views(&r.id));
+            line = super::remote::script(&ssh, target, &top, &sub, &format!("{views}{from}{line}"), None, slot);
             line.push_str(&super::remote::fetch(&ssh, target, &top, slot, &r.outputs));
             dir = top;
             // Held open by `child` until the run ends: closing it is what stops the command on the host.
@@ -269,6 +271,8 @@ fn run(r: &mut Record, also: Option<&Path>) -> i32 {
         cmd.env("PATH", p);
     }
     cmd.env("CARGO_TERM_PROGRESS_WHEN", "always").env("CARGO_TERM_PROGRESS_WIDTH", "120").env("MOE_TASK_RUNNER", &r.id).env_remove("MOE_TASK_GUARD");
+    let views = saved_views::folder(Path::new(&r.log), &r.id);
+    cmd.env(saved_views::ENV, &views);
     if let Some(c) = r.card {
         cmd.env("MOE_CARD", c.to_string());
     }
@@ -359,6 +363,10 @@ fn run(r: &mut Record, also: Option<&Path>) -> i32 {
     if killed_at.is_some() {
         let _ = writeln!(log, "\n# cancelled");
         return end(r, State::Cancelled, code, None);
+    }
+    // Whatever the end: a test that failed is the one to look at.
+    if let Some(target) = r.target.as_ref().filter(|_| r.remote().is_some() && text.contains(saved_views::KEPT)) {
+        super::remote::fetch_views(target, &r.id, &views);
     }
     let ok = status.is_some_and(|s| s.success());
     let _ = writeln!(log, "\n# exit {}", code.map_or_else(|| "signal".to_string(), |c| c.to_string()));

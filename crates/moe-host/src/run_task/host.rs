@@ -8,13 +8,16 @@
 //! - its project's tasks.toml changed: steered into a running turn, else added to the next `run_task` reply.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use moe_core::tasks::record::Record;
 use serde_json::Value;
 
 use super::{Ask, Event};
 use crate::edit::{Place, SessionEdit};
 use crate::host::Host;
+use crate::saved_views;
 use crate::session::PendingMessage;
 
 /// Task lists waiting for a session that was idle when its tasks.toml changed (by session key).
@@ -36,6 +39,9 @@ impl Host {
         for e in events {
             match e {
                 Event::State { record, message } => {
+                    if record.state.ended() {
+                        self.keep_test_views(&record);
+                    }
                     let Some(text) = message else { continue };
                     let Some(sid) = record.session.as_deref().and_then(|k| self.sessions.iter().find(|s| s.key == k)).map(|s| s.id) else {
                         tracing::info!(id = %record.id, "run_task changed state; its session is gone");
@@ -60,6 +66,27 @@ impl Host {
                     }
                 }
             }
+        }
+    }
+
+    /// The Views the tests of this run left are kept, on a thread of their own, and the lists of its project hear of them (card MOE-1318).
+    fn keep_test_views(&self, r: &Record) {
+        let folder = saved_views::folder(Path::new(&r.log), &r.id);
+        let session = r.session.clone().and_then(|key| self.sessions.iter().find(|s| s.key == key));
+        let Some((session, me)) = session.zip(self.mailbox.clone()).filter(|_| folder.is_dir()) else { return };
+        let (sid, key, cwd) = (session.id, session.key.clone(), PathBuf::from(&r.cwd));
+        let Some(project) = self.listed_project_of(sid) else { return };
+        let spawned = std::thread::Builder::new().name("moe-test-views".into()).spawn(move || {
+            let kept = saved_views::keep(&folder, &project, &key, &cwd);
+            tracing::info!(sid, kept, "the Views of a run's tests are kept");
+            me.post_named("test_views", move |h| {
+                if let Some(s) = h.session_mut(sid) {
+                    s.tests_kept += kept;
+                }
+            });
+        });
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "the Views of a run were not read");
         }
     }
 

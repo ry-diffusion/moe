@@ -549,6 +549,11 @@ const MIGRATIONS: &[Migration] = &[
     // 15 -> 16: the Views the agents saved, by project (card MOE-1351): most are in conversations that are archived, which nobody reads whole
     // to find them.
     views_table,
+    // 16 -> 17: the Views of the tests Moe ran (card MOE-1318): which ones they are, and the commit that was tested.
+    |conn| {
+        add_column(conn, "views", "ran", "INTEGER NOT NULL DEFAULT 0")?;
+        add_column(conn, "views", "commit_id", "TEXT NOT NULL DEFAULT ''")
+    },
 ];
 
 fn views_table(conn: &Connection) -> Result<()> {
@@ -557,6 +562,12 @@ fn views_table(conn: &Connection) -> Result<()> {
 CREATE INDEX IF NOT EXISTS views_project ON views(project, id);",
     )?;
     Ok(())
+}
+
+const VIEW_SELECT: &str = "SELECT id, session_key, title, author, at, steps, ran, commit_id FROM views";
+
+fn view_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ViewRow> {
+    Ok(ViewRow { id: r.get(0)?, session_key: r.get(1)?, title: r.get(2)?, author: r.get(3)?, at: r.get(4)?, steps: r.get(5)?, ran: r.get(6)?, commit: r.get(7)? })
 }
 
 /// A saved View: `steps` is the Host's JSON, with each picture by its hash.
@@ -568,6 +579,9 @@ pub struct ViewRow {
     pub author: String,
     pub at: i64,
     pub steps: String,
+    /// Moe ran it: a later run of the same test takes its place.
+    pub ran: bool,
+    pub commit: String,
 }
 
 fn design_index(conn: &Connection) -> Result<()> {
@@ -952,7 +966,7 @@ impl Db {
         conn.execute_batch(CODES_SCHEMA)?;
         github::create(&conn)?;
         design_index(&conn)?;
-        views_table(&conn)?;
+        MIGRATIONS[15..].iter().try_for_each(|step| step(&conn))?;
         Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
 
@@ -995,15 +1009,25 @@ impl Db {
 
     /// Keeps a View of this project; its `id` is the database's.
     pub fn view_put(&self, project: &str, v: &ViewRow) -> Result<()> {
-        self.conn.execute("INSERT INTO views(project, session_key, title, author, at, steps) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![project, v.session_key, v.title, v.author, v.at, v.steps])?;
+        if v.ran {
+            self.conn.execute("DELETE FROM views WHERE project = ?1 AND title = ?2 AND ran = 1", params![project, v.title])?;
+        }
+        self.conn.execute(
+            "INSERT INTO views(project, session_key, title, author, at, steps, ran, commit_id) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![project, v.session_key, v.title, v.author, v.at, v.steps, v.ran, v.commit],
+        )?;
         Ok(())
     }
 
     /// The last `most` Views of a project, the newest first.
     pub fn views_of(&self, project: &str, most: usize) -> Result<Vec<ViewRow>> {
-        let mut st = self.conn.prepare("SELECT id, session_key, title, author, at, steps FROM views WHERE project = ?1 ORDER BY id DESC LIMIT ?2")?;
-        let rows = st.query_map(params![project, most as i64], |r| Ok(ViewRow { id: r.get(0)?, session_key: r.get(1)?, title: r.get(2)?, author: r.get(3)?, at: r.get(4)?, steps: r.get(5)? }))?;
+        let mut st = self.conn.prepare(&format!("{VIEW_SELECT} WHERE project = ?1 ORDER BY id DESC LIMIT ?2"))?;
+        let rows = st.query_map(params![project, most as i64], view_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn view(&self, project: &str, id: i64) -> Result<Option<ViewRow>> {
+        Ok(self.conn.query_row(&format!("{VIEW_SELECT} WHERE project = ?1 AND id = ?2"), params![project, id], view_row).optional()?)
     }
 
     pub fn watcher_delete(&self, id: &str) -> Result<()> {
@@ -2874,6 +2898,8 @@ mod tests {
     fn rewind_to(conn: &Connection, v: i64) {
         if v < 16 {
             conn.execute_batch("DROP TABLE views").unwrap();
+        } else if v < 17 {
+            conn.execute_batch("ALTER TABLE views DROP COLUMN ran; ALTER TABLE views DROP COLUMN commit_id").unwrap();
         }
         if v < 15 {
             conn.execute_batch("DROP INDEX card_events_design").unwrap();
@@ -2924,7 +2950,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 16, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 17, "append a step, then update this and the rewind helper");
     }
 
     /// Card MOE-1308: the board asks this at each change; it read the log of every card to find a handful of lines.
@@ -3014,6 +3040,14 @@ mod tests {
         assert!(db.referenced_hashes().unwrap().contains(&hash));
         db.delete_session("s2").unwrap();
         assert_eq!(titles("/p", 9), ["one"]);
+        // A test Moe ran is there once, as it ended the last time; what an agent said of the same name stays.
+        for commit in ["a1", "b2"] {
+            db.view_put("/p", &ViewRow { ran: true, commit: commit.into(), ..view("s1", "one") }).unwrap();
+        }
+        let all = db.views_of("/p", 9).unwrap();
+        assert_eq!(all.iter().map(|v| (v.ran, v.commit.as_str())).collect::<Vec<_>>(), [(true, "b2"), (false, "")]);
+        assert_eq!(db.view("/p", all[0].id).unwrap().as_ref(), Some(&all[0]));
+        assert_eq!(db.view("/other", all[0].id).unwrap(), None);
     }
 
     /// Card #745: a card keeps the worker model it was added with, can change or clear it, and an old card has none.

@@ -12,7 +12,7 @@ use moe_kit::button::small;
 use moe_kit::controls::Tone;
 use moe_kit::talk::{self as look, Going, Word};
 use moe_kit::{LINE, PICTURE_H, RULE, SP_1, SP_2, board, icons};
-use moe_proto::{Command, Item, SavedView};
+use moe_proto::{Command, Item, SavedStep, SavedView};
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::{ButtonVariant, Kit};
 
@@ -303,21 +303,33 @@ fn recorded(t: Talk<'_>, at: usize, title: &str, by: &str, when: u64, steps: &[V
     let steps: Vec<_> = steps.collect();
     let room = |p: &Picture| t.c.size_of(p);
     let key = format!("view-{at}");
-    let (head, cells) = view_parts(t.s, t.k, &key, by, when, &steps, &room);
+    let (head, cells) = view_parts(t.s, t.k, &key, Who::Agent(by), when, &steps, &room);
     let (chips, said) = head;
     look::view(t.k, title.to_string(), chips, said, look::strip(key, cells))
 }
 
-/// One an agent saved, by itself: every step in sight.
-pub(in crate::view) fn saved_view(s: &State, k: &Kit, v: &SavedView) -> El {
-    let steps = v.steps.iter().map(|s| {
+/// One that was saved, by itself: every step in sight.
+pub(in crate::view) fn saved_view(s: &State, k: &Kit, v: &SavedView, steps: &[SavedStep]) -> El {
+    let steps = steps.iter().map(|s| {
         let picture = s.picture.clone().map(Picture::Content);
         (s.label.as_str(), picture, s.ok)
     });
     let steps: Vec<_> = steps.collect();
-    let (head, cells) = view_parts(s, k, "view-step", &v.by, v.at, &steps, &|_| None);
+    let who = if v.ran {
+        Who::Moe(&v.commit)
+    } else {
+        Who::Agent(&v.by)
+    };
+    let (head, cells) = view_parts(s, k, "view-step", who, v.at, &steps, &|_| None);
     let (chips, said) = head;
     look::view(k, v.title.clone(), chips, said, look::wrapped(cells))
+}
+
+/// Who says what a View says: the agent that saved it, or Moe, which ran it on this commit.
+#[derive(Clone, Copy)]
+enum Who<'a> {
+    Agent(&'a str),
+    Moe(&'a str),
 }
 
 /// What was done, its picture, and whether it passed.
@@ -328,7 +340,7 @@ fn view_parts(
     s: &State,
     k: &Kit,
     key: &str,
-    by: &str,
+    by: Who<'_>,
     when: u64,
     steps: &[StepOf<'_>],
     room: &dyn Fn(&Picture) -> Option<[u32; 2]>,
@@ -348,7 +360,11 @@ fn view_parts(
         of("view-steps", steps.len()),
         Tone::Neutral,
     ));
-    let said = i.ta("view-reported", &[("who", by.into())]);
+    let said = match by {
+        Who::Agent(who) => i.ta("view-reported", &[("who", who.into())]),
+        Who::Moe("") => i.t("view-ran"),
+        Who::Moe(commit) => format!("{} · {commit}", i.t("view-ran")),
+    };
     let said = match say::sent_now(i, when) {
         Some(date) => format!("{said} · {date}"),
         None => said,

@@ -73,6 +73,7 @@ pub fn need(c: &Command) -> Need {
         | Command::ListWorktrees { .. }
         // They are in the conversations, which a reader reads too.
         | Command::ListSavedViews { .. }
+        | Command::GetSavedView { .. }
         | Command::GetGithubBoard { .. }
         // Card MOE-1175.
         | Command::ListMachineWorkers
@@ -333,6 +334,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::FindSymbols { project, .. }
         | Command::ListWorktrees { project }
         | Command::ListSavedViews { project }
+        | Command::GetSavedView { project, .. }
         | Command::SetBaseBranch { project, .. }
         | Command::MigrateSessions { project, .. }
         | Command::GetGithubBoard { project }
@@ -430,6 +432,7 @@ mod tests {
             (Command::FindSymbols { project: project(), query: "price".into() }, "project:/work/demo"),
             (Command::ListWorktrees { project: project() }, "project:/work/demo"),
             (Command::ListSavedViews { project: project() }, "project:/work/demo"),
+            (Command::GetSavedView { project: project(), id: 7 }, "project:/work/demo"),
             (Command::GetGithubBoard { project: project() }, "project:/work/demo"),
         ];
         let control = [

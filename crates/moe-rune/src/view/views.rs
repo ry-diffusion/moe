@@ -62,7 +62,7 @@ fn about(s: &State, view: &ViewInfo) -> String {
     all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-/// One an agent saved, with the way to the conversation it was saved in.
+/// One that was saved, with the way to the conversation it was saved in.
 fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
     let i = &s.i18n;
     let all = IconButton::new(&icons::COLUMNS)
@@ -75,10 +75,19 @@ fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
             s.send(tx.clock(), Event::Open(of.clone()));
         })
     });
+    // A run with no conversation has none to open.
+    let talk = Some(talk).filter(|_| s.model.session(&view.session_id).is_some());
+    let steps = s.model.saved_steps(view.id);
+    let body = match steps.map(|l| (l.shown(), l.error())) {
+        Some((Some(steps), _)) => super::talk::saved_view(s, k, view, steps),
+        Some((None, Some(_))) => look::hint(k, i.t("view-lost")),
+        _ => look::hint(k, i.t("view-reading")),
+    };
+    let bar = [Some(all), talk].into_iter().flatten().collect();
     let inside = col()
         .w_full()
-        .child(look::bar("view-saved-bar", vec![all, talk]))
-        .child(look::lines(vec![super::talk::saved_view(s, k, view)]));
+        .child(look::bar("view-saved-bar", bar))
+        .child(look::lines(vec![body]));
     look::scrolls("view-saved-page", inside)
 }
 
@@ -98,18 +107,18 @@ fn list(s: &State, k: &Kit) -> El {
     }
     let kept = saved.iter().map(|view| {
         let id = ViewId::Saved(view.id);
-        let failed = view.steps.iter().filter(|s| s.ok == Some(false)).count();
         let talk = m.session(&view.session_id).map(|t| t.title.clone());
-        let steps = i.ta("view-steps", &[("n", view.steps.len().into())]);
-        let failed = (failed > 0).then(|| i.ta("view-failed", &[("n", failed.into())]));
-        let about = [talk, Some(steps), failed].into_iter().flatten();
+        let ran = view.ran.then(|| i.t("view-ran"));
+        let steps = i.ta("view-steps", &[("n", view.steps.into())]);
+        let failed = (view.failed > 0).then(|| i.ta("view-failed", &[("n", view.failed.into())]));
+        let about = [failed, ran.or(talk), Some(steps)].into_iter().flatten();
         let row_of = ListRow {
             title: view.title.clone(),
             detail: Some(about.collect::<Vec<_>>().join(" · ")),
             ..ListRow::default()
         };
         let key = format!("view-saved-{}", view.id);
-        let first = view.steps.iter().find_map(|s| s.picture.clone());
+        let first = view.picture.clone();
         let first = first.and_then(|p| s.images.get(&Picture::Content(p)));
         let row_of = list_row(k, "views", &key, row_of)
             .on_press(move |s: &mut State, tx: &mut Tx| act::show(s, tx.clock(), id));

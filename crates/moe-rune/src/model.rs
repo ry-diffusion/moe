@@ -15,9 +15,10 @@ use moe_proto::{
     FoundItems, GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp, Markdown,
     Mentions, Notice as HostNotice, NoticesReply, Peer, Peers, Places, PluginEffect, Preferences,
     ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError,
-    PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response, SavedView,
-    SavedViews, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus,
-    SessionsReply, StartState, TaskOutput, TasksReply, TermOpened, TranscriptPage, ViewInfo, Watch,
+    PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response, SavedStep,
+    SavedSteps, SavedView, SavedViews, SearchHit, SearchHits, SessionDigest, SessionInfo,
+    SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply, TermOpened,
+    TranscriptPage, ViewInfo, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -149,8 +150,9 @@ pub enum Read {
     Files(String),
     /// The copies of it where work goes on.
     Trees(String),
-    /// What its agents saved of what they tried.
+    /// What its agents saved of what they tried, and the steps of one of them.
     SavedViews(String),
+    SavedView(String, i64),
     Source(String, String),
     /// What is declared in the source of this project with these letters.
     Symbols(String, String),
@@ -276,6 +278,10 @@ impl Read {
             Read::SavedViews(project) => Command::ListSavedViews {
                 project: project.clone(),
             },
+            Read::SavedView(project, id) => Command::GetSavedView {
+                project: project.clone(),
+                id: *id,
+            },
             Read::Trees(project) => Command::ListWorktrees {
                 project: project.clone(),
             },
@@ -378,6 +384,8 @@ struct Saved {
     of: Option<String>,
     count: Option<u32>,
     all: Fetch<Vec<SavedView>>,
+    /// The one that was opened last.
+    one: Option<(i64, Fetch<Vec<SavedStep>>)>,
 }
 
 // Derived, it would ask for a default of what is read.
@@ -1067,6 +1075,12 @@ impl Model {
         all.map_or(&[], Vec::as_slice)
     }
 
+    /// The steps of this one, once they are here.
+    pub fn saved_steps(&self, id: i64) -> Option<&Load<Vec<SavedStep>>> {
+        let one = self.saved.one.as_ref();
+        one.filter(|o| o.0 == id).map(|o| &o.1.load)
+    }
+
     /// Asks for them when the list is of another project, or its conversations have another number of them. Nothing else tells.
     fn look_for_views(&mut self, now: f64) -> Effects<Effect> {
         let Some(project) = self.focused().map(String::from) else {
@@ -1321,6 +1335,10 @@ impl Model {
             | Read::Machines
             | Read::Engines => self.sheets.begin(&read, attempt, now),
             Read::SavedViews(_) => self.saved.all.begin(attempt, now, Patience::Quiet),
+            Read::SavedView(_, id) => {
+                let (_, steps) = self.saved.one.insert((*id, Fetch::default()));
+                steps.begin(attempt, now, Patience::Quiet);
+            }
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
             Read::DryRun(_) => self.dry_run.begin(attempt, now, Patience::Waiting),
             Read::Beside(ask) => {
@@ -2115,6 +2133,11 @@ impl Model {
             Read::SavedViews(_) => {
                 let views = answer.and_then(decode::<SavedViews>).map(|v| v.views);
                 self.saved.all.load.finish(attempt, views)
+            }
+            Read::SavedView(_, id) => {
+                let steps = answer.and_then(decode::<SavedSteps>).map(|v| v.steps);
+                let one = self.saved.one.as_mut().filter(|o| o.0 == *id);
+                one.is_some_and(|o| o.1.load.finish(attempt, steps))
             }
             Read::Frames(project) => {
                 let frames = answer.and_then(decode::<DesignFrames>);

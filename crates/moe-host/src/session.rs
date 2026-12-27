@@ -64,6 +64,8 @@ pub struct Session {
     pub last_activity: std::time::SystemTime,
     /// The last turn or connection failed.
     pub failed: bool,
+    /// How many Views of tests its runs left since Moe opened.
+    pub tests_kept: u32,
     /// The agent died while connecting and Moe already retried once for this prompt.
     pub connect_retried: bool,
     /// File name in the sessions folder.
@@ -390,6 +392,7 @@ impl Session {
             choice_dirty: false,
             last_activity: std::time::SystemTime::now(),
             failed: false,
+            tests_kept: 0,
             connect_retried: false,
             key: crate::store::new_key(),
             archived: false,
@@ -453,6 +456,7 @@ impl Session {
             choice_dirty: self.choice_dirty,
             last_activity: self.last_activity,
             failed: self.failed,
+            tests_kept: self.tests_kept,
             connect_retried: self.connect_retried,
             key: self.key.clone(),
             archived: self.archived,

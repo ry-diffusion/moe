@@ -179,7 +179,7 @@ impl Host {
 
     /// Where the lists of a client put the session (card #1101).
     fn session_place(&self, s: &Session) -> moe_proto::SessionPlace {
-        let (mut waiting, mut views) = (false, 0);
+        let (mut waiting, mut views) = (false, s.tests_kept);
         for item in s.t.items.iter() {
             match item {
                 moe_core::Item::Permission(p) => waiting |= p.answer.is_none(),
@@ -311,14 +311,17 @@ impl Host {
         Ok(format!("{n} file{} shown in the chat.", if n == 1 { "" } else { "s" }))
     }
 
+    /// The project of the list this session works in.
+    pub(crate) fn listed_project_of(&self, sid: u64) -> Option<String> {
+        let at = self.project_of(sid)?;
+        let around = self.projects.iter().filter(|p| at.starts_with(p));
+        around.max_by_key(|p| p.as_os_str().len()).map(|p| crate::orchestra::project_key(p))
+    }
+
     /// The project a View saved by this session is of, and what is kept of it there.
     pub(crate) fn view_row(&self, sid: u64, view: &moe_core::view::Recorded) -> Option<(String, moe_db::ViewRow)> {
-        let (s, at) = (self.session(sid)?, self.project_of(sid)?);
-        let project = self.projects.iter().filter(|p| at.starts_with(p)).max_by_key(|p| p.as_os_str().len())?;
-        let step = |s: &moe_core::ViewStep| moe_proto::SavedStep { label: s.label.clone(), picture: s.picture.as_ref().map(|p| p.sha256().into()), ok: s.ok };
-        let steps: Vec<_> = view.steps.iter().map(step).collect();
-        let row = moe_db::ViewRow { id: 0, session_key: s.key.clone(), title: view.title.clone(), author: s.agent.name().into(), at: moe_db::now(), steps: serde_json::to_string(&steps).ok()? };
-        Some((crate::orchestra::project_key(project), row))
+        let s = self.session(sid)?;
+        Some((self.listed_project_of(sid)?, crate::saved_views::row(&s.key, s.agent.name(), view)))
     }
 
     /// `view_save` once its pictures are read ([`moe_core::view::read`]): puts the item in the calling session's chat.
