@@ -194,6 +194,42 @@ fn a_page_of_a_phone_is_the_whole_screen_and_a_strip_is_no_keyboard() {
     assert!(foot[1] + foot[3] <= 874.0 - 34.0 + 1.0, "{foot:?}");
 }
 
+/// Card MOE-1367, with the numbers of the phone it was seen on.
+#[test]
+fn over_the_keyboard_of_an_iphone_the_page_ends_where_its_bar_begins() {
+    for (air, end) in [(0.0, 476.0), (moe_kit::KEYBOARD_AIR, 507.0)] {
+        let mut state = window(vec![TestHost::new(Scenario::Board).named("Exemplo")]);
+        state.keyboard_air = air;
+        let mut rt = app(state).headless_runtime((420.0, 912.0), Env::new(true, 1.0));
+        rt.set_safe_area([68.0, 0.0, 34.0, 0.0]);
+        run(&mut rt, 0.5);
+        for key in ["nav-projects", "projects-one-/exemplo/proj-a"] {
+            rt.click(key);
+            run(&mut rt, 0.8);
+        }
+        talk(&mut rt);
+        rt.set_keyboard_inset(436.0);
+        run(&mut rt, 1.0);
+        let all = rt.elements();
+        let last = all
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("composer-under"))
+            .expect("the row under the box");
+        let foot = last.rect[1] + last.rect[3];
+        assert!((foot - end).abs() < 1.0, "{foot}, not {end}");
+        rt.set_keyboard_inset(0.0);
+        run(&mut rt, 1.0);
+        let all = rt.elements();
+        let last = all
+            .iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("composer-under"));
+        assert!(
+            last.expect("it is there").rect[1] > 700.0,
+            "at the foot again"
+        );
+    }
+}
+
 /// Card MOE-1360: the list of the settings had the colour of the window's frame, and what is under it the colour of a page.
 #[test]
 fn the_settings_of_a_phone_are_of_one_colour_down_to_the_edge() {

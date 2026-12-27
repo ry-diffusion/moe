@@ -65,6 +65,8 @@ pub fn start(url: String) {
     let mut state = State::new(lang, vec![here]);
     state.goes_through(Box::new(move |id| to(format!("{url}/to/{id}"))));
     state.swipe.history = !is_iphone();
+    let agent = web_sys::window().and_then(|w| w.navigator().user_agent().ok());
+    state.keyboard_air = crate::link::keyboard_air(&agent.unwrap_or_default());
     let painted = Cell::new(None);
     state.tells_theme(Box::new(move |dark, framed| {
         let now = Some((dark, framed));

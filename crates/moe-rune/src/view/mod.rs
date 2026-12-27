@@ -92,7 +92,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let typing = if wide == Width::Compact && typing < KEYBOARD_MIN {
         0.0
     } else {
-        typing
+        (typing - s.keyboard_air).max(0.0)
     };
     // What is over the line of an iPhone is not left floating. More than it is the buttons of an Android, which are touched.
     let under = match under {

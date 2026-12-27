@@ -200,11 +200,41 @@ pub fn csrf_subprotocol(cookies: &str) -> Option<String> {
     hex.then(|| format!("moe.csrf.{v}"))
 }
 
+/// How much of the keyboard of this phone is nothing ([`moe_kit::KEYBOARD_AIR`]), by what its browser says it is.
+pub fn keyboard_air(agent: &str) -> f32 {
+    let of = agent.split_once("Version/").map(|(_, of)| of);
+    let version = of.and_then(|of| of.split(['.', ' ']).next()?.parse::<u32>().ok());
+    if agent.contains("iPhone") && version.is_some_and(|v| v >= 26) {
+        moe_kit::KEYBOARD_AIR
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use moe_proto::{ProtoVersion, Welcome};
 
     use super::*;
+
+    #[test]
+    fn only_the_bar_of_glass_has_nothing_over_it() {
+        let phone = |of: &str| {
+            format!(
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) {of}"
+            )
+        };
+        assert!(keyboard_air(&phone("Version/27.3.1 Mobile/15E148 Safari/604.1")) > 0.0);
+        assert!(keyboard_air(&phone("Version/26.0 Mobile/15E148 Safari/604.1")) > 0.0);
+        for other in [
+            phone("Version/18.6 Mobile/15E148 Safari/604.1"),
+            phone("CriOS/140.0 Mobile/15E148"),
+            "Mozilla/5.0 (Macintosh) Version/27.3 Safari/605.1.15".into(),
+            "Mozilla/5.0 (Linux; Android 16) Version/27 Chrome/140".into(),
+        ] {
+            assert_eq!(keyboard_air(&other), 0.0, "{other}");
+        }
+    }
 
     fn welcome(link: &mut Link, version: ProtoVersion) {
         let welcome = Welcome {

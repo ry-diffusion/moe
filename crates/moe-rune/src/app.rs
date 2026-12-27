@@ -317,6 +317,8 @@ pub struct State {
     pub within: Option<String>,
     /// The window is as narrow as a phone, as it was last drawn.
     pub phone: std::cell::Cell<bool>,
+    /// How much of what is said to be keyboard is nothing: only of some phones ([`moe_kit::KEYBOARD_AIR`]).
+    pub keyboard_air: f32,
     /// The page each project was left on, by its path.
     pub pages: std::collections::BTreeMap<String, crate::kept::Page>,
     pub files: crate::files::Files,
@@ -463,6 +465,7 @@ impl State {
             list: false,
             within: None,
             phone: std::cell::Cell::default(),
+            keyboard_air: 0.0,
             pages: Default::default(),
             files: Default::default(),
             back_to: None,
