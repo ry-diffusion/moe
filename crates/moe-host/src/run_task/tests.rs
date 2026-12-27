@@ -960,12 +960,13 @@ fn the_views_of_the_tests_of_a_run_are_in_its_project_wherever_it_ran() {
     let (repo, home, ssh) = fake_host("views");
     std::fs::create_dir_all(repo.join(".moe")).unwrap();
     let view = r#"{"title":"buys","steps":[{"label":"pay","picture":"a.png","ok":false}]}"#;
-    // The host has a daemon, which answers for `moe browser`; here it is this program.
+    // The host has a daemon, which answers for `moe browser`; here it is this program. The made-up host has the PATH of this one, so
+    // its own is called by its place.
     let daemon = home.join(".local/share/moe/bin/moe-daemon");
     std::fs::create_dir_all(daemon.parent().unwrap()).unwrap();
     std::fs::write(&daemon, "#!/bin/sh\necho \"daemon $*\"\n").unwrap();
     std::fs::set_permissions(&daemon, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let test = format!(r#"command -v moe; [ -z "$MOE_CARD" ] && moe browser hi; mkdir -p "$MOE_VIEWS"; echo p > "$MOE_VIEWS/a.png"; echo '{view}' > "$MOE_VIEWS/views.jsonl"; echo "moe browser: 1 tests {}"; exit 1"#, crate::saved_views::KEPT);
+    let test = format!(r#"command -v moe; there="$HOME/.cache/moe/bin/moe"; [ -x "$there" ] && "$there" browser hi; mkdir -p "$MOE_VIEWS"; echo p > "$MOE_VIEWS/a.png"; echo '{view}' > "$MOE_VIEWS/views.jsonl"; echo "moe browser: 1 tests {}"; exit 1"#, crate::saved_views::KEPT);
     std::fs::write(repo.join(".moe/tasks.toml"), format!("[[task]]\nname = \"e2e\"\nqueue = \"other\"\ncmd = \"\"\"\n{}\"\"\"\n", test.replace('\\', "\\\\"))).unwrap();
     std::fs::create_dir_all(crate::settings::data_dir()).unwrap();
     std::fs::write(remote::hosts_path(), "box = \"user@example.com\"\n").unwrap();
