@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"slices"
@@ -587,23 +586,17 @@ func (s *Server) caller(r *http.Request) (session, string, error) {
 	return is, name, err
 }
 
-// pour passes each message as it comes, and waits for who reads slowly: nothing piles up here. It ends when one of the two is closed (`end`), and
-// not by a context: that one would drop the connection before the reason went out.
+// pour passes a message at a time, and waits for who reads slowly: nothing piles up here. Each goes on whole, in one frame: what comes in more
+// than one, Safari gives to its page cut, and ends the connection, when the network is not that of this same computer. It ends when one of the
+// two is closed (`end`), and not by a context: that one would drop the connection before the reason went out.
 func pour(from, to *websocket.Conn) error {
 	ctx := context.Background()
 	for {
-		kind, r, err := from.Reader(ctx)
+		kind, all, err := from.Read(ctx)
 		if err != nil {
 			return err
 		}
-		w, err := to.Writer(ctx, kind)
-		if err != nil {
-			return err
-		}
-		if _, err := io.Copy(w, r); err != nil {
-			return err
-		}
-		if err := w.Close(); err != nil {
+		if err := to.Write(ctx, kind, all); err != nil {
 			return err
 		}
 	}
