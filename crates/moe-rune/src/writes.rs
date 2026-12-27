@@ -200,6 +200,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::SetBlastRadius { .. } => "write-blast",
         Command::EndProcess { .. } => "write-process-end",
         Command::RemoveWorktree { .. } => "write-worktree",
+        Command::RemoveSavedView { .. } => "write-view",
         Command::SendSideChat { .. } => "write-side",
         Command::AddDesignComment { .. } => "write-comment",
         Command::ReplyDesignComment { .. } => "write-comment-reply",
@@ -420,6 +421,7 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::PushChanges { .. }
             | Command::ReviewChanges { .. }
             | Command::RemoveWorktree { .. }
+            | Command::RemoveSavedView { .. }
             | Command::PreviewDesign { .. }
             | Command::InstallDesignEditor
             | Command::SaveDesignFile { .. }

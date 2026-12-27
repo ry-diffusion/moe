@@ -15,6 +15,7 @@ use super::conversation::{bar_of, framed};
 use super::settings::general::engine_files;
 use crate::app::State;
 use crate::browser::EngineHas;
+use crate::inside::Doubt;
 use crate::model::Event;
 use crate::talk::Picture;
 use crate::tree::{ViewId, live_in};
@@ -79,13 +80,23 @@ fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
     });
     // A run with no conversation has none to open.
     let talk = Some(talk).filter(|_| s.model.session(&view.session_id).is_some());
+    let gone = s.model.focused().map(|of| Doubt::Forget {
+        project: of.into(),
+        id: view.id,
+        title: view.title.clone(),
+    });
+    let gone = gone.map(|doubt| {
+        small(k, "view-remove", i.t("view-remove"), |b| {
+            b.on_press(move |s: &mut State| crate::inside::ask(s, doubt.clone()))
+        })
+    });
     let steps = s.model.saved_steps(view.id);
     let body = match steps.map(|l| (l.shown(), l.error())) {
         Some((Some(steps), _)) => super::talk::saved_view(s, k, view, steps),
         Some((None, Some(_))) => look::hint(k, i.t("view-lost")),
         _ => look::hint(k, i.t("view-reading")),
     };
-    let bar = [Some(all), talk].into_iter().flatten().collect();
+    let bar = [Some(all), talk, gone].into_iter().flatten().collect();
     let inside = col()
         .w_full()
         .child(look::bar("view-saved-bar", bar))

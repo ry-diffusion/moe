@@ -64,7 +64,7 @@ pub struct Session {
     pub last_activity: std::time::SystemTime,
     /// The last turn or connection failed.
     pub failed: bool,
-    /// How many Views of tests its runs left since Moe opened.
+    /// How many Views of tests its runs left since Moe opened, and how many of its Views were taken away: a new number is what lists look at.
     pub tests_kept: u32,
     /// The agent died while connecting and Moe already retried once for this prompt.
     pub connect_retried: bool,

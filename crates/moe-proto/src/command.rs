@@ -506,6 +506,8 @@ pub enum Command {
     ListSavedViews { project: String },
     /// The steps of one of them.
     GetSavedView { project: String, id: i64 },
+    /// Takes it away for good. What the agent said of it in the conversation stays there.
+    RemoveSavedView { project: String, id: i64 },
     /// Where something with these letters in its name is declared in the source of the project.
     FindSymbols { project: String, query: String },
 
@@ -967,6 +969,7 @@ impl Command {
             Command::ListWorktrees { .. } => "list_worktrees",
             Command::ListSavedViews { .. } => "list_saved_views",
             Command::GetSavedView { .. } => "get_saved_view",
+            Command::RemoveSavedView { .. } => "remove_saved_view",
             Command::SetBaseBranch { .. } => "set_base_branch",
             Command::MigrateSessions { .. } => "migrate_sessions",
             Command::ListMachineWorkers => "list_machine_workers",

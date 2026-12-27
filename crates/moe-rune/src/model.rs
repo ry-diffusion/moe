@@ -2639,6 +2639,11 @@ impl Model {
             | Command::SetBlastRadius { .. } => self.panes.look_at_changes(now),
             Command::SetProjectTasks { .. } => self.panes.look_at_tasks(now),
             Command::RunTask { .. } => self.tasks_at = Some(now),
+            Command::RemoveSavedView { id, .. } => {
+                if let Some(all) = self.saved.all.load.shown_mut() {
+                    all.retain(|v| v.id != *id);
+                }
+            }
             // How many of them ended is only in the answer.
             Command::EndProcess { .. } => {
                 let ended = decode::<ProcessEnded>(reply).ok();

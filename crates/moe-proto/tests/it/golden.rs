@@ -237,6 +237,7 @@ fn commands() -> Vec<Command> {
         Command::ListWorktrees { project: s("/work/demo") },
         Command::ListSavedViews { project: s("/work/demo") },
         Command::GetSavedView { project: s("/work/demo"), id: 12 },
+        Command::RemoveSavedView { project: s("/work/demo"), id: 12 },
         Command::SetBaseBranch { project: s("/work/demo"), branch: s("main") },
         Command::MigrateSessions { project: s("/work/demo"), scope: MigrateScope::Workers, agent: s("claude"), model: Some(s("some-model")) },
         Command::ListMachineWorkers,
