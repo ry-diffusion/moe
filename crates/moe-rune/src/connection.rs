@@ -1,10 +1,11 @@
 //! What the screen says about the connection: why something did not load, whether the link is up, and which connection is in use.
 
 use moe_kit::button::button;
-use moe_kit::settings::segments;
+use moe_kit::icons;
+use moe_kit::settings::marked_segments;
 use moe_kit::{SP_2, SP_4};
 use moe_proto::client::{Link, Refusal};
-use rune::{El, Tx, col, row, text};
+use rune::{El, Icon, Tx, col, row, text};
 use rune_kit::{Button, Kit};
 
 use crate::actions;
@@ -28,6 +29,47 @@ pub(crate) fn away(s: &State, n: usize) -> bool {
     let peers = s.model.peers.shown();
     let peer = n.checked_sub(1).and_then(|n| peers?.get(n));
     peer.is_some_and(|p| p.away) && n != s.model.connection
+}
+
+/// The mark of what a computer runs on, by the code it said ([`moe_proto::Peer::kind`]).
+fn mark_of(kind: &str) -> Option<&'static Icon> {
+    Some(match kind {
+        "mac" => &icons::APPLE_LOGO,
+        "windows" => &icons::WINDOWS_LOGO,
+        "linux" => &icons::LINUX_LOGO,
+        "server" => &icons::HARD_DRIVES,
+        _ => return None,
+    })
+}
+
+/// The mark of a computer this window opens. One that did not say what it is has the one of any computer, here or far.
+pub(crate) fn mark(s: &State, n: usize) -> &'static Icon {
+    let peers = s.model.peers.shown();
+    let peer = n.checked_sub(1).and_then(|n| peers?.get(n));
+    let kind = match n {
+        0 => s.model.runs_on.as_deref(),
+        _ => peer.and_then(|p| p.kind.as_deref()),
+    };
+    let any = match s.connections[n].open_host {
+        Some(_) => &icons::LAPTOP,
+        None => &icons::GLOBE_SIMPLE,
+    };
+    kind.and_then(mark_of).unwrap_or(any)
+}
+
+/// The mark of a paired device, by the name it gave: the one thing it says of itself.
+pub(crate) fn mark_of_device(name: &str) -> &'static Icon {
+    let name = name.to_lowercase();
+    let has = |all: &[&str]| all.iter().any(|w| name.contains(w));
+    if has(&["iphone", "ipad", "ipod", "macbook", "mac ", "imac", "apple"]) {
+        &icons::APPLE_LOGO
+    } else if has(&["android", "pixel", "galaxy"]) {
+        &icons::ANDROID_LOGO
+    } else if has(&["windows"]) {
+        &icons::WINDOWS_LOGO
+    } else {
+        &icons::DEVICE_MOBILE
+    }
 }
 
 /// What each computer this window opens is called.
@@ -64,7 +106,9 @@ pub(crate) fn computers(s: &State, k: &Kit) -> Option<El> {
         }
     };
     let called = s.i18n.t("act-group-connection");
-    let all = segments(k, "connections", &called, (&names, &keys), on, false, pick);
+    let marks: Vec<_> = (0..names.len()).map(|n| mark(s, n)).collect();
+    let words = (&names[..], &keys[..]);
+    let all = marked_segments(k, "connections", &called, words, &marks, on, pick);
     let all = row().w_full().child(all);
     Some(col().w_full().gap(SP_2).child(all).children(missing))
 }

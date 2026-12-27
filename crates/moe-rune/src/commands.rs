@@ -220,13 +220,7 @@ fn computers(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .map(|(n, label)| Choice {
             key: format!("connection-{n}"),
             label,
-            lead: Some(lead(
-                k,
-                match s.connections[n].open_host {
-                    Some(_) => &icons::LAPTOP,
-                    None => &icons::GLOBE_SIMPLE,
-                },
-            )),
+            lead: Some(lead(k, crate::connection::mark(s, n))),
             on: Some(n == on),
             off: crate::connection::away(s, n).then(|| i.t("machine-disconnected")),
             ..Choice::default()

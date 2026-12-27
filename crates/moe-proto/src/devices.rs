@@ -57,6 +57,9 @@ pub struct Through {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Peers {
     pub peers: Vec<Peer>,
+    /// What the one that answers runs on, as [`Peer::kind`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +71,9 @@ pub struct Peer {
     /// It is not on the line now, and cannot be opened until it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub away: bool,
+    /// What it runs on: `mac`, `windows`, `linux`, or `server` for one with no screen. For the mark beside its name, and nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -55,6 +55,27 @@ pub(crate) fn called(device: &str) -> String {
     device.strip_prefix("Moe on ").unwrap_or(device).to_string()
 }
 
+/// The header with what a Moe runs on, on both sides of the line.
+pub(crate) const KIND: &str = "X-Moe-Kind";
+const KINDS: [&str; 4] = ["mac", "windows", "linux", "server"];
+
+/// What this Moe runs on. A Linux with no screen is a server.
+pub(crate) fn kind_here() -> &'static str {
+    let screen = || ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some());
+    match () {
+        () if cfg!(target_os = "macos") => "mac",
+        () if cfg!(windows) => "windows",
+        () if screen() => "linux",
+        () => "server",
+    }
+}
+
+/// What the other side said it is, when that is one of those.
+pub(crate) fn kind_said(headers: &tungstenite::http::HeaderMap) -> Option<&'static str> {
+    let said = headers.get(KIND)?.to_str().ok()?;
+    KINDS.into_iter().find(|k| *k == said)
+}
+
 // ---- the hub -----------------------------------------------------------------------------------------------------------------
 
 /// The Moes that offer themselves through this one.
@@ -70,6 +91,7 @@ struct Inner {
 
 struct Online {
     name: String,
+    kind: Option<&'static str>,
     since: i64,
     /// Which arrival this is: a line that ends takes only itself off.
     arrival: u64,
@@ -90,7 +112,7 @@ pub(crate) struct Way {
 
 impl Links {
     pub fn peers(&self) -> Vec<Peer> {
-        let mut all: Vec<Peer> = hold(&self.0).online.iter().map(|(id, o)| Peer { id: id.clone(), name: o.name.clone(), since: o.since, away: false }).collect();
+        let mut all: Vec<Peer> = hold(&self.0).online.iter().map(|(id, o)| Peer { id: id.clone(), name: o.name.clone(), since: o.since, away: false, kind: o.kind.map(Into::into) }).collect();
         all.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
         all
     }
@@ -122,7 +144,7 @@ impl Links {
         inner.waiting.remove(&number).map(|w| w.back)
     }
 
-    fn arrive(&self, session: &Session) -> (u64, Receiver<LinkAsk>, Arc<AtomicBool>) {
+    fn arrive(&self, session: &Session, kind: Option<&'static str>) -> (u64, Receiver<LinkAsk>, Arc<AtomicBool>) {
         let (ask, asked) = channel();
         let alive = Arc::new(AtomicBool::new(true));
         let mut inner = hold(&self.0);
@@ -130,7 +152,7 @@ impl Links {
         let arrival = inner.last;
         // One that was there loses its sender, and its thread ends by that.
         let name = called(&session.name);
-        inner.online.insert(session.device_id.clone(), Online { name, since: moe_db::now(), arrival, ask, alive: alive.clone() });
+        inner.online.insert(session.device_id.clone(), Online { name, kind, since: moe_db::now(), arrival, ask, alive: alive.clone() });
         (arrival, asked, alive)
     }
 
@@ -153,9 +175,9 @@ fn heard(ws: &mut Ws) -> Result<Option<Message>, ()> {
 }
 
 /// The line of a Moe that offers itself, on the hub, until one of the two goes. The socket's read timeout is the caller's.
-pub(crate) fn serve_line(mut ws: Ws, session: &Session, links: &Links, stop: &AtomicBool, revalidate: Duration) {
-    session.auth().is_a_moe(&session.device_id);
-    let (arrival, asks, alive) = links.arrive(session);
+pub(crate) fn serve_line(mut ws: Ws, session: &Session, kind: Option<&'static str>, links: &Links, stop: &AtomicBool, revalidate: Duration) {
+    session.auth().is_a_moe(&session.device_id, kind);
+    let (arrival, asks, alive) = links.arrive(session, kind);
     session.auth().audit_for(session, "link", AuditResult::Ok, Some("open".into()), None);
     tracing::info!(peer = %session.device_id, "another Moe can be opened through this one");
     let (mut last, mut pinged, mut looked) = (Instant::now(), Instant::now(), Instant::now());
@@ -291,6 +313,8 @@ struct State {
     stopped: bool,
     /// How the hub was reached the last time. The way stays the same while this offer lasts, so a client of it comes back by itself.
     hub: Option<(SocketAddr, Secret)>,
+    /// What the hub runs on, as it said when the line opened.
+    kind: Option<&'static str>,
     /// Here so that hanging up ends `ssh` even while the thread waits for it.
     tunnel: Option<Tunnel>,
 }
@@ -358,7 +382,7 @@ impl Offer {
 
     pub(crate) fn as_peer(&self) -> Peer {
         let s = hold(&self.state);
-        Peer { id: HUB.into(), name: self.machine.clone(), since: s.since, away: !s.linked }
+        Peer { id: HUB.into(), name: self.machine.clone(), since: s.since, away: !s.linked, kind: s.kind.map(Into::into) }
     }
 
     pub fn through(&self) -> Through {
@@ -424,7 +448,7 @@ pub(crate) fn resume(remote: &Arc<Remote>) {
 }
 
 /// Dials `path` of the hub. The answer to the upgrade is the last thing the hub says before what `path` is for.
-fn dial(addr: SocketAddr, path: &str, token: &Secret) -> Result<Ws, Fell> {
+fn dial(addr: SocketAddr, path: &str, token: &Secret) -> Result<(Ws, Option<&'static str>), Fell> {
     use tungstenite::client::IntoClientRequest as _;
     let lost = |e: String| Fell::Lost(e);
     // `addr` is the near end of an `ssh` that never got through.
@@ -437,8 +461,9 @@ fn dial(addr: SocketAddr, path: &str, token: &Secret) -> Result<Ws, Fell> {
     let mut value = tungstenite::http::HeaderValue::from_str(&format!("Bearer {}", token.expose())).map_err(|_| Fell::Refused("the token is not one".into()))?;
     value.set_sensitive(true);
     req.headers_mut().insert("Authorization", value);
+    req.headers_mut().insert(KIND, tungstenite::http::HeaderValue::from_static(kind_here()));
     match tungstenite::client(req, Stream::Tcp(tcp)) {
-        Ok((ws, _)) => Ok(ws),
+        Ok((ws, said)) => Ok((ws, kind_said(said.headers()))),
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => match r.status().as_u16() {
             401 | 403 => Err(Fell::Refused("the other Moe does not take this one any more".into())),
             404 => Err(lost("the Moe there is older than this one; update it".into())),
@@ -449,7 +474,7 @@ fn dial(addr: SocketAddr, path: &str, token: &Secret) -> Result<Ws, Fell> {
 }
 
 /// A `ssh` that was just started takes a moment to listen.
-fn dial_retrying(addr: SocketAddr, token: &Secret, stop: &AtomicBool) -> Result<Ws, Fell> {
+fn dial_retrying(addr: SocketAddr, token: &Secret, stop: &AtomicBool) -> Result<(Ws, Option<&'static str>), Fell> {
     let end = Instant::now() + ANSWER_WITHIN;
     loop {
         match dial(addr, net::LINK_PATH, token) {
@@ -469,8 +494,8 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
             s.tunnel = None;
         }
     }
-    let mut ws = match dial_retrying(addr, &token, stop) {
-        Ok(ws) => ws,
+    let (mut ws, kind) = match dial_retrying(addr, &token, stop) {
+        Ok(on) => on,
         Err(fell) => return fell,
     };
     let _ = ws.get_ref().set_read_timeout(Some(LOOK));
@@ -480,6 +505,7 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
         s.since = moe_db::now();
         s.problem = None;
         s.hub = Some((addr, token.clone()));
+        s.kind = kind;
     }
     tracing::info!(%machine, "this Moe can be opened through the other one");
     // Ends what came through when the line does, also on the way out of here.
@@ -524,7 +550,7 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
 fn answer(remote: &Weak<Remote>, machine: &str, addr: SocketAddr, token: &Secret, ask: &LinkAsk, over: &AtomicBool) {
     let Some(scope) = Scope::parse(&ask.scope) else { return };
     let ws = match dial(addr, &format!("{}{}", net::BACK_PATH, ask.open), token) {
-        Ok(ws) => ws,
+        Ok((ws, _)) => ws,
         Err(Fell::Lost(why) | Fell::Refused(why)) => return tracing::info!(%machine, %why, "could not dial back for a device"),
     };
     let mut stream = ws.into_inner();

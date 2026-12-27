@@ -16,6 +16,8 @@ macro_rules! phosphor {
 
 // Only the ones a part or a screen uses; the others in that folder come here with their first use.
 phosphor! {
+    ANDROID_LOGO "android-logo",
+    APPLE_LOGO "apple-logo",
     ARCHIVE "archive",
     ARROWS_LEFT_RIGHT "arrows-left-right",
     ARROWS_OUT "arrows-out",
@@ -54,10 +56,12 @@ phosphor! {
     GIT_FORK "git-fork",
     GIT_MERGE "git-merge",
     GLOBE_SIMPLE "globe-simple",
+    HARD_DRIVES "hard-drives",
     HOUSE "house",
     LAPTOP "laptop",
     LIGHTBULB "lightbulb",
     LIGHTNING "lightning",
+    LINUX_LOGO "linux-logo",
     LIST_CHECKS "list-checks",
     MAGNIFYING_GLASS "magnifying-glass",
     MAGNIFYING_GLASS_MINUS "magnifying-glass-minus",
@@ -79,6 +83,7 @@ phosphor! {
     TRASH "trash",
     TREE_STRUCTURE "tree-structure",
     WARNING_CIRCLE "warning-circle",
+    WINDOWS_LOGO "windows-logo",
     WRENCH "wrench",
     X "x",
 }

@@ -6,7 +6,7 @@
 //! Order of work in [`Auth::authenticate`]: the address's block is looked at first (a blocked source costs a map lookup), then the token is
 //! hashed and compared in constant time against every device (no early exit), then the device's idle expiry and connection cap.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -143,7 +143,7 @@ pub struct DeviceView {
     pub last_addr: Option<String>,
 }
 
-/// The setting with the ids of the devices that are Moes, as a JSON array.
+/// The setting with the ids of the devices that are Moes, each with what it runs on, as a JSON object.
 const MOES: &str = "daemon.moes";
 
 fn view(d: &DeviceRow) -> DeviceView {
@@ -223,31 +223,34 @@ impl Auth {
     }
 
     /// The devices that were on the line to be opened through this one (ADR 0192): the Moes of other computers. The last one seen comes first.
-    pub(crate) fn moes(&self) -> Vec<DeviceView> {
-        let ids = self.moe_ids();
-        let mut all = self.devices();
-        all.retain(|d| ids.contains(&d.id));
-        all.sort_by_key(|d| std::cmp::Reverse(d.last_seen));
+    pub(crate) fn moes(&self) -> Vec<(DeviceView, Option<String>)> {
+        let mut kinds = self.moe_kinds();
+        let mut all: Vec<_> = self.devices().into_iter().filter_map(|d| Some((kinds.remove(&d.id)?, d))).map(|(kind, d)| (d, kind)).collect();
+        all.sort_by_key(|(d, _)| std::cmp::Reverse(d.last_seen));
         all
     }
 
-    pub(crate) fn is_a_moe(&self, id: &str) {
-        let mut ids = self.moe_ids();
-        if ids.iter().any(|i| i == id) {
+    /// `kind`: what it runs on, which one from before MOE-1368 does not say.
+    pub(crate) fn is_a_moe(&self, id: &str, kind: Option<&str>) {
+        let mut kinds = self.moe_kinds();
+        let kind = kind.map(String::from);
+        if kinds.get(id) == Some(&kind) {
             return;
         }
         // The ones that were taken off are not kept.
         let known = self.devices();
-        ids.retain(|i| known.iter().any(|d| d.id == *i));
-        ids.push(id.into());
-        if let Err(e) = self.db().set_setting(MOES, &serde_json::json!(ids).to_string()) {
+        kinds.retain(|i, _| known.iter().any(|d| d.id == *i));
+        kinds.insert(id.into(), kind);
+        if let Err(e) = self.db().set_setting(MOES, &serde_json::json!(kinds).to_string()) {
             tracing::warn!(error = %e, "a computer will not be listed when it is away");
         }
     }
 
-    fn moe_ids(&self) -> Vec<String> {
-        let kept = self.db().setting(MOES).ok().flatten();
-        kept.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    fn moe_kinds(&self) -> BTreeMap<String, Option<String>> {
+        let kept = self.db().setting(MOES).ok().flatten().unwrap_or_default();
+        // v2026.12.246 kept a list of ids.
+        let of_ids = || serde_json::from_str::<Vec<String>>(&kept).ok().map(|ids| ids.into_iter().map(|id| (id, None)).collect());
+        serde_json::from_str(&kept).ok().or_else(of_ids).unwrap_or_default()
     }
 
     pub fn device_count(&self) -> usize {

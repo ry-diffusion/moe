@@ -1,10 +1,10 @@
 //! Whether other devices reach this Moe, the devices that may, what they did, and pairing a new one.
 
 use moe_kit::controls::{Tone, switch, tag};
-use moe_kit::settings::{code, command, ends, group, line, qr};
-use moe_kit::{SP_2, SP_3};
+use moe_kit::settings::{code, command, ends, group, line, marked, qr};
+use moe_kit::{IC_MD, SP_2, SP_3};
 use moe_proto::{Command, DeviceAction, DeviceInfo, RemoteAccess, WebAccess};
-use rune::{El, Tx, col, row};
+use rune::{El, Tx, col, icon, row};
 use rune_kit::{Kit, Switch};
 
 use super::{
@@ -386,7 +386,10 @@ fn device(s: &State, k: &Kit, d: &DeviceInfo) -> El {
     let key = format!("set-revoke-{}", d.device_id);
     let revoke = doubts(s, k, &key, i.t("set-remote-revoke"), revoke);
     let all = ends([badge, change.help(words), revoke]);
-    line(k, called(d), Some(about.join(" · ")), Some(all))
+    let name = called(d);
+    let mark = icon(crate::connection::mark_of_device(&name), IC_MD).color(k.c.icon_muted);
+    let mark = Some(mark.a11y_hidden());
+    marked(k, mark, name, Some(about.join(" · ")), Some(all))
 }
 
 /// The addresses in a field: one after the other, with commas or spaces.

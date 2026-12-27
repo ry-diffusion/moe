@@ -577,8 +577,10 @@ pub struct Action {
 impl Action {
     /// What is before its name in a menu: the same as at the place it goes to, where that has one.
     pub fn icon(&self) -> Option<&'static Icon> {
-        let pane = crate::panel::icon_of(self.id);
-        pane.or(Some(match self.id {
+        if let Some(pane) = crate::panel::icon_of(self.id) {
+            return Some(pane);
+        }
+        Some(match self.id {
             "filter-all" => &icons::COLUMNS,
             "filter-waiting" | "card-urgent" => &icons::WARNING_CIRCLE,
             "filter-running" | "host-open" => &icons::PLAY,
@@ -631,7 +633,7 @@ impl Action {
             "devices" => &icons::DEVICE_MOBILE,
             "help" => &icons::QUESTION,
             _ => return None,
-        }))
+        })
     }
 }
 

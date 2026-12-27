@@ -506,6 +506,8 @@ pub struct Model {
     /// The Moes that are opened through the first connection, and when they may be asked for again. Only a client that can go through it asks.
     pub(crate) peers: Fetch<Vec<Peer>>,
     peers_at: Option<f64>,
+    /// What the computer of the first connection runs on, as it said with that list.
+    pub(crate) runs_on: Option<String>,
     pub(crate) goes_through: bool,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
     pub conversations: HashMap<String, Fetch<Conversation>>,
@@ -648,6 +650,7 @@ impl Default for Model {
             progress_news: true,
             peers: Fetch::default(),
             peers_at: None,
+            runs_on: None,
             goes_through: false,
             conversations: HashMap::new(),
             older: HashMap::new(),
@@ -2017,7 +2020,11 @@ impl Model {
                 taken
             }
             Read::Peers => {
-                let peers = answer.and_then(decode::<Peers>).map(|p| p.peers);
+                let said = answer.and_then(decode::<Peers>);
+                if let Ok(said) = &said {
+                    self.runs_on.clone_from(&said.here);
+                }
+                let peers = said.map(|p| p.peers);
                 // A Moe from before the mesh does not know the question.
                 self.goes_through &= !matches!(peers, Err(LoadError::Refused(_)));
                 let was = self.peers.shown().cloned();

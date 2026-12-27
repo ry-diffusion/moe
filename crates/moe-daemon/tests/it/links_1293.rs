@@ -288,6 +288,13 @@ fn a_computer_that_fell_off_the_line_stays_in_the_list_until_it_is_taken_off() {
     laptop.remote.stop();
     until("the hub sees it go", || hub.peer("Laptop").is_none());
     assert_eq!(listed(), [("Laptop".into(), true)]);
+    // Each side says what it runs on, and it is still known of the one that left (card MOE-1368).
+    let kinds = |moe: &Moe| match moe_daemon::admin::answer(&moe.remote, &moe_daemon::auth::Actor::Local, &Command::ListPeers) {
+        Ok(Reply::Peers(p)) => (p.here, p.peers.into_iter().map(|p| p.kind).collect::<Vec<_>>()),
+        other => panic!("{other:?}"),
+    };
+    let (here, others) = kinds(&hub);
+    assert!(here.is_some() && others == [here.clone()], "both are this computer: {here:?}, {others:?}");
     assert_eq!(open(&hub, &format!("/v1/to/{to}"), &phone).err(), Some(404));
     // It paired again, and the old pairing is still there: one computer.
     let again = Moe::new("/laptop").joins(&hub, "Laptop");

@@ -257,11 +257,11 @@ impl Remote {
     pub(crate) fn peers(&self, by: &Actor) -> Vec<moe_proto::Peer> {
         let hub = matches!(by, Actor::Local).then(|| self.offer_slot().as_ref().map(Offer::as_peer)).flatten();
         let mut all = self.links.peers();
-        for d in self.auth.moes() {
+        for (d, kind) in self.auth.moes() {
             let name = crate::links::called(&d.name);
             // A computer that paired again is the same one, under another id.
             if !all.iter().any(|p| p.id == d.id || p.name == name) {
-                all.push(moe_proto::Peer { id: d.id, name, since: d.last_seen, away: true });
+                all.push(moe_proto::Peer { id: d.id, name, since: d.last_seen, away: true, kind });
             }
         }
         all.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));

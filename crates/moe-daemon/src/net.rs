@@ -419,7 +419,7 @@ mod server {
         Device(Session),
         Pairing,
         /// A Moe that offers itself through this one.
-        Line(Session, Arc<Remote>),
+        Line(Session, Option<&'static str>, Arc<Remote>),
         /// It dialled back for the device that waits.
         Back(Sender<TcpStream>),
         /// A device for another Moe, and the way to it.
@@ -455,7 +455,7 @@ mod server {
                     None => req.headers().get("authorization").and_then(|v| v.to_str().ok()),
                 };
                 match cfg.auth.authenticate(addr, header) {
-                    Ok(s) => beyond(cfg, s, req.uri().path(), token_from_cookie.is_some()),
+                    Ok(s) => beyond(cfg, s, req, token_from_cookie.is_some()),
                     Err(AuthError::Blocked(ms)) => Err(http(429, Some(ms))),
                     Err(AuthError::TooManyConnections) => Err(http(429, None)),
                     Err(AuthError::Invalid | AuthError::Expired) => Err(http(401, None)),
@@ -474,7 +474,8 @@ mod server {
     /// Where a device that has its token goes: this Moe, or one of the ways of the mesh (ADR 0192). For another Moe it waits here until that
     /// one dialled back, so the device's upgrade is answered only when there is somebody at the other end.
     #[allow(clippy::result_large_err)]
-    fn beyond(cfg: &Config, session: Session, path: &str, page: bool) -> Result<Admitted, Refusal> {
+    fn beyond(cfg: &Config, session: Session, req: &tungstenite::handshake::server::Request, page: bool) -> Result<Admitted, Refusal> {
+        let path = req.uri().path();
         if path == super::PATH {
             return Ok(Admitted::Device(session));
         }
@@ -491,7 +492,7 @@ mod server {
             return Err(http(403, None));
         }
         if path == super::LINK_PATH {
-            return Ok(Admitted::Line(session, remote));
+            return Ok(Admitted::Line(session, links::kind_said(req.headers()), remote));
         }
         let waiting = path.strip_prefix(super::BACK_PATH).and_then(|n| remote.links().waits(n, &session.device_id));
         waiting.map(Admitted::Back).ok_or_else(|| http(404, None))
@@ -545,6 +546,9 @@ mod server {
         #[allow(clippy::result_large_err)]
         let check = |req: &tungstenite::handshake::server::Request, mut resp: tungstenite::handshake::server::Response| match admit(cfg, req, peer.ip(), stream_local, &mut echo) {
             Ok(a) => {
+                if matches!(a, Admitted::Line(..)) {
+                    resp.headers_mut().insert(links::KIND, tungstenite::http::HeaderValue::from_static(links::kind_here()));
+                }
                 admitted = Some(a);
                 if let Some(p) = echo.as_deref().and_then(|p| p.parse().ok()) {
                     resp.headers_mut().insert("Sec-WebSocket-Protocol", p);
@@ -563,7 +567,7 @@ mod server {
         match admitted {
             Some(Admitted::Device(session)) => serve_device(ws, session, hub, cfg, stop, registry),
             Some(Admitted::Pairing) => serve_pairing(ws, peer.ip(), cfg, stop),
-            Some(Admitted::Line(session, remote)) => links::serve_line(ws, &session, remote.links(), stop, cfg.revalidate),
+            Some(Admitted::Line(session, kind, remote)) => links::serve_line(ws, &session, kind, remote.links(), stop, cfg.revalidate),
             Some(Admitted::Back(waiting)) => links::hand_over(ws, &waiting),
             Some(Admitted::Through(session, scope, way)) => links::carry(ws, &way, &session, scope, stop, cfg.revalidate),
             None => close(&mut ws, CloseCode::Policy, "unauthorized"),

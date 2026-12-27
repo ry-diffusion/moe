@@ -404,7 +404,7 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
             key: format!("machine-{n}"),
             label: called(n),
             about: state.map(|state| i.t(state)),
-            lead: Some(drawn(!here(n))),
+            lead: Some(lead(k, crate::connection::mark(s, n))),
             head: (n == 0).then(|| i.t("machine-where")),
             on: Some(now),
             off: crate::connection::away(s, n).then(|| i.t("machine-disconnected")),

@@ -962,6 +962,7 @@ impl TestHost {
             name: (*name).into(),
             since: 0,
             away: false,
+            kind: Some(if *id == "d-1" { "mac" } else { "server" }.into()),
         };
         self.with(|h| h.peers = all.iter().map(peer).collect());
     }
@@ -1213,6 +1214,7 @@ impl Inner {
             .into()),
             Command::ListPeers => Ok(Peers {
                 peers: self.peers.clone(),
+                here: Some("server".into()),
             }
             .into()),
             Command::GetComposer { .. } => Ok(Composer {

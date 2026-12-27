@@ -68,7 +68,7 @@ pub fn answer(remote: &std::sync::Arc<Remote>, by: &Actor, cmd: &Command) -> Res
             Err(EnableError::AlreadyOn) if remote.addr().is_some() => Ok(Reply::Ack),
             Err(e) => Err(not_enabled(e)),
         },
-        Command::ListPeers => Ok(Peers { peers: remote.peers(by) }.into()),
+        Command::ListPeers => Ok(Peers { peers: remote.peers(by), here: Some(crate::links::kind_here().into()) }.into()),
         Command::OfferThrough { machine: None } => {
             remote.withdraw();
             Ok(Reply::Ack)
