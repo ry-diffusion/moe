@@ -60,7 +60,7 @@ pub trait Engine: Send + Sync {
     fn input(&self, page: u64, input: Input);
     /// `None`: nobody looks, so nothing has to be drawn.
     fn watch(&self, page: u64, cast: Option<Cast>);
-    /// Whether a touch does something: a test that runs is only looked at.
+    /// Whether a touch and the room of who looks do something: a test that runs is only looked at, as it is.
     fn takes(&self) -> bool {
         true
     }
@@ -416,7 +416,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         }
         let Some(page) = v.page else { return };
         let drives = v.hand == Some(me.id) || (v.hand.is_none() && !v.agent && !v.taken);
-        if let Some(room) = me.room.filter(|_| drives && v.shape == ViewShape::Computer)
+        if let Some(room) = me.room.filter(|_| drives && engine.takes() && v.shape == ViewShape::Computer)
             && room != v.size
         {
             v.size = room;
