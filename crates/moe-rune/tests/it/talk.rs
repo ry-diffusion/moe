@@ -159,7 +159,10 @@ fn everything_else_says_what_it_says_today() {
         &rt,
         &["Limite de uso atingido", "resets 9pm", "Erro de conexão"],
     );
-    says(&rt, &["Guardando tudo o que importa para o Codex continuar…"]);
+    says(
+        &rt,
+        &["Guardando tudo o que importa para o Codex continuar…"],
+    );
     // A picture that did not come is a card like the other files.
     says(&rt, &["sumiu.png"]);
     says_none(&rt, &["Com calma.", "E em outro.", "Conferir tudo"]);
@@ -368,6 +371,48 @@ fn a_message_fits_in_the_smallest_window() {
     assert!(x >= left && x + w <= left + wide, "{:?}", one.rect);
 }
 
+/// What an engine says of a plan that ended came with two addresses in one line, and the line left the column (card MOE-1386).
+#[test]
+fn an_error_and_a_message_with_long_addresses_stay_in_the_column() {
+    let host = TestHost::new(Scenario::Thinking);
+    let mut state = state_of(vec![host.named("Exemplo")]);
+    state.model.page = 60;
+    let (w, _) = moe_kit::WINDOW_MIN;
+    let mut rt = app(state).headless_runtime((w, 3000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.1);
+    rt.click("session-s0");
+    run(&mut rt, 1.0);
+    let far = format!("https://exemplo.com/{}", "a/b-c".repeat(60));
+    let note = format!("Confira o plano em https://exemplo.com/plano e o lugar em {far}");
+    let asked = Item::User {
+        text: format!("abre {far}"),
+        images: vec![],
+        files: vec![],
+        at: 0,
+        system: None,
+    };
+    let text = format!("O plano acabou · {note}");
+    let all = [asked, Item::Error { text }, Item::Error { text: far }];
+    for (at, item) in all.into_iter().enumerate() {
+        host.emit(Event::ItemAppended {
+            session_id: "s0".into(),
+            index: 4 + at,
+            item,
+        });
+    }
+    run(&mut rt, 1.0);
+    let [left, _, wide, _] = rect(&rt, "talk-s0");
+    let all = rt.elements();
+    let long = |e: &&rune::ElementInfo| e.text.as_deref().is_some_and(|t| t.contains("a/b-ca/b-c"));
+    let long: Vec<_> = all.iter().filter(long).collect();
+    assert!(long.len() >= 3, "{}", long.len());
+    for one in long {
+        let [x, _, w, h] = one.rect;
+        assert!(x >= left && x + w <= left + wide, "{:?}", one.rect);
+        assert!(h > 3.0 * 16.0, "one line does not hold it: {:?}", one.rect);
+    }
+}
+
 #[test]
 fn a_picture_shows_when_it_is_decoded_with_nothing_else_changing() {
     let host = TestHost::new(Scenario::Thinking);
@@ -414,7 +459,10 @@ fn what_the_orchestrator_suggests_is_sent_from_its_row_and_only_once() {
 fn what_waits_for_the_agent_is_under_the_last_item_and_can_be_sent_or_deleted() {
     let host = TestHost::new(Scenario::Queue);
     let mut rt = opened(&host, ITEMS, 800.0);
-    says(&rt, &["Use a cor nova.", "Entra depois deste passo", "Na fila"]);
+    says(
+        &rt,
+        &["Use a cor nova.", "Entra depois deste passo", "Na fila"],
+    );
     says(
         &rt,
         &[

@@ -212,6 +212,7 @@ pub fn failed(k: &Kit, said: String) -> El {
                 .font(k.ty.text_small)
                 .color(ink)
                 .wrap()
+                .wrap_anywhere()
                 .grow(1.0)
                 .min_w(0.0)
                 .shrink(),

@@ -590,7 +590,8 @@ pub fn sub_step(k: &Kit, is: Going, name: String, detail: Option<String>) -> El 
 /// A person's words. The caller gives the words with their links; `more` is the way to the rest of a long message, and `cut` hides it.
 /// Give it to [`yours`], which puts it on its side.
 pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
-    let said = said.font(k.ty.ui).color(k.c.text_base).wrap();
+    let said = said.font(k.ty.ui).color(k.c.text_base);
+    let said = said.wrap().wrap_anywhere();
     let said = if cut {
         // The last lines sink in the bubble: the words fade, and its colour is behind them.
         el().w_full()
@@ -702,7 +703,11 @@ pub fn trouble(
     } else {
         k.c.danger.fg
     };
-    let note = |s| text(s).font(k.ty.small).color(k.c.text_faint);
+    // An address or a path has no space to break at, and none of them leaves the column.
+    let note = |s| {
+        let note = text(s).font(k.ty.small).color(k.c.text_faint);
+        note.wrap().wrap_anywhere().max_w_full()
+    };
     let notes = (!notes.is_empty()).then(|| {
         row()
             .pt(SP_1)
@@ -733,6 +738,7 @@ pub fn trouble(
                         .font(k.ty.ui)
                         .color(k.c.text_muted)
                         .wrap()
+                        .wrap_anywhere()
                         .selectable(true),
                 )
                 .children(notes),
