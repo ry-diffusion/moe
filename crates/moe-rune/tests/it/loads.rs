@@ -63,10 +63,10 @@ fn down() -> Link {
 fn the_list_is_loading_then_ready_then_refreshing_then_failed_and_never_blank() {
     let host = TestHost::new(Scenario::NoAnswer);
     let mut rt = open(window(vec![host.named("a")]));
-    see(&rt, &["sessions-skeleton"], &["session-s0"]);
+    see(&rt, &["sessions-loading"], &["session-s0"]);
     host.release(false);
     run(&mut rt, 0.0);
-    see(&rt, &["session-s0"], &["sessions-skeleton"]);
+    see(&rt, &["session-s0"], &["sessions-loading"]);
     // Refreshing: what was shown stays, and after 10 s the screen says what it waits for.
     rt.click("more");
     run(&mut rt, 0.5);
@@ -75,7 +75,7 @@ fn the_list_is_loading_then_ready_then_refreshing_then_failed_and_never_blank() 
     see(
         &rt,
         &["session-s0"],
-        &["sessions-skeleton", "sessions-waiting"],
+        &["sessions-loading", "sessions-waiting"],
     );
     run(&mut rt, 10.0);
     see(
@@ -103,16 +103,16 @@ fn a_conversation_is_loading_then_ready_then_refreshing_then_failed_and_never_bl
     let mut rt = open(window(vec![host.named("a")]));
     rt.click("session-s0");
     run(&mut rt, 0.3);
-    see(&rt, &["conversation-skeleton"], &["item-"]);
+    see(&rt, &["conversation-loading"], &["item-"]);
     host.release(false);
     run(&mut rt, 0.5);
-    see(&rt, &[&last()], &["conversation-skeleton"]);
+    see(&rt, &[&last()], &["conversation-loading"]);
     // Back to a conversation already seen: it is there in the next frame, and a newer page is on its way.
     rt.click("session-s1");
     run(&mut rt, 0.0);
     rt.click("session-s0");
     run(&mut rt, 0.0);
-    see(&rt, &[&last()], &["conversation-skeleton"]);
+    see(&rt, &[&last()], &["conversation-loading"]);
     run(&mut rt, 10.2);
     see(&rt, &[&last(), "conversation-waiting"], &[]);
     host.set(Scenario::ConversationFails);
@@ -143,7 +143,7 @@ fn a_lost_link_keeps_what_is_shown_and_catches_up_when_it_is_back() {
     run(&mut rt, 0.1);
     see(
         &rt,
-        &["conversation-skeleton", "Sem conexão"],
+        &["conversation-loading", "Sem conexão"],
         &["conversation-failed"],
     );
     host.link(up());
@@ -151,7 +151,7 @@ fn a_lost_link_keeps_what_is_shown_and_catches_up_when_it_is_back() {
     see(
         &rt,
         &[&last()],
-        &["conversation-skeleton", "connection-trouble"],
+        &["conversation-loading", "connection-trouble"],
     );
 }
 

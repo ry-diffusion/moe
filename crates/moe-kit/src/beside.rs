@@ -954,6 +954,15 @@ pub fn off(k: &Kit, key: &str, i: &'static Icon, name: String, why: String) -> E
         .child(words)
 }
 
+/// What is on its way to the middle of a pane, in words under the loading indicator.
+pub fn waits(k: &Kit, said: String) -> El {
+    let said = text(said).font(k.ty.ui).color(k.c.text_faint);
+    let said = said.wrap().align(Align::Center);
+    crate::feedback::loading_with(k, vec![said])
+        .role("status")
+        .busy(true)
+}
+
 /// Words in the middle of a pane that has nothing yet.
 pub fn hint(k: &Kit, said: String) -> El {
     let said = text(said).font(k.ty.ui).color(k.c.text_faint);

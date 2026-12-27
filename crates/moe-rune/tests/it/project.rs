@@ -546,7 +546,7 @@ fn a_list_that_does_not_come_says_so_and_can_be_asked_for_again() {
         host.set(Scenario::NoAnswer);
         click(&mut rt, menu);
         click(&mut rt, item);
-        assert!(get(&rt, "sheet-skeleton").is_some(), "{item}");
+        assert!(get(&rt, "sheet-loading").is_some(), "{item}");
         run(&mut rt, 11.0);
         assert!(get(&rt, "sheet-waiting").is_some(), "{item}");
         host.set(Scenario::Fails);

@@ -6,7 +6,7 @@ use moe_i18n::I18n;
 use moe_kit::beside::{self as look, Cell, Column, UseRow, note, share, size, use_row};
 use moe_kit::button::quiet_icon;
 use moe_kit::containers::empty;
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::icons;
 use moe_proto::{BuildSize, DiskSizes, MachineUse, OwnerKind, OwnerUse, WorktreeInfo};
 use rune::{El, Icon, Tx, col};
@@ -411,14 +411,15 @@ fn disk(s: &State, t: &Table, to: &mut Vec<El>) {
     let (k, i) = (t.k, &s.i18n);
     let load = s.model.beside.get(&Ask::Disk).map(|f| &f.load);
     let busy = load.is_some_and(|l| l.waiting_for().is_some());
-    let name = i.t(if busy { "res-measuring" } else { "res-measure" });
-    let measure = moe_kit::button::button(
-        k,
-        "use-measure",
-        rune_kit::Button::new(name)
-            .disabled(busy)
-            .on_press(|s: &mut State, tx: &mut Tx| manager::measure(s, tx.clock())),
-    );
+    let measure = || {
+        let b = rune_kit::Button::new(i.t("res-measure"))
+            .on_press(|s: &mut State, tx: &mut Tx| manager::measure(s, tx.clock()));
+        look::parts(vec![look::buttons(vec![moe_kit::button::button(
+            k,
+            "use-measure",
+            b,
+        )])])
+    };
     if let Some(error) = load.and_then(Load::error) {
         let read = Read::Beside(Ask::Disk);
         to.push(failure(s, k, "disk-failed", "use-disk-failed", error, read));
@@ -426,7 +427,11 @@ fn disk(s: &State, t: &Table, to: &mut Vec<El>) {
     if let Some(d) = t.disk {
         t.builds(d, to);
     }
-    to.push(look::parts(vec![look::buttons(vec![measure])]));
+    to.push(if busy {
+        look::waits(k, i.t("res-measuring")).key("use-measuring")
+    } else {
+        measure()
+    });
 }
 
 pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
@@ -453,7 +458,7 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
     } else if error.is_none() {
         all.push(match fetch.map(|f| f.patience) {
             _ if slow => waiting(s, k, "use-slow", "use-slow", read()),
-            Some(Patience::Waiting) => look::parts(vec![skeleton(k, 6)]),
+            Some(Patience::Waiting) => look::parts(vec![loading(k)]),
             _ => col(),
         });
     }

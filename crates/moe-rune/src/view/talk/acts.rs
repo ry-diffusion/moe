@@ -385,6 +385,7 @@ fn large(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32), reduced: b
         Large {
             image,
             why,
+            waits: !failed,
             name,
             turns: turns.unwrap_or_default(),
             acts: does.into_iter().flatten().collect(),

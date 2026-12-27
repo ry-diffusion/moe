@@ -118,7 +118,7 @@ pub(crate) fn computers(s: &State, k: &Kit) -> Option<El> {
     Some(col().w_full().gap(SP_2).child(all).children(missing))
 }
 
-/// What is wrong with the connection. While it connects the skeletons already say that something is on its way.
+/// What is wrong with the connection. While it connects the loaders already say that something is on its way.
 pub(crate) fn trouble(s: &State, k: &Kit) -> Option<El> {
     let i = &s.i18n;
     let why = |id: &str, why: &str| i.ta(id, &[("why", why.into())]);

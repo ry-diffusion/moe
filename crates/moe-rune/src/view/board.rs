@@ -9,7 +9,7 @@ use moe_kit::board::{self as look, Lane as LaneLook};
 use moe_kit::button::{button, quiet, quiet_icon};
 use moe_kit::containers::empty;
 use moe_kit::controls::{Tone, tabs};
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::floating::over_page;
 use moe_kit::menu::Anchor;
 use moe_kit::motion::still;
@@ -271,7 +271,7 @@ fn body(s: &State, k: &Kit) -> Vec<El> {
             ) => bones(&still(k)),
             (Load::Failed { error, .. }, _) => failed(error),
             (_, Patience::Slow) => waiting(s, k, "cards-waiting", "rune-wait-cards", Read::Cards),
-            // It is there at once most of the time: a skeleton that flashes is worse than none.
+            // It is there at once most of the time: a loader that flashes is worse than none.
             (_, Patience::Quiet) => el(),
             _ => bones(k),
         }];
@@ -307,16 +307,12 @@ fn body(s: &State, k: &Kit) -> Vec<El> {
 }
 
 fn bones(k: &Kit) -> El {
-    let one = || {
-        let bars = (0..3).map(|_| skeleton(k, 3));
-        col().grow(1.0).min_w(0.0).gap(SP_4).children(bars)
-    };
-    row()
-        .key("board-skeleton")
+    col()
+        .key("board-loading")
         .busy(true)
         .w_full()
-        .gap(SP_4)
-        .children((0..3).map(|_| one()))
+        .grow(1.0)
+        .child(loading(k))
 }
 
 /// Where work is asked for: a line for the orchestrator of the project, and its conversation.

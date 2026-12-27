@@ -2,7 +2,7 @@
 
 use moe_kit::button::{button, small};
 use moe_kit::create as look;
-use moe_kit::feedback::{loader, skeleton};
+use moe_kit::feedback::{loader, loading};
 use moe_kit::motion::still;
 use moe_kit::settings::{group, line};
 use moe_kit::{IDEA_LINES, bar_h};
@@ -169,7 +169,7 @@ fn plan(s: &State, k: &Kit) -> Vec<El> {
                 ..
             },
             _,
-        ) => vec![said, skeleton(&still(k), 4).key("plan-skeleton")],
+        ) => vec![said, loading(&still(k)).key("plan-loading")],
         (Load::Failed { error, .. }, _) => vec![failure(
             s,
             k,
@@ -179,7 +179,7 @@ fn plan(s: &State, k: &Kit) -> Vec<El> {
             read,
         )],
         (_, Patience::Slow) => vec![waiting(s, k, "plan-waiting", "create-planning", read)],
-        (_, Patience::Waiting) => vec![said, skeleton(k, 4).key("plan-skeleton").busy(true)],
+        (_, Patience::Waiting) => vec![said, loading(k).key("plan-loading").busy(true)],
         _ => vec![said],
     };
     parts.push(look::line(vec![edit]));
@@ -273,7 +273,7 @@ fn setup(s: &State, k: &Kit) -> Vec<El> {
     let read = Read::Setup(done.project.clone());
     match (&c.setup.load, c.setup.patience) {
         (Load::Loading { .. }, Patience::Waiting) => {
-            parts.push(skeleton(k, 3).key("setup-skeleton").busy(true));
+            parts.push(loading(k).key("setup-loading").busy(true));
         }
         (Load::Loading { .. }, Patience::Slow) => {
             parts.push(waiting(s, k, "setup-waiting", "setup-waiting", read));
@@ -284,7 +284,7 @@ fn setup(s: &State, k: &Kit) -> Vec<El> {
                 shown: None,
             },
             _,
-        ) => parts.push(skeleton(&still(k), 3).key("setup-skeleton")),
+        ) => parts.push(loading(&still(k)).key("setup-loading")),
         (Load::Failed { error, .. }, _) if *error != LoadError::Offline => {
             parts.push(failure(s, k, "setup-failed", "setup-failed", error, read));
         }

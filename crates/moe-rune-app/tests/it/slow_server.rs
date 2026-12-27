@@ -185,12 +185,12 @@ fn a_late_answer_holds_no_frame() {
         std::thread::sleep(Duration::from_millis(10));
         w.frame(0.01);
     }
-    assert!(w.sees("sessions-skeleton") && !w.sees("session-s0"));
+    assert!(w.sees("sessions-loading") && !w.sees("session-s0"));
     gate.set(true);
     w.until("session-s0");
     gate.set(false);
     w.click("session-s0");
-    w.until("conversation-skeleton");
+    w.until("conversation-loading");
     assert!(!w.sees("item-"));
     gate.set(true);
     w.until("item-");
@@ -210,7 +210,7 @@ fn a_server_that_never_answers_holds_no_frame_nor_the_change_to_another() {
         // Long enough for the connection's thread to be in the middle of its wait.
         std::thread::sleep(Duration::from_millis(300));
         w.frame(0.3);
-        assert!(w.sees("sessions-skeleton"));
+        assert!(w.sees("sessions-loading"));
         w.frame(10.0);
         assert!(w.sees("sessions-waiting") && w.sees("sessions-retry"));
         w.click("computers");

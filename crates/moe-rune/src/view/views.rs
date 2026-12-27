@@ -23,7 +23,7 @@ use crate::inside::Doubt;
 use crate::model::Event;
 use crate::project;
 use crate::talk::Picture;
-use crate::tree::{ViewId, live_in, project_of};
+use crate::tree::{ViewId, live_in};
 use crate::views as act;
 
 /// The part that has the keyboard.
@@ -66,11 +66,7 @@ fn name(s: &State, view: &ViewInfo) -> String {
 /// The project and what is on screen, as over the other pages. What is no page of a site says what it is.
 fn said(s: &State, k: &Kit, live: Option<&ViewInfo>) -> Vec<El> {
     let (i, m) = (&s.i18n, &s.model);
-    let of = live.and_then(|v| {
-        let talk = || v.session_id.as_ref().and_then(|id| m.session(id));
-        let theirs = || talk().map(|t| project_of(t, m.grouped()));
-        v.project.clone().or_else(theirs)
-    });
+    let of = live.and_then(|v| act::project_of(s, v));
     let of = of.or_else(|| m.focused().map(String::from));
     let here = match (live, &s.views.saved) {
         (Some(view), _) => {
@@ -117,6 +113,7 @@ fn close(s: &State, k: &Kit) -> El {
     tool(s, k, what, false, |s, _| {
         if let Some(view) = s.views.open {
             act::send(s, Command::CloseView { view });
+            act::leave(s);
         }
     })
 }
@@ -191,7 +188,7 @@ fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
     let body = match steps.map(|l| (l.shown(), l.error())) {
         Some((Some(steps), _)) => super::talk::saved_view(s, k, view, steps),
         Some((None, Some(_))) => look::hint(k, i.t("view-lost")),
-        _ => look::hint(k, i.t("view-reading")),
+        _ => look::waits(k, i.t("view-reading")),
     };
     let bar = [Some(all), talk, gone].into_iter().flatten().collect();
     let inside = col()
@@ -418,8 +415,10 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
                 Some(why) => i.ta("view-trouble", &[("why", why.as_str().into())]),
                 None => i.t("view-waiting"),
             };
-            let waits = last.is_none() || view.trouble.is_some();
-            look::live(last).children(waits.then(|| look::hint(k, said)))
+            let comes = view.trouble.is_none() && !view.blocked;
+            let over = if comes { look::waits } else { look::hint };
+            let says = last.is_none() || view.trouble.is_some();
+            look::live(last).children(says.then(|| over(k, said)))
         }
     };
     let needs = view.blocked.then(|| needs(s, k)).flatten();

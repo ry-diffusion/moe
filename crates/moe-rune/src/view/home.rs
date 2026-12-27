@@ -84,6 +84,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             look::column()
                 .child(row().w_full().items_start().child(hello).children(gear))
                 .children(computers)
+                .children(super::first_wait(s, k))
                 .children(asks(s, k))
                 .child(row().w_full().flex_wrap().gap(SP_2).children(ways))
                 .children(calling(s, k, &all))

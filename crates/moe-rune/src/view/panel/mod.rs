@@ -8,7 +8,7 @@ mod side;
 
 use moe_core::tiles::{Layout, Node, Pane};
 use moe_kit::button::{quiet_icon, small};
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::{BAR_H, bar_h, icons, panel as look};
 use rune::{El, Key, KeyEvent, Tx, col, el};
 use rune_kit::{ButtonVariant, IconButton, Kit};
@@ -61,12 +61,12 @@ fn lacks<T>(
     match f.load.error() {
         Some(LoadError::Offline) if there => None,
         // It comes with the connection, of which the window already tells.
-        Some(LoadError::Offline) => Some(skeleton(k, 3).key(key)),
+        Some(LoadError::Offline) => Some(loading(k).key(key)),
         Some(error) => Some(super::failure(s, k, "pane-failed", failed, error, read).key(key)),
         None if there => None,
         None => match f.patience {
             Patience::Quiet => None,
-            Patience::Waiting => Some(skeleton(k, 3).key(key)),
+            Patience::Waiting => Some(loading(k).key(key)),
             Patience::Slow => Some(super::waiting(s, k, "pane-waits", wait, read).key(key)),
         },
     }

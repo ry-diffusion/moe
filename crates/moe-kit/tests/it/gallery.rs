@@ -93,7 +93,7 @@ fn every_part_is_there_in_every_state_in_both_themes() {
         ..Gallery::default()
     });
     for theme in THEMES {
-        for part in ["loader", "skeleton", "progress", "progress-unknown"] {
+        for part in ["loader", "loading", "progress", "progress-unknown"] {
             get(&rt, &format!("{theme}-{part}"));
         }
     }

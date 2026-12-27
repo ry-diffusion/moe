@@ -8,7 +8,7 @@ use moe_kit::button::{button, quiet, quiet_icon};
 use moe_kit::containers::{ListRow, list_row};
 use moe_kit::controls::{Tone, field};
 use moe_kit::dialog::{Notice, dialog, notice_action, notice_body, notice_close};
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::menu::Anchor;
 use moe_kit::tree::tree_note;
 use moe_kit::{
@@ -239,7 +239,7 @@ pub(super) fn of_read<T>(
         Some(f) if f.patience == Patience::Slow => {
             Some(waiting(s, k, "sheet-waiting", waits, read))
         }
-        _ if shown.is_none() => Some(skeleton(k, 2).key("sheet-skeleton")),
+        _ if shown.is_none() => Some(loading(k).key("sheet-loading")),
         _ => None,
     };
     col().w_full().gap(SP_2).children(trouble).children(shown)

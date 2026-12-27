@@ -7,7 +7,7 @@ use moe_kit::board::{chip, notice};
 use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::controls::{Tone, search};
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::talk::said;
 use moe_kit::{
     IC_SM, ISSUE_SIDE, ISSUE_WORDS, ROW_LIST, SP_2, SP_4, SP_5, TALK_W, Width, bar_h, icons, width,
@@ -181,7 +181,7 @@ fn servers(s: &State, k: &Kit, of: &str) -> El {
         return failure(s, k, "sheet-failed", "servers-failed", why, read);
     }
     let Some(told) = read.and_then(|r| r.shown()) else {
-        return skeleton(k, 2).key("sheet-skeleton");
+        return loading(k).key("sheet-loading");
     };
     let mut all: Vec<_> = told.connectors.iter().collect();
     if all.is_empty() {

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use moe_kit::button::{button, quiet};
 use moe_kit::chat_kit;
 use moe_kit::containers::empty;
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::floating::{Glass, edge, floating, floats, on_glass, over_page, toolbar};
 use moe_kit::motion::still;
 use moe_kit::nav::tight;
@@ -17,7 +17,7 @@ use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::talk::{Known, before_the_first, find_bar, is_group, row_of};
-use super::{failure, waiting};
+use super::{failure, waiting, waiting_over};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::commands::{action_button, action_menu, menu_button};
@@ -339,26 +339,22 @@ fn words_of(s: &State, k: &Kit, end: f32, key: &str, fetch: &Fetch<Conversation>
         let said = said.max_w(TALK_W);
         row().w_full().pt(bar_h(k)).justify_center().child(said)
     };
-    let wait = |area: El| {
-        area.child(column(waiting(
-            s,
-            k,
-            "conversation-waiting",
-            "rune-wait-conversation",
-            read.clone(),
-        )))
-    };
+    let waits = ("conversation-waiting", "rune-wait-conversation");
     let talk = |area: El| area.child(transcript(s, k, key, end));
     let above = |area: El| area.pb(end);
     match (&fetch.load, fetch.patience) {
-        // Under 120 ms the area stays empty: a skeleton that flashes is worse than none.
+        // Under 120 ms the area stays empty: a loader that flashes is worse than none.
         (Load::Idle, _) | (Load::Loading { .. }, Patience::Quiet) => area,
-        (Load::Loading { .. }, Patience::Waiting) => above(area).child(skeleton_talk(k)),
-        (Load::Loading { .. }, Patience::Slow) => wait(above(area)),
+        (Load::Loading { .. }, Patience::Waiting) => above(area).child(loading_talk(k)),
+        (Load::Loading { .. }, Patience::Slow) => {
+            above(area).child(waiting(s, k, waits.0, waits.1, read))
+        }
         (Load::Ready(_), _) | (Load::Refreshing { .. }, Patience::Quiet | Patience::Waiting) => {
             talk(area)
         }
-        (Load::Refreshing { .. }, Patience::Slow) => talk(wait(area)),
+        (Load::Refreshing { .. }, Patience::Slow) => {
+            talk(area.child(column(waiting_over(s, k, waits.0, waits.1, read))))
+        }
         // The connection says so itself, once; this waits for it without a word.
         (
             Load::Failed {
@@ -370,7 +366,7 @@ fn words_of(s: &State, k: &Kit, end: f32, key: &str, fetch: &Fetch<Conversation>
             if shown.is_some() {
                 talk(area)
             } else {
-                above(area).child(skeleton_talk(&still(k)))
+                above(area).child(loading_talk(&still(k)))
             }
         }
         (Load::Failed { error, shown }, _) => {
@@ -494,7 +490,7 @@ fn older(s: &State, k: &Kit, key: &str, there_are: bool) -> Option<El> {
         .and_then(Load::error)
         .filter(|e| **e != LoadError::Offline);
     let Some(error) = failed else {
-        return Some(note(k, "conversation-older", s.i18n.t("rune-older")));
+        return Some(moe_kit::beside::waits(k, s.i18n.t("rune-older")).key("conversation-older"));
     };
     let base = s.model.conversation()?.1.load.shown()?.base;
     let read = Read::Older(key.to_string(), base);
@@ -535,25 +531,13 @@ fn nothing(k: &Kit, key: &str, words: String) -> El {
         .child(empty(k, key, &icons::CHAT_CIRCLE, words, None))
 }
 
-fn note(k: &Kit, key: &'static str, words: String) -> El {
-    let words = text(words).font(k.ty.text_small).color(k.c.text_faint);
-    row()
-        .key(key)
-        .w_full()
-        .padding(SP_4)
-        .justify_center()
-        .child(words)
-}
-
-fn skeleton_talk(k: &Kit) -> El {
+fn loading_talk(k: &Kit) -> El {
     col()
-        .key("conversation-skeleton")
+        .key("conversation-loading")
         .busy(true)
         .w_full()
         .max_w(TALK_W)
         .self_center()
-        .padding(SP_4)
-        .pt(bar_h(k) + SP_4)
-        .gap(SP_4)
-        .children((0..5).map(|_| skeleton(k, 3)))
+        .grow(1.0)
+        .child(loading(k))
 }

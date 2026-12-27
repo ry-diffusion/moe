@@ -73,6 +73,8 @@ pub const IC_CARET: f32 = z(10.0);
 pub const GLYPH: f32 = z(16.0);
 pub const GLYPH_MD: f32 = z(20.0);
 pub const GLYPH_LG: f32 = z(28.0);
+/// The loading indicator that has a place for itself: its shapes leave a third of it empty, and what is seen has the 48 points of Material.
+pub const LOADING: f32 = 72.0;
 /// The icon of the system's menu bar, in its own points: it does not follow the scale of the window.
 pub const TRAY_ICON: f32 = 18.0;
 pub const DOT: f32 = z(8.0);
@@ -96,6 +98,7 @@ pub const CHROME: rune::Chrome = rune::Chrome {
 };
 /// The same three one under the other, over the column of the projects (`crates/moe-app/src/lights.rs`): the top of the first, from one to the
 /// next, and the height the column leaves for them.
+pub const LIGHTS_MIDDLE: f32 = GCOL_W / 2.0;
 pub const LIGHTS_TOP: f32 = 16.0;
 pub const LIGHTS_STEP: f32 = 22.0;
 pub const LIGHTS_H: f32 = LIGHTS_TOP + LIGHTS_STEP * 3.0;
@@ -808,7 +811,7 @@ fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
 
     let c = &mut k.c;
     (c.page, c.bg_base, c.bg_deep) = (p.content, p.content, p.chrome);
-    // The third is see-through: a skeleton stands out on the sidebar as it does on the conversation.
+    // The third is see-through: the room of a picture stands out on the sidebar as it does on the conversation.
     (c.layer_01, c.layer_02, c.layer_03) = (p.card, p.bubble, fill);
     c.layer_04 = over(p.ink.alpha(a(0.28, 0.30)), p.content);
     (c.bg_inverse, c.bg_contrast, c.bg_icon_button_contrast) = (p.text, p.acc, p.acc);
@@ -1134,7 +1137,10 @@ mod tests {
                 assert!(contrast(edge, surface) >= 3.0, "dark {dark}: the edge");
                 assert!(contrast(k.c.icon_muted, surface) >= 3.0, "the idle dot");
                 let bar = over(k.c.layer_03, surface);
-                assert!(contrast(bar, surface) >= 1.1, "dark {dark}: the skeleton");
+                assert!(
+                    contrast(bar, surface) >= 1.1,
+                    "dark {dark}: the room of a picture"
+                );
             }
             assert!(contrast(k.c.text_base, k.c.bg_button_neutral) >= 4.5);
             assert!(contrast(k.c.submit_fg, k.c.bg_accent) >= 4.5);

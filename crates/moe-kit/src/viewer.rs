@@ -3,6 +3,7 @@
 use rune::{El, Image, KeyEvent, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{ImageZoom, Kit, Preview, scrim};
 
+use crate::feedback::loader;
 use crate::icons;
 use crate::motion::fade;
 use crate::values::{PICTURE_H, PICTURE_W, RAD_LG, RAD_SM, SP_1, SP_2};
@@ -11,6 +12,8 @@ pub struct Large<'a> {
     pub image: Option<&'a Image>,
     /// What is said in its place while it is not here.
     pub why: String,
+    /// It is on its way.
+    pub waits: bool,
     pub name: String,
     /// The way to the ones beside it.
     pub turns: Vec<El>,
@@ -43,7 +46,11 @@ pub fn viewer<S: 'static>(
     let (drawn, natural) = match size {
         Some((image, natural)) => (el().pixels_fit(image.pixels(), SurfaceFit::Fit), natural),
         None => {
-            let why = text(it.why).font(k.ty.small).color(k.c.text_muted);
+            let why = if it.waits {
+                loader(k, &it.why)
+            } else {
+                text(it.why).font(k.ty.small).color(k.c.text_muted)
+            };
             let room = col().radius(RAD_SM).fill(k.c.layer_03);
             let room = room.items_center().justify_center().child(why);
             (room, [PICTURE_W, PICTURE_H])

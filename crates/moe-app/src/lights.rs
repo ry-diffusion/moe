@@ -18,9 +18,9 @@ use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint};
 /// Where they stand, in points of the window: the middle of the column, the top of the first, and from one to the next.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stand {
-    pub middle: f64,
-    pub top: f64,
-    pub step: f64,
+    pub middle: f32,
+    pub top: f32,
+    pub step: f32,
 }
 
 struct Lights {
@@ -117,10 +117,11 @@ impl Lights {
             return;
         }
         let size = self.buttons[0].frame().size;
+        let [middle, top, step] = [at.middle, at.top, at.step].map(f64::from);
         // A press out of what holds them does not reach them.
-        self.reach(&window, at.top * 2.0 + at.step * 2.0 + size.height);
+        self.reach(&window, top * 2.0 + step * 2.0 + size.height);
         for (n, b) in (0_u8..).zip(&self.buttons) {
-            self.put(b, at.middle - size.width / 2.0, at.top + at.step * f64::from(n));
+            self.put(b, middle - size.width / 2.0, top + step * f64::from(n));
         }
         self.moving.set(false);
     }

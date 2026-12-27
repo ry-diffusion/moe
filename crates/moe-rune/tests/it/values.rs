@@ -254,7 +254,7 @@ fn the_check_sees_what_it_must_and_lets_the_rest_pass() {
     }
     for good in [
         "el().w(SIDEBAR_W).gap(SP_2).grow(1.0).min_h(0.0)",
-        "(0..8).map(|_| skeleton(k, 2))",
+        "(0..8).map(|_| loading(k))",
         "// el().w(280.0)",
         "const PAGE: u32 = 200;",
         "let n = 20usize;",

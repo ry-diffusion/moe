@@ -122,12 +122,13 @@ fn drawn(s: &State, k: &Kit, of: &Picture, name: &str, room: Option<[u32; 2]>, h
     let refused = s.model.pictures.get(of);
     let refused = refused.is_some_and(|p| p.error().is_some());
     let broken = image.is_some_and(|i| i.error().is_some());
-    let why = if refused || broken {
+    let failed = refused || broken;
+    let why = if failed {
         "image-failed"
     } else {
         "image-loading"
     };
-    look::picture(k, name, image, room, high, s.i18n.t(why))
+    look::picture(k, name, image, room, high, s.i18n.t(why), !failed)
 }
 
 /// The same, and a press shows it large.

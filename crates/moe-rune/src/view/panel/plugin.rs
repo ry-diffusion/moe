@@ -4,7 +4,7 @@
 use moe_core::steps::fence;
 use moe_kit::beside::{self as look, Thing, pick};
 use moe_kit::containers::empty;
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::{SP_2, SP_3, icons};
 use moe_proto::{PluginBlock, PluginButton, PluginChip, PluginColor, PluginRow, PluginStat};
 use rune::{Color, El, Tx, col, row};
@@ -53,7 +53,7 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
         }
         None => all.push(match fetch.map_or(Patience::Quiet, |f| f.patience) {
             Patience::Quiet => col(),
-            Patience::Waiting => skeleton(k, 3),
+            Patience::Waiting => loading(k),
             Patience::Slow => waiting(s, k, "plugin-slow", "plugin-slow", read),
         }),
     }

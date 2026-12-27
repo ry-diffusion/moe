@@ -5,7 +5,7 @@ use moe_core::design::{drawn, percent_of, placed, placed_point};
 use moe_kit::beside::{self as look, pick};
 use moe_kit::button::{button, quiet, quiet_icon, small};
 use moe_kit::dialog::dialog;
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::icons;
 use moe_proto::{Command, Design, DesignComment, DesignPageFrame};
 use rune::{El, Icon, PointerEvent, Tx, col};
@@ -54,7 +54,7 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
         None if trouble.is_some() => all.extend(trouble),
         None => all.push(match fetch.map_or(Patience::Quiet, |f| f.patience) {
             Patience::Quiet => col(),
-            Patience::Waiting => skeleton(k, 3),
+            Patience::Waiting => loading(k),
             Patience::Slow => waiting(s, k, "design-slow", "design-slow", read),
         }),
     }
@@ -332,7 +332,7 @@ fn missing(s: &State, k: &Kit, read: bool) -> El {
     let error = s.model.beside.get(&ask).and_then(|f| f.load.error());
     match error {
         Some(e) => failure(s, k, "design-failed", "design-failed", e, Read::Beside(ask)),
-        None => look::hint(k, s.i18n.t("design-loading")),
+        None => look::waits(k, s.i18n.t("design-loading")),
     }
 }
 

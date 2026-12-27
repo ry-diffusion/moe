@@ -1124,6 +1124,7 @@ pub fn picture(
     room: Option<[u32; 2]>,
     high: f32,
     why: String,
+    waits: bool,
 ) -> El {
     let frame = |e: El| e.radius(RAD_SM).border(LINE, k.c.border_muted);
     let there = |[w, h]: &[f32; 2]| *w > 0.0 && *h > 0.0;
@@ -1136,10 +1137,12 @@ pub fn picture(
             .label(name.to_string())
             .pixels_fit(image.pixels(), SurfaceFit::Fit);
     }
-    let said = text(why.clone())
-        .font(k.ty.small)
-        .color(k.c.text_muted)
-        .px(SP_2);
+    let said = if waits {
+        crate::feedback::loader(k, &why)
+    } else {
+        let said = text(why.clone()).font(k.ty.small);
+        said.color(k.c.text_muted).px(SP_2)
+    };
     let known = room.map(points).filter(there).map(|size| fit(size, high));
     let (room, fits) = match known {
         // In the room of a small picture the words would be cut: only a screen reader says them there.

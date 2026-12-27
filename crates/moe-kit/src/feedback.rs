@@ -1,4 +1,4 @@
-//! Waiting: skeleton, progress and loader. These are the only parts that move without being touched, and only while something is going on.
+//! Waiting: the loading indicator and progress. These are the only parts that move without being touched, and only while something is going on.
 
 use std::fmt::Write as _;
 use std::sync::LazyLock;
@@ -8,44 +8,31 @@ use rune_kit::{Kit, Progress};
 
 use crate::loader_shapes::SHAPES;
 use crate::motion::{fade, moves};
-use crate::values::{GLYPH_LG, LEAD_SM, LOOP_RATE, RAD_SM, SP_2, SP_3, TALK_W};
+use crate::values::{GLYPH_LG, LEAD_SM, LOADING, LOOP_RATE, RAD_SM, SP_2, SP_3, SP_4, TALK_W};
 
-/// `lines` bars where words will be, the last one shorter. A shine passes over them.
-pub fn skeleton(k: &Kit, lines: usize) -> El {
-    let bars = (0..lines).map(|i| {
-        let bar = row()
-            .h(SP_3)
-            .radius(RAD_SM)
-            .fill(k.c.layer_03)
-            .children(shine(k));
-        if lines > 1 && i + 1 == lines {
-            bar.w_frac(0.6)
-        } else {
-            bar.w_full()
-        }
-    });
-    let whole = col().w_full().gap(SP_2).a11y_hidden();
-    whole.trace_name(crate::check::SKELETON).children(bars)
+/// Where something is still coming: Material's loading indicator, in the middle, one for the whole place. What is waited for is said by what is
+/// around it.
+pub fn loading(k: &Kit) -> El {
+    loading_with(k, Vec::new())
 }
 
-fn shine(k: &Kit) -> Option<El> {
-    let clear = k.c.text_base.alpha(0.0);
-    let light = el()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .linear_gradient(
-            std::f32::consts::FRAC_PI_2,
-            [(0.0, clear), (0.5, k.c.hover), (1.0, clear)],
-        )
-        .looping(
-            LoopSpec::slide(1.4, [-1.0, 0.0], [1.0, 0.0])
-                .easing(Easing::LINEAR)
-                .fps(LOOP_RATE),
-        );
-    let window = el()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .clip_rounded(RAD_SM)
-        .child(light);
-    (!moves(k).reduced).then_some(window)
+/// The same with what there is to say and to do under it. The shape stays where it was without them.
+pub fn loading_with(k: &Kit, under: Vec<El>) -> El {
+    let shape = morphing(k, LOADING, k.c.text_accent);
+    let under = col()
+        .w_full()
+        .px(SP_4)
+        .gap(SP_3)
+        .items_center()
+        .children(under);
+    col()
+        .w_full()
+        .grow(1.0)
+        .items_center()
+        .trace_name(crate::check::LOADING)
+        .child(el().grow(1.0))
+        .child(el().padding(SP_4).a11y_hidden().child(shape))
+        .child(under.grow(1.0))
 }
 
 /// Four waves of a line, in a square so that icons can carry it.
@@ -189,7 +176,9 @@ pub fn loader(k: &Kit, label: &str) -> El {
 
 /// One of the shapes of Material, still: what stands behind an icon that has a page for itself. The same name has always the same one.
 pub(crate) fn shape_of(name: &str) -> &'static Icon {
-    let n = name.bytes().fold(0usize, |n, b| n.wrapping_mul(31) ^ usize::from(b));
+    let n = name
+        .bytes()
+        .fold(0usize, |n, b| n.wrapping_mul(31) ^ usize::from(b));
     &STEPS[(n % SHAPES.len()) * WAY.len() + WAY.len() - 1].0
 }
 

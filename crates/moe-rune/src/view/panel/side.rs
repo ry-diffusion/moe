@@ -2,7 +2,7 @@
 
 use moe_kit::beside::{self as look, box_of};
 use moe_kit::composer::{Dress, tool, words};
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::icons;
 use rune::{El, Tx, col};
 use rune_kit::{Kit, TextArea};
@@ -37,7 +37,7 @@ fn said(s: &State, k: &Kit, key: &str) -> El {
         _ if trouble.is_some() => None,
         _ => Some(match patience {
             Patience::Quiet => col(),
-            Patience::Waiting => skeleton(k, 3),
+            Patience::Waiting => loading(k),
             Patience::Slow => waiting(s, k, "side-slow", "side-slow", read),
         }),
     };

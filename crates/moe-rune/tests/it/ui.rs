@@ -43,9 +43,9 @@ fn opened(scenario: Scenario) -> Runtime<State> {
 }
 
 #[test]
-fn the_first_frame_already_has_the_structure_and_a_skeleton() {
+fn the_first_frame_already_has_the_structure_and_a_loader() {
     let rt = window(state(Scenario::NoAnswer));
-    for part in ["sidebar", "sessions-skeleton", "home", "search"] {
+    for part in ["sidebar", "sessions-loading", "home", "search"] {
         assert!(has(&rt, part), "{part} missing:\n{}", dump(&rt));
     }
 }
@@ -64,14 +64,14 @@ fn a_click_opens_the_conversation_at_its_end_with_only_the_rows_on_screen() {
 }
 
 #[test]
-fn a_conversation_goes_from_nothing_to_a_skeleton_to_words() {
+fn a_conversation_goes_from_nothing_to_a_loader_to_words() {
     let mut rt = opened(Scenario::ConversationNoAnswer);
     assert!(
-        !has(&rt, "conversation-skeleton"),
-        "a skeleton this early would flash"
+        !has(&rt, "conversation-loading"),
+        "a loader this early would flash"
     );
     run(&mut rt, 0.2);
-    assert!(has(&rt, "conversation-skeleton"), "{}", dump(&rt));
+    assert!(has(&rt, "conversation-loading"), "{}", dump(&rt));
     run(&mut rt, 10.0);
     assert!(
         has(&rt, "conversation-waiting") && has(&rt, "conversation-retry"),
@@ -128,7 +128,7 @@ fn a_still_window_asks_for_no_frame_in_any_state() {
 }
 
 #[test]
-fn a_skeleton_asks_for_frames_only_while_it_is_there_and_none_with_reduce_motion() {
+fn a_loader_asks_for_frames_only_while_it_is_there_and_none_with_reduce_motion() {
     for scenario in [Scenario::NoAnswer, Scenario::ConversationNoAnswer] {
         for reduced in [false, true] {
             let mut rt = window(still(scenario, reduced));
@@ -137,7 +137,7 @@ fn a_skeleton_asks_for_frames_only_while_it_is_there_and_none_with_reduce_motion
                 rt.click("session-s0");
             }
             run(&mut rt, 3.0);
-            assert!(has(&rt, "-skeleton"), "{}", dump(&rt));
+            assert!(has(&rt, "-loading"), "{}", dump(&rt));
             // The wait has a wake of its own, seconds away: what moves asks for the next frame.
             let next = rt.wake_deadline().map(|at| at - rt.clock());
             assert_eq!(
@@ -145,13 +145,13 @@ fn a_skeleton_asks_for_frames_only_while_it_is_there_and_none_with_reduce_motion
                 !reduced,
                 "{scenario:?}: the next frame in {next:?}"
             );
-            // After 10 s the skeleton gives way to words, and nothing is left moving.
+            // After 10 s the loader gives way to words, and nothing is left moving.
             run(&mut rt, 9.0);
-            assert!(!has(&rt, "-skeleton"), "{}", dump(&rt));
+            assert!(!has(&rt, "-loading"), "{}", dump(&rt));
             assert_eq!(
                 frames(&mut rt, 5.0),
                 0,
-                "{scenario:?} reduced {reduced}, after the skeleton"
+                "{scenario:?} reduced {reduced}, after the loader"
             );
         }
     }

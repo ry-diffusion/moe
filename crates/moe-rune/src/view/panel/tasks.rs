@@ -8,7 +8,7 @@ use moe_core::tasks::view::{QueueSum, TaskItem};
 use moe_kit::button::{button, quiet, quiet_icon, small};
 use moe_kit::containers::empty;
 use moe_kit::diff as look;
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::talk::{Going, fold, going, log_box};
 use moe_kit::{IC_SM, SP_3, SPEC_LINES, WHOLE_H, icons};
 use moe_proto::{ProjectTask, SessionInfo};
@@ -68,7 +68,7 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
                 read,
             ));
         }
-        None if tasks.shown().is_none() => all.push(skeleton(k, 2)),
+        None if tasks.shown().is_none() => all.push(loading(k)),
         None => {}
     }
     let (live, ended) = (does::runs(s, false), does::runs(s, true));

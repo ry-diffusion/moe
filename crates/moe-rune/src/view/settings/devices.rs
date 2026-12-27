@@ -37,7 +37,7 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
             lines.extend(all.iter().map(|d| device(s, k, d)));
             lines.extend(remote::revoke_all(s, k, all));
         }
-        // Nothing came yet: one skeleton is enough.
+        // Nothing came yet: one loader is enough.
         Err(_) if !lost.is_empty() => {}
         Err(until) => lost = until,
     }

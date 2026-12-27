@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use moe_core::code;
 use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::controls::Tone;
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::motion::still;
 use moe_kit::tree::{
     Drop, Glyph, Of, Sign, Tile, TreeRow, caret_button, group_tile, off_hover, on_hover,
@@ -25,7 +25,7 @@ use rune_kit::{Button, IconButton, Kit};
 use super::board::board_in;
 use super::project::{branch_button, branch_of, more_button, more_of};
 use super::session::{new_button, new_in, selection};
-use super::{failure, mark_name, waiting};
+use super::{failure, mark_name, waiting, waiting_over};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::commands::{account, action_button, action_menu};
@@ -96,20 +96,15 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(row().w_full().px(SP_2).child(foot))
 }
 
-/// Hidden by the person, the list takes the column of the projects with it. In the Hub the column stays: it is the way out.
-fn no_column(s: &State, k: &Kit) -> bool {
-    width(k) == Width::Expanded && s.sidebar_hidden && crate::hub::no_list(s)
-}
-
 /// Only a Mac has the window's own buttons over the column of the projects. Anywhere else the button that hides the list stands there, at the
 /// corner, and not after an empty place (an iPad, card MOE-1366).
-fn at_corner(s: &State, k: &Kit) -> bool {
-    !cfg!(target_os = "macos") && width(k) == Width::Expanded && !no_column(s, k)
+fn at_corner(k: &Kit) -> bool {
+    !cfg!(target_os = "macos") && width(k) == Width::Expanded
 }
 
 /// With no list beside it the column is narrower than a Mac's three buttons in a row, which were over the page: there they stand in it.
-pub(super) fn lights_stand(s: &State, k: &Kit) -> bool {
-    cfg!(target_os = "macos") && super::alone(s, k) && !no_column(s, k)
+pub(super) const fn lights_stand(alone: bool) -> bool {
+    cfg!(target_os = "macos") && alone
 }
 
 /// The start of the window's bar: over the sidebar, or before the title when that is hidden. Then the search, which is in the sidebar, has a
@@ -122,19 +117,16 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     row()
         .h(BAR_H)
         // The column, when it is there, is already under the window's own buttons.
-        .pl(if no_column(s, k) {
-            BAR_LEFT
-        } else if lights_stand(s, k) {
+        .pl(if lights_stand(hidden) {
             SP_2
         } else {
-            BAR_LEFT - GCOL_W
-        }
-        .max(SP_2))
+            (BAR_LEFT - GCOL_W).max(SP_2)
+        })
         .pr(SP_2)
         .gap(BAR_GAP)
         .items_center()
         .window_drag()
-        .children((!at_corner(s, k)).then(|| toggle(s, k)).flatten())
+        .children((!at_corner(k)).then(|| toggle(s, k)).flatten())
         .children(new)
         .children(search.flatten())
         .children(action_button(s, k, "nav-back", &icons::CARET_LEFT))
@@ -148,9 +140,8 @@ fn toggle(s: &State, k: &Kit) -> Option<El> {
 
 /// The column of the projects at the left of the sidebar, under the window's bar: all of them, then each in the order of the list, with a rule
 /// between its sections, and the way to add one. A press narrows the list to that project.
-pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
-    let compact = width(k) == Width::Compact;
-    if compact || no_column(s, k) {
+pub(super) fn rail(s: &State, k: &Kit, alone: bool) -> Option<El> {
+    if width(k) == Width::Compact {
         return None;
     }
     let i = &s.i18n;
@@ -260,10 +251,10 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
             .child(
                 row()
                     .w_full()
-                    .h(if lights_stand(s, k) { LIGHTS_H } else { BAR_H })
+                    .h(if lights_stand(alone) { LIGHTS_H } else { BAR_H })
                     .center()
                     .window_drag()
-                    .children(at_corner(s, k).then(|| toggle(s, k)).flatten()),
+                    .children(at_corner(k).then(|| toggle(s, k)).flatten()),
             )
             .child(inner),
     )
@@ -389,14 +380,14 @@ fn list(s: &State, k: &Kit) -> El {
             Read::Projects => ("projects-waiting", "rune-wait-projects"),
             _ => ("sessions-waiting", "rune-wait-sessions"),
         };
-        area.child(waiting(s, k, words.0, words.1, read))
+        area.child(waiting_over(s, k, words.0, words.1, read))
     };
     if sessions.load.shown().is_none() {
         return match &sessions.load {
             Load::Failed {
                 error: LoadError::Offline,
                 ..
-            } => area.child(skeleton_list(&still(k))),
+            } => area.child(loading_list(&still(k))),
             Load::Failed { error, .. } => area.child(failure(
                 s,
                 k,
@@ -405,15 +396,18 @@ fn list(s: &State, k: &Kit) -> El {
                 error,
                 Read::Sessions,
             )),
-            _ if sessions.patience == Patience::Slow => wait(area, Read::Sessions),
-            _ => area.child(skeleton_list(k)),
+            _ if sessions.patience == Patience::Slow => {
+                let (key, words) = ("sessions-waiting", "rune-wait-sessions");
+                area.child(waiting(s, k, key, words, Read::Sessions))
+            }
+            _ => area.child(loading_list(k)),
         };
     }
     // The sessions without their projects would be drawn twice, each time in another place.
     if matches!(projects.load, Load::Idle | Load::Loading { .. })
         && projects.patience != Patience::Slow
     {
-        return area.child(skeleton_list(k));
+        return area.child(loading_list(k));
     }
     let slow = |waits: bool, patience| waits && patience == Patience::Slow;
     let area = if slow(sessions.load.waiting_for().is_some(), sessions.patience) {
@@ -1143,14 +1137,13 @@ pub(crate) fn arrows(s: &mut State, key: &str, ev: &KeyEvent, tx: &mut Tx) -> bo
     true
 }
 
-fn skeleton_list(k: &Kit) -> El {
+fn loading_list(k: &Kit) -> El {
     col()
-        .key("sessions-skeleton")
+        .key("sessions-loading")
         .busy(true)
         .w_full()
-        .padding(SP_4)
-        .gap(SP_4)
-        .children((0..8).map(|_| skeleton(k, 2)))
+        .grow(1.0)
+        .child(loading(k))
 }
 
 #[cfg(not(test))]

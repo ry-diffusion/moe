@@ -11,14 +11,13 @@ use crate::button::{button, icon_button};
 use crate::containers::{ListRow, card, empty, failure, header, list_row};
 use crate::controls::{Tone, field, icon_tabs, switch, tabs, tabs_in, tag, tooltip};
 use crate::dialog::{Notice, dialog, notice, notice_action, notice_body, notice_close};
-use crate::feedback::{loader, progress, skeleton};
+use crate::feedback::{loader, loading, progress};
 use crate::floating::floating;
 use crate::menu::{Anchor, Choice, pick_one};
 use crate::motion::{Feel, Moves};
 use crate::tree::{Drop, Of, Sign, TreeRow, tree_note, tree_row};
 use crate::values::{
-    LINE, MENU_NEW_W, ROW_GAP, ROW_LIST, SP_2, SP_3, SP_4, SP_5, SP_6, WINDOW, WINDOW_MIN,
-    kit as values,
+    LINE, MENU_NEW_W, ROW_GAP, ROW_LIST, SP_2, SP_3, SP_4, SP_5, WINDOW, WINDOW_MIN, kit as values,
 };
 use crate::{icons, values::BUBBLE_W};
 
@@ -599,11 +598,10 @@ impl Side<'_> {
                 .h(ROW_LIST)
                 .child(loader(k, "Loading")),
             col()
-                .key(self.key("skeleton"))
+                .key(self.key("loading"))
                 .w_full()
                 .max_w(BUBBLE_W)
-                .gap(SP_6)
-                .children([skeleton(k, 1), skeleton(k, 3)]),
+                .child(loading(k)),
             col().key(self.key("progress")).w_full().child(progress(
                 k,
                 "Known",

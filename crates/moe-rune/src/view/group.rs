@@ -9,7 +9,7 @@ use moe_kit::containers::failure as failed;
 use moe_kit::controls::field;
 use moe_kit::create as words;
 use moe_kit::dialog::dialog;
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::group as look;
 use moe_kit::motion::still;
 use moe_kit::talk::group::{Author, Voice};
@@ -18,7 +18,7 @@ use moe_proto::GroupMember;
 use rune::{El, Tx, col, row};
 use rune_kit::{Button, Kit, TextInput};
 
-use super::{failure, waiting};
+use super::{failure, waiting, waiting_over};
 use crate::app::{State, Surface};
 use crate::group;
 use crate::load::{Load, LoadError};
@@ -86,7 +86,7 @@ fn list(s: &State, k: &Kit) -> El {
         let waits = s
             .model
             .cut_off()
-            .then(|| col().key("members-skeleton").child(skeleton(&still(k), 3)));
+            .then(|| col().key("members-loading").child(loading(&still(k))));
         let title = s.i18n.t("act-group-members");
         return look::members(k, title, waits.into_iter().collect());
     };
@@ -103,16 +103,16 @@ fn list(s: &State, k: &Kit) -> El {
     let mut rows = Vec::new();
     match (&fetch.load, fetch.patience) {
         (Load::Loading { .. }, Patience::Waiting) => {
-            rows.push(
-                col()
-                    .key("members-skeleton")
-                    .busy(true)
-                    .child(skeleton(k, 3)),
-            );
+            rows.push(col().key("members-loading").busy(true).child(loading(k)));
         }
         (Load::Loading { .. } | Load::Refreshing { .. }, Patience::Slow) => {
             let read = read.clone();
-            rows.push(waiting(s, k, "members-waiting", "sb-loading", read));
+            let wait = if shown.is_some() {
+                waiting_over
+            } else {
+                waiting
+            };
+            rows.push(wait(s, k, "members-waiting", "sb-loading", read));
         }
         // The connection says so itself; this waits for it.
         (
@@ -121,7 +121,7 @@ fn list(s: &State, k: &Kit) -> El {
                 shown: None,
             },
             _,
-        ) => rows.push(col().key("members-skeleton").child(skeleton(&still(k), 3))),
+        ) => rows.push(col().key("members-loading").child(loading(&still(k)))),
         (Load::Failed { error, .. }, _) if *error != LoadError::Offline => {
             rows.push(failure(
                 s,
@@ -153,7 +153,7 @@ pub(super) fn column(s: &State, k: &Kit, window: (f32, f32)) -> Option<El> {
 }
 
 fn has_column(s: &State, window: (f32, f32)) -> bool {
-    is_open_group(s) && wide(s, window) && !s.bot.turned
+    is_open_group(s) && !crate::panel::covered(s) && wide(s, window) && !s.bot.turned
 }
 
 /// What the column takes from the conversation and the panes beside it.
@@ -225,7 +225,7 @@ fn bots(s: &State, k: &Kit) -> El {
             ),
         ),
         (_, Patience::Slow) => waiting(s, k, "bots-waiting", "sb-loading", Read::Bots),
-        (_, Patience::Waiting) => col().key("bots-skeleton").busy(true).child(skeleton(k, 1)),
+        (_, Patience::Waiting) => col().key("bots-loading").busy(true).child(loading(k)),
         _ => col().key("bots"),
     }
 }

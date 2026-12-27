@@ -115,9 +115,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let list = s.list && wide != Width::Expanded;
     let side = (!alone(s, &k) && page.is_none() && set.is_none())
         .then(|| sidebar::sidebar(s, &k, &mut layer));
-    let column = page.is_none().then(|| sidebar::rail(s, &k)).flatten();
+    let column = page
+        .is_none()
+        .then(|| sidebar::rail(s, &k, side.is_none()))
+        .flatten();
     if let Some(tell) = &s.lights {
-        tell(column.is_some() && sidebar::lights_stand(s, &k));
+        tell(column.is_some() && sidebar::lights_stand(side.is_none()));
     }
     // One that a finger takes away goes with it, and the one that was under it is there already.
     let by_hand = s.swipe.held || s.swipe.landed;
@@ -567,8 +570,31 @@ fn again(s: &State, k: &Kit, key: &'static str, read: Read) -> El {
     )
 }
 
-/// It takes long: what is waited for, and the way to ask again.
+/// Before the first answer of all, on a page that has only its frame. Still while there is no connection, which is said elsewhere.
+fn first_wait(s: &State, k: &Kit) -> Option<El> {
+    let k = if s.model.cut_off() {
+        &moe_kit::motion::still(k)
+    } else {
+        k
+    };
+    let waits = s.model.grouped().is_none();
+    waits.then(|| {
+        moe_kit::feedback::loading(k)
+            .key("first-loading")
+            .busy(true)
+    })
+}
+
+/// It takes long: what is waited for, and the way to ask again, under the shape that was there alone.
 pub(super) fn waiting(s: &State, k: &Kit, key: &'static str, words: &str, read: Read) -> El {
+    let said = text(s.i18n.t(words)).font(k.ty.ui).color(k.c.text_muted);
+    let said = said.wrap().align(rune::Align::Center);
+    let retry = again(s, k, retry_key(&read), read);
+    moe_kit::feedback::loading_with(k, vec![said, retry]).key(key)
+}
+
+/// The same in a line, over what is shown already.
+pub(super) fn waiting_over(s: &State, k: &Kit, key: &'static str, words: &str, read: Read) -> El {
     let name = s.i18n.t(words);
     let turns = moe_kit::feedback::loader(k, &name);
     let said = text(name).font(k.ty.ui).color(k.c.text_muted).wrap();

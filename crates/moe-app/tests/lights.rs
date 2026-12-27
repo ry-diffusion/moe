@@ -69,7 +69,7 @@ mod mac {
             let (now, button) = (places().unwrap(), buttons(&w)[0].frame().size);
             println!("{when}: {now:?}, each {button:?}");
             for (n, is) in (0_u8..).zip(now) {
-                let wanted = (at.middle - button.width / 2.0, at.top + at.step * f64::from(n));
+                let wanted = (f64::from(at.middle) - button.width / 2.0, f64::from(at.top) + f64::from(at.step) * f64::from(n));
                 assert!(near(is, wanted), "{when}: button {n} is at {is:?}, not {wanted:?}");
             }
             assert!(around(&w).frame().size.height >= now[2].1 + button.height, "{when}: the last one is out of what holds it, and takes no press");

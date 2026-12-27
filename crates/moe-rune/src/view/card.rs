@@ -7,7 +7,7 @@ use moe_kit::button::{button, quiet, quiet_icon, small};
 use moe_kit::containers::{ListRow, list_row};
 use moe_kit::controls::{Tone, field};
 use moe_kit::dialog::dialog;
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::motion;
 use moe_kit::settings::picker;
@@ -24,7 +24,7 @@ use super::board::{about, chips, lane_name, members, worker_of};
 use super::conversation::{bar_of, framed};
 use super::project::{ago, ends, of_read};
 use super::session::{Ask, question};
-use super::{failure, waiting};
+use super::{failure, waiting_over};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::cards::Card;
@@ -559,7 +559,7 @@ fn trouble<T>(
         ) => None,
         (Load::Failed { error, .. }, _) => Some(failure(s, k, keys.0, words.0, error, read)),
         (Load::Loading { .. } | Load::Refreshing { .. }, Patience::Slow) => {
-            Some(waiting(s, k, keys.1, words.1, read))
+            Some(waiting_over(s, k, keys.1, words.1, read))
         }
         _ => None,
     }
@@ -732,9 +732,9 @@ fn log(s: &State, k: &Kit, id: i64, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     let Some(all) = of.shown() else {
         let bones = slow.is_none() && of.patience != Patience::Quiet;
         let bones = bones.then(|| {
-            let bars = skeleton(k, 3);
+            let bars = loading(k);
             col()
-                .key("card-log-skeleton")
+                .key("card-log-loading")
                 .busy(true)
                 .w_full()
                 .child(bars)

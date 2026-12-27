@@ -52,6 +52,7 @@ fn all(s: &State, k: &Kit) -> El {
     let head = look::hello(k, i.t("home-projects"), said, false);
     let inside = look::column()
         .child(head)
+        .children(super::first_wait(s, k))
         .children(super::home::cards(s, k, "projects-one"));
     let inside = body("projects-body", above(k), inside);
     framed(s, k, "projects", col(), inside)

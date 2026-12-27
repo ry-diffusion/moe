@@ -4,13 +4,11 @@
 use moe_kit::button::{button, danger, quiet, quiet_icon};
 use moe_kit::controls::{field, switch};
 use moe_kit::dialog::dialog;
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::motion::still;
 use moe_kit::settings::{self as look, line};
-use moe_kit::{
-    BAR_PROJECT_W, SET_MENU_W, SET_NUMBER_W, SP_1, SP_2, SP_3, SP_4, Width, icons, width,
-};
+use moe_kit::{BAR_PROJECT_W, SET_MENU_W, SET_NUMBER_W, SP_1, SP_2, SP_3, Width, icons, width};
 use moe_proto::Command;
 use rune::{El, Icon, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, Switch, TextInput};
@@ -280,7 +278,7 @@ fn shown<'a, T>(s: &State, k: &Kit, of: &'a Fetch<T>, ask: Ask) -> Result<&'a T,
             failure(s, k, "set-failed", "set-read-failed", error, read)
         }
         (_, Patience::Slow) => waiting(s, k, "set-waiting", "set-read-slow", read),
-        // It is there at once most of the time: a skeleton that flashes is worse than none.
+        // It is there at once most of the time: a loader that flashes is worse than none.
         (_, Patience::Quiet) => el(),
         _ => bones(k),
     }])
@@ -295,13 +293,12 @@ fn stale<T>(s: &State, k: &Kit, of: &Fetch<T>, ask: Ask) -> Option<El> {
 }
 
 fn bones(k: &Kit) -> El {
-    let bones = (0..3).map(|_| skeleton(k, 3));
     col()
-        .key("set-skeleton")
+        .key("set-loading")
         .busy(true)
         .w_full()
-        .gap(SP_4)
-        .children(bones)
+        .grow(1.0)
+        .child(loading(k))
 }
 
 /// What picking something in a menu does.

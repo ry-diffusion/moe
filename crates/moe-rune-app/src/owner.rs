@@ -299,9 +299,9 @@ pub fn run(args: &[String]) -> Result<()> {
     {
         state.picker = Some(moe_app::picker::opens);
         let column = moe_app::lights::Stand {
-            middle: f64::from(moe_kit::values::GCOL_W / 2.0),
-            top: f64::from(moe_kit::values::LIGHTS_TOP),
-            step: f64::from(moe_kit::values::LIGHTS_STEP),
+            middle: moe_kit::values::LIGHTS_MIDDLE,
+            top: moe_kit::values::LIGHTS_TOP,
+            step: moe_kit::values::LIGHTS_STEP,
         };
         state.lights = Some(Box::new(move |stand| {
             moe_app::lights::stand(stand.then_some(column));
@@ -385,7 +385,9 @@ fn surfaces(views: Arc<moe_daemon::views::Views>) -> Option<moe_rune::views::Sur
 /// Puts each frame of the engine on this surface.
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-pub(crate) fn shown_on(surface: &rune::NativeSurface) -> impl Fn(moe_engine::host::Surface) + use<> {
+pub(crate) fn shown_on(
+    surface: &rune::NativeSurface,
+) -> impl Fn(moe_engine::host::Surface) + use<> {
     use rune::native_surface::{ColorInfo, macos::PixelBuffer};
     let (to, number) = (surface.clone(), std::sync::atomic::AtomicU64::new(0));
     move |frame| {

@@ -21,7 +21,7 @@ pub enum Rule {
     Unknown,
     TwoFocused,
     TwoOpen,
-    /// The skeleton is there together with what it stands for.
+    /// The loading indicator is there together with what it stands for.
     LoadingOverOld,
     KeyTwice,
 }
@@ -36,7 +36,7 @@ impl Rule {
             Rule::Unknown => "a button is of no known action",
             Rule::TwoFocused => "two parts have the focus",
             Rule::TwoOpen => "two menus or dialogs are open",
-            Rule::LoadingOverOld => "a skeleton is beside what was loaded",
+            Rule::LoadingOverOld => "something still loads beside what was loaded",
             Rule::KeyTwice => "two parts have the same key",
         }
     }
@@ -106,7 +106,7 @@ impl fmt::Debug for Broken {
 pub const CUT: &str = "cut";
 
 /// The name of what stands for something still loading, and of one line of a list.
-pub(crate) const SKELETON: &str = "skeleton";
+pub(crate) const LOADING: &str = "loading";
 pub(crate) const LINE_OF_LIST: &str = "line";
 
 /// Roles a person presses.
@@ -252,7 +252,7 @@ impl<'a> Screen<'a> {
     fn loading(&mut self) {
         let all = self.all;
         let still = || all.iter().filter(|e| !e.exiting);
-        for bars in still().filter(|e| e.trace_name == Some(SKELETON)) {
+        for bars in still().filter(|e| e.trace_name == Some(LOADING)) {
             // Several of them are together in one part that is busy; what is loaded takes the place of all of it.
             let whole = self.up(bars).filter(|e| e.busy).last().unwrap_or(bars);
             let Some(area) = whole.parent.and_then(|at| all.get(at)) else {

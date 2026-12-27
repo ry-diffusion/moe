@@ -2,7 +2,7 @@
 
 use moe_kit::check::{CUT, Part, Rule, Said, broken, hold, watch};
 use moe_kit::containers::{ListRow, list_row};
-use moe_kit::feedback::skeleton;
+use moe_kit::feedback::loading;
 use moe_kit::motion::Moves;
 use rune::{AppSpec, Cx, El, Env, Runtime, ScrollSpec, col, el, row, text};
 
@@ -59,9 +59,9 @@ fn view(case: &&'static str, _: &mut Cx<&'static str>) -> El {
         "no-name" => press("save", " "),
         "unknown" => press(PRIVATE, PRIVATE).child(text(PRIVATE)),
         "two-open" => el().child(over("menu")).child(over("dialog")),
-        "over-old" => col().child(skeleton(k, 2)).child(old()),
+        "over-old" => col().child(loading(k)).child(old()),
         "ok-loading" => col()
-            .child(col().busy(true).child(skeleton(k, 2)).child(skeleton(k, 2)))
+            .child(col().busy(true).child(loading(k)).child(loading(k)))
             .child(press("save", "Salvar")),
         "twice" => col().child(press("save", "a")).child(press("save", "b")),
         other => panic!("{other}"),
