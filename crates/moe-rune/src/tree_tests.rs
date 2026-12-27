@@ -397,6 +397,24 @@ fn a_project_has_its_views_with_what_an_agent_uses_now_first() {
     };
     let of: Vec<_> = all.iter().map(of).collect();
     assert_eq!(of[0], ("http://localhost:3000/".into(), true, false));
-    assert_eq!(of[1], ("Compra com cupom".into(), false, true));
+    assert_eq!(
+        of[1],
+        ("loja.spec.ts › Compra com cupom".into(), false, true)
+    );
     assert_eq!(of[2], ("Entrar com a senha errada".into(), false, false));
+    // Many tests: the ones that failed are in sight, and one line goes to all of them.
+    let of = |id, failed| SavedView {
+        id,
+        failed,
+        ..SavedView::default()
+    };
+    s.saved = (0..40).map(|id| of(id, u32::from(id == 39))).collect();
+    let all = under(&s);
+    assert_eq!(all.len(), VIEWS_SHOWN + 1);
+    assert_eq!(all[1].key(), "view-saved-39");
+    let more = Row::AllViews {
+        project: "/exemplo/proj-a".into(),
+        count: 41,
+    };
+    assert_eq!(all.last(), Some(&more));
 }

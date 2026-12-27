@@ -951,3 +951,53 @@ fn a_run_nobody_asked_for_is_in_every_tasks_item() {
     let v = status::build(std::slice::from_ref(&nobody), &[], &[], (0, 1, 0), 0);
     assert_eq!(v.for_session(Some("key-z"), None).0.len(), 1);
 }
+
+/// Card MOE-1318: the tests of a run are Views of its project, here and on another machine, and most of all when one of them failed.
+#[cfg(unix)]
+#[test]
+fn the_views_of_the_tests_of_a_run_are_in_its_project_wherever_it_ran() {
+    let _l = crate::orchestra::queue_test_lock();
+    let (repo, home, ssh) = fake_host("views");
+    std::fs::create_dir_all(repo.join(".moe")).unwrap();
+    let view = r#"{"title":"buys","steps":[{"label":"pay","picture":"a.png","ok":false}]}"#;
+    // The host has a daemon, which answers for `moe browser`; here it is this program.
+    let daemon = home.join(".local/share/moe/bin/moe-daemon");
+    std::fs::create_dir_all(daemon.parent().unwrap()).unwrap();
+    std::fs::write(&daemon, "#!/bin/sh\necho \"daemon $*\"\n").unwrap();
+    std::fs::set_permissions(&daemon, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let test = format!(r#"command -v moe; [ -z "$MOE_CARD" ] && moe browser hi; mkdir -p "$MOE_VIEWS"; echo p > "$MOE_VIEWS/a.png"; echo '{view}' > "$MOE_VIEWS/views.jsonl"; echo "moe browser: 1 tests {}"; exit 1"#, crate::saved_views::KEPT);
+    std::fs::write(repo.join(".moe/tasks.toml"), format!("[[task]]\nname = \"e2e\"\nqueue = \"other\"\ncmd = \"\"\"\n{}\"\"\"\n", test.replace('\\', "\\\\"))).unwrap();
+    std::fs::create_dir_all(crate::settings::data_dir()).unwrap();
+    std::fs::write(remote::hosts_path(), "box = \"user@example.com\"\n").unwrap();
+    *remote::FAKE_SSH.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ssh);
+
+    let mut host = crate::host::Host::new();
+    host.projects.push(repo.clone());
+    let mut s = crate::session::Session::new(1, moe_acp::AgentKind::Claude, repo.clone(), moe_core::Level::Off);
+    s.key = ask(&repo, "e2e", "").session.unwrap();
+    host.sessions.push(s);
+    let actor = crate::actor::HostActor::start(host);
+    let h = actor.handle();
+    for (n, on) in [(1, None), (2, Some("box"))] {
+        crate::orchestra::set_environment(&repo, on);
+        let r = start(&ask(&repo, "e2e", ""), &[]).unwrap();
+        let done = wait_for(&r, "the end", |x| x.state.ended());
+        let log = std::fs::read_to_string(&done.log).unwrap_or_default();
+        assert_eq!((done.state, done.exit, done.remote()), (State::Failed, Some(1), on), "{log}");
+        let moe = if on.is_some() { "daemon browser hi" } else { "bin-run/moe" };
+        assert!(log.contains(moe), "`moe browser` is there: {log}");
+        let there = home.join(remote::views(&done.id));
+        assert!(!there.exists(), "nothing stays on the other machine");
+        h.test_call("events", move |host| host.run_task_events(vec![Event::State { record: done, message: None }])).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while h.test_read("kept", |host| host.session(1).unwrap().tests_kept).unwrap() < n {
+            assert!(Instant::now() < end, "{on:?}: the Views were not kept");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let project = crate::orchestra::project_key(&repo);
+        let all = crate::store::with("test", |db| db.views_of(&project, 9)).unwrap();
+        let [one] = &all[..] else { panic!("the second run takes the place of the first: {all:?}") };
+        let one = crate::saved_views::listed(one.clone());
+        assert_eq!((one.title.as_str(), one.ran, one.failed, one.picture.is_some()), ("buys", true, 1, true), "{on:?}");
+    }
+}

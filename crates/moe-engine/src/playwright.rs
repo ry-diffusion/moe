@@ -13,6 +13,13 @@ use std::sync::atomic::AtomicBool;
 
 use crate::install::{Error, Pin, fetch, remove, sha256};
 
+/// Writes a View of each test, where `VIEWS` says.
+const REPORTER: &str = include_str!("playwright/reporter.js");
+/// Set by who runs this and keeps the Views (`moe_host::saved_views::ENV`). Without it there are none.
+const VIEWS: &str = "MOE_VIEWS";
+/// What the last line has when there are some: it is looked for in the log of a run on another machine.
+pub const KEPT: &str = "kept as Views";
+
 const VERSION: &str = "158.0.8127.107";
 
 /// The build for this computer and the folder inside its archive; `None`: there is none yet. Google publishes only an MD5: it was checked
@@ -71,13 +78,53 @@ fn start(args: &[String], cwd: &Path, root: &Path) -> Result<i32, String> {
         answer_for(&all, &playwright, &shell, &real()).map_err(|e| e.to_string())?;
         node.env("PLAYWRIGHT_BROWSERS_PATH", all);
     }
-    match node.status() {
+    let views = std::env::var_os(VIEWS).map(PathBuf::from);
+    let views = views.filter(|_| args.first().is_some_and(|a| a == "test"));
+    if views.is_some() {
+        let reporter = root.join("reporter.js");
+        put(&reporter, REPORTER).map_err(|e| e.to_string())?;
+        if traces_itself(cwd) {
+            eprintln!(
+                "moe browser: this project starts traces of its own, so the Views have no pictures"
+            );
+        } else {
+            node.args(traced(args));
+        }
+        node.env("PW_TEST_REPORTER", reporter);
+    }
+    let done = node.status();
+    if let Some(n) = views.and_then(|to| fs::read_to_string(to.join("views.jsonl")).ok()) {
+        eprintln!("moe browser: {} tests {KEPT}", n.lines().count());
+    }
+    match done {
         Ok(status) => Ok(status.code().unwrap_or(1)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             Err("Node is not on the PATH, and Playwright needs it".into())
         }
         Err(e) => Err(format!("Playwright did not start: {e}")),
     }
+}
+
+/// A test that starts a trace fails when one is on already, and Moe may not change how a test ends.
+fn traces_itself(cwd: &Path) -> bool {
+    let mut git = Command::new("git");
+    // In a folder that is no repository too.
+    git.args(["grep", "-q", "--no-index", "--exclude-standard"])
+        .args([
+            "-F",
+            "tracing.start(",
+            "--",
+            ".",
+            ":(exclude,glob)**/node_modules/**",
+        ])
+        .current_dir(cwd);
+    git.output().is_ok_and(|o| o.status.success())
+}
+
+/// The pictures come from the trace; what the person asked of it stays.
+fn traced(args: &[String]) -> Option<&'static str> {
+    let asked = args.iter().any(|a| a.starts_with("--trace"));
+    (!asked).then_some("--trace=on")
 }
 
 /// The `playwright` package that a file in `from` would load: `node_modules` of this folder or of one above it. pnpm keeps it beside
@@ -226,7 +273,11 @@ fn revisions(playwright: &Path) -> io::Result<Vec<(String, String)>> {
 /// Writes at `to` a program that starts `program`. It is replaced whole: another run may be starting it now.
 fn script(to: &Path, program: &Path) -> io::Result<()> {
     let program = program.display().to_string().replace('\'', "'\\''");
-    let body = format!("#!/bin/sh\nexec '{program}' \"$@\"\n");
+    put(to, &format!("#!/bin/sh\nexec '{program}' \"$@\"\n"))
+}
+
+/// Writes `body` at `to`, whole and only when it is another. A program of it may be started.
+fn put(to: &Path, body: &str) -> io::Result<()> {
     if fs::read_to_string(to).is_ok_and(|now| now == body) {
         return Ok(());
     }
@@ -309,6 +360,24 @@ mod tests {
         let args = ["test".to_string()];
         let why = start(&args, &none, &none.join("data")).unwrap_err();
         assert!(why.contains("npm i -D @playwright/test"), "{why}");
+    }
+
+    #[test]
+    fn a_project_that_starts_its_own_traces_is_known() {
+        let dir = project(false);
+        let own = "await context.tracing.start({ screenshots: true });";
+        fs::write(dir.join("node_modules/playwright/index.js"), own).unwrap();
+        assert!(!traces_itself(&dir), "the package itself does not count");
+        fs::write(dir.join("apps/site/tests/a.spec.ts"), own).unwrap();
+        assert!(traces_itself(&dir));
+    }
+
+    #[test]
+    fn a_trace_is_asked_for_unless_the_person_said_how() {
+        let of = |a: &[&str]| traced(&a.iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert_eq!(of(&["test", "a.spec.ts"]), Some("--trace=on"));
+        assert_eq!(of(&["test", "--trace", "off"]), None);
+        assert_eq!(of(&["test", "--trace=retain-on-failure"]), None);
     }
 
     #[test]

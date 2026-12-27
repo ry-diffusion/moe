@@ -9,7 +9,7 @@ fn w(s: &str) -> Vec<String> {
 }
 
 fn rust() -> Vec<TaskDef> {
-    defaults_for(Project { cargo: true, node: None })
+    defaults_for(Project { cargo: true, node: None, ..Project::default() })
 }
 
 // ---- tasks.toml and the defaults ------------------------------------------------------------------------------------------
@@ -34,17 +34,19 @@ fn tasks_toml_parses_with_optional_queue_and_flags() {
 fn defaults_cover_rust_and_node_and_a_declaration_overrides_them() {
     let names = |v: &[TaskDef]| super::names(v);
     assert_eq!(names(&rust()), ["build", "check", "clippy", "test", "nextest"]);
-    let node = defaults_for(Project { cargo: false, node: Some(NodeRunner::Pnpm) });
+    let node = defaults_for(Project { cargo: false, node: Some(NodeRunner::Pnpm), ..Project::default() });
     assert_eq!(names(&node), ["build", "test", "lint"]);
     assert_eq!(node[0].cmd, "pnpm run build ${args}");
-    let both = defaults_for(Project { cargo: true, node: Some(NodeRunner::Npm) });
+    let browser = defaults_for(Project { playwright: true, ..Project::default() });
+    assert_eq!((names(&browser), browser[0].kind(), browser[0].render("a.spec.ts")), (vec!["playwright".into()], Kind::Test, "moe browser test a.spec.ts".into()));
+    let both = defaults_for(Project { cargo: true, node: Some(NodeRunner::Npm), ..Project::default() });
     assert!(names(&both).contains(&"npm_build".to_string()));
     let file = TasksFile::parse("[[task]]\nname = \"test\"\ncmd = \"cargo nextest run --workspace ${args}\"\n").unwrap();
-    let eff = effective(Some(&file), Project { cargo: true, node: None });
+    let eff = effective(Some(&file), Project { cargo: true, node: None, ..Project::default() });
     assert_eq!(eff.iter().filter(|t| t.name == "test").count(), 1, "the declared test replaces Moe's");
     assert_eq!(eff[0].cmd, "cargo nextest run --workspace ${args}");
     let off = TasksFile { defaults: Some(false), ..file };
-    assert_eq!(effective(Some(&off), Project { cargo: true, node: None }).len(), 1);
+    assert_eq!(effective(Some(&off), Project { cargo: true, node: None, ..Project::default() }).len(), 1);
     assert!(listing(&eff).contains("- test: `cargo nextest run --workspace ${args}` [test]"), "{}", listing(&eff));
 }
 
@@ -141,7 +143,7 @@ fn the_most_specific_template_wins_and_fixed_tails_must_match() {
 
 #[test]
 fn node_aliases_share_the_name() {
-    let t = defaults_for(Project { cargo: false, node: Some(NodeRunner::Npm) });
+    let t = defaults_for(Project { cargo: false, node: Some(NodeRunner::Npm), ..Project::default() });
     assert_eq!(find_direct("npm test -- --watch=false", &t).unwrap().task, "test");
     assert_eq!(find_direct("npm run test", &t).unwrap().task, "test");
     assert_eq!(find_direct("npm run lint", &t).unwrap().task, "lint");
@@ -386,7 +388,7 @@ fn moe_features_names_every_crate_and_no_crate_uses_it() {
 #[test]
 fn this_repositorys_cargo_tasks_pin_the_features_and_the_plain_commands_stay_refused() {
     let file = TasksFile::parse(&std::fs::read_to_string(repo().join(TASKS_FILE)).unwrap()).unwrap();
-    let tasks = effective(Some(&file), Project { cargo: true, node: None });
+    let tasks = effective(Some(&file), Project { cargo: true, node: None, ..Project::default() });
     for (name, plain, kind) in [("nextest", "cargo nextest run", Kind::Test), ("test", "cargo test", Kind::Test), ("check", "cargo check", Kind::Typecheck), ("build", "cargo build", Kind::Build)] {
         let run = tasks.iter().find(|t| t.name == name).unwrap();
         assert_eq!((run.cmd.as_str(), run.kind()), (format!("sh scripts/cargo-task.sh {plain} {ARGS}").as_str(), kind));

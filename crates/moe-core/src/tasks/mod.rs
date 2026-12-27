@@ -134,6 +134,8 @@ pub struct Project {
     pub cargo: bool,
     /// A `package.json`; with the runner its lockfile names.
     pub node: Option<NodeRunner>,
+    /// It has Playwright's tests.
+    pub playwright: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +158,8 @@ impl NodeRunner {
 }
 
 /// Moe's tasks for a project that does not declare its own (or keeps `defaults`): cargo build, check, clippy, test, nextest; npm
-/// (pnpm, yarn, bun) build, test, lint. With both, the Node ones are named `npm_build`...
+/// (pnpm, yarn, bun) build, test, lint. With both, the Node ones are named `npm_build`... With Playwright, its tests on Moe's browser,
+/// where each one is a View.
 pub fn defaults_for(p: Project) -> Vec<TaskDef> {
     let mut v = Vec::new();
     if p.cargo {
@@ -172,6 +175,9 @@ pub fn defaults_for(p: Project) -> Vec<TaskDef> {
         }
         // `npm run test` is `npm test`: refused under the same name.
         v.push(TaskDef::new(&format!("{prefix}test"), &format!("{prog} run test {ARGS}")));
+    }
+    if p.playwright {
+        v.push(TaskDef::new("playwright", "moe browser test ${args}"));
     }
     v
 }

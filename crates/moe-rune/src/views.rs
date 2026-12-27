@@ -12,7 +12,7 @@ use moe_proto::{Command, Envelope, Event, Reply, RequestId, SavedView, ViewAct, 
 use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Waker};
 
 use crate::app::State;
-use crate::model::Event as Act;
+use crate::model::{Event as Act, Read};
 use crate::talk::Picture as Shown;
 use crate::tree::ViewId;
 
@@ -308,18 +308,29 @@ pub(crate) fn list(s: &mut State) {
     (s.views.page, s.views.open, s.views.saved) = (true, None, None);
 }
 
-/// The first picture of each one at the top of the list, once it is known.
-fn thumbs(s: &mut State, now: f64) -> bool {
-    if !s.views.page || s.views.inside() {
+/// The list, from anywhere: over whatever is on screen.
+pub(crate) fn all(s: &mut State, now: f64) {
+    open(s, now, None, None);
+}
+
+/// The pictures of what is on screen: of each step of the one that is open, or one of each at the top of the list.
+fn pictures(s: &mut State, now: f64) -> bool {
+    if !s.views.page || s.views.open.is_some() {
         return false;
     }
-    let first = |v: &SavedView| {
-        let first = v.steps.iter().find_map(|p| p.picture.clone());
-        first.map(Shown::Content)
+    let all: Vec<String> = match &s.views.saved {
+        Some(v) => {
+            let steps = s.model.saved_steps(v.id).and_then(|l| l.shown());
+            let steps = steps.into_iter().flatten();
+            steps.filter_map(|p| p.picture.clone()).collect()
+        }
+        None => {
+            let top = s.model.saved_views().iter().take(THUMBS);
+            top.filter_map(|v| v.picture.clone()).collect()
+        }
     };
-    let all = s.model.saved_views().iter().take(THUMBS).filter_map(first);
-    let new = all.filter(|p| !s.model.pictures.contains_key(p));
-    let new: Vec<_> = new.collect();
+    let all = all.into_iter().map(Shown::Content);
+    let new: Vec<_> = all.filter(|p| !s.model.pictures.contains_key(p)).collect();
     new.into_iter()
         .fold(false, |changed, p| changed | s.send(now, Act::Show(p)))
 }
@@ -335,8 +346,8 @@ pub(crate) fn show(s: &mut State, now: f64, id: ViewId) {
 }
 
 pub(crate) fn open(s: &mut State, now: f64, open: Option<u16>, saved: Option<SavedView>) {
-    let pictures = saved.iter().flat_map(|v| &v.steps);
-    let pictures: Vec<_> = pictures.filter_map(|p| p.picture.clone()).collect();
+    let read = saved.as_ref().zip(s.model.focused());
+    let read = read.map(|(v, of)| Read::SavedView(of.into(), v.id));
     crate::board::leave(s);
     crate::settings::form::close(s);
     // From the list of them, what that one is over stays under it.
@@ -344,8 +355,8 @@ pub(crate) fn open(s: &mut State, now: f64, open: Option<u16>, saved: Option<Sav
         (s.inbox, s.home, s.list, s.files.shelf) = (false, false, false, None);
     }
     (s.views.page, s.views.open, s.views.saved) = (true, open, saved);
-    for picture in pictures {
-        s.send(now, Act::Show(Shown::Content(picture)));
+    if let Some(read) = read {
+        s.send(now, Act::Again(read));
     }
 }
 
@@ -367,15 +378,15 @@ pub(crate) fn composed(s: &mut State, ime: &Ime) -> bool {
 
 /// Before each frame.
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
-    let thumbs = thumbs(s, now);
+    let came = pictures(s, now);
     let wanted = s.views.open.filter(|_| s.views.page);
     // The engine's surface is of this computer's pages only.
     let waker = s.waker.clone().filter(|_| s.model.local);
     let Some(client) = s.client.0.as_mut() else {
-        return thumbs;
+        return came;
     };
     let decoder = s.decoder.as_ref();
-    thumbs | s.views.follow(client.as_mut(), decoder, waker, wanted)
+    came | s.views.follow(client.as_mut(), decoder, waker, wanted)
 }
 
 /// Sends a command about the views, or an act on the one that is open.

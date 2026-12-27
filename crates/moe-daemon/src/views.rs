@@ -874,3 +874,12 @@ impl Engine for moe_engine::host::Engine {
         self.popups(page)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// What `moe browser` says on another machine is what the Host looks for in the log.
+    #[test]
+    fn the_host_and_moe_browser_have_the_same_words() {
+        assert_eq!(moe_engine::playwright::KEPT, moe_host::saved_views::KEPT);
+    }
+}

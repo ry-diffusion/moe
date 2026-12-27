@@ -35,7 +35,9 @@ pub fn detect(root: &Path) -> Project {
             NodeRunner::Npm
         }
     });
-    Project { cargo: root.join("Cargo.toml").is_file(), node }
+    let package = node.and_then(|_| std::fs::read_to_string(root.join("package.json")).ok());
+    let playwright = package.is_some_and(|p| p.contains("\"@playwright/test\""));
+    Project { cargo: root.join("Cargo.toml").is_file(), node, playwright }
 }
 
 /// A project's tasks file, its tasks (declared, then the defaults) and the parse error when the file is broken (then only the

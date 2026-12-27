@@ -60,7 +60,11 @@ fn view_save_puts_a_view_in_the_chat_and_refuses_who_it_cannot_prove() {
     let Ok(Reply::SavedViews(SavedViews { views: all })) = views(&root) else { panic!("the list of saved views") };
     let [view] = &all[..] else { panic!("one View: {all:?}") };
     assert_eq!((view.session_id.as_str(), view.by.as_str(), view.title.as_str()), ("view-key", "Claude Code", "Login"));
-    assert_eq!(view.steps[0].picture.as_deref(), steps[0].picture.as_ref().map(moe_core::Img::sha256));
+    assert_eq!((view.ran, view.steps, view.failed), (false, 2, 0), "it is what the agent says");
+    assert_eq!(view.picture.as_deref(), steps[0].picture.as_ref().map(moe_core::Img::sha256));
+    let ask = Command::GetSavedView { project: root.display().to_string(), id: view.id };
+    let Ok(Reply::SavedSteps(got)) = futures::executor::block_on(board_command(&h, &ask)) else { panic!("its steps") };
+    assert_eq!(got.steps.iter().map(|s| (s.label.as_str(), s.ok)).collect::<Vec<_>>(), [("open", Some(true)), ("type", None)]);
     assert!(views(std::path::Path::new("/elsewhere")).is_err(), "a folder that is no project says nothing");
 
     let (_bot, h) = start(&root, "bot");

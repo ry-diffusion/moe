@@ -518,6 +518,7 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
         match line {
             Row::Tool { tool, .. } => shows_tool(s, *tool),
             Row::View { id, .. } => shows_view(s, *id),
+            Row::AllViews { .. } => s.views.page && !s.views.inside(),
             _ => false,
         },
     );
@@ -710,6 +711,10 @@ fn draw(
                 sign: sign.map(|s| s.0),
                 ..TreeRow::new(Of::Place(icon), title.clone())
             }
+        }
+        Row::AllViews { count, .. } => {
+            let words = i.ta("view-all-of", &[("n", (*count).into())]);
+            TreeRow::new(Of::More, words)
         }
         Row::Section {
             slot,
@@ -923,6 +928,10 @@ fn wired(e: El, line: &Row, key: String) -> El {
         let id = *id;
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
         return e.on_press(move |s: &mut State, tx: &mut Tx| views::show(s, tx.clock(), id));
+    }
+    if let Row::AllViews { .. } = line {
+        let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
+        return e.on_press(|s: &mut State, tx: &mut Tx| views::all(s, tx.clock()));
     }
     if let Row::Part { .. } = line {
         let of = key.clone();

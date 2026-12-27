@@ -6,8 +6,9 @@ use moe_proto::{
     Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
     FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, ModelOpt,
-    PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, SavedStep, SavedView,
-    SavedViews, StartState, SymbolAt, Symbols, WatcherView, Watchers, Worktree, Worktrees,
+    PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, SavedStep, SavedSteps,
+    SavedView, SavedViews, StartState, SymbolAt, Symbols, WatcherView, Watchers, Worktree,
+    Worktrees,
 };
 
 use super::{PROJECTS, Scenario, ago, cards};
@@ -18,35 +19,49 @@ pub const BUNDLE: i64 = 60;
 /// This many cards are done where a board is long.
 const LONG: i64 = 400;
 
-/// What the agents of the first project saved: one with a check that failed, and one that passed.
+/// What was saved in the first project: a test Moe ran that failed, and what an agent said that passed.
 pub(crate) fn saved_views() -> Vec<SavedView> {
+    let view = |id: i64, title: &str, ran: bool| {
+        let steps = saved_steps(id);
+        let failed = steps.iter().filter(|s| s.ok == Some(false)).count();
+        SavedView {
+            id,
+            session_id: "s0".into(),
+            title: title.into(),
+            by: if ran { "Moe" } else { "Claude Code" }.into(),
+            at: 1_780_000_000 - id.unsigned_abs(),
+            ran,
+            commit: if ran { "3f2a1b9".into() } else { String::new() },
+            steps: steps.len() as u32,
+            failed: failed as u32,
+            picture: steps.last().and_then(|s| s.picture.clone()),
+        }
+    };
+    vec![
+        view(1, "loja.spec.ts › Compra com cupom", true),
+        view(2, "Entrar com a senha errada", false),
+    ]
+}
+
+fn saved_steps(id: i64) -> Vec<SavedStep> {
     let step = |label: &str, seen: bool, ok| SavedStep {
         label: label.into(),
         picture: seen.then(|| super::kinds::picture().sha256().to_string()),
         ok,
     };
-    let view = |id, title: &str, steps| SavedView {
-        id,
-        session_id: "s0".into(),
-        title: title.into(),
-        by: "Claude Code".into(),
-        at: 1_780_000_000 - id.unsigned_abs(),
-        steps,
-    };
-    let paid = vec![
-        step("Abrir a loja", true, None),
-        step("Pôr um item no carrinho", true, Some(true)),
-        step("Esperar o frete", false, Some(true)),
-        step("Aplicar o cupom: o total não mudou", true, Some(false)),
-    ];
-    let entered = vec![
-        step("Abrir a tela de entrada", true, None),
-        step("Senha errada: a mensagem aparece", true, Some(true)),
-    ];
-    vec![
-        view(1, "Compra com cupom", paid),
-        view(2, "Entrar com a senha errada", entered),
-    ]
+    if id == 1 {
+        vec![
+            step("Abrir a loja", true, None),
+            step("Pôr um item no carrinho", true, Some(true)),
+            step("Esperar o frete", false, Some(true)),
+            step("Aplicar o cupom: o total não mudou", true, Some(false)),
+        ]
+    } else {
+        vec![
+            step("Abrir a tela de entrada", true, None),
+            step("Senha errada: a mensagem aparece", true, Some(true)),
+        ]
+    }
 }
 
 pub(super) fn report() -> Report {
@@ -238,6 +253,7 @@ pub(super) fn is_of_sheets(cmd: &Command) -> bool {
             | Command::FindSymbols { .. }
             | Command::ListWorktrees { .. }
             | Command::ListSavedViews { .. }
+            | Command::GetSavedView { .. }
             | Command::GetProjectRules { .. }
             | Command::ListEngines
     )
@@ -351,6 +367,10 @@ impl Sheets {
             Command::ListProjectFiles { .. } => ProjectFiles {
                 files: FILES.map(String::from).into(),
                 more: false,
+            }
+            .into(),
+            Command::GetSavedView { id, .. } => SavedSteps {
+                steps: saved_steps(*id),
             }
             .into(),
             Command::ListSavedViews { project } => SavedViews {

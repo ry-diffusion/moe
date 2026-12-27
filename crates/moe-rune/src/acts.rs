@@ -473,7 +473,8 @@ pub(crate) fn gallery(s: &State) -> Vec<(Picture, Option<String>)> {
             let picture = Picture::Content(s.picture.clone()?);
             Some((picture, Some(s.label.clone())))
         };
-        return v.steps.iter().filter_map(of).collect();
+        let steps = s.model.saved_steps(v.id).and_then(|l| l.shown());
+        return steps.into_iter().flatten().filter_map(of).collect();
     }
     let (Some(c), Some(session)) = (open(s), &s.model.open) else {
         return Vec::new();

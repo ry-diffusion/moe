@@ -609,6 +609,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Engines
         | Read::Frames(_)
         | Read::SavedViews(_)
+        | Read::SavedView(..)
         | Read::Map(_) => "read-retry",
         Read::Tasks(_) => "tasks-retry",
         Read::Output(..) => "output-retry",
