@@ -570,19 +570,12 @@ fn again(s: &State, k: &Kit, key: &'static str, read: Read) -> El {
     )
 }
 
-/// Before the first answer of all, on a page that has only its frame. Still while there is no connection, which is said elsewhere.
+/// Before the first answer of all, on a page that has only its frame. When it did not come the list says so.
 fn first_wait(s: &State, k: &Kit) -> Option<El> {
-    let k = if s.model.cut_off() {
-        &moe_kit::motion::still(k)
-    } else {
-        k
-    };
-    let waits = s.model.grouped().is_none();
-    waits.then(|| {
-        moe_kit::feedback::loading(k)
-            .key("first-loading")
-            .busy(true)
-    })
+    let of = &s.model.projects.load;
+    let waits = of.shown().is_none() && of.error().is_none();
+    let wait = || moe_kit::feedback::loading(k).busy(true);
+    waits.then(|| wait().key("first-loading"))
 }
 
 /// It takes long: what is waited for, and the way to ask again, under the shape that was there alone.
