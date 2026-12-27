@@ -169,9 +169,11 @@ impl View {
             (false, true) => ViewDriver::Agent,
             _ => ViewDriver::Nobody,
         };
+        // What a program puts after the "?" may be its key: who looks has no use for it.
+        let url = self.url.split('?').next().filter(|_| self.served.is_some());
         ViewInfo {
             view: self.no,
-            url: self.url.clone(),
+            url: url.unwrap_or(&self.url).to_string(),
             title: self.title.clone(),
             session_id: self.session.clone(),
             from: self.from,

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use moe_core::web::agent_address;
 
+use crate::ask::Ask as _;
 use crate::ports::{Offer, Ports};
 use crate::views::Views;
 
@@ -23,20 +24,56 @@ const HEAD: u64 = 64 * 1024;
 const PLACES: [&str; 2] = ["/", "/__vitest__/"];
 const TITLE: usize = 80;
 
-/// What a server answered with a page.
+/// Of what a run has written, from its start: a program says its address once.
+const SAID: u64 = 256 * 1024;
+const TAB_LINES: usize = 400;
+
+/// What a server answered with a page: what comes after its port, and its title.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Page {
-    place: &'static str,
+    place: String,
     title: String,
 }
 
+/// What the programs that run now have written: the runs of `run_task` and the terminal tabs.
+pub fn written(handle: &moe_host::actor::HostHandle) -> impl Fn() -> Vec<String> + Send + 'static {
+    let handle = handle.clone();
+    move || {
+        let runs = moe_host::run_task::tracked().into_iter().filter(|r| !r.state.ended());
+        let start = |r: moe_core::tasks::record::Record| {
+            let mut said = Vec::new();
+            std::fs::File::open(r.log).ok()?.take(SAID).read_to_end(&mut said).ok()?;
+            Some(String::from_utf8_lossy(&said).into_owned())
+        };
+        let tabs = handle.read("served_written", |host| host.terminals.lock().tails(TAB_LINES));
+        runs.filter_map(start).chain(tabs.into_iter().flatten()).collect()
+    }
+}
+
+/// The address of this port in what a program wrote, from after the port on: Vitest has a token there, without which it has no page.
+fn place_in(text: &str, port: u16) -> Option<String> {
+    let ends = |c: char| c.is_whitespace() || c.is_control() || "\"'<>`|)]}".contains(c);
+    let here = text.match_indices("http").filter_map(|(at, _)| {
+        let rest = text[at..].strip_prefix("https://").or_else(|| text[at..].strip_prefix("http://"))?;
+        let rest = ["localhost:", "127.0.0.1:", "0.0.0.0:", "[::1]:"].iter().find_map(|host| rest.strip_prefix(host))?;
+        let rest = rest.strip_prefix(&port.to_string())?;
+        let place = &rest[..rest.find(ends).unwrap_or(rest.len())];
+        place.starts_with('/').then_some(place)
+    });
+    // The one that says most.
+    here.filter(|p| p.len() > 1).max_by_key(|p| p.len()).map(Into::into)
+}
+
 /// Looks for them on a thread of its own, until the views are let go.
-pub fn watch(views: &Arc<Views>, ports: Arc<Ports>) {
+pub fn watch(views: &Arc<Views>, ports: Arc<Ports>, written: impl Fn() -> Vec<String> + Send + 'static) {
     let views = Arc::downgrade(views);
     let work = move || {
         let mut seen = Seen::default();
         while let Some(views) = views.upgrade() {
-            seen.turn(&ports.refresh(false).0, &views, page_of);
+            seen.turn(&ports.refresh(false).0, &views, |port| {
+                let said = written().iter().find_map(|text| place_in(text, port));
+                page_of(port, said)
+            });
             drop(views);
             std::thread::sleep(TURN);
         }
@@ -76,11 +113,13 @@ impl Seen {
     }
 }
 
-fn page_of(port: u16) -> Option<Page> {
+/// `said`: where the program says its page is.
+fn page_of(port: u16, said: Option<String>) -> Option<Page> {
     // Not a debugger's.
     agent_address(&format!("localhost:{port}")).ok()?;
-    PLACES.into_iter().find_map(|place| {
-        let title = ask(port, place)?;
+    let places = said.into_iter().chain(PLACES.map(String::from));
+    places.into_iter().find_map(|place| {
+        let title = ask(port, &place)?;
         Some(Page { place, title })
     })
 }
@@ -152,9 +191,9 @@ mod tests {
     fn a_program_that_serves_a_page_is_a_view_while_it_runs() {
         let views = Views::new(Box::new(NoEngine));
         let mut seen = Seen::default();
-        let page = |title: &str, place| Page { place, title: title.into() };
+        let page = |title: &str, place: &str| Page { place: place.into(), title: title.into() };
         let of = |port| match port {
-            51204 => Some(page("Vitest", "/__vitest__/")),
+            51204 => Some(page("Vitest", "/__vitest__/?token=t0")),
             3000 => Some(page("", "/")),
             _ => None,
         };
@@ -182,7 +221,7 @@ mod tests {
         let (mut seen, asked) = (Seen::default(), std::cell::Cell::new(0));
         let late = |_| {
             asked.set(asked.get() + 1);
-            (asked.get() == 3).then(|| Page { place: "/", title: "Loja".into() })
+            (asked.get() == 3).then(|| Page { place: "/".into(), title: "Loja".into() })
         };
         for _ in 0..6 {
             seen.turn(&[offer(3000, 1)], &views, late);
@@ -196,6 +235,16 @@ mod tests {
     }
 
     #[test]
+    fn the_address_a_program_says_is_the_one_that_is_opened() {
+        let said = "  UI started at http://localhost:51204/__vitest__/?token=ab12\n  press h\n  ➜  Local:   http://localhost:5173/\n";
+        assert_eq!(place_in(said, 51204).as_deref(), Some("/__vitest__/?token=ab12"));
+        assert_eq!(place_in(said, 5173), None, "the root is asked anyway");
+        assert_eq!(place_in(said, 512), None, "another port");
+        assert_eq!(place_in("open <http://127.0.0.1:3000/app>.", 3000).as_deref(), Some("/app"));
+        assert_eq!(place_in("http://localhost.evil.com:3000/app http://example.com:3000/a", 3000), None);
+    }
+
+    #[test]
     fn only_an_answer_with_a_page_has_a_title() {
         let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n";
         assert_eq!(title_in(&format!("{html}<html><head><TITLE data-x>\n  Minha\tloja </title>")).as_deref(), Some("Minha loja"));
@@ -204,6 +253,17 @@ mod tests {
         for no in ["HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}", "HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n\r\n<title>x</title>", "+PONG\r\n", ""] {
             assert_eq!(title_in(no), None, "{no:?}");
         }
+    }
+
+    /// By hand, with a program that runs now: `MOE_SERVED_PORT` is its port and `MOE_SERVED_SAID` a file with what it wrote.
+    #[test]
+    #[ignore = "needs a program that serves a page: MOE_SERVED_PORT and MOE_SERVED_SAID"]
+    fn a_program_that_runs_now_has_its_page() {
+        let of = |name| std::env::var(name).expect(name);
+        let port: u16 = of("MOE_SERVED_PORT").parse().unwrap();
+        let said = place_in(&std::fs::read_to_string(of("MOE_SERVED_SAID")).unwrap(), port);
+        assert!(page_of(port, said.clone()).is_some(), "said: {}", said.is_some());
+        println!("without what it says: {:?}", page_of(port, None));
     }
 
     #[test]
@@ -220,9 +280,9 @@ mod tests {
                 tcp.write_all(answer.as_bytes()).unwrap();
             }
         });
-        assert_eq!(page_of(port), Some(Page { place: "/__vitest__/", title: "Vitest".into() }));
+        assert_eq!(page_of(port, None), Some(Page { place: "/__vitest__/".into(), title: "Vitest".into() }));
         answers.join().unwrap();
-        assert_eq!(page_of(port), None, "nobody listens");
-        assert_eq!(page_of(9229), None, "a debugger's port is not asked");
+        assert_eq!(page_of(port, None), None, "nobody listens");
+        assert_eq!(page_of(9229, None), None, "a debugger's port is not asked");
     }
 }

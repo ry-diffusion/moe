@@ -364,6 +364,20 @@ fn look(sys: &mut sysinfo::System, roots: &Roots) -> Vec<Offer> {
     offers_of(&table, &roots(&table), crate::platform::listeners)
 }
 
+/// The name a person knows a program by: of a script it is the script's, or the package's it is in, and not the one of what runs it.
+fn program_of(p: &Proc) -> String {
+    let runs = ["node", "bun", "deno", "python", "python3", "ruby"].contains(&p.name.to_ascii_lowercase().as_str());
+    let script = p.argv.iter().skip(1).find(|a| !a.starts_with('-')).filter(|_| runs);
+    let Some(script) = script else { return p.name.clone() };
+    let mut parts = script.rsplit("node_modules/").next().unwrap_or_default().split('/').filter(|s| *s != ".bin");
+    let packaged = script.contains("node_modules/");
+    let one = if packaged { parts.next() } else { parts.next_back() };
+    // Of a package with an owner, its own name.
+    let one = one.filter(|s| !s.starts_with('@')).or_else(|| parts.next()).unwrap_or_default();
+    let name = one.rsplit_once('.').map_or(one, |(name, _)| name);
+    if name.is_empty() { p.name.clone() } else { name.to_string() }
+}
+
 /// The offers: listening ports of the processes in the trees of `roots`. `listeners` is asked about those processes' pids only.
 pub fn offers_of(
     table: &[Proc],
@@ -400,7 +414,7 @@ pub fn offers_of(
             pid: l.pid,
             process: by_pid
                 .get(&l.pid)
-                .map_or_else(String::new, |p| p.name.clone()),
+                .map_or_else(String::new, |p| program_of(p)),
             session: tree[&l.pid].clone(),
         })
         .collect()
@@ -507,6 +521,17 @@ mod tests {
             name: name.into(),
             argv: vec![],
         }
+    }
+
+    #[test]
+    fn a_script_has_its_own_name_and_not_the_one_of_what_runs_it() {
+        let of = |name: &str, argv: &[&str]| program_of(&Proc { pid: 1, ppid: 0, name: name.into(), argv: argv.iter().map(ToString::to_string).collect() });
+        assert_eq!(of("node", &["node", "./node_modules/.bin/vitest", "--ui"]), "vitest");
+        assert_eq!(of("node", &["node", "--inspect", "/p/node_modules/vite/bin/vite.js"]), "vite");
+        assert_eq!(of("node", &["node", "/p/node_modules/@storybook/cli/bin/index.js"]), "cli");
+        assert_eq!(of("node", &["node", "src/server.js"]), "server");
+        assert_eq!(of("python3", &["python3", "-m"]), "python3");
+        assert_eq!(of("caddy", &["caddy", "run"]), "caddy");
     }
 
     #[test]
