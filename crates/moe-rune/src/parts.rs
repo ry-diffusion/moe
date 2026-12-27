@@ -103,10 +103,8 @@ const OTHERS: &[Part] = &[
     Part::new("web-outside"),
     // The page of an agent.
     Part::new("web-again"),
-    Part::new("web-agent"),
     Part::new("web-give"),
     Part::new("web-restart"),
-    Part::new("web-close"),
     // The plugins.
     Part::theirs("agent-band-line"),
     // The manager.

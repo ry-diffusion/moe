@@ -121,6 +121,7 @@ const EVERY_WAY: &[&str] = &[
     "view-live",
     "view-needs",
     "view-design",
+    "view-own",
     "view-served",
     "project-views",
     "view-saved",
@@ -128,9 +129,6 @@ const EVERY_WAY: &[&str] = &[
     "results",
     "plugin",
     "plugin-menu",
-    "browser",
-    "port-found",
-    "browser-far",
     "machines-free",
     "machines-full",
     "machines-full-open",
@@ -203,8 +201,8 @@ fn part_of(scene: &str) -> &'static str {
     } else if starts(&["settings", "machines"]) {
         "settings"
     } else if starts(&[
-        "panel", "terminal", "changes", "tasks", "activity", "browser", "design", "side",
-        "manager", "plugin", "artifact",
+        "panel", "terminal", "changes", "tasks", "activity", "design", "side", "manager", "plugin",
+        "artifact",
     ]) {
         "beside"
     } else if starts(&[
@@ -422,7 +420,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "view-new",
             "3",
-            "view-new-page + view-new-address + localhost:3000 + design-open-design/loja.figcraft",
+            "view-new-page + view-new-address + web-port-5173 + design-open-design/loja.figcraft",
         ),
         (
             "results",
@@ -436,9 +434,11 @@ fn every_state_is_drawn(of: &str) {
         ),
         ("plugin", "3", "Uma venda falhou + plugin-notice-0"),
         ("plugin-menu", "3", "plugin-does-0 + agent-band-0"),
-        ("browser", "3", "web-port-5173"),
-        ("port-found", "3", "open-port- + localhost:5173 · vite"),
-        ("browser-far", "3", "web-port-off"),
+        (
+            "view-own",
+            "3",
+            "web-back + web-address-box + web-outside + view-close + exemplo.com/pedidos",
+        ),
         ("artifact-switch", "3", "artifact-switch-0"),
         ("plan", "3", "Primeira parte + Medir de novo"),
         ("detail-menu", "3", "detail-verbose"),

@@ -36,7 +36,7 @@ In all of them:
 - The person takes it with a touch and gives it back, as today.
 - A page that nobody looks at is not drawn.
 
-`+` still opens a page by its address.
+`+` opens a page by its address, and on the computer where Moe runs a site or a search too.
 
 When a program makes a page, Moe says so once, with a button to open it. If the computer does not have the browser yet, the button downloads it: what is missing is asked for where and when it is needed, with its size, and nothing is downloaded before the press (the person, 2026-12-27: "pq n faz o app pedir qnd alguem criar a view?"). The page of that View and the page of a new tab ask the same. When the browser is there the page opens by itself. What already ran when Moe opened is not news.
 
@@ -45,7 +45,7 @@ What tests and agents keep (`view_save`, `moe browser test`) is a result, not a 
 ## What it does not do
 
 - A native app that does not use the API is not shown by itself. Its window can only be had by capturing the screen, which needs the person's press each time (standing rule).
-- A View does not reach the internet: it is a page of this computer. The person's own browser, with its logins, stays the Browser pane until they decide otherwise.
+- A View of the Host does not reach the internet: it is a page of its computer. A site of the internet, with the person's sign-ins, is a View of the window alone (card MOE-1357): the person said on 2026-12-27 "remova essa barra de navegador, e deixa só as VIews", and of the sites, "leva para as view tbm". It is in the list of the project it was opened in, on the computer where Moe runs. No Host, no agent and no other device hears of it, so the sign-ins stay there. The Browser pane is gone.
 - Nothing is recorded.
 
 ## The API for apps

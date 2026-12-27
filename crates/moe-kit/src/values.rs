@@ -466,6 +466,9 @@ pub const KEYBOARD_MIN: f32 = 120.0;
 
 /// The bar at the foot of a phone: its height, the pill of the place in use, the dot of what waits and its words ("label medium").
 pub const NAV_BAR_H: f32 = 72.0;
+/// What an iPhone keeps for the line at its foot when it stands, and when it lies: the line fits in the second too.
+pub const HOME_LINE: f32 = 34.0;
+pub const HOME_LINE_LOW: f32 = 21.0;
 pub const NAV_PILL: (f32, f32) = (56.0, 32.0);
 pub const NAV_DOT: f32 = 8.0;
 pub const TXT_NAV: f32 = 12.0;

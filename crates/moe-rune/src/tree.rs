@@ -71,7 +71,6 @@ impl Tool {
         Tool::Shelf(Shelf::Source),
         Tool::Shelf(Shelf::Trees),
         Tool::Pane(Pane::Terminal),
-        Tool::Pane(Pane::Browser),
     ];
     /// What its agents have at hand. They are in the column at the right, with who works on it.
     pub const PROJECT: &[Tool] = &[Tool::Shelf(Shelf::Skills), Tool::Shelf(Shelf::Servers)];

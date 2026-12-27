@@ -1,13 +1,15 @@
-//! The browser beside the conversation (`moe-ui`, `browser.rs`). The page is a web view of this computer (ADR 0166, item 7) or one of
-//! Moe's engine drawn here (ADR 0203), which whoever starts the window brings; here are its address, its buttons, what the person
-//! does in it and the element they pick on it.
+//! The person's own pages (card MOE-1357): any site, with their sign-ins, each a view of this window. The page is a web view of this computer
+//! (ADR 0166, item 7) or one of Moe's engine drawn here (ADR 0203), which whoever starts the window brings; here are its address, its buttons,
+//! what the person does in it and the element they pick on it.
+//!
+//! They have numbers of their own among the views ([`OWN`]): no Host, no agent and no other device hears of them.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use moe_core::tiles::Pane;
 use moe_core::web::page_for;
 pub use moe_engine::wire::{Edit, Hand, Held, News, Shape};
+use moe_proto::{ViewDriver, ViewInfo};
 use rune::{
     FileDialogOptions, Ime, Key, Mods, NativeSurface, NativeView, TextEdit, Tx, WakeKey, Waker,
 };
@@ -15,10 +17,10 @@ use rune::{
 use crate::acts::{Job, may_pick};
 use crate::app::State;
 use crate::model::{Event, LOOK_AFTER, PLACE_AFTER};
-use crate::panel::{is_visible, show};
 use crate::project::answered;
+use crate::tree::ViewId;
 use crate::view::composer::focus_box;
-use crate::writes::{End, OPEN_FILE, WEB_FILES};
+use crate::writes::{OPEN_FILE, WEB_FILES};
 
 /// Beside the one of `app.rs`.
 const PLACE: WakeKey = WakeKey::new(3);
@@ -65,6 +67,9 @@ pub trait Page {
     fn go(&self, to: Go) -> Result<(), String>;
     fn opening(&self) -> Opening;
     fn address(&self) -> Option<String>;
+    fn title(&self) -> Option<String> {
+        None
+    }
     fn pick(&self, on: bool);
     /// What was picked since the last call.
     fn picked(&self) -> Option<Picked>;
@@ -136,16 +141,37 @@ pub trait Engine {
     fn remove(&self);
 }
 
+/// The views from this number on are of this window alone.
+pub const OWN: u16 = 1 << 15;
+
 #[derive(Default)]
 pub struct Browser {
     /// `None`: there is no web view on this system.
     pub opens: Option<Opens>,
+    pub tabs: Vec<Tab>,
     /// The pages the agents drive.
     pub agent: crate::agent_browser::Agents,
-    /// The engine of the agents' browser (ADR 0194), of this computer. `None`: this window has no say on it.
+    /// The engine of the views (ADR 0194), of this computer. `None`: this window has no say on it.
     pub engine: Option<std::rc::Rc<dyn Engine>>,
     /// As the last frame saw it.
     engine_was: Option<EngineHas>,
+    /// How many views this window made.
+    made: u16,
+}
+
+impl Browser {
+    pub(crate) fn number(&mut self) -> u16 {
+        self.made = (self.made + 1) % OWN;
+        OWN + self.made
+    }
+}
+
+#[derive(Default)]
+pub struct Tab {
+    /// Its number among the views.
+    pub no: u16,
+    /// Of the project it was opened in.
+    project: Option<String>,
     pub address: TextEdit,
     pub picking: bool,
     pub failed: Option<Failed>,
@@ -157,24 +183,20 @@ pub struct Browser {
     pub(crate) denied: bool,
     pub(crate) gone: bool,
     pub(crate) cursor: Shape,
-    /// The pane is out of sight, and the page was told.
+    /// It is out of sight, and the page was told.
     hidden: bool,
-    /// How many pages were made: one is told apart from the one before it.
+    /// How many pages were made for it: one is told apart from the one before it.
     pub(crate) made: u64,
-    slot: Option<NativeView>,
+    pub(crate) slot: NativeView,
     page: Option<Box<dyn Page>>,
     /// The page to be made as soon as there is a place for it.
     wanted: Option<String>,
-    /// The address the page had last.
+    /// The address and the title the page had last.
     at: Option<String>,
+    title: String,
 }
 
-impl Browser {
-    /// The place of the page, once there is something to show there.
-    pub(crate) fn slot(&self) -> Option<&NativeView> {
-        self.slot.as_ref().filter(|_| self.failed.is_none())
-    }
-
+impl Tab {
     pub(crate) fn has_page(&self) -> bool {
         self.page.is_some()
     }
@@ -182,12 +204,6 @@ impl Browser {
     /// The frames of the page that is drawn here.
     pub(crate) fn surface(&self) -> Option<NativeSurface> {
         self.page.as_ref().and_then(|p| p.surface())
-    }
-
-    pub(crate) fn with_page(&self, f: impl FnOnce(&dyn Page)) {
-        if let Some(page) = &self.page {
-            f(page.as_ref());
-        }
     }
 
     fn fail(&mut self, why: Failed) {
@@ -202,38 +218,129 @@ impl Browser {
             page.pick(false);
         }
     }
-}
 
-/// Goes to what is typed in the address: in the browser of the system where there is no page here.
-pub fn go(s: &mut State, now: f64) {
-    if s.browser.opens.is_none() {
-        return open_outside(s, now);
-    }
-    let b = &mut s.browser;
-    if b.address.text.trim().is_empty() {
-        return;
-    }
-    if b.gone {
-        (b.page, b.gone) = (None, false);
-    }
-    let url = page_for(&b.address.text);
-    b.stop();
-    b.failed = None;
-    let went = b.page.as_ref().map(|page| page.go(Go::To(url.clone())));
-    if let Some(went) = went {
-        b.goes = Some(f32::default());
-        if let Err(why) = went {
-            b.fail(Failed::Other(why));
+    fn go(&mut self) {
+        if self.address.text.trim().is_empty() {
+            return;
         }
-    } else {
-        b.slot.get_or_insert_with(NativeView::new);
-        b.wanted = Some(url);
+        if self.gone {
+            (self.page, self.gone) = (None, false);
+        }
+        let url = page_for(&self.address.text);
+        self.stop();
+        self.failed = None;
+        let went = self.page.as_ref().map(|page| page.go(Go::To(url.clone())));
+        match went {
+            Some(Ok(())) => self.goes = Some(f32::default()),
+            Some(Err(why)) => self.fail(Failed::Other(why)),
+            None => self.wanted = Some(url),
+        }
     }
 }
 
-pub fn go_to(s: &mut State, now: f64, address: &str) {
-    s.browser.address.replace_text(address);
-    go(s, now);
+/// Whether a site of the internet opens here: only in a window of the computer where Moe runs.
+pub(crate) fn may_open(s: &State) -> bool {
+    s.model.local && s.browser.opens.is_some()
+}
+
+/// The view on the screen, while nothing is over it.
+pub(crate) fn on_screen(s: &State) -> Option<u16> {
+    let over = s.settings.page.is_some() || !s.views.page || crate::board::page(s).is_some();
+    s.views.open.filter(|_| !over)
+}
+
+fn at(s: &State) -> Option<usize> {
+    let no = on_screen(s)?;
+    s.browser.tabs.iter().position(|t| t.no == no)
+}
+
+/// The tab on the screen.
+pub fn tab(s: &State) -> Option<&Tab> {
+    at(s).map(|at| &s.browser.tabs[at])
+}
+
+pub(crate) fn tab_mut(s: &mut State) -> Option<&mut Tab> {
+    at(s).map(|at| &mut s.browser.tabs[at])
+}
+
+/// The words of the address on the screen.
+pub(crate) fn address(s: &mut State) -> &mut TextEdit {
+    match at(s) {
+        Some(at) => &mut s.browser.tabs[at].address,
+        None => &mut s.views.address,
+    }
+}
+
+/// What the page on the screen is told.
+pub(crate) fn with_page(s: &State, f: impl FnOnce(&dyn Page)) {
+    if let Some(page) = tab(s).and_then(|t| t.page.as_ref()) {
+        f(page.as_ref());
+    }
+}
+
+/// These words, an address or a search, in a tab of their own.
+pub fn open(s: &mut State, now: f64, words: &str) {
+    let no = s.browser.number();
+    let mut tab = Tab {
+        no,
+        project: s.model.focused().map(Into::into),
+        ..Tab::default()
+    };
+    tab.address.replace_text(words);
+    tab.go();
+    s.browser.tabs.push(tab);
+    crate::views::show(s, now, ViewId::Live(no));
+}
+
+pub(crate) fn close(s: &mut State, no: u16) {
+    s.browser.tabs.retain(|t| t.no != no);
+    crate::agent_browser::close(s, no);
+    s.views.open = s.views.open.filter(|open| *open != no);
+}
+
+/// The views of this window, as the lists show the others.
+pub(crate) fn listed(s: &State) -> impl Iterator<Item = ViewInfo> {
+    let tabs = s.browser.tabs.iter().map(|t| ViewInfo {
+        view: t.no,
+        url: t.at.clone().unwrap_or_else(|| t.address.text.clone()),
+        title: t.title.clone(),
+        project: t.project.clone(),
+        driver: ViewDriver::Nobody,
+        ..ViewInfo::default()
+    });
+    tabs.chain(s.browser.agent.listed())
+}
+
+/// Goes to what is typed in the address.
+pub fn go(s: &mut State) {
+    if let Some(tab) = tab_mut(s) {
+        tab.go();
+    }
+}
+
+pub fn go_to(s: &mut State, address: &str) {
+    if let Some(tab) = tab_mut(s) {
+        tab.address.replace_text(address);
+        tab.go();
+    }
+}
+
+pub fn turn(s: &mut State, to: Go) {
+    let Some(tab) = tab_mut(s) else { return };
+    tab.failed = None;
+    if let Some(page) = &tab.page
+        && let Err(why) = page.go(to)
+    {
+        tab.fail(Failed::Other(why));
+    }
+}
+
+/// Makes the page again, after what drew it ended.
+pub fn restart(s: &mut State) {
+    if let Some(tab) = tab_mut(s) {
+        tab.gone = true;
+        tab.go();
+    }
 }
 
 /// A server of this computer, as it is called on screen.
@@ -243,38 +350,6 @@ pub(crate) fn name_of(port: u16, program: &str) -> String {
     } else {
         format!("localhost:{port} · {program}")
     }
-}
-
-/// The button of the notice that a server was found: its page beside the conversation, or in the browser of the system with none on screen.
-pub fn open_found(s: &mut State, now: f64, notice: u64) {
-    let of = s.model.notices.iter().find(|n| n.id == notice);
-    let Some(End::Listens { port, .. }) = of.map(|n| &n.end) else {
-        return;
-    };
-    let at = format!("localhost:{port}");
-    s.send(now, Event::Dismiss(notice));
-    show(s, Pane::Browser);
-    if is_visible(s, Pane::Browser) {
-        go_to(s, now, &at);
-    } else {
-        s.browser.address.replace_text(at);
-        open_outside(s, now);
-    }
-}
-
-pub fn turn(s: &mut State, to: Go) {
-    s.browser.failed = None;
-    if let Some(page) = &s.browser.page
-        && let Err(why) = page.go(to)
-    {
-        s.browser.fail(Failed::Other(why));
-    }
-}
-
-/// Makes the page again, after what drew it ended.
-pub fn restart(s: &mut State, now: f64) {
-    s.browser.gone = true;
-    go(s, now);
 }
 
 /// What a key does in a page that is drawn here. `None`: it is a shortcut of Moe's.
@@ -328,11 +403,9 @@ pub fn key_of(key: &Key, mods: Mods) -> Option<Hand> {
 
 /// Words an input method finished, for the page that has the keyboard: accents and the like.
 pub(crate) fn composed(s: &mut State, ime: &Ime) -> bool {
-    let b = &s.browser;
-    let here = b.focused && b.surface().is_some() && is_visible(s, Pane::Browser);
+    let here = tab(s).is_some_and(|t| t.focused && t.surface().is_some());
     if let (Ime::Commit(words), true) = (ime, here) {
-        s.browser
-            .with_page(|p| p.hand(Hand::Text(words.to_string())));
+        with_page(s, |p| p.hand(Hand::Text(words.to_string())));
     }
     here
 }
@@ -344,7 +417,11 @@ fn hear(s: &mut State, tx: &mut Tx, news: Vec<News>) {
             News::Downloaded { name, done } => {
                 s.send(tx.clock(), Event::Downloaded(name, done));
             }
-            News::Denied => s.browser.denied = true,
+            News::Denied => {
+                if let Some(tab) = tab_mut(s) {
+                    tab.denied = true;
+                }
+            }
             News::Files { ask, many } => ask_files(s, tx, ask, many),
         }
     }
@@ -352,11 +429,12 @@ fn hear(s: &mut State, tx: &mut Tx, news: Vec<News>) {
 
 /// The system's panel to choose what a file field of the page takes.
 fn ask_files(s: &mut State, tx: &mut Tx, ask: u64, many: bool) {
-    let made = s.browser.made;
+    let of = |s: &State| tab(s).map(|t| (t.no, t.made));
+    let asked = of(s);
     // The page that asked may be gone by the time of the answer.
     let answer = move |s: &mut State, files: Vec<PathBuf>| {
-        if s.browser.made == made {
-            s.browser.with_page(|p| p.chose(ask, files));
+        if of(s) == asked {
+            with_page(s, |p| p.chose(ask, files));
         }
     };
     if !may_pick(s, tx.clock(), WEB_FILES) {
@@ -381,20 +459,20 @@ fn ask_files(s: &mut State, tx: &mut Tx, ask: u64, many: bool) {
 
 /// Starts picking an element, or gives up.
 pub fn pick(s: &mut State) {
-    let b = &mut s.browser;
-    if b.picking {
-        b.stop();
-    } else if let Some(page) = &b.page {
+    let Some(tab) = tab_mut(s) else { return };
+    if tab.picking {
+        tab.stop();
+    } else if let Some(page) = &tab.page {
         // What was picked before is of another time.
         page.picked();
         page.pick(true);
-        b.picking = true;
+        tab.picking = true;
     }
 }
 
 /// The address, when a browser outside can open it: only a page of the network.
 pub fn outside(s: &State) -> Option<String> {
-    let url = page_for(&s.browser.address.text);
+    let url = page_for(&tab(s)?.address.text);
     let lower = url.to_ascii_lowercase();
     (lower.starts_with("http://") || lower.starts_with("https://")).then_some(url)
 }
@@ -410,24 +488,28 @@ pub(crate) fn follow(s: &mut State, tx: &mut Tx) -> bool {
     // A download tells of itself only by waking the window.
     let has = s.browser.engine.as_ref().map(|e| e.has());
     let told = std::mem::replace(&mut s.browser.engine_was, has) != s.browser.engine_was;
+    let on = on_screen(s);
+    for t in &mut s.browser.tabs {
+        let out = Some(t.no) != on;
+        if std::mem::replace(&mut t.hidden, out) != out
+            && let Some(page) = &t.page
+        {
+            page.hidden(out);
+        }
+        if out {
+            t.stop();
+            t.focused = false;
+        }
+    }
     told | paged(s, tx)
 }
 
 fn paged(s: &mut State, tx: &mut Tx) -> bool {
-    let shown = is_visible(s, Pane::Browser);
-    let waker = s.waker.clone();
-    let b = &mut s.browser;
-    if std::mem::replace(&mut b.hidden, !shown) == shown {
-        b.with_page(|p| p.hidden(!shown));
-    }
-    if !shown {
-        b.stop();
-        b.focused = false;
-        return false;
-    }
-    if let (Some(url), Some(opens), Some(slot)) = (&b.wanted, &b.opens, &b.slot) {
+    let (waker, opens) = (s.waker.clone(), s.browser.opens.clone());
+    let Some(b) = tab_mut(s) else { return false };
+    if let (Some(url), Some(opens)) = (&b.wanted, &opens) {
         let waker = waker.unwrap_or_else(|| std::sync::Arc::new(|| {}));
-        match opens(slot, url, waker) {
+        match opens(&b.slot, url, waker) {
             Ok(None) => {
                 tx.wake_at_key(PLACE, tx.clock() + PLACE_AFTER);
                 return false;
@@ -445,7 +527,7 @@ fn paged(s: &mut State, tx: &mut Tx) -> bool {
     let news = b.page.as_ref().map_or_else(Vec::new, |p| p.news());
     let mut changed = !news.is_empty();
     hear(s, tx, news);
-    let b = &mut s.browser;
+    let Some(b) = tab_mut(s) else { return changed };
     let Some(page) = &b.page else { return changed };
     let gone = page.gone();
     changed |= std::mem::replace(&mut b.gone, gone) != gone;
@@ -475,6 +557,9 @@ fn paged(s: &mut State, tx: &mut Tx) -> bool {
         changed |= was != b.goes;
     }
     let Some(page) = &b.page else { return changed };
+    let title = page.title().unwrap_or_default();
+    changed |= title != b.title;
+    b.title = title;
     let at = page.address().filter(|a| a != "about:blank");
     if at.is_some() && at != b.at {
         b.address.replace_text(at.as_deref().unwrap_or_default());
@@ -490,6 +575,8 @@ fn paged(s: &mut State, tx: &mut Tx) -> bool {
         if let Picked::Element(words) = picked
             && s.model.add_words(&words)
         {
+            // The message it went to is under the page.
+            s.views.page = false;
             focus_box(s, tx);
         }
     }

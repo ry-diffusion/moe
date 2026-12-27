@@ -754,15 +754,13 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.decoded() | attach::arrived(s, now);
     for env in arrived {
         s.views.heard(&env);
-        if s.views.list != s.model.live_views {
-            changed |= s.send(now, Event::LiveViews(s.views.list.clone()));
-        }
+        changed |= crate::views::tells(s, now);
         if let Some((view, title)) = s.views.made.take() {
             changed |= s.send(now, Event::ViewServed { view, title });
         }
         changed |= s.send(now, Event::Arrived(env));
     }
-    changed |= crate::views::follow(s, now);
+    changed |= crate::views::follow(s, now) | crate::views::tells(s, now);
     if !std::mem::replace(&mut s.started, true) {
         changed |= s.send(now, Event::Connect(0));
         if let Some(key) = s.open_first.take() {
@@ -1596,6 +1594,7 @@ pub fn app(state: State) -> App<State> {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
                     crate::views::list(s);
                     s.views.fresh = true;
+                    s.model.ports = vec![(5173, "vite".into())];
                 });
             }),
             ("results", |s| {
@@ -1640,26 +1639,10 @@ pub fn app(state: State) -> App<State> {
                     s.surface = Some(Surface::Plugins);
                 });
             }),
-            ("browser", |s| {
-                fixture::talk(s, Scenario::Beside, |s, _| {
-                    panel::show(s, Pane::Browser);
-                    s.model.ports = vec![(5173, "vite".into())];
-                });
-            }),
-            ("port-found", |s| {
+            ("view-own", |s| {
                 fixture::talk(s, Scenario::Beside, |s, now| {
-                    let event = Wire::PortDetected {
-                        port: 5173,
-                        process: Some("vite".into()),
-                        session: None,
-                    };
-                    s.send(now, Event::Arrived(fixture::told(event)));
-                });
-            }),
-            ("browser-far", |s| {
-                fixture::talk(s, Scenario::Beside, |s, _| {
-                    panel::show(s, Pane::Browser);
-                    s.model.local = false;
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::browser::open(s, now, "https://exemplo.com/pedidos");
                 });
             }),
             ("artifact-switch", |s| {

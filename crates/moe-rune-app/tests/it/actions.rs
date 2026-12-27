@@ -1422,8 +1422,6 @@ fn panels(p: &mut Person, one: &str) {
         let of = moe_rune::design::project(w).unwrap_or_default();
         answered(w, &Ask::Design(of, None))
     });
-    p.starts("panel-browser");
-    p.starts("panel-browser");
 }
 
 /// There may be no program of designs here: the frames are read or the reason is said, and one is linked by its number.

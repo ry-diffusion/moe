@@ -14,7 +14,7 @@ use moe_proto::{
 use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Tx, Waker};
 
 use crate::app::State;
-use crate::browser::EngineHas;
+use crate::browser::{self, EngineHas, OWN};
 use crate::model::{Event as Act, Read};
 use crate::talk::Picture as Shown;
 use crate::tree::{ViewId, project_of};
@@ -111,9 +111,12 @@ impl Views {
     /// Another Host, or the connection fell: nothing of it holds.
     pub(crate) fn forget(&mut self) {
         let (page, surfaces) = (self.page, self.surfaces.take());
+        // The ones of this window are no Host's.
+        let open = self.open.filter(|no| *no >= OWN);
         *self = Self {
             page,
             surfaces,
+            open,
             ..Self::default()
         };
     }
@@ -161,7 +164,7 @@ impl Views {
             .retain(|no, _| views.iter().any(|v| v.view == *no));
         if self
             .open
-            .is_some_and(|open| !views.iter().any(|v| v.view == open))
+            .is_some_and(|open| open < OWN && !views.iter().any(|v| v.view == open))
         {
             self.open = None;
         }
@@ -346,10 +349,6 @@ impl Views {
     pub(crate) fn inside(&self) -> bool {
         self.open.is_some() || self.saved.is_some() || self.fresh
     }
-
-    pub(crate) fn info(&self) -> Option<&ViewInfo> {
-        self.list.iter().find(|v| Some(v.view) == self.open)
-    }
 }
 
 pub(crate) fn shape_of(phone: bool) -> ViewShape {
@@ -411,11 +410,33 @@ pub(crate) fn new(s: &mut State, tx: &mut Tx) {
     tx.focus_when_shown("view-new-address", false);
 }
 
-/// Opens the new tab at this address, for the conversation of the project that is on screen, or for its orchestrator.
-pub fn go_new(s: &mut State) {
+/// The one that is looked at, of the Host or of this window.
+pub(crate) fn looked_at(s: &State) -> Option<&ViewInfo> {
+    let all = s.model.live_views.iter();
+    all.into_iter().find(|v| Some(v.view) == s.views.open)
+}
+
+/// The lists have the views of the Host and the ones of this window. Whether something in them moved.
+pub(crate) fn tells(s: &mut State, now: f64) -> bool {
+    let all = || s.views.list.iter().cloned().chain(browser::listed(s));
+    if all().eq(s.model.live_views.iter().cloned()) {
+        return false;
+    }
+    let all = all().collect();
+    s.send(now, Act::LiveViews(all))
+}
+
+/// Opens the new tab at what was written. An address of this computer is a view of the Host, for the conversation of the project that is on
+/// screen, or for its orchestrator; any other, and a search, is a tab of the person's, where there may be one.
+pub fn go_new(s: &mut State, now: f64) {
     let Ok(url) = moe_core::web::agent_address(&s.views.address.text) else {
-        s.views.refused = true;
-        return;
+        let words = s.views.address.text.trim().to_string();
+        if words.is_empty() || !browser::may_open(s) {
+            s.views.refused = true;
+            return;
+        }
+        s.views.address.text.clear();
+        return browser::open(s, now, &words);
     };
     let of = s.model.focused().map(String::from);
     let session_id = of.and_then(|of| {
@@ -505,7 +526,7 @@ pub(crate) fn composed(s: &mut State, ime: &Ime) -> bool {
 /// Before each frame.
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     let came = pictures(s, now);
-    let wanted = s.views.open.filter(|_| s.views.page);
+    let wanted = s.views.open.filter(|no| s.views.page && *no < OWN);
     // The engine's surface is of this computer's pages only.
     let waker = s.waker.clone().filter(|_| s.model.local);
     let Some(client) = s.client.0.as_mut() else {

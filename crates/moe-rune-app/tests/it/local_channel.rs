@@ -19,7 +19,6 @@ use moe_i18n::Lang;
 use moe_proto::Command;
 use moe_rune::app::{State, app};
 use moe_rune::bare::Bare;
-use moe_rune::browser::{self, Go, Opening, Opens, Page, Picked};
 use moe_rune::model::Event;
 use moe_rune::writes::End;
 use moe_rune_app::this_computer;
@@ -288,25 +287,6 @@ fn session_actions() {
     host_has(w, &moe, "delete", gone);
 }
 
-/// A page of no window.
-struct Blank;
-
-impl Page for Blank {
-    fn go(&self, _: Go) -> Result<(), String> {
-        Ok(())
-    }
-    fn opening(&self) -> Opening {
-        Opening::There
-    }
-    fn address(&self) -> Option<String> {
-        None
-    }
-    fn pick(&self, _: bool) {}
-    fn picked(&self) -> Option<Picked> {
-        None
-    }
-}
-
 fn a_server_runs() {
     let moe = moe_with(&["Uma"]);
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
@@ -343,15 +323,7 @@ fn a_server_runs() {
     let port = port_in(&ours);
 
     let here = this_computer("Este computador".into(), moe_host::local::my_socket());
-    let mut state = State::new(Lang::PtBr, vec![here]);
-    let went = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let to = went.clone();
-    let opens: Opens = std::rc::Rc::new(move |_, url, _| {
-        to.borrow_mut().push(url.to_string());
-        Ok(Some(Box::new(Blank) as Box<dyn Page>))
-    });
-    state.browser.opens = Some(opens);
-    let w = &mut Bare::new(state);
+    let w = &mut Bare::new(State::new(Lang::PtBr, vec![here]));
     host_has(w, &moe, "the session", |l| l.len() == 1);
     let key = w.model.listed()[0].session_id.clone();
     w.send(Event::Open(key));
@@ -364,11 +336,6 @@ fn a_server_runs() {
     }
     let found: Vec<u16> = w.model.ports.iter().map(|p| p.0).collect();
     assert_eq!(found, [port], "and not {}, of someone else", other.1);
-    assert_eq!(w.told(&format!("localhost:{port}")), 1);
-    let notice = w.model.notices.last().unwrap().id;
-    w.with(|s, tx| browser::open_found(s, tx.clock(), notice));
-    assert_eq!(*went.borrow(), [format!("http://localhost:{port}")]);
-    assert!(w.model.notices.is_empty());
 
     // Told is not forwarded: the way to another computer stays closed.
     w.send(Event::Write(Command::ForwardPort { port }));

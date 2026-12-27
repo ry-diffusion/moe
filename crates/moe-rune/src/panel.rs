@@ -24,7 +24,6 @@ pub const MENU: &[(Pane, &str, &Icon)] = &[
     (Pane::Activity, "panel-activity", &icons::CLOCK),
     (Pane::Side, "panel-side", &icons::CHAT_CIRCLE),
     (Pane::Artifact, "panel-artifact", &icons::FILE_TEXT),
-    (Pane::Browser, "panel-browser", &icons::GLOBE_SIMPLE),
     (Pane::Design, "panel-design", &icons::BOOKMARK_SIMPLE),
     (Pane::Plugin, "panel-plugin", &icons::LIGHTNING),
     (Pane::Resources, "panel-manager", &icons::TREE_STRUCTURE),
@@ -44,10 +43,7 @@ pub struct Panels {
 
 /// These are about the project as a whole, so each is a page and not a pane.
 fn is_page(pane: Pane) -> bool {
-    matches!(
-        pane,
-        Pane::Changes | Pane::Tasks | Pane::Terminal | Pane::Browser
-    )
+    matches!(pane, Pane::Changes | Pane::Tasks | Pane::Terminal)
 }
 
 /// The page over the conversation.

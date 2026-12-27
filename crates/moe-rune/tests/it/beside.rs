@@ -291,13 +291,13 @@ fn what_is_typed_after_sending_stays_when_the_host_takes_the_message() {
 #[test]
 fn the_settings_cover_the_panes_and_give_them_back() {
     let (_, mut w) = opened(Scenario::Beside);
-    w.act("panel-browser");
-    assert!(is_visible(&w, Pane::Browser));
+    w.act("panel-terminal");
+    assert!(is_visible(&w, Pane::Terminal));
     w.act("settings");
     assert!(w.settings.page.is_some());
-    assert!(!is_visible(&w, Pane::Browser), "the page is not over them");
+    assert!(!is_visible(&w, Pane::Terminal), "the page is not over them");
     w.settings(|s, _| moe_rune::settings::form::close(s));
-    assert!(is_visible(&w, Pane::Browser));
+    assert!(is_visible(&w, Pane::Terminal));
 }
 
 #[test]
@@ -681,137 +681,161 @@ fn pages(made: &Rc<Made>) -> Opens {
     })
 }
 
+/// A window whose person has one tab, at this address.
+fn tabbed(made: &Rc<Made>, words: &str) -> Bare {
+    let (_, mut w) = opened(Scenario::Beside);
+    w.browser.opens = Some(pages(made));
+    w.with(|s, tx| browser::open(s, tx.clock(), words));
+    w.turn();
+    w
+}
+
 #[test]
 fn a_page_opens_where_it_is_typed_and_moves() {
-    let (_, mut w) = opened(Scenario::Beside);
     let made = Rc::new(Made::default());
-    w.browser.opens = Some(pages(&made));
-    w.act("panel-browser");
-    w.with(|s, tx| browser::go_to(s, tx.clock(), "localhost:3000"));
+    let mut w = tabbed(&made, "example.com");
     w.with(|s, _| browser::turn(s, Go::Back));
-    let to = Go::To("http://localhost:3000".into());
+    let to = Go::To("https://example.com".into());
     assert_eq!(*made.went.borrow(), [to, Go::Back]);
-    *made.address.borrow_mut() = Some("http://localhost:3000/a".into());
+    *made.address.borrow_mut() = Some("https://example.com/a".into());
     w.turn();
-    assert_eq!(w.browser.address.text, "http://localhost:3000/a");
+    assert_eq!(
+        browser::tab(&w).unwrap().address.text,
+        "https://example.com/a"
+    );
 }
 
 /// Card MOE-1300: a bad address took the whole app down.
 #[test]
 fn an_address_that_does_not_open_says_so_and_can_be_tried_again() {
-    let (_, mut w) = opened(Scenario::Beside);
     let made = Rc::new(Made::default());
-    w.browser.opens = Some(pages(&made));
-    w.act("panel-browser");
+    made.refuses.set(true);
+    let mut w = tabbed(&made, "http://[");
+    let failed = |w: &Bare| browser::tab(w).unwrap().failed.clone();
     // The first page and the next ones go different ways.
     for _ in 0..2 {
-        made.refuses.set(true);
-        w.with(|s, tx| browser::go_to(s, tx.clock(), "http://["));
-        w.turn();
-        assert_eq!(
-            w.browser.failed,
-            Some(Failed::Other("not an address".into()))
-        );
+        assert_eq!(failed(&w), Some(Failed::Other("not an address".into())));
         made.refuses.set(false);
-        w.with(|s, tx| browser::go_to(s, tx.clock(), "localhost:3000"));
+        w.with(|s, _| browser::go_to(s, "example.com"));
         w.turn();
-        assert_eq!(w.browser.failed, None);
+        assert_eq!(failed(&w), None);
+        made.refuses.set(true);
+        w.with(|s, _| browser::go_to(s, "http://["));
+        w.turn();
     }
+    made.refuses.set(false);
     made.opening.set(Some(Opening::Failed));
-    w.with(|s, tx| browser::go(s, tx.clock()));
+    w.with(|s, _| browser::go_to(s, "example.com"));
     w.turn();
-    let silent = Failed::Silent("http://localhost:3000".into());
-    assert_eq!(w.browser.failed, Some(silent));
+    let silent = Failed::Silent("https://example.com".into());
+    assert_eq!(failed(&w), Some(silent));
     made.opening.set(None);
-    w.with(|s, tx| browser::go(s, tx.clock()));
+    w.with(|s, _| browser::go(s));
     w.turn();
-    assert_eq!(w.browser.failed, None);
+    assert_eq!(failed(&w), None);
 }
 
 #[test]
 fn a_picked_element_goes_to_the_message_and_giving_up_does_not() {
-    let (_, mut w) = opened(Scenario::Beside);
     let made = Rc::new(Made::default());
-    w.browser.opens = Some(pages(&made));
-    w.act("panel-browser");
-    w.with(|s, tx| browser::go_to(s, tx.clock(), "example.com"));
+    let mut w = tabbed(&made, "example.com");
+    let no = w.views.open;
+    let picking = |w: &Bare| w.browser.tabs[0].picking;
     w.write("Mude isto");
     w.with(|s, _| browser::pick(s));
     assert!(made.picking.get());
     *made.picked.borrow_mut() = Some(Picked::Nothing);
     w.turn();
-    assert!(!w.browser.picking && !made.picking.get());
+    assert!(!picking(&w) && !made.picking.get() && w.views.page);
     w.with(|s, _| browser::pick(s));
     *made.picked.borrow_mut() = Some(Picked::Element("[o botão]".into()));
     w.turn();
     let draft = w.model.draft().unwrap();
     assert_eq!(draft.text.text, "Mude isto\n\n[o botão]");
-    assert!(!w.browser.picking);
-    w.with(|s, _| browser::pick(s));
-    w.act("panel-browser");
-    assert!(!made.picking.get(), "out of sight nothing is picked");
-    assert!(made.hidden.get(), "nor drawn");
-    w.act("panel-browser");
+    assert!(
+        !picking(&w) && !w.views.page,
+        "the message is on the screen"
+    );
+    w.turn();
+    assert!(made.hidden.get(), "out of sight nothing is drawn");
+    w.with(|s, _| (s.views.page, s.views.open) = (true, no));
+    w.turn();
     assert!(!made.hidden.get());
-}
-
-#[test]
-fn a_server_that_runs_here_opens_with_one_press() {
-    let (host, mut w) = opened(Scenario::Beside);
-    host.emit(HostEvent::PortDetected {
-        port: 5173,
-        process: Some("vite".into()),
-        session: None,
-    });
+    w.with(|s, _| browser::pick(s));
+    w.act("settings");
     w.turn();
-    assert_eq!(w.model.ports, [(5173, "vite".to_string())]);
-    assert_eq!(w.told("localhost:5173 · vite"), 1);
-    // The link that comes back tells of it again.
-    vite(&host);
-    w.turn();
-    assert_eq!(w.model.notices.len(), 1);
-    w.wait(9.0);
-    assert!(w.model.notices.is_empty(), "it leaves by itself");
+    assert!(!made.picking.get() && made.hidden.get(), "nor picked");
 }
 
-fn vite(host: &TestHost) {
-    host.emit(HostEvent::PortDetected {
-        port: 5173,
-        process: Some("vite".into()),
-        session: None,
-    });
-}
-
+/// Card MOE-1357: a site of the internet is a view of this window. No Host hears of it, and it is in the list of the project it was opened in.
 #[test]
-fn the_notice_of_a_server_and_its_line_in_the_browser_open_its_page() {
-    for (key, in_list) in [("open-port-", false), ("web-port-5173", true)] {
-        for (size, dark) in EVERY_WAY {
-            let host = TestHost::new(Scenario::Beside).at_rest();
-            let mut state = window(vec![host.named("a")]);
-            let made = Rc::new(Made::default());
-            state.browser.opens = Some(pages(&made));
-            let mut rt = app(state).headless_runtime(size, Env::new(dark, 1.0));
-            run(&mut rt, 0.5);
-            rt.click("session-s0");
-            run(&mut rt, 0.5);
-            if in_list {
-                rt.update(|s, _| show(s, Pane::Browser));
-            }
-            vite(&host);
-            run(&mut rt, 0.5);
-            let found = broken(&rt, part);
-            assert!(found.is_empty(), "{key}, {size:?}: {found:#?}");
-            let all = rt.elements();
-            let at = |e: &&str| e.starts_with(key);
-            let at = all.iter().filter_map(|e| e.key.as_deref()).find(at);
-            let at = at.expect("nothing to press").to_string();
-            rt.click(&at);
-            run(&mut rt, 0.5);
-            assert!(is_visible(&rt.state, Pane::Browser));
-            let to = Go::To("http://localhost:5173".into());
-            assert_eq!(*made.went.borrow(), [to], "{key}, {size:?}");
-        }
-    }
+fn a_site_is_a_view_of_this_window_alone() {
+    let host = TestHost::new(Scenario::Beside).at_rest();
+    let mut state = window(vec![host.named("a")]);
+    let made = Rc::new(Made::default());
+    state.browser.opens = Some(pages(&made));
+    let mut rt = app(state).headless_runtime(WINDOW, Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    let has = |rt: &Runtime<State>, key: &str| {
+        let all = rt.elements();
+        all.iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+    };
+    let opens = |rt: &mut Runtime<State>, words: &str| {
+        rt.click("view-new-in");
+        run(rt, 0.5);
+        rt.update(|s, tx| {
+            s.views.address.replace_text(words);
+            moe_rune::views::go_new(s, tx.clock());
+        });
+        run(rt, 0.5);
+        rt.state.views.open.expect("it is on the screen")
+    };
+    rt.click("rail-/exemplo/proj-a");
+    run(&mut rt, 0.5);
+    let one = opens(&mut rt, "exemplo.com/pedidos");
+    let two = opens(&mut rt, "como centralizar uma div");
+    assert!(one >= browser::OWN && two > one);
+    let went: Vec<_> = made.went.borrow().clone();
+    assert!(
+        matches!(&went[..], [Go::To(a), Go::To(b)] if a == "https://exemplo.com/pedidos" && b.contains("centralizar")),
+        "{went:?}"
+    );
+    let found = broken(&rt, part);
+    assert!(found.is_empty(), "{found:#?}");
+    assert!(has(&rt, &format!("view-live-{one}")) && has(&rt, "web-back"));
+    rt.click(&format!("view-live-{one}"));
+    run(&mut rt, 0.5);
+    assert_eq!(browser::tab(&rt.state).map(|t| t.no), Some(one));
+    // What the Host says of its own views takes nothing away from these.
+    host.emit(HostEvent::ViewsChanged { views: Vec::new() });
+    run(&mut rt, 0.5);
+    assert_eq!(rt.state.views.open, Some(one));
+    rt.click("rail-/exemplo/proj-b");
+    run(&mut rt, 0.5);
+    assert!(
+        !has(&rt, &format!("view-live-{one}")),
+        "it is of its project"
+    );
+    rt.click("rail-/exemplo/proj-a");
+    run(&mut rt, 0.5);
+    rt.click(&format!("view-live-{two}"));
+    run(&mut rt, 0.5);
+    rt.click("view-close");
+    run(&mut rt, 0.5);
+    assert_eq!(rt.state.browser.tabs.len(), 1);
+    assert!(!has(&rt, &format!("view-live-{two}")) && has(&rt, "views-list"));
+
+    // From another device there is none: a site is refused, as it was.
+    rt.update(|s, _| s.model.local = false);
+    rt.click("view-new-in");
+    run(&mut rt, 0.5);
+    rt.update(|s, tx| {
+        s.views.address.replace_text("exemplo.com");
+        moe_rune::views::go_new(s, tx.clock());
+    });
+    run(&mut rt, 0.5);
+    assert!(rt.state.views.refused && rt.state.browser.tabs.len() == 1);
 }
 
 /// The engine of the browser, as a test says it is.
@@ -1000,6 +1024,15 @@ impl AgentPage for Agents {
     }
 }
 
+/// Puts the page of this session's agent on the screen.
+fn looks(s: &mut State, session: &str) {
+    let mut all = s.browser.agent.listed();
+    let one = all.find(|v| v.session_id.as_deref() == Some(session));
+    let no = one.map(|v| v.view);
+    drop(all);
+    (s.views.page, s.views.open) = (true, no);
+}
+
 /// A conversation whose agent has a page open and loaded.
 fn driving() -> (Bare, Rc<Driven>) {
     let (_, mut w) = opened(Scenario::Beside);
@@ -1079,7 +1112,6 @@ fn a_wait_ends_when_it_is_met_or_late() {
 #[test]
 fn a_page_the_person_took_over_is_only_read() {
     let (mut w, driven) = driving();
-    w.act("panel-browser");
     *driven.says.borrow_mut() = r#"{"did":"moved the focus","url":"u"}"#.into();
     driven.taken.set(true);
     let tab = json!({"key": "Tab"});
@@ -1163,7 +1195,7 @@ fn an_agent_drives_a_page_of_its_own() {
 }
 
 #[test]
-fn the_pane_of_the_agent_gives_back_and_closes() {
+fn the_view_of_the_agent_gives_back_and_closes() {
     let host = TestHost::new(Scenario::Beside).at_rest();
     let driven = Rc::new(Driven::default());
     let made = driven.clone();
@@ -1178,7 +1210,7 @@ fn the_pane_of_the_agent_gives_back_and_closes() {
     rt.update(|s, tx| {
         let open = json!({"url": "localhost:3000"});
         agent_browser::call(s, tx, "s0", "browser_open", &open, Box::new(|_| {}));
-        show(s, Pane::Browser);
+        looks(s, "s0");
     });
     driven.taken.set(true);
     run(&mut rt, 0.5);
@@ -1187,10 +1219,9 @@ fn the_pane_of_the_agent_gives_back_and_closes() {
     rt.click("web-give");
     run(&mut rt, 0.5);
     assert!(!driven.taken.get());
-    rt.click("web-close");
+    rt.click("view-close");
     run(&mut rt, 0.5);
-    let gone = rt.elements();
-    assert!(gone.iter().all(|e| e.key.as_deref() != Some("web-close")));
+    assert!(rt.state.browser.agent.listed().next().is_none());
 }
 
 #[test]
@@ -1214,7 +1245,7 @@ fn a_page_of_the_engine_that_ended_can_be_started_again() {
     rt.update(|s, tx| {
         let open = json!({"url": "localhost:3000"});
         agent_browser::call(s, tx, "s0", "browser_open", &open, Box::new(|_| {}));
-        show(s, Pane::Browser);
+        looks(s, "s0");
     });
     run(&mut rt, 0.5);
     let has = |rt: &Runtime<State>, key: &str| {
@@ -1256,9 +1287,7 @@ fn each_agent_has_a_page_told_its_size_and_the_wheel_goes_its_way() {
         });
     }
     for session in ["s0", "s1"] {
-        rt.click(&format!("session-{session}"));
-        run(&mut rt, 0.5);
-        rt.update(|s, _| show(s, Pane::Browser));
+        rt.update(|s, _| looks(s, session));
         run(&mut rt, 0.5);
     }
     let sized: Vec<usize> = made.borrow().iter().map(|d| d.sized.get()).collect();
@@ -1290,39 +1319,27 @@ fn a_text_that_would_end_the_engine_is_refused() {
 }
 
 #[test]
-fn the_browser_is_drawn_in_every_state() {
-    let all = Pane::Browser;
-    let ports: fn(&mut State) = |s| s.model.ports = vec![(5173, "vite".into())];
-    drawn(
-        all,
-        Scenario::Beside,
-        1.0,
-        ports,
-        &["web-port-5173", "Este sistema não"],
-    );
-    let far: fn(&mut State) = |s| s.model.local = false;
-    drawn(all, Scenario::Beside, 1.0, far, &["web-port-off"]);
-    let fails: fn(&mut State) = |s| {
-        s.browser.opens = Some(Rc::new(|_, _, _| Err("sem rede".into())));
-        browser::go_to(s, 0.0, "example.com");
-    };
-    drawn(all, Scenario::Beside, 1.0, fails, &["sem rede"]);
-    let page: fn(&mut State) = |s| {
-        s.browser.opens = Some(pages(&Rc::default()));
-        browser::go_to(s, 0.0, "example.com");
-    };
-    drawn(all, Scenario::Beside, 1.0, page, &["web-pick"]);
-    // The page and the servers of this computer do not need the Host.
-    let link = || Some(gone());
-    looked(
-        all,
-        Scenario::Beside,
-        link(),
-        1.0,
-        ports,
-        &["web-port-5173"],
-    );
-    looked(all, Scenario::Beside, link(), 1.0, page, &["web-pick"]);
+fn a_tab_is_drawn_in_every_state() {
+    let fails: Opens = Rc::new(|_, _, _| Err("sem rede".into()));
+    let there = pages(&Rc::default());
+    for (opens, what) in [(fails, "web-again"), (there, "web-pick")] {
+        for (size, dark) in EVERY_WAY {
+            let host = TestHost::new(Scenario::Beside).at_rest();
+            let mut state = window(vec![host.named("a")]);
+            state.browser.opens = Some(opens.clone());
+            let mut rt = app(state).headless_runtime(size, Env::new(dark, 1.0));
+            run(&mut rt, 0.5);
+            rt.update(|s, tx| browser::open(s, tx.clock(), "example.com"));
+            run(&mut rt, 1.0);
+            let all = rt.elements();
+            assert!(
+                all.iter().any(|e| e.key.as_deref() == Some(what)),
+                "{size:?}: no {what}"
+            );
+            let found = broken(&rt, part);
+            assert!(found.is_empty(), "{what}, {size:?}: {found:#?}");
+        }
+    }
 }
 
 // ---- the artifacts ----

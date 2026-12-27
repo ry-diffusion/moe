@@ -1,4 +1,4 @@
-//! The page of the browser pane on Moe's engine (ADR 0203): an engine of the person's own, started the first time a page is
+//! A tab of the person's on Moe's engine (ADR 0203): an engine of the person's own, started the first time a page is
 //! asked for, and the web view of the system while the engine is not installed or not on.
 
 use std::cell::{Cell, RefCell};
@@ -175,6 +175,10 @@ impl Page for Drawn {
     fn address(&self) -> Option<String> {
         let (url, _) = self.engine.at(self.id)?;
         (!url.is_empty()).then_some(url)
+    }
+
+    fn title(&self) -> Option<String> {
+        self.engine.at(self.id).map(|(_, title)| title)
     }
 
     fn pick(&self, on: bool) {

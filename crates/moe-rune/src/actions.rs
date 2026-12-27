@@ -1475,15 +1475,6 @@ pub static ACTIONS: &[Action] = &[
     )
     .on(|s| panel::is_visible(s, Pane::Artifact)),
     act(
-        "panel-browser",
-        Group::Panel,
-        "",
-        &["panels", "panel-browser"],
-        &[TALK],
-        |s, _| panel::toggle(s, Pane::Browser),
-    )
-    .on(|s| panel::is_visible(s, Pane::Browser)),
-    act(
         "panel-design",
         Group::Panel,
         "mod+shift+e",

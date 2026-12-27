@@ -9,7 +9,7 @@ use moe_kit::motion::{self, Moves};
 use moe_kit::nav::Room;
 use moe_kit::swipe::EDGE;
 use moe_kit::tree::summary;
-use moe_kit::{Above, KEYBOARD_MIN, SP_2, SP_4, Width, width};
+use moe_kit::{Above, HOME_LINE, HOME_LINE_LOW, KEYBOARD_MIN, SP_2, SP_4, Width, width};
 use moe_proto::{PlanStatus, Reason, SessionInfo};
 use rune::{Cx, El, SwipeEdge, Tx, col, el, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
@@ -24,6 +24,7 @@ use crate::tree::{Mark, card_of, mark, project_name, project_of};
 use crate::writes::End;
 
 mod board;
+mod browser;
 mod card;
 mod chin;
 pub(crate) mod composer;
@@ -93,11 +94,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         typing
     };
-    // An iPhone that stands keeps 34 for the line at its foot, and 21 when it lies: the line fits in that too, and what is over it is not left
-    // floating. More than 34 is the buttons of an Android, which are touched.
+    // What is over the line of an iPhone is not left floating. More than it is the buttons of an Android, which are touched.
     let under = match under {
         _ if typing > 0.0 => 0.0,
-        line if line <= 34.0 => line.min(21.0),
+        line if line <= HOME_LINE => line.min(HOME_LINE_LOW),
         buttons => buttons,
     };
     let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
@@ -221,8 +221,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     group::ask(s, &k, &mut layer, cx.window_size());
     group::old_chats(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
-    let in_pane = crate::panel::is_visible(s, moe_core::tiles::Pane::Browser);
-    crate::agent_browser::offstage(s, in_pane, &mut layer);
+    crate::agent_browser::offstage(s, &mut layer);
     let all = root(base, layer);
     let all = if typing > 0.0 {
         let ground = if wide == Width::Compact {
@@ -297,10 +296,6 @@ fn peek(s: &State, k: &Kit, layer: &mut Vec<El>) {
 pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<String>) {
     let i = &s.i18n;
     let (end, detail) = match &n.end {
-        End::Listens { port, program } => {
-            let at = crate::browser::name_of(*port, program);
-            return (i.t(n.what), Some(at));
-        }
         End::Served { view, title } => {
             let blocked = crate::views::blocked(s, *view);
             let what = i.ta(n.what, &[("name", title.as_str().into())]);
@@ -364,7 +359,7 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
             End::Done { .. } | End::Downloaded { done: true, .. } => Tone::Success,
             End::Refused(_) | End::Downloaded { done: false, .. } => Tone::Danger,
             End::NotSent | End::Unknown | End::Fell(_) => Tone::Warning,
-            End::Listens { .. } | End::Served { .. } => Tone::Accent,
+            End::Served { .. } => Tone::Accent,
         };
         let back = matches!(n.end, End::Done { undo: Some(_) });
         let undo = back.then(|| {
@@ -374,16 +369,11 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 },
             )
         });
-        let opens = matches!(n.end, End::Listens { .. }).then(|| {
-            notice_action(k, &format!("open-port-{id}"), i.t("port-open"), tone).on_press(
-                move |s: &mut State, tx: &mut Tx| crate::browser::open_found(s, tx.clock(), id),
-            )
-        });
         let served = match &n.end {
             End::Served { view, .. } => Some(*view),
             _ => None,
         };
-        let opens = opens.or(served.map(|view| {
+        let opens = served.map(|view| {
             // The way to get what is missing is there, and nothing is got before the press.
             let gets = crate::views::blocked(s, view) && crate::views::may_get(s);
             let name = if gets {
@@ -400,7 +390,7 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     crate::views::show(s, tx.clock(), crate::tree::ViewId::Live(view));
                 },
             )
-        }));
+        });
         let close = notice_close(k, &format!("dismiss-{id}"), i.t("act-close")).on_press(
             move |s: &mut State| {
                 s.send(0.0, Event::Dismiss(id));

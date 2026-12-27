@@ -1,4 +1,4 @@
-//! The pages agents drive (ADR 0190): one for each session, apart from the person's own. The page (a web view, or one of the engine of ADR 0194) is what whoever starts the
+//! The pages agents drive where the Host has no engine (ADR 0190): one for each session, each a view of this window, apart from the person's own. The page (a web view, or one of the engine of ADR 0194) is what whoever starts the
 //! window brings; here are the tools over it. What the page says is untrusted: every answer that quotes it says so first.
 
 use std::cell::{Cell, RefCell};
@@ -14,6 +14,7 @@ use moe_kit::{
     AGENT_PAGE, AGENT_PAGE_WAIT as LOAD_WAIT, AGENT_POLL, AGENT_WAIT, AGENT_WAIT_MAX,
     MS_PER_SECOND, OUT_OF_SIGHT,
 };
+use moe_proto::{ViewDriver, ViewInfo};
 use rune::{El, NativeSurface, NativeView, Tx, WakeKey, Waker, el};
 use serde_json::{Value, json};
 
@@ -63,6 +64,8 @@ pub type AgentOpens =
     Rc<dyn Fn(&NativeView, &str, Waker) -> Result<Option<Box<dyn AgentPage>>, String>>;
 
 struct Agent {
+    /// Its number among the views.
+    no: u16,
     session: String,
     slot: NativeView,
     page: Option<Box<dyn AgentPage>>,
@@ -70,12 +73,10 @@ struct Agent {
     wanted: String,
     /// The `browser_open` that waits for its load, and until when.
     waiting: Option<(f64, Answer)>,
-    /// The person went back to their own page.
-    own: bool,
     /// The `browser_wait` under way.
     wait: Option<Wait>,
     did: Rc<Did>,
-    /// As the pane last showed it.
+    /// As its view last showed it.
     taken: bool,
     gone: bool,
 }
@@ -113,6 +114,23 @@ pub struct Agents {
     pages: Vec<Agent>,
 }
 
+impl Agents {
+    pub fn listed(&self) -> impl Iterator<Item = ViewInfo> {
+        self.pages.iter().map(|a| ViewInfo {
+            view: a.no,
+            url: a.wanted.clone(),
+            title: a.wanted.clone(),
+            session_id: Some(a.session.clone()),
+            driver: if a.taken {
+                ViewDriver::Person
+            } else {
+                ViewDriver::Agent
+            },
+            ..ViewInfo::default()
+        })
+    }
+}
+
 /// One call of the tool `browser_*` by the session with this key.
 pub fn call(s: &mut State, tx: &mut Tx, session: &str, tool: &str, args: &Value, answer: Answer) {
     if args.to_string().len() > MOST_ASKED {
@@ -122,6 +140,7 @@ pub fn call(s: &mut State, tx: &mut Tx, session: &str, tool: &str, args: &Value,
     }
     let now = tx.clock();
     let waker = s.waker.clone();
+    let no = s.browser.number();
     let agents = &mut s.browser.agent;
     let at = agents.pages.iter().position(|a| a.session == session);
     let taken = at.is_some_and(|at| agents.pages[at].page.as_ref().is_some_and(|p| p.taken()));
@@ -143,12 +162,12 @@ pub fn call(s: &mut State, tx: &mut Tx, session: &str, tool: &str, args: &Value,
                 agents.pages.remove(oldest);
             }
             agents.pages.push(Agent {
+                no,
                 session: session.to_string(),
                 slot: NativeView::new(),
                 page: None,
                 wanted: String::new(),
                 waiting: None,
-                own: false,
                 wait: None,
                 did: Rc::default(),
                 taken: false,
@@ -300,7 +319,7 @@ pub(crate) fn follow(s: &mut State, tx: &mut Tx) -> bool {
             format!("\nrefused (not an address of this computer): {to:?}")
         });
         match &a.page {
-            None => answer(Err("the browser pane has no window: ask the person to open Moe".into())),
+            None => answer(Err("the browser has no window: ask the person to open Moe".into())),
             Some(_) if !loaded => answer(Ok(format!(
                 "{UNTRUSTED}\nloaded: false (nothing after {LOAD_WAIT} s; is the server running?){refused}"
             ))),
@@ -357,10 +376,9 @@ fn waited(a: &mut Agent, now: f64) -> Option<f64> {
     Some(now + AGENT_POLL)
 }
 
-/// The page of the open session, as the pane shows it.
+/// The page that is on the screen.
 pub(crate) struct Shown<'a> {
     pub slot: &'a NativeView,
-    pub own: bool,
     pub taken: bool,
     pub last: Option<(&'static str, String)>,
     /// Set for a page that is drawn here.
@@ -368,12 +386,15 @@ pub(crate) struct Shown<'a> {
     pub gone: bool,
 }
 
-pub(crate) fn of_open(s: &State) -> Option<Shown<'_>> {
-    let open = s.model.open.as_deref()?;
-    let a = s.browser.agent.pages.iter().find(|a| a.session == open)?;
+fn at(s: &State) -> Option<usize> {
+    let no = crate::browser::on_screen(s)?;
+    s.browser.agent.pages.iter().position(|a| a.no == no)
+}
+
+pub(crate) fn shown(s: &State) -> Option<Shown<'_>> {
+    let a = &s.browser.agent.pages[at(s)?];
     Some(Shown {
         slot: &a.slot,
-        own: a.own,
         taken: a.page.as_ref().is_some_and(|p| p.taken()),
         last: a.did.last.borrow().clone(),
         surface: a.page.as_ref().and_then(|p| p.surface()),
@@ -381,50 +402,36 @@ pub(crate) fn of_open(s: &State) -> Option<Shown<'_>> {
     })
 }
 
-fn open_at(s: &State) -> Option<usize> {
-    let open = s.model.open.as_deref()?;
-    s.browser.agent.pages.iter().position(|a| a.session == open)
-}
-
-/// Between the person's page and the agent's.
-pub(crate) fn switch(s: &mut State) {
-    if let Some(at) = open_at(s) {
-        let a = &mut s.browser.agent.pages[at];
-        a.own = !a.own;
-    }
-}
-
 /// The agent may act again.
 pub(crate) fn give_back(s: &mut State) {
-    if let Some(at) = open_at(s)
-        && let Some(page) = &s.browser.agent.pages[at].page
-    {
-        page.give_back();
-    }
+    with_page(s, |p| p.give_back());
 }
 
-/// Makes the page of the open session again, after what drew it ended.
+/// Makes the page again, after what drew it ended.
 pub(crate) fn restart(s: &mut State) {
-    if let Some(at) = open_at(s) {
+    if let Some(at) = at(s) {
         let a = &mut s.browser.agent.pages[at];
         a.page = None;
         a.wait = None;
     }
 }
 
-/// What the person does in the page of the open session, or what its place measures.
+/// What the person does in the page on the screen, or what its place measures.
 pub(crate) fn with_page(s: &State, f: impl FnOnce(&dyn AgentPage)) {
-    if let Some(at) = open_at(s)
+    if let Some(at) = at(s)
         && let Some(page) = &s.browser.agent.pages[at].page
     {
         f(page.as_ref());
     }
 }
 
-/// Ends the page of the open session.
-pub(crate) fn close(s: &mut State) {
-    let Some(at) = open_at(s) else { return };
-    let a = s.browser.agent.pages.remove(at);
+/// Ends the page with this number.
+pub(crate) fn close(s: &mut State, no: u16) {
+    let pages = &mut s.browser.agent.pages;
+    let Some(at) = pages.iter().position(|a| a.no == no) else {
+        return;
+    };
+    let a = pages.remove(at);
     let why = "the person closed the page";
     if let Some((_, answer)) = a.waiting {
         answer(Err(why.into()));
@@ -434,9 +441,9 @@ pub(crate) fn close(s: &mut State) {
     }
 }
 
-/// The pages that are not in the pane: kept in the window, out of sight, so that they can be made and go on working.
-pub(crate) fn offstage(s: &State, in_pane: bool, layer: &mut Vec<El>) {
-    let shown = of_open(s).filter(|a| in_pane && !a.own).map(|a| a.slot);
+/// The pages that are not on the screen: kept in the window, out of sight, so that they can be made and go on working.
+pub(crate) fn offstage(s: &State, layer: &mut Vec<El>) {
+    let shown = shown(s).map(|a| a.slot);
     // A page that is drawn off screen needs no place in the window.
     for a in &s.browser.agent.pages {
         if shown != Some(&a.slot) && a.page.as_ref().is_none_or(|p| p.surface().is_none()) {

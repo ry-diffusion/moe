@@ -210,9 +210,9 @@ fn a_new_tab_opens_at_the_address_that_is_typed() {
     click(&mut rt, "view-new-in");
     assert!(there(&rt, "view-new-page"));
     let goes = |rt: &mut Runtime<State>, to: &str| {
-        rt.update(|s, _| {
+        rt.update(|s, tx| {
             s.views.address.replace_text(to);
-            moe_rune::views::go_new(s);
+            moe_rune::views::go_new(s, tx.clock());
         });
         run(rt, 0.5);
     };

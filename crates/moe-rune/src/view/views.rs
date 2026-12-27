@@ -16,7 +16,7 @@ use super::panel::design;
 use super::settings::general::engine_files;
 use crate::app::State;
 use crate::beside::{Answer, Ask};
-use crate::browser::EngineHas;
+use crate::browser::{EngineHas, OWN, may_open};
 use crate::inside::Doubt;
 use crate::model::Event;
 use crate::talk::Picture;
@@ -28,7 +28,8 @@ const SCREEN: &str = "view-screen";
 
 pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let bar = bar_of(s, k, layer, Vec::new(), Vec::new());
-    let inside = match (s.views.info(), &s.views.saved) {
+    let inside = match (act::looked_at(s), &s.views.saved) {
+        (Some(view), _) if view.view >= OWN => super::browser::page(s, k, view),
         (Some(view), _) => one(s, k, view),
         (_, Some(view)) => saved(s, k, view),
         _ if s.views.fresh => fresh(s, k),
@@ -117,8 +118,8 @@ fn list(s: &State, k: &Kit) -> El {
     let title = look::part(k, i.t("view-title"), Some(plus));
     let m = &s.model;
     let live: Vec<&ViewInfo> = match m.focused() {
-        Some(of) => live_in(&s.views.list, m.listed(), m.grouped(), of).collect(),
-        None => s.views.list.iter().collect(),
+        Some(of) => live_in(&m.live_views, m.listed(), m.grouped(), of).collect(),
+        None => m.live_views.iter().collect(),
     };
     if live.is_empty() {
         let none = empty(k, "views-none", &icons::LAPTOP, i.t("view-none"), None);
@@ -147,16 +148,21 @@ fn fresh(s: &State, k: &Kit) -> El {
         .label(i.t("view-all"))
         .on_press(|s: &mut State| s.views.fresh = false);
     let all = quiet_icon(k, "view-list", all).help(i.t("view-all"));
+    let hint = if may_open(s) {
+        i.t("web-address")
+    } else {
+        "localhost:3000".into()
+    };
     let address = TextInput::new(&s.views.address)
         .label(i.t("web-address"))
-        .placeholder("localhost:3000")
+        .placeholder(hint)
         .width(None)
         .plain()
         .on_edit(|s: &mut State| {
             s.views.refused = false;
             &mut s.views.address
         })
-        .on_submit(|s: &mut State, _: &mut Tx| act::go_new(s));
+        .on_submit(|s: &mut State, tx: &mut Tx| act::go_new(s, tx.clock()));
     let address = address.build(k).key("view-new-address");
     let address = look::typed(k, "view-new-box".into(), address);
     let needs = needs(s, k);
@@ -164,6 +170,7 @@ fn fresh(s: &State, k: &Kit) -> El {
         Some(_) if !s.model.local => i.t("view-no-engine"),
         Some(why) => why.clone(),
         None if s.views.refused => i.t("view-refused"),
+        None if may_open(s) => i.t("view-new-any"),
         None => i.t("view-new-hint"),
     };
     let shapes = (width(k) != Width::Compact).then(|| shapes(s, k, s.views.phone));
@@ -174,7 +181,9 @@ fn fresh(s: &State, k: &Kit) -> El {
     let known = s.model.beside.answer(&Ask::DesignFiles(of.into()));
     let some = matches!(known, Some(Answer::DesignFiles(f)) if !f.files.is_empty());
     let designs = some.then(|| design::files(s, k, of));
-    let inside = col().w_full().child(bar).child(under).children(designs);
+    let ports = ports(s, k);
+    let inside = col().w_full().child(bar).child(under);
+    let inside = inside.children(ports).children(designs);
     look::scrolls("view-new-page", inside)
 }
 
@@ -204,6 +213,24 @@ fn results(s: &State, k: &Kit) -> El {
     let rows = rows.collect();
     let all = col().w_full().child(title).child(look::lines(rows));
     look::scrolls("results-list", all)
+}
+
+/// The servers that run on this computer: one press opens each.
+fn ports(s: &State, k: &Kit) -> Option<El> {
+    let all = &s.model.ports;
+    let ports = all.iter().map(|(port, program)| {
+        let at = format!("localhost:{port}");
+        let name = crate::browser::name_of(*port, program);
+        small(k, &format!("web-port-{port}"), name, |b| {
+            b.on_press(move |s: &mut State, tx: &mut Tx| {
+                s.views.address.replace_text(at.clone());
+                act::go_new(s, tx.clock());
+            })
+        })
+    });
+    let title = look::part(k, s.i18n.t("web-ports"), None);
+    let ports = look::parts(vec![look::buttons(ports.collect())]);
+    (!all.is_empty()).then(|| col().w_full().child(title).child(ports))
 }
 
 /// What is missing on this computer to draw a page, and the way to get it, where the page would be. `None`: nothing is, or the computer is

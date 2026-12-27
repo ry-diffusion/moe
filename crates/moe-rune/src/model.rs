@@ -1086,10 +1086,10 @@ impl Model {
         one.filter(|o| o.0 == id).map(|o| &o.1.load)
     }
 
-    /// A program made a view: it is said once, in the place of the words about its port.
+    /// A program made a view: it is said once.
     fn tell_served(&mut self, now: f64, view: u16, title: String) {
         self.notices
-            .retain(|n| !matches!(n.end, End::Listens { .. } | End::Served { .. }));
+            .retain(|n| !matches!(n.end, End::Served { .. }));
         let end = End::Served { view, title };
         self.tell(0, Some(now + UNDO_AFTER), writes::SERVED, end);
     }
@@ -1407,12 +1407,7 @@ impl Model {
         self.told = Fetch::default();
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
-        let theirs = |n: &Notice| {
-            matches!(
-                n.end,
-                End::Done { .. } | End::Listens { .. } | End::Served { .. }
-            )
-        };
+        let theirs = |n: &Notice| matches!(n.end, End::Done { .. } | End::Served { .. });
         self.notices.retain(|n| !theirs(n));
         for p in lost {
             self.tell(p.id, None, p.what, End::Unknown);
@@ -3049,18 +3044,8 @@ impl Model {
                 effects
             }
             Wire::PortDetected { port, process, .. } => {
-                let program = process.unwrap_or_default();
-                let known = self.ports.contains(&(port, program.clone()));
                 self.ports.retain(|p| p.0 != port);
-                self.ports.push((port, program.clone()));
-                // After the link comes back the Host tells of all of them again.
-                if self.local && !known {
-                    // Many may be found at once: only the last is in the corner, and all are in the browser's list.
-                    let other = |n: &Notice| !matches!(n.end, End::Listens { .. });
-                    self.notices.retain(other);
-                    let end = End::Listens { port, program };
-                    self.tell(0, Some(now + UNDO_AFTER), writes::FOUND_PORT, end);
-                }
+                self.ports.push((port, process.unwrap_or_default()));
                 Effects::one(Effect::Redraw)
             }
             Wire::SettingsChanged { project, values } => {

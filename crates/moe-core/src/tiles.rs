@@ -15,7 +15,6 @@ pub enum Pane {
     /// Nothing chosen yet: the list of panes (Claude's empty side pane).
     Picker,
     Changes,
-    Browser,
     Terminal,
     Side,
     Tasks,
@@ -30,7 +29,7 @@ pub enum Pane {
 
 impl Pane {
     /// Panes the user can open, in Claude's menu order.
-    pub const MENU: [Pane; 7] = [Pane::Changes, Pane::Browser, Pane::Terminal, Pane::Side, Pane::Tasks, Pane::Design, Pane::Resources];
+    pub const MENU: [Pane; 6] = [Pane::Changes, Pane::Terminal, Pane::Side, Pane::Tasks, Pane::Design, Pane::Resources];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -487,16 +486,16 @@ mod tests {
         assert_eq!(l.panes(), [Pane::Chat, Pane::Picker]);
         l.toggle(Pane::Terminal, 0.6);
         assert_eq!(l.panes(), [Pane::Chat, Pane::Terminal], "the picker becomes the pane");
-        l.toggle(Pane::Browser, 0.6);
-        assert_eq!(l.panes(), [Pane::Chat, Pane::Terminal, Pane::Browser]);
-        assert_eq!(l.active_side_pane(), Some(Pane::Browser));
+        l.toggle(Pane::Design, 0.6);
+        assert_eq!(l.panes(), [Pane::Chat, Pane::Terminal, Pane::Design]);
+        assert_eq!(l.active_side_pane(), Some(Pane::Design));
         assert_eq!(l.side_flex(), Some(0.6));
         // In tabbed mode, toggling an inactive pane focuses its tab; toggling again closes it.
         assert!(l.toggle(Pane::Terminal, 0.6));
         assert_eq!(l.active_side_pane(), Some(Pane::Terminal));
         assert!(!l.toggle(Pane::Terminal, 0.6));
-        assert_eq!(l.active_side_pane(), Some(Pane::Browser));
-        assert!(!l.toggle(Pane::Browser, 0.6));
+        assert_eq!(l.active_side_pane(), Some(Pane::Design));
+        assert!(!l.toggle(Pane::Design, 0.6));
         assert_eq!(l.panes(), [Pane::Chat]);
         assert!(!l.side_open());
     }
