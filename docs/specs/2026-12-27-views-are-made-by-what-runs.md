@@ -27,6 +27,8 @@ There are three doors:
 | An app draws itself through Moe's API | An app made with Rune, a game, a tool with its own window | The app live, and touches and keys go back to it |
 | A device runs an app | The iOS Simulator, an Android emulator | The device's screen live, with touches |
 
+Two more that came the same day: a design of the project is a View (card MOE-1312, [ADR 0204](../adr/0204-a-design-is-a-view-drawn-by-the-host-s-own-engine-from-a-doo.md)), and so is a Playwright test while it runs (card MOE-1356). The test is only looked at. Its pictures are the frames Playwright writes to the disk, so there is no way into its browser, and a test that opens no page makes no View. It is only of runs on this computer: one that Moe sent to another machine has its frames there.
+
 In all of them:
 
 - The line is under **Views** in the list of its project, on the computer and on the phone.
