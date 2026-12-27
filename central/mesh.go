@@ -23,8 +23,10 @@ const (
 	beat        = 15 * time.Second
 	answerIn    = 10 * time.Second
 	messageMost = 1<<20 + 1
-	openMost    = 32
-	guestsMost  = 16
+	// Of what a Moe says to a device: the board of somebody with many cards comes whole, in megabytes.
+	answerMost = 32 << 20
+	openMost   = 32
+	guestsMost = 16
 )
 
 type machine struct {
@@ -425,6 +427,7 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return nil
 	}
+	c.SetReadLimit(answerMost)
 	waits.back <- c
 	return nil
 }

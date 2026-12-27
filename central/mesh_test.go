@@ -470,3 +470,37 @@ func TestAGuestReachesTheMachineOfTheirLinkAndNothingElse(t *testing.T) {
 	w.owner.ask(200, "DELETE", "/api/machines/"+m.id, nil)
 	ends(t, all[0], "revoked")
 }
+
+// A Moe answers with megabytes, and nobody asks it for as many.
+func TestAnAnswerMayBeMuchLargerThanWhatIsAsked(t *testing.T) {
+	w := port(t)
+	m := w.moe(w.owner, "MacBook")
+	board := strings.Repeat("card", 2<<20)
+	go func() {
+		ask := <-m.asks
+		n, _ := json.Marshal(ask["open"])
+		c, _ := w.dial("/v1/link/"+string(n), "Authorization", "Bearer "+m.token)
+		if _, _, err := c.Read(context.Background()); err == nil {
+			_ = c.Write(context.Background(), websocket.MessageBinary, []byte(board))
+		}
+		_, _, _ = c.Read(context.Background())
+	}()
+	c, status := w.dial("/v1/to/"+m.id, "Cookie", w.owner.cookie(), "Origin", at)
+	if c == nil {
+		t.Fatal(status)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c.SetReadLimit(-1)
+	if err := c.Write(ctx, websocket.MessageBinary, []byte("the board")); err != nil {
+		t.Fatal(err)
+	}
+	if _, b, err := c.Read(ctx); err != nil || string(b) != board {
+		t.Fatal(len(b), err)
+	}
+	if err := c.Write(ctx, websocket.MessageBinary, make([]byte, messageMost+1)); err == nil {
+		if _, _, err = c.Read(ctx); err == nil {
+			t.Fatal("a device sends as much as it wants")
+		}
+	}
+}
