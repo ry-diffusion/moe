@@ -1,5 +1,7 @@
 /** The page of the account: signing in, the person's own things, and the owner's panel. Drawn again after each change, from what the server says. */
 
+import { No, ask, finger, passkeys, photo } from "/door.js";
+
 const PT = {
   welcome: "Entrar no Moe", why: "Uma conta para todos os seus computadores.",
   github: "Entrar com o GitHub", google: "Entrar com o Google", passkey: "Entrar com Face ID ou Touch ID",
@@ -84,18 +86,7 @@ function tell(words, stays) {
   if (!stays) hush = setTimeout(() => (notice.textContent = ""), 6000);
 }
 
-class No extends Error {}
 const wordsOf = (e) => (e instanceof No ? (T.no[e.message] ?? T.no.broken) : T.no.broken);
-
-async function ask(method, path, body) {
-  const file = body instanceof Blob;
-  const said = await fetch(path, { method, body: file ? body : body && JSON.stringify(body), headers: file || !body ? {} : { "Content-Type": "application/json" } }).catch(() => {
-    throw new No("net");
-  });
-  const is = await said.json().catch(() => ({}));
-  if (!said.ok) throw new No(is.no ?? "broken");
-  return is;
-}
 
 /** Runs what a press asks for once, shows that it runs, and says what went wrong. */
 const press = (what) => async (event) => {
@@ -121,20 +112,6 @@ function draw(alone, ...inside) {
   page.className = alone ? "alone" : "";
   page.removeAttribute("aria-busy");
   page.replaceChildren(...inside.flat().filter(Boolean));
-}
-
-// ---- the finger -----------------------------------------------------------------------------------------------------------------
-
-const passkeys = !!window.PublicKeyCredential?.parseRequestOptionsFromJSON;
-
-async function finger(first, last, asked) {
-  const options = await ask("POST", `/api/passkey/${first}`, asked ?? {});
-  const make = first === "new";
-  const publicKey = make ? PublicKeyCredential.parseCreationOptionsFromJSON(options) : PublicKeyCredential.parseRequestOptionsFromJSON(options);
-  const answer = await navigator.credentials[make ? "create" : "get"]({ publicKey }).catch((e) => {
-    throw new No(e.name === "NotAllowedError" ? "refused" : e.name === "InvalidStateError" ? "taken" : "passkey");
-  });
-  await ask("POST", `/api/passkey/${last}`, { answer: answer.toJSON() });
 }
 
 // ---- outside --------------------------------------------------------------------------------------------------------------------
@@ -197,24 +174,8 @@ function choosePage(is, code) {
 
 const face = (a) => (a.photo ? h("img", { class: "face", src: `/photo/${a.id}?${a.photo}`, alt: "" }) : h("span", { class: "face", "aria-hidden": "true" }, [...a.name][0]?.toUpperCase() ?? "?"));
 
-/** A square of 320 points, made here: the original never leaves the device, nor where it was taken. */
-async function square(file) {
-  const picture = await createImageBitmap(file).catch(() => {
-    throw new No("photo");
-  });
-  const side = Math.min(picture.width, picture.height);
-  const canvas = h("canvas", { width: 320, height: 320 });
-  canvas.getContext("2d").drawImage(picture, (picture.width - side) / 2, (picture.height - side) / 2, side, side, 0, 0, 320, 320);
-  return new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.9));
-}
-
 function pick(a, path, label) {
-  const button = h("button", { class: "pick", "aria-label": label, title: label, onclick: () => {
-    const input = h("input", { type: "file", accept: "image/*" });
-    input.addEventListener("change", () => press(async () => (await ask("PUT", path, await square(input.files[0])), await load()))({ preventDefault() {}, currentTarget: button }));
-    input.click();
-  } }, face(a));
-  return button;
+  return h("button", { class: "pick", "aria-label": label, title: label, onclick: press(async () => { if (await photo(path)) await load(); }) }, face(a));
 }
 
 const line = (title, words, ...buttons) => h("li", {}, h("span", { class: "grow" }, h("b", {}, title), words && h("small", {}, words)), buttons);
@@ -317,7 +278,8 @@ async function load() {
         tell(wordsOf(e));
       }
     }
-    if (is.account && (toApp || Date.now() - (localStorage.toApp ?? 0) < 15 * 60000)) {
+    // What went wrong at the other site is said here, and not lost on the way to the app.
+    if (is.account && !T.no[came] && (toApp || Date.now() - (localStorage.toApp ?? 0) < 15 * 60000)) {
       localStorage.removeItem("toApp");
       return location.replace("/app");
     }

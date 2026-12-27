@@ -93,11 +93,13 @@ pub enum Doubt {
     },
     /// This computer leaves the account.
     Leave,
+    /// Something of the account, which is not the Host's to change.
+    Account(crate::account::Loss),
 }
 
 impl Doubt {
-    fn command(self) -> Command {
-        match self {
+    fn command(self) -> Option<Command> {
+        Some(match self {
             Doubt::End { pid, name, .. } => Command::EndProcess { pid, name },
             Doubt::Stop { session, .. } => Command::Stop {
                 session_id: session,
@@ -108,7 +110,8 @@ impl Doubt {
             Doubt::Remove { card, .. } => Command::RemoveWorktree { card },
             Doubt::Forget { project, id, .. } => Command::RemoveSavedView { project, id },
             Doubt::Leave => Command::OfferThrough { machine: None },
-        }
+            Doubt::Account(_) => return None,
+        })
     }
 }
 
@@ -125,7 +128,12 @@ pub(crate) fn yes(s: &mut State, now: f64) {
         if matches!(doubt, Doubt::Forget { .. }) {
             s.views.saved = None;
         }
-        s.send(now, Event::Write(doubt.command()));
+        if let Doubt::Account(loss) = &doubt {
+            crate::account::lose(s, loss);
+        }
+        if let Some(command) = doubt.command() {
+            s.send(now, Event::Write(command));
+        }
     }
 }
 

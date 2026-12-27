@@ -277,15 +277,15 @@ impl Remote {
     /// Who `by` can open from here, and who it could when they were on the line. A device of another Moe is not told of that one: it came
     /// from there.
     pub(crate) fn peers(&self, by: &Actor) -> Vec<moe_proto::Peer> {
-        // Who came by the account goes on by it, and it knows the computers of the account alone: not the ones that dial this one.
-        if matches!(by, Actor::Device { id, .. } if id.starts_with("through-"))
-            && let Some(offer) = self.offer_slot().as_ref().filter(|o| o.is_of_account())
-        {
-            return offer.others();
-        }
-        // The computers of the account are the person's from wherever they came: the central server opens each for any device of theirs.
-        let others = |o: &Offer| if matches!(by, Actor::Local) || o.is_of_account() { o.others() } else { Vec::new() };
-        let hub = self.offer_slot().as_ref().map(others).unwrap_or_default();
+        // In an account, the computers are the ones of it: a Moe that was paired with this one before is there too, or is not the person's any
+        // more. A device that came straight here, and not by the account, opens only the ones that dial this computer.
+        let by_account = matches!(by, Actor::Local) || matches!(by, Actor::Device { id, .. } if id.starts_with("through-"));
+        let hub = match self.offer_slot().as_ref().map(|o| (o.is_of_account(), o.others())) {
+            Some((true, others)) if by_account => return others,
+            // A device of the hub is not told of it: it came from there.
+            Some((false, others)) if matches!(by, Actor::Local) => others,
+            _ => Vec::new(),
+        };
         let mut all = self.links.peers();
         for (d, kind) in self.auth.moes() {
             let name = crate::links::called(&d.name);

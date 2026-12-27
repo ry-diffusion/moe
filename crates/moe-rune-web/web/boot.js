@@ -13,12 +13,17 @@ async function choose() {
   const me = await fetch("/api/me", { cache: "no-store" }).then((r) => (r.ok ? r.json() : undefined), () => undefined);
   // No network yet, as when a phone wakes up: this page stays, and tries again.
   if (!me) return void setTimeout(choose, 3000);
-  if (!me.account) return location.replace("/?app");
+  if (!me.account) return location.replace("/account?app");
   const on = me.machines.filter((m) => m.on);
   const wanted = [location.hash.slice(1), localStorage.machine].map((id) => on.find((m) => m.id === id)).find(Boolean) ?? on[0];
-  if (!wanted) return location.replace("/?said=off");
+  if (!wanted) return location.replace("/account?said=off");
   localStorage.machine = wanted.id;
-  await open(`/v1/to/${wanted.id}`, wanted.label);
+  // The app has the settings of the account too, and asks for them with the session of this page (MOE-1387).
+  const { door } = await import("/door.js");
+  // An iPad says that it is a Mac, and a Mac has no fingers on its screen.
+  const here = me.devices?.find((d) => d.here);
+  if (here?.label.startsWith("Mac") && navigator.maxTouchPoints > 1) door("PATCH", `/api/devices/${here.id}`, JSON.stringify({ name: here.label.replace("Mac", "iPad") })).catch(() => {});
+  await open(`/v1/to/${wanted.id}`, wanted.label, door);
 }
 
 // The page of the code is only there while the owner has a pairing open (it is another server); any other time the address is an error of whatever
@@ -90,7 +95,7 @@ function keyboard() {
   });
 }
 
-async function open(path, name) {
+async function open(path, name, door) {
   // The size of the page is worth less than the page.
   fits().catch((e) => console.error(e));
   try { keyboard(); } catch (e) { console.error(e); }
@@ -101,7 +106,8 @@ async function open(path, name) {
   // Without it everything works, and starts slower.
   navigator.serviceWorker?.register("/sw.js").catch(() => {});
   await init({ module_or_path: "/assets/__WASM__" });
-  start((location.protocol === "https:" ? "wss://" : "ws://") + location.host + path, "/assets/__MERMAID__", name);
+  start((location.protocol === "https:" ? "wss://" : "ws://") + location.host + path, "/assets/__MERMAID__", name, door, door && sessionStorage.opens === "account");
+  if (door) sessionStorage.removeItem("opens");
   document.getElementById("wait").remove();
   const now = performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname).filter((p) => p.startsWith("/assets/"));
   navigator.serviceWorker?.ready.then((sw) => sw.active?.postMessage(now)).catch(() => {});

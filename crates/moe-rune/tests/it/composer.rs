@@ -258,20 +258,21 @@ fn a_menu_opens_over_the_row_and_what_is_picked_leaves() {
     assert!(says(&rt, "Planejamento") && part(&rt, "model-menu").is_none());
 }
 
+/// Card MOE-1385: a computer is in the menu once, for the conversation and for its tasks.
 #[test]
-fn where_the_tasks_run_is_picked_in_two_clicks() {
-    let host = TestHost::new(Scenario::Ready);
-    let mut rt = opened(&host, "s1");
-    rt.click("composer-machine");
-    run(&mut rt, 0.5);
-    rt.click("tasks-1");
-    run(&mut rt, 0.5);
-    let wrote = host.wrote();
-    assert!(
-        matches!(&wrote[..], [Command::SetTaskPlace { machine: Some(m), .. }] if m == "oficina"),
-        "{wrote:?}"
-    );
-    assert!(says(&rt, "Tarefas em oficina"));
+fn the_menu_of_the_computers_is_one_list_and_says_where_the_tasks_are_when_that_is_another() {
+    for away in [false, true] {
+        let host = TestHost::new(Scenario::Ready);
+        if away {
+            host.tasks_at("oficina");
+        }
+        let mut rt = opened(&host, "s1");
+        rt.click("composer-machine");
+        run(&mut rt, 0.5);
+        assert!(part(&rt, "machine-0").is_some() && part(&rt, "machine-set").is_some());
+        assert!(part(&rt, "tasks-0").is_none() && part(&rt, "tasks-1").is_none());
+        assert_eq!(says(&rt, "Tarefas e testes em oficina"), away);
+    }
 }
 
 #[test]

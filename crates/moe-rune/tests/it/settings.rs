@@ -115,6 +115,8 @@ fn role(role: &str, agent: &str) -> Command {
 fn all(page: Page) -> Vec<One> {
     let machine = || "oficina".to_string();
     match page {
+        // Nothing of it is written to the Host.
+        Page::Account => vec![],
         Page::General => vec![
             (
                 &[],
@@ -938,7 +940,7 @@ fn the_machine_menu_of_the_box_leads_to_the_settings() {
         click(rt, "composer-machine");
         click(rt, key);
     };
-    pick(&mut rt, "machine-add");
+    pick(&mut rt, "machine-set");
     assert_eq!(rt.state.settings.page, Some(Page::Devices));
     click(&mut rt, "set-back");
     assert_eq!(rt.state.settings.page, None);
@@ -1239,9 +1241,10 @@ fn this_computer_goes_into_the_account_of_the_person_and_waits_for_their_yes() {
 
 #[test]
 fn on_a_phone_each_control_is_inside_of_its_own_line() {
-    for &page in Page::PARTS.iter().flat_map(|(_, pages)| *pages) {
+    for page in Page::all().chain([Page::Account]) {
         let host = TestHost::new(Scenario::Ready);
-        let state = window(vec![host.named("a")]);
+        let mut state = window(vec![host.named("a")]);
+        moe_rune::fixture::settings::account(&mut state);
         // As tall as the longest page, so nothing is out of the screen.
         let mut rt = app(state).headless_runtime((390.0, 9000.0), Env::new(true, 1.0));
         run(&mut rt, 0.5);
@@ -1261,6 +1264,12 @@ fn on_a_phone_each_control_is_inside_of_its_own_line() {
         let pressed = ["button", "switch", "tab", "textbox", "radio"];
         for e in all.iter().filter(|e| pressed.contains(&e.role)) {
             let (top, end) = ends(e);
+            let right = e.rect[0] + e.rect[2];
+            assert!(
+                e.role != "button" || right <= 390.0,
+                "{page:?}: {:?}",
+                e.key
+            );
             for l in &lines {
                 let (from, to) = ends(l);
                 let touches = top < to - 0.5 && end > from + 0.5;
@@ -1337,4 +1346,75 @@ fn the_browser_engine_starts_on_and_downloads_only_when_pressed() {
     run(&mut rt, 0.5);
     click(&mut rt, "set-browser-engine-remove");
     assert!(!kept.there.get());
+}
+
+/// Card MOE-1387: at the address of the account the person changes it in the app, far from the Host as they are.
+#[test]
+fn the_account_is_changed_in_the_app_and_what_does_not_come_back_is_asked_first() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(remote(&host));
+    click(&mut rt, "more");
+    click(&mut rt, "more-settings");
+    assert!(get(&rt, "set-page-account").is_none(), "no server, no page");
+    let went = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let goes = went.clone();
+    let go = move |to: &str| goes.borrow_mut().push(to.to_string());
+    let of = "https://moe.example.com".to_string();
+    rt.state.opens_pages(of, Box::new(go));
+    let asked = moe_rune::fixture::settings::account(&mut rt.state);
+    // It is drawn again.
+    rt.update(|_, _| {});
+    let last = || {
+        asked
+            .borrow()
+            .iter()
+            .rev()
+            .find(|a| !a.starts_with("GET"))
+            .cloned()
+    };
+    run(&mut rt, 0.1);
+    click(&mut rt, "set-page-account");
+    assert_eq!(asked.borrow()[..], ["GET /api/me", "GET /api/accounts"]);
+    assert!(get(&rt, "set-only-here").is_none(), "it is not of the Host");
+    // The last way in stays.
+    assert!(says(&rt, "único jeito de entrar") && get(&rt, "set-own-way-github").is_none());
+
+    types(&mut rt, "own/name", " Marina A. ");
+    click(&mut rt, "set-own-save");
+    assert_eq!(
+        last().as_deref(),
+        Some(r#"PATCH /api/me {"name":"Marina A."}"#)
+    );
+    assert!(get(&rt, "set-own-save").is_none(), "it was saved");
+    assert!(
+        asked
+            .borrow()
+            .ends_with(&["GET /api/me".into(), "GET /api/accounts".into()])
+    );
+
+    click(&mut rt, "set-own-photo");
+    assert!(says(&rt, "não é uma foto JPEG"), "why it did not change");
+
+    click(&mut rt, "set-own-computer-vps");
+    assert_ne!(
+        last().as_deref(),
+        Some("DELETE /api/machines/vps"),
+        "it asks first"
+    );
+    assert!(says(&rt, "oficina some dos seus aparelhos"));
+    click(&mut rt, "doubt-yes");
+    assert_eq!(last().as_deref(), Some("DELETE /api/machines/vps"));
+
+    click(&mut rt, "set-own-code-bia");
+    assert!(says(&rt, "EXEMP-LOABC") && says(&rt, "mais de uma vez"));
+    click(&mut rt, "set-own-invite");
+    assert!(says(&rt, "EXEMP-LOABC") && says(&rt, "Vale uma vez"));
+    click(&mut rt, "set-own-add-google");
+    assert_eq!(last().as_deref(), Some("go /go/google"));
+
+    assert!(went.borrow().is_empty());
+    click(&mut rt, "set-own-device-este");
+    assert_eq!(last().as_deref(), Some("DELETE /api/devices/este"));
+    assert_eq!(went.borrow()[..], ["/"]);
+    assert_eq!(host.wrote(), [], "nothing of it is the Host's");
 }

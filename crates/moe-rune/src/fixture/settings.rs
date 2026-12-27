@@ -497,3 +497,51 @@ pub(crate) fn offline(s: &mut State) {
     super::scene_on(s, &host, false);
     s.settings.page = Some(Page::General);
 }
+
+/// What was asked of the account: the method, the path and what went there.
+pub type Asked = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+/// The window is the page of the account's server, and the person runs that server. The answers have the shape of the real ones (`central/`).
+pub fn account(s: &mut State) -> Asked {
+    let asked = Asked::default();
+    let (notes, now) = (asked.clone(), unix_now() * 1000);
+    let days = |n: i64| now + n * 24 * 60 * 60 * 1000 + 60_000;
+    let me = serde_json::json!({
+        "account": { "id": "eu", "name": "Marina Alves", "photo": null, "owner": true },
+        "offered": ["github", "google"],
+        "ways": [{ "id": "github", "label": "marina", "at": days(-3) }],
+        "passkeys": [],
+        "devices": [
+            { "id": "este", "label": "iPhone, Safari", "at": now, "here": true },
+            { "id": "outro", "label": "Mac, Chrome", "at": days(-1) },
+        ],
+        "machines": [
+            { "id": "mac", "label": "Mac da sala", "on": true, "at": now },
+            { "id": "vps", "label": "oficina", "on": false, "at": days(-2) },
+        ],
+    });
+    let everybody = serde_json::json!({
+        "accounts": [
+            { "id": "eu", "name": "Marina Alves", "photo": null, "owner": true, "made": 0, "seen": now, "ways": 1, "codes": [] },
+            { "id": "bia", "name": "Bia", "photo": null, "owner": false, "made": 0, "seen": null, "ways": 0, "codes": [{ "id": "c1", "until": days(6) }] },
+        ],
+        "invites": [{ "id": "c2", "until": days(1) }],
+    });
+    let given = |of: Option<&str>| serde_json::json!({ "account": of, "code": "EXEMPLOABC", "until": days(7) });
+    let (person, invite) = (given(Some("bia")).to_string(), given(None).to_string());
+    let (me, everybody) = (me.to_string(), everybody.to_string());
+    s.account.by(Box::new(move |what, path, body, told| {
+        let line = [what, path, body.unwrap_or_default()].join(" ");
+        notes.borrow_mut().push(line.trim_end().to_string());
+        told(match (what, path) {
+            ("GET", "/api/me") => Ok(me.clone()),
+            ("GET", _) => Ok(everybody.clone()),
+            ("POST", "/api/invites") => Ok(invite.clone()),
+            ("POST", _) => Ok(person.clone()),
+            ("photo", _) => Err("photo".into()),
+            _ => Ok("{}".into()),
+        });
+    }));
+    s.account.finger = true;
+    asked
+}

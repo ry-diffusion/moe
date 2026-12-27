@@ -18,7 +18,7 @@ async function starts(change = {}) {
     console: { error: (e) => errors.push(e) },
     glue: async () => ({ default: async () => done.push("loaded"), start: (url) => done.push(url) }), ...change,
   };
-  const text = boot.replace('import("/assets/__GLUE__")', "glue()").replaceAll("import.meta.url", '"boot-0.js"').replaceAll("innerHeight", "size.inner");
+  const text = boot.replace('import("/assets/__GLUE__")', "glue()").replace('import("/door.js")', "({ door: async () => {} })").replaceAll("import.meta.url", '"boot-0.js"').replaceAll("innerHeight", "size.inner");
   const AsyncFunction = (async () => {}).constructor;
   await new AsyncFunction(...Object.keys(world), "size", text)(...Object.values(world), size);
   await new Promise((r) => setImmediate(r));
@@ -66,10 +66,10 @@ test("only an iPhone with the bar of glass keeps the page whole under the keyboa
 // At /app who is in is known by their account, and which computer by what was opened last.
 test("the app of an account opens a computer that is on, and who is out goes to sign in and is sent back", async () => {
   const start = async (me, { hash = "", machine } = {}) => {
-    const went = [], localStorage = { machine };
+    const went = [], localStorage = { machine }, sessionStorage = { removeItem() {} };
     const location = { protocol: "https:", host: "moe.example", pathname: "/app", hash, replace: (to) => went.push(to), reload() {} };
     const fetch = async (url) => (url === "/api/me" ? { ok: true, json: async () => me } : { ok: false });
-    const { opened, errors } = await starts({ location, localStorage, fetch, navigator: {} });
+    const { opened, errors } = await starts({ location, localStorage, sessionStorage, fetch, navigator: {} });
     assert.deepEqual(errors, []);
     return { went, opened, kept: localStorage.machine };
   };
@@ -79,6 +79,22 @@ test("the app of an account opens a computer that is on, and who is out goes to 
   assert.deepEqual(await start({ account: {}, machines }, { machine: "c" }), opens("c"));
   assert.deepEqual(await start({ account: {}, machines }, { machine: "a" }), opens("b"), "the last one is off");
   assert.deepEqual(await start({ account: {}, machines }, { hash: "#c", machine: "b" }), opens("c"));
-  assert.deepEqual((await start({ account: {}, machines: machines.slice(0, 1) })).went, ["/?said=off"]);
-  assert.deepEqual(await start({ offered: [] }), { went: ["/?app"], opened: [], kept: undefined });
+  assert.deepEqual((await start({ account: {}, machines: machines.slice(0, 1) })).went, ["/account?said=off"]);
+  assert.deepEqual(await start({ offered: [] }), { went: ["/account?app"], opened: [], kept: undefined });
+});
+
+// The app asks for the account in words, and is told no with one word (`central/page/door.js`, MOE-1387).
+test("the door of the account answers in words, refuses with one, and remembers where to come back to", async () => {
+  const went = [];
+  const input = { addEventListener: (what, f) => what === "cancel" && queueMicrotask(f), click() {} };
+  Object.assign(globalThis, {
+    window: {}, localStorage: {}, sessionStorage: {}, location: { assign: (to) => went.push(to) }, document: { createElement: () => ({ ...input }) },
+    fetch: async (path, { method, body }) => ({ ok: path !== "/api/ways/github", json: async () => (path === "/api/ways/github" ? { no: "last" } : { method, path, body }) }),
+  });
+  const { door } = await import("../central/page/door.js");
+  assert.deepEqual(JSON.parse(await door("PATCH", "/api/me", '{"name":"Ana"}')), { method: "PATCH", path: "/api/me", body: '{"name":"Ana"}' });
+  await assert.rejects(door("DELETE", "/api/ways/github"), { message: "last" });
+  assert.equal(await door("photo", "/api/me/photo"), "false", "none was picked");
+  door("go", "/go/google");
+  assert.deepEqual([went, sessionStorage.opens], [["/go/google"], "account"]);
 });

@@ -16,9 +16,12 @@ MOE_ADDRESS=http://localhost:8787 MOE_SETUP=ANYTHINGYOULIKE go run .
 | `GITHUB_ID`, `GITHUB_SECRET` | An OAuth app of GitHub whose callback is `<address>/back/github`. Without both, the button is not there. |
 | `GOOGLE_ID`, `GOOGLE_SECRET` | The same at Google, with `<address>/back/google`. |
 | `MOE_DATA` | The folder of the store. On Railway it is the volume, and it does not start without one. |
+| `MOE_FRONT`, `MOE_FRONT_KEY` | The address of the pages when they are somewhere else, and the key its server says who it is with. Then this one only answers, and leads whoever opens it there. |
 | `MOE_WEB` | The folder with the page of Moe, served at `/app`. `web` when it is not said. |
 | `PORT` | 8787 when it is not said. |
 
 `scripts/central-deploy.sh` puts the page of Moe in it and sends it to the Railway service that this folder is linked to (`railway link`).
+
+The pages can also be at Cloudflare Workers (`site/worker.js`): `scripts/site-deploy.sh` sends them there with the app, and the Worker asks this server for the rest. To the browser it is one address.
 
 HTTPS ends before it: put it behind something that gives a certificate. On Railway, one service with this folder, one volume, one custom domain, and Serverless off.

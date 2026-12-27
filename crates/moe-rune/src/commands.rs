@@ -190,9 +190,17 @@ pub(crate) fn first_of(name: &str) -> &str {
 
 /// Their photo, or what is there without one.
 fn face_of(s: &State, k: &Kit, of: Option<&AccountOf>, size: f32) -> El {
-    let photo = of.and_then(|a| a.photo.clone()).map(Picture::Content);
-    let photo = photo.and_then(|p| s.images.get(&p));
-    face(k, of.map(|a| a.name.as_str()), photo, size)
+    face(k, of.map(|a| a.name.as_str()), photo_of(s, of), size)
+}
+
+fn photo_of<'a>(s: &'a State, of: Option<&AccountOf>) -> Option<&'a rune::Image> {
+    let photo = of?.photo.clone().map(Picture::Content)?;
+    s.images.get(&photo)
+}
+
+/// The person of this window. Their name may be a change ahead of what the Host knows.
+pub(crate) fn own_face(s: &State, k: &Kit, name: &str, size: f32) -> El {
+    face(k, Some(name), photo_of(s, whose(s).ok().flatten()), size)
 }
 
 /// The account, over the menu of its person: who they are, where, and the way to its page. With none, the way into one.

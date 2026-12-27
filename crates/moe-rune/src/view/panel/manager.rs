@@ -12,6 +12,7 @@ use moe_proto::{BuildSize, DiskSizes, MachineUse, OwnerKind, OwnerUse, WorktreeI
 use rune::{El, Icon, Tx, col};
 use rune_kit::{IconButton, Kit};
 
+use crate::account::Loss;
 use crate::app::{State, Surface};
 use crate::beside::Ask;
 use crate::inside::Doubt;
@@ -502,6 +503,16 @@ pub(in crate::view) fn doubt(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f
             "account-leave-title",
             i.t("account-leave-body"),
             "account-leave",
+        ),
+        Some(Doubt::Account(Loss::Computer { name, .. })) => (
+            "own-computer-title",
+            i.ta("own-computer-lost", &[("name", name.as_str().into())]),
+            "own-remove",
+        ),
+        Some(Doubt::Account(Loss::Person { name, .. })) => (
+            "own-person-title",
+            i.ta("own-person-lost", &[("name", name.as_str().into())]),
+            "own-person-erase",
         ),
         None => ("res-kill-title", String::new(), "res-kill"),
     };

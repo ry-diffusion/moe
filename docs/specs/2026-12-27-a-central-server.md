@@ -21,6 +21,10 @@ In the person's words, 2026-12-27: "consegue fazer um Servidor central [...] com
 
 **The page of Moe.** It is served at `/app`, so there is one address for everything. Put on the first screen of a phone, from here or from the page of the account, it is one app that opens there, and it is in the language of the browser: Portuguese or English.
 
+**The account in the app.** At `/app` the settings have the page of the account, with the session of that page: the name and the photo, the ways in, the computers and the devices, and for the owner the other people and the invites (card MOE-1387). The page at `/account` stays for who is out: signing in, an invite, and the yes to a new computer. Moe on a computer has no such page: what it holds is the credential of the computer, which must not change the account.
+
+**The pages may be at another address.** The person's are at Cloudflare Workers, which sends files from near who opens them, and this server is only what they ask (card MOE-1384).
+
 **The machines.** Each Moe is added to the account once, at its own screen, with the system's confirmation (Touch ID or the password). From then on it keeps a line to the central over HTTPS, as it does to a hub today: no port opens on it, and it needs no `ssh` and no private network. A device that is signed in sees every machine that is on and opens it with a tap. No code is typed.
 
 **A View for others.** On a View the person presses Share and gets a link. Who opens it sees that View live and tries it. The person sees who is in, and ends it whenever they want.

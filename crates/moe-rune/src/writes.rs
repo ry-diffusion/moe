@@ -80,6 +80,7 @@ pub(crate) const DOWNLOAD: &str = "web-download";
 pub(crate) const WEB_FILES: &str = "web-files";
 pub(crate) const EDIT_PROJECT: &str = "write-edit-project";
 pub(crate) const ATTACH: &str = "write-attach";
+pub(crate) const ACCOUNT: &str = "write-own";
 /// How a start may end without a worker.
 pub(crate) const CARD_HELD: &str = "write-card-held";
 pub(crate) const CARD_QUEUED: &str = "write-card-queued";

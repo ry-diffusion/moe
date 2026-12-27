@@ -3,10 +3,10 @@
 
 use std::borrow::Cow;
 
-use moe_proto::{Command, Composer, Engine, ModelOpt, Places};
+use moe_proto::{Command, Composer, Engine, ModelOpt};
 use rune::machine::Effects;
 
-use crate::model::{Effect, Fetch, Model, Read};
+use crate::model::{Effect, Model, Read};
 use crate::tree::project_of;
 
 /// Does to what the box offers what the Host will do. True when the command is one of these.
@@ -96,10 +96,6 @@ impl Model {
         let open = self.session(self.open.as_deref()?)?;
         let all = self.grouped()?;
         Some(project_of(open, Some(all))).filter(|p| all.projects.contains(p))
-    }
-
-    pub(crate) fn places_here(&self) -> Option<&Fetch<Places>> {
-        self.places.get(&self.project_here()?)
     }
 
     /// The machine the tasks of the open conversation's project run on, with what was picked meanwhile. `None`: the Host's own.

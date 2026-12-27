@@ -37,10 +37,42 @@ fn paint_around(dark: bool, framed: bool) {
     }
 }
 
+/// What the page asks the server of the account for, with the session of the person (`central/page/door.js`): it answers later, or refuses with a
+/// word.
+fn door(asks: js_sys::Function) -> moe_rune::account::Door {
+    Box::new(move |what, path, body, told| {
+        let body = body.map_or(JsValue::NULL, JsValue::from_str);
+        let asked = asks.call3(&JsValue::NULL, &what.into(), &path.into(), &body);
+        wasm_bindgen_futures::spawn_local(async move {
+            let answer = match asked {
+                Ok(later) => {
+                    wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&later)).await
+                }
+                Err(e) => Err(e),
+            };
+            told(match answer {
+                Ok(is) => is.as_string().ok_or_else(|| "broken".into()),
+                Err(e) => {
+                    tracing::warn!(error = ?e, "the account refused");
+                    let no = js_sys::Reflect::get(&e, &"message".into()).ok();
+                    Err(no.and_then(|no| no.as_string()).unwrap_or_default())
+                }
+            });
+        });
+    })
+}
+
 /// Fills the page with the interface, reading the daemon at `url` (`wss://host/v1`). `diagrams`: where the module that draws them is, which comes
-/// only when there is one to draw. `name_said`: of the computer, when the address is not its own (the central server's, card MOE-1378).
+/// only when there is one to draw. `name_said`: of the computer, when the address is not its own (the central server's, card MOE-1378). There `asks`
+/// is the way to the account, whose page is the first one shown when the person comes `back` from another site to it.
 #[wasm_bindgen]
-pub fn start(url: String, diagrams: String, name_said: Option<String>) {
+pub fn start(
+    url: String,
+    diagrams: String,
+    name_said: Option<String>,
+    asks: Option<js_sys::Function>,
+    back: Option<bool>,
+) {
     moe_rune::app::diagrams_from(&diagrams);
     // `dev` of `dev.example.com`; an address of numbers is said whole.
     let host = url.split('/').nth(2).unwrap_or("Moe");
@@ -66,6 +98,13 @@ pub fn start(url: String, diagrams: String, name_said: Option<String>) {
     };
     let mut state = State::new(lang, vec![here]);
     state.goes_through(Box::new(move |id| to(format!("{url}/to/{id}"))));
+    if let Some(asks) = asks {
+        state.account.by(door(asks));
+        state.account.opens = back == Some(true);
+        let window = web_sys::window().map(JsValue::from).unwrap_or_default();
+        let has = js_sys::Reflect::has(&window, &"PublicKeyCredential".into());
+        state.account.finger = has == Ok(true);
+    }
     state.swipe.history = !is_iphone();
     let agent = web_sys::window().and_then(|w| w.navigator().user_agent().ok());
     state.keyboard_air = crate::link::keyboard_air(&agent.unwrap_or_default());

@@ -231,8 +231,10 @@ pub fn marked_segments<S: 'static>(
 
 /// Buttons one beside the other, that go to another line when there is no room.
 pub fn ends(all: impl IntoIterator<Item = El>) -> El {
+    // No wider than its line, or it would not know where to wrap.
     row()
         .min_w(0.0)
+        .max_w_full()
         .flex_wrap()
         .gap(SP_2)
         .items_center()

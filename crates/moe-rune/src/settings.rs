@@ -40,6 +40,8 @@ pub enum Page {
     Connections,
     Permissions,
     Advanced,
+    /// The person's account. Only in the page of the central server, so it is in none of the parts.
+    Account,
 }
 
 impl Page {
@@ -74,6 +76,7 @@ impl Page {
             Page::Connections => "set-connections",
             Page::Permissions => "set-permissions-page",
             Page::Advanced => "set-advanced",
+            Page::Account => "set-own",
         }
     }
 
@@ -90,6 +93,7 @@ impl Page {
             Page::Connections => "set-page-connections",
             Page::Permissions => "set-page-permissions",
             Page::Advanced => "set-page-advanced",
+            Page::Account => "set-page-account",
         }
     }
 
@@ -148,6 +152,15 @@ impl Page {
                 "set-io-warning",
                 "set-notices",
             ],
+            Page::Account => &[
+                "own-name",
+                "own-photo",
+                "own-ways",
+                "own-computers",
+                "own-devices",
+                "own-people",
+                "own-invites",
+            ],
         }
     }
 
@@ -174,6 +187,7 @@ impl Page {
                 Ask::History,
             ],
             Page::Connections => &[Ask::Preferences],
+            Page::Account => &[],
         }
     }
 }

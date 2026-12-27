@@ -82,7 +82,7 @@ fn where_the_tasks_run_is_read_with_the_conversation_and_changes_at_once() {
     let host = TestHost::new(Scenario::Ready);
     let mut w = on(&host);
     let project = w.model.project_here().expect("a project of the list");
-    assert!(w.model.places_here().unwrap().load.shown().is_some());
+    assert!(w.model.places[&project].load.shown().is_some());
     assert_eq!(w.model.task_machine(), None);
     let to = |machine: Option<&str>| {
         Event::Write(Command::SetTaskPlace {
@@ -124,5 +124,6 @@ fn a_conversation_that_opens_before_the_projects_are_known_reads_the_machines_af
     for _ in 0..4 {
         w.turn();
     }
-    assert!(w.model.places_here().unwrap().load.shown().is_some());
+    let project = w.model.project_here().expect("a project of the list");
+    assert!(w.model.places[&project].load.shown().is_some());
 }

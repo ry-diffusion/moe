@@ -1086,6 +1086,11 @@ impl TestHost {
         self
     }
 
+    /// The tasks of its projects run on this machine.
+    pub fn tasks_at(&self, machine: &str) {
+        self.with(|h| h.machine = Some(machine.into()));
+    }
+
     /// The writes that arrived, in order.
     pub fn wrote(&self) -> Vec<Command> {
         self.with(|h| h.wrote.clone())

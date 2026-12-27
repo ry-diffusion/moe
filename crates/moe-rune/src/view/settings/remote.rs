@@ -296,7 +296,7 @@ fn scope(s: &State, scope: &str) -> String {
 }
 
 /// How long ago, in words.
-fn ago(s: &State, at: i64) -> String {
+pub(super) fn ago(s: &State, at: i64) -> String {
     const MINUTE: i64 = 60;
     const HOUR: i64 = 60 * MINUTE;
     const DAY: i64 = 24 * HOUR;

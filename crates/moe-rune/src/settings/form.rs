@@ -143,6 +143,10 @@ pub fn open(s: &mut State, now: f64, page: Option<Page>) {
     for ask in page.asks() {
         s.send(now, Event::Again(Read::Settings(ask.clone())));
     }
+    if page == Page::Account {
+        s.account.given = None;
+        crate::account::look(s);
+    }
     if page == Page::Engines {
         s.send(now, Event::Again(Read::Engines));
     }

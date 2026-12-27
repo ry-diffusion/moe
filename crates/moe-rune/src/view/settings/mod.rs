@@ -24,6 +24,7 @@ use crate::settings::form::{self, asks, close, open, save, sure, write};
 use crate::settings::{Ask, Page};
 use crate::tree::folder;
 
+mod account;
 mod advanced;
 mod bots;
 mod connections;
@@ -62,9 +63,11 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> E
         Page::Connections => connections::page(s, k),
         Page::Permissions => permissions::page(s, k),
         Page::Advanced => advanced::page(s, k),
+        Page::Account => account::page(s, k),
     };
     // What is off is off for one reason, said once.
-    let only_here = (!s.model.local).then(|| {
+    let far = !s.model.local && page != Page::Account;
+    let only_here = far.then(|| {
         let why = look::said(k, s.i18n.t("act-only-here"), k.c.text_muted);
         why.key("set-only-here")
     });
@@ -132,20 +135,25 @@ fn nav(s: &State, k: &Kit, on: Page) -> El {
     };
     // On a phone none is open while the list is there.
     let lit = |page| page == on && width(k) != Width::Compact;
+    let entry = |page: Page| {
+        let row = look::nav_row(k, page.key(), drawn(page), i.t(page.name()), lit(page));
+        row.on_press(move |s: &mut State, tx: &mut Tx| {
+            open(s, tx.clock(), Some(page));
+            s.settings.inside = true;
+        })
+    };
     let mut body = Vec::new();
+    // The person before what is of the app.
+    if s.account.is_here() && is(Page::Account) {
+        body.push(entry(Page::Account));
+    }
     for (head, pages) in Page::PARTS {
         let pages: Vec<Page> = pages.iter().copied().filter(|p| is(*p)).collect();
         if pages.is_empty() {
             continue;
         }
         body.push(look::nav_head(k, i.t(head)));
-        for page in pages {
-            let row = look::nav_row(k, page.key(), drawn(page), i.t(page.name()), lit(page));
-            body.push(row.on_press(move |s: &mut State, tx: &mut Tx| {
-                open(s, tx.clock(), Some(page));
-                s.settings.inside = true;
-            }));
-        }
+        body.extend(pages.into_iter().map(entry));
     }
     if body.is_empty() {
         let none = i.t("set-search-none");
@@ -173,6 +181,7 @@ fn drawn(page: Page) -> &'static Icon {
         Page::Connections => &icons::GLOBE_SIMPLE,
         Page::Permissions => &icons::SHIELD,
         Page::Advanced => &icons::CODE,
+        Page::Account => &icons::USER,
     }
 }
 

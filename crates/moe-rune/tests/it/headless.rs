@@ -516,7 +516,7 @@ fn every_state_is_drawn(of: &str) {
         ("question", "3", "Qual cor a loja usa?"),
         ("model-menu", "3", "Modelo leve"),
         ("mode-menu", "3", "Planejamento"),
-        ("machine-menu", "3", "oficina"),
+        ("machine-menu", "3", "machine-0 + machine-set"),
         (
             "context",
             "3",
@@ -745,6 +745,11 @@ fn every_state_is_drawn(of: &str) {
             "settings-devices",
             "3",
             "Na malha: abre em qualquer aparelho que entra em oficina + Tablet da sala + set-revoke-all + Entra por oficina + set-pair-as-control",
+        ),
+        (
+            "settings-own",
+            "3",
+            "set-own-photo + set-own-add-google + set-own-finger + set-own-computer-vps + set-own-code-bia + set-own-invite",
         ),
         (
             "settings-account",

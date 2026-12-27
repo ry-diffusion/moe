@@ -2732,6 +2732,7 @@ dependencies = [
  "rune",
  "rune-kit",
  "rune-present",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
@@ -2778,6 +2779,7 @@ dependencies = [
  "rune",
  "tracing",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

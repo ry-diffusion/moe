@@ -214,6 +214,8 @@ pub struct State {
     pub query: TextEdit,
     pub github: Form,
     pub settings: settings::form::Form,
+    /// The person's account, where the page this runs in is of its server.
+    pub account: crate::account::Account,
     /// The search was opened to open a session, so it starts with all of them.
     pub(crate) only_sessions: bool,
     /// What the keyboard or the pointer is on there, by its key.
@@ -409,6 +411,7 @@ impl State {
             query: TextEdit::default(),
             github: Form::default(),
             settings: settings::form::Form::default(),
+            account: Default::default(),
             only_sessions: false,
             pointed: None,
             sidebar_hidden: false,
@@ -809,6 +812,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= board::follow(s, now);
     changed |= panel::follow(s, now, tx);
+    changed |= crate::account::follow(s, now);
     changed |= settings::form::follow(s, now);
     changed |= machines::follow(s, tx);
     changed |= sheets::follow(s);
@@ -1741,6 +1745,13 @@ pub fn app(state: State) -> App<State> {
                     fixture::settings::opens(s, now, Page::Devices);
                     let machine = Some("oficina".into());
                     settings::form::write(s, now, Command::OfferThrough { machine });
+                });
+            }),
+            ("settings-own", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::account(s);
+                    fixture::settings::opens(s, now, Page::Account);
+                    s.settings.inside = true;
                 });
             }),
             ("settings-account", |s| {

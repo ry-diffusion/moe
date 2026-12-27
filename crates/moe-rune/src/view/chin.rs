@@ -25,7 +25,6 @@ use rune_kit::{ButtonVariant, Kit};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::chin::in_use;
-use crate::connection::why;
 use crate::model::Event;
 use crate::panel;
 use crate::settings::{Page, form};
@@ -374,15 +373,6 @@ fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El 
 
 fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
     let i = &s.i18n;
-    let ink = k.c.text_muted;
-    let drawn = |far: bool| {
-        let drawn = if far {
-            &icons::GLOBE_SIMPLE
-        } else {
-            &icons::LAPTOP
-        };
-        icon(drawn, IC_SM).color(ink).a11y_hidden()
-    };
     let here = |n: usize| s.connections[n].open_host.is_some();
     let called = |n: usize| {
         if here(n) {
@@ -391,6 +381,12 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
             s.connections[n].name.clone()
         }
     };
+    // The tasks and the tests of a project run where its conversations do, unless its settings say another computer.
+    let picked = s.model.task_machine().map(str::to_string);
+    let elsewhere = picked.as_ref().map(|to| {
+        let to = [("machine", to.as_str().into())];
+        i.ta("machine-tasks-there", &to)
+    });
     let mut all: Vec<(Choice, Act)> = Vec::new();
     for n in 0..s.connections.len() {
         let now = n == s.model.connection;
@@ -403,7 +399,10 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
         let choice = Choice {
             key: format!("machine-{n}"),
             label: called(n),
-            about: state.map(|state| i.t(state)),
+            about: elsewhere
+                .clone()
+                .filter(|_| now)
+                .or(state.map(|state| i.t(state))),
             lead: Some(lead(k, crate::connection::mark(s, n))),
             head: (n == 0).then(|| i.t("machine-where")),
             on: Some(now),
@@ -413,57 +412,14 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
         let act = if now { Act::Nothing } else { Act::Connect(n) };
         all.push((choice, act));
     }
-    let project = s.model.project_here();
-    let picked = s.model.task_machine().map(str::to_string);
-    if let (Some(project), Some(f)) = (project, s.model.places_here()) {
-        let known = f.load.shown();
-        // A machine that left the list stays while the project points at it.
-        let mut names = known.map(|p| p.machines.clone()).unwrap_or_default();
-        names.extend(picked.clone().filter(|m| !names.contains(m)));
-        let only_here = (!s.model.local).then(|| i.t("act-only-here"));
-        let off = match f.load.error() {
-            Some(error) if known.is_none() => Some((i.t("rune-places-failed"), why(s, error))),
-            None if known.is_none() => Some((i.t("rune-places-wait"), String::new())),
-            _ => None,
-        };
-        let head = |n: usize| (n == 0).then(|| i.t("machine-tasks-where"));
-        if let Some((label, why)) = off {
-            let choice = Choice {
-                key: "tasks-unknown".into(),
-                label,
-                head: head(0),
-                off: Some(why),
-                part: 1,
-                ..Choice::default()
-            };
-            all.push((choice, Act::Nothing));
-        }
-        let places = std::iter::once(None).chain(names.into_iter().map(Some));
-        let any = places.clone().count() > 1;
-        for (n, machine) in places.filter(|_| any).enumerate() {
-            let choice = Choice {
-                key: format!("tasks-{n}"),
-                label: machine.clone().unwrap_or_else(|| i.t("this-computer")),
-                lead: Some(drawn(machine.is_some())),
-                head: head(n),
-                on: Some(machine == picked),
-                off: only_here.clone(),
-                part: 1,
-                ..Choice::default()
-            };
-            let project = project.clone();
-            let set = Command::SetTaskPlace { project, machine };
-            all.push((choice, Act::Write(set)));
-        }
-    }
-    let add = Choice {
-        key: "machine-add".into(),
-        label: i.t("machine-add"),
-        lead: Some(icon(&icons::PLUS, IC_SM).color(ink).a11y_hidden()),
-        part: 2,
+    let set = Choice {
+        key: "machine-set".into(),
+        label: i.t("computers-set"),
+        lead: Some(lead(k, &icons::GEAR_SIX)),
+        part: 1,
         ..Choice::default()
     };
-    all.push((add, Act::Machines));
+    all.push((set, Act::Machines));
     let words = match &picked {
         Some(to) => i.ta("machine-tasks-on", &[("machine", to.as_str().into())]),
         None => called(s.model.connection),

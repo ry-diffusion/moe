@@ -2156,7 +2156,10 @@ pub static ACTIONS: &[Action] = &[
         &["more", "more-account-page"],
         &[IN_ACCOUNT],
         |s, tx| {
-            if let Some(at) = account(s).map(|a| a.at.clone()) {
+            if s.account.is_here() {
+                form::open(s, tx.clock(), Some(Page::Account));
+                s.settings.inside = true;
+            } else if let Some(at) = account(s).map(|a| a.at.clone()) {
                 form::browse(tx, &at);
             }
         },

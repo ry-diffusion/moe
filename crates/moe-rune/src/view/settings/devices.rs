@@ -46,7 +46,9 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
     let old = stale(s, k, &set.remote, Ask::Remote);
     let old = old.or_else(|| stale(s, k, &set.machines, Ask::Machines));
     let mut out: Vec<El> = old.into_iter().collect();
-    out.extend(of.filter(|_| OTHER_MOES).map(|of| account(s, k, of)));
+    // Where the account has a page of its own here, it is there.
+    let of_account = of.filter(|_| OTHER_MOES && !s.account.is_here());
+    out.extend(of_account.map(|of| account(s, k, of)));
     if !lines.is_empty() {
         out.push(group(k, "set-mesh", s.i18n.t("mesh-title"), None, lines));
     }
@@ -312,17 +314,17 @@ fn add(s: &State, k: &Kit, of: Option<&RemoteAccess>, all: Option<&Machines>) ->
     let by = by.map(|m| m.name.as_str());
     let mut lines = of.map_or_else(Vec::new, |of| remote::pairing(s, k, of, by));
     if let Some(all) = all {
-        let about = i.t("mesh-add-computer-about");
         let (problem, add) = machines::adds(s, k, all);
-        let m = mark(k, &icons::HARD_DRIVES);
-        let head = marked(
-            k,
-            m,
-            i.t("mesh-add-computer"),
-            Some(about),
-            Some(ends([add])),
-        );
-        lines.push(col().w_full().gap(SP_2).child(head).children(problem));
+        // The computers of an account come by themselves: nobody types their address.
+        let by_hand = !of.is_some_and(|of| of.through.as_ref().is_some_and(is_account));
+        let head = by_hand.then(|| {
+            let (m, about) = (mark(k, &icons::HARD_DRIVES), i.t("mesh-add-computer-about"));
+            let title = i.t("mesh-add-computer");
+            marked(k, m, title, Some(about), Some(ends([add])))
+        });
+        if head.is_some() || problem.is_some() {
+            lines.push(col().w_full().gap(SP_2).children(head).children(problem));
+        }
     }
     group(k, "set-add", i.t("mesh-add"), None, lines)
 }
