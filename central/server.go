@@ -28,6 +28,8 @@ type Config struct {
 	// Setup opens the first account, which is the owner's, and nothing after it.
 	Setup          string
 	GitHub, Google Keys
+	// Web is the folder with the page of Moe.
+	Web string
 }
 
 type Server struct {
@@ -44,6 +46,7 @@ type Server struct {
 
 	mu    sync.Mutex
 	wrong map[string]tries
+	mesh  *mesh
 }
 
 func New(c Config) (*Server, error) {
@@ -61,13 +64,13 @@ func New(c Config) (*Server, error) {
 	}
 	s := &Server{
 		address: c.Address, setup: letters(c.Setup), db: db, passkeys: passkeys, offered: offered(c),
-		now: time.Now, web: &http.Client{Timeout: 10 * time.Second}, wrong: map[string]tries{},
+		now: time.Now, web: &http.Client{Timeout: 10 * time.Second}, wrong: map[string]tries{}, mesh: newMesh(),
 		from: func(r *http.Request) string {
 			host, _, _ := net.SplitHostPort(r.RemoteAddr)
 			return host
 		},
 	}
-	s.Handler = s.door(at.Host)
+	s.Handler = s.door(at.Host, c.Web)
 	return s, nil
 }
 
@@ -122,17 +125,24 @@ func read[T any](r *http.Request) (T, error) {
 	return is, err
 }
 
-func (s *Server) door(host string) http.Handler {
+func (s *Server) door(host, web string) http.Handler {
 	mux := http.NewServeMux()
 	files, _ := fs.Sub(page, "page")
 	mux.Handle("GET /", http.FileServerFS(files))
 
 	on := func(pattern string, h handler) { mux.Handle(pattern, h) }
+	for _, pattern := range []string{"GET /web", "GET /assets/", "GET /sw.js"} {
+		on(pattern, s.webFrom(web))
+	}
 	on("GET /go/{way}", s.goTo)
 	on("GET /back/{way}", s.back)
 	on("POST /api/join", s.join)
 	on("POST /api/passkey/{step}", s.passkey)
 	on("GET /api/me", s.me)
+	on("GET /v1/ask", s.ask)
+	on("GET /v1/link", s.link)
+	on("GET /v1/link/{call}", s.answer)
+	on("GET /v1/to/{path...}", s.to)
 
 	in := func(pattern string, h func(http.ResponseWriter, *http.Request, session) error) {
 		on(pattern, func(w http.ResponseWriter, r *http.Request) error {
@@ -158,6 +168,9 @@ func (s *Server) door(host string) http.Handler {
 		return s.leave(w, mine, r.PathValue("id"))
 	})
 	in("PATCH /api/devices/{id}", s.nameDevice)
+	in("GET /api/machines/asked/{code}", s.whichMachine)
+	in("POST /api/machines/asked/{code}", s.addMachine)
+	in("DELETE /api/machines/{id}", s.dropMachine)
 
 	owner := func(pattern string, h handler) {
 		in(pattern, func(w http.ResponseWriter, r *http.Request, mine session) error {

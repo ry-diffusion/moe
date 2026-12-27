@@ -577,3 +577,35 @@ func TestTheStoreHasNoSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestThePageOfMoeIsServedWithItsOwnRulesAndNothingBesideIt(t *testing.T) {
+	w := start(t)
+	dir := filepath.Join(t.TempDir(), "web")
+	for name, body := range map[string]string{"index.html": "<html>", "sw.js": "sw", "assets/a-1.wasm": "wasm", "assets/a-1.wasm.br": "small", "assets/app-1.json": `{ "id": "/", "start_url": "/", "scope": "/" }`, "../secret.txt": "of nobody", ".env": "of nobody"} {
+		file := filepath.Join(dir, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(body), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.s.Handler = w.s.door("moe.test", dir)
+	b := w.browser()
+	page := b.send("GET", "/web", nil)
+	if page.Code != 200 || page.Body.String() != "<html>" || !strings.Contains(page.Header().Get("Content-Security-Policy"), "wasm-unsafe-eval") || page.Header().Get("Cache-Control") != "no-cache" || page.Header().Get("Cross-Origin-Embedder-Policy") != "require-corp" {
+		t.Fatal(page.Code, page.Header())
+	}
+	small := b.send("GET", "/assets/a-1.wasm", nil, "Accept-Encoding", "gzip, br")
+	if small.Body.String() != "small" || small.Header().Get("Content-Encoding") != "br" || small.Header().Get("Content-Type") != "application/wasm" || !strings.Contains(small.Header().Get("Cache-Control"), "immutable") {
+		t.Fatal(small.Body, small.Header())
+	}
+	if whole := b.send("GET", "/assets/a-1.wasm", nil); whole.Body.String() != "wasm" || whole.Header().Get("Content-Encoding") != "" {
+		t.Fatal(whole.Body, whole.Header())
+	}
+	if app := b.send("GET", "/assets/app-1.json", nil).Body.String(); app != `{ "id": "/web", "start_url": "/web", "scope": "/" }` {
+		t.Fatal(app)
+	}
+	for _, path := range []string{"/assets/../../secret.txt", "/assets/%2e%2e/%2e%2e/secret.txt", "/assets/../.env", "/assets/", "/assets", "/web/x", "/assets/none.js"} {
+		if got := b.send("GET", path, nil); got.Code == 200 || strings.Contains(got.Body.String(), "of nobody") {
+			t.Fatal(path, got.Code, got.Body)
+		}
+	}
+}

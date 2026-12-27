@@ -16,6 +16,7 @@ import (
 )
 
 func main() {
+	log.SetOutput(os.Stdout)
 	env := os.Getenv
 	// A container keeps nothing between two versions: with no volume every account would go at the next one.
 	railway := env("RAILWAY_ENVIRONMENT_ID") != ""
@@ -33,6 +34,7 @@ func main() {
 		Setup:   env("MOE_SETUP"),
 		GitHub:  Keys{env("GITHUB_ID"), env("GITHUB_SECRET")},
 		Google:  Keys{env("GOOGLE_ID"), env("GOOGLE_SECRET")},
+		Web:     first(env("MOE_WEB"), "web"),
 	})
 	if err != nil {
 		log.Fatal(err)

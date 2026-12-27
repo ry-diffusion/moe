@@ -38,9 +38,9 @@ fn paint_around(dark: bool, framed: bool) {
 }
 
 /// Fills the page with the interface, reading the daemon at `url` (`wss://host/v1`). `diagrams`: where the module that draws them is, which comes
-/// only when there is one to draw.
+/// only when there is one to draw. `name_said`: of the computer, when the address is not its own (the central server's, card MOE-1378).
 #[wasm_bindgen]
-pub fn start(url: String, diagrams: String) {
+pub fn start(url: String, diagrams: String, name_said: Option<String>) {
     moe_rune::app::diagrams_from(&diagrams);
     // `dev` of `dev.example.com`; an address of numbers is said whole.
     let host = url.split('/').nth(2).unwrap_or("Moe");
@@ -50,7 +50,7 @@ pub fn start(url: String, diagrams: String) {
     } else {
         first
     };
-    let name = name.to_string();
+    let name = name_said.unwrap_or_else(|| name.to_string());
     let to = |url: String| -> Connect {
         Box::new(move |waker| Box::new(crate::socket::connect(url.clone(), waker)))
     };

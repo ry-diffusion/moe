@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS ways (way TEXT NOT NULL, subject TEXT NOT NULL, accou
 CREATE TABLE IF NOT EXISTS passkeys (id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, credential BLOB NOT NULL, label TEXT NOT NULL, made INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, name TEXT NOT NULL, made INTEGER NOT NULL, seen INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS codes (hash TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, account TEXT REFERENCES accounts(id) ON DELETE CASCADE, until INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, name TEXT NOT NULL, kind TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, made INTEGER NOT NULL, seen INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS waiting (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, data BLOB NOT NULL, until INTEGER NOT NULL) STRICT;
 `
 
@@ -128,6 +129,9 @@ func (s *Server) session(r *http.Request) (session, error) {
 // enter: the device is in from here on. What it was in before ends: another account may be asked for from the same browser.
 func (s *Server) enter(w http.ResponseWriter, r *http.Request, account string) error {
 	token := random(32)
+	if before, err := s.session(r); err == nil {
+		s.mesh.cut(func(p pass) bool { return p.session == before.id })
+	}
 	if _, err := s.run("DELETE FROM sessions WHERE hash = ? OR seen < ?", hash(cookie(r, "moe")), s.now().Add(-sessionLife).UnixMilli()); err != nil {
 		return err
 	}
@@ -143,7 +147,12 @@ func (s *Server) leave(w http.ResponseWriter, mine session, id string) error {
 	if id == mine.id {
 		setCookie(w, "moe", "", 0)
 	}
-	return s.must(w, "DELETE FROM sessions WHERE id = ? AND account = ?", id, mine.account)
+	gone, err := s.run("DELETE FROM sessions WHERE id = ? AND account = ?", id, mine.account)
+	if err != nil || !gone {
+		return or(err, no{http.StatusNotFound, "gone"})
+	}
+	s.mesh.cut(func(p pass) bool { return p.session == id })
+	return done(w)
 }
 
 // ---- codes ----
@@ -275,7 +284,10 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	}
 	is, e := s.account(mine.account)
 	err = errors.Join(err, e)
+	computers, e := s.machines(mine.account)
+	err = errors.Join(err, e)
 	body := map[string]any{
+		"machines": computers,
 		"offered":  names,
 		"account":  is,
 		"ways":     list("SELECT way, label, made, 0 FROM ways WHERE account = ? ORDER BY made", is.ID),
@@ -427,5 +439,17 @@ func (s *Server) endCode(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) erase(w http.ResponseWriter, _ *http.Request, id string) error {
-	return s.must(w, "DELETE FROM accounts WHERE id = ?", id)
+	computers, err := s.machines(id)
+	if err != nil {
+		return err
+	}
+	if _, err := s.run("DELETE FROM accounts WHERE id = ?", id); err != nil {
+		return err
+	}
+	var ids []string
+	for _, c := range computers {
+		ids = append(ids, c.ID)
+	}
+	s.mesh.cut(func(p pass) bool { return p.account == id }, ids...)
+	return done(w)
 }

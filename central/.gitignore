@@ -1,3 +1,4 @@
 data/
 /moe-central
 .env*
+/web/

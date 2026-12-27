@@ -9,6 +9,8 @@ const PT = {
   newGithub: "Usar o GitHub", newGoogle: "Usar o Google", newPasskey: "Usar Face ID ou Touch ID", name: "Seu nome", create: "Criar conta",
   photo: "Trocar a foto", photoOf: (who) => `Trocar a foto de ${who}`, noPhoto: "Tirar a foto", saved: "Salvo.", out: "Sair",
   waysIn: "Como você entra", add: "Adicionar", remove: "Tirar", passkeyName: "Face ID ou Touch ID", noWays: "Você entrou com um código. Adicione um jeito de entrar para voltar sem ele.",
+  machines: "Computadores", openIt: "Abrir", isOn: "Ligado", isOff: "Desligado", seen: "Visto", noMachines: "Nenhum ainda. No Moe do computador, abra Configurações, Aparelhos, e toque em Entrar na conta.",
+  addIt: (what) => `Adicionar ${what}?`, addWhy: "Os aparelhos da sua conta vão poder abrir esse computador e trabalhar nele. Só continue se foi você que pediu, agora, no Moe desse computador.", addYes: "Adicionar", addNo: "Não fui eu", added: "Pronto. O computador aparece na sua conta em alguns segundos.",
   devices: "Aparelhos", here: "Este aparelho", used: "Usado",
   panel: "Painel", people: "Contas", newPerson: "Criar usuário", personName: "Nome do usuário", personHelp: "Fica pronto com nome e foto. Quem digitar o código entra nele.",
   invites: "Convites", invite: "Criar convite", inviteHelp: "Um convite vale para uma conta nova.", pending: "Convite não usado", until: "Vale até",
@@ -23,7 +25,7 @@ const PT = {
     big: "A foto é grande demais.", photo: "Esse arquivo não é uma foto JPEG, PNG ou WebP.", name: "Digite um nome.", out: "Você saiu. Entre de novo.",
     gone: "Isso não existe mais.", net: "Sem conexão com o servidor. Confira a internet e tente de novo.", broken: "O servidor falhou. Tente de novo.",
   },
-  said: { added: "Pronto: agora você também entra por aí." },
+  said: { added: "Pronto: agora você também entra por aí.", off: "Nenhum computador está ligado agora. Abra o Moe em um deles e tente de novo." },
 };
 
 const EN = {
@@ -35,6 +37,8 @@ const EN = {
   newGithub: "Use GitHub", newGoogle: "Use Google", newPasskey: "Use Face ID or Touch ID", name: "Your name", create: "Create account",
   photo: "Change the photo", photoOf: (who) => `Change the photo of ${who}`, noPhoto: "Remove the photo", saved: "Saved.", out: "Sign out",
   waysIn: "How you sign in", add: "Add", remove: "Remove", passkeyName: "Face ID or Touch ID", noWays: "You came in with a code. Add a way to sign in, to come back without it.",
+  machines: "Computers", openIt: "Open", isOn: "On", isOff: "Off", seen: "Seen", noMachines: "None yet. In Moe on the computer, open Settings, Devices, and press Sign in to the account.",
+  addIt: (what) => `Add ${what}?`, addWhy: "The devices of your account will be able to open that computer and work on it. Go on only if it was you who asked, just now, in Moe on that computer.", addYes: "Add", addNo: "It was not me", added: "Done. The computer shows in your account in a few seconds.",
   devices: "Devices", here: "This device", used: "Used",
   panel: "Panel", people: "Accounts", newPerson: "Create user", personName: "Name of the user", personHelp: "It is ready with a name and a photo. Who types the code is in it.",
   invites: "Invites", invite: "Create invite", inviteHelp: "An invite is good for one new account.", pending: "Invite not used", until: "Good until",
@@ -49,7 +53,7 @@ const EN = {
     big: "The photo is too big.", photo: "That file is not a JPEG, PNG or WebP photo.", name: "Enter a name.", out: "You are signed out. Sign in again.",
     gone: "That is not there any more.", net: "No connection to the server. Check the internet and try again.", broken: "The server failed. Try again.",
   },
-  said: { added: "Done: you can sign in that way too." },
+  said: { added: "Done: you can sign in that way too.", off: "No computer is on now. Open Moe on one of them and try again." },
 };
 
 const pt = navigator.language.toLowerCase().startsWith("pt");
@@ -258,6 +262,8 @@ async function inside(is) {
       keys.map((k) => line(T.passkeyName, `${k.label}, ${day(k.at)}`, drop(`/api/passkeys/${k.id}`))),
       missing.map((w) => h("li", {}, h("span", { class: "grow" }, h("b", {}, WAYS[w])), h("a", { class: "button small", href: `/go/${w}` }, T.add))),
       passkeys && line(T.passkeyName, null, small(T.add, press(async () => (await finger("new", "keep"), await load())))))),
+    part(T.machines, null, !is.machines.length && h("p", {}, T.noMachines), is.machines.length > 0 && h("ul", {}, is.machines.map((m) => line(m.label, m.on ? T.isOn : `${T.isOff}. ${T.seen} ${day(m.at)}`,
+      m.on && h("a", { class: "button small first", href: `/web#${m.id}` }, T.openIt), small(T.remove, change("DELETE", `/api/machines/${m.id}`)))))),
     part(T.devices, null, h("ul", {}, devices.map((d) => line(d.label, d.here ? T.here : `${T.used} ${day(d.at)}`, small(d.here ? T.out : T.remove, change("DELETE", `/api/devices/${d.id}`)))))),
     owns && panel(owns));
 }
@@ -284,13 +290,39 @@ function person(a, show) {
     a.codes.map((c) => h("div", { class: "open row" }, h("small", { class: "grow" }, `${T.codeLeft} ${day(c.until)}`), small(T.endCode, change("DELETE", `/api/codes/${c.id}`)))));
 }
 
+/** A Moe asked to be of this account. Who came by a link reads what it is before they say yes. */
+async function machinePage(code) {
+  const is = await ask("GET", `/api/machines/asked/${code}`);
+  const leave = () => { sessionStorage.removeItem("machine"); history.replaceState(null, "", "/"); };
+  draw(true, hero(T.addIt(is.name), T.addWhy), h("div", { class: "stack" },
+    h("button", { class: "first", onclick: press(async () => { await ask("POST", `/api/machines/asked/${code}`); leave(); await load(); tell(T.added); setTimeout(load, 4000); }) }, T.addYes),
+    h("button", { class: "plain", onclick: press(async () => { leave(); await load(); }) }, T.addNo)));
+}
+
 // ---- which ----------------------------------------------------------------------------------------------------------------------
 
 async function load() {
   try {
     const is = await ask("GET", "/api/me");
+    const asked = new URLSearchParams(location.hash.slice(1));
+    // Kept while the person signs in: GitHub comes back to the page with nothing after its address.
+    const machine = asked.get("machine");
+    if (machine) sessionStorage.machine = machine;
+    if (is.account && sessionStorage.machine) {
+      try {
+        return await machinePage(sessionStorage.machine);
+      } catch (e) {
+        sessionStorage.removeItem("machine");
+        history.replaceState(null, "", "/");
+        tell(wordsOf(e));
+      }
+    }
+    if (is.account && sessionStorage.web) {
+      sessionStorage.removeItem("web");
+      return location.replace("/web");
+    }
     if (is.account) return await inside(is);
-    if (new URLSearchParams(location.hash.slice(1)).get("code") || (is.who && sessionStorage.code)) return codePage(is, is.who && T.codeFor(is.who.label));
+    if (asked.get("code") || (is.who && sessionStorage.code)) return codePage(is, is.who && T.codeFor(is.who.label));
     outside(is);
   } catch (e) {
     if (!(e instanceof No)) console.error(e);
@@ -298,7 +330,10 @@ async function load() {
   }
 }
 
-const came = new URLSearchParams(location.search).get("said");
-if (came) history.replaceState(null, "", "/");
+const query = new URLSearchParams(location.search);
+const came = query.get("said");
+// The page of Moe sent somebody who is out: they go back to it once they are in.
+if (query.has("web")) sessionStorage.web = "1";
+if (came || query.has("web")) history.replaceState(null, "", "/");
 await load();
 if (came && came !== "code") tell(T.said[came] ?? T.no[came] ?? T.no.broken);
