@@ -37,3 +37,9 @@ The height of the root is a rule of `app.css` for an installed page, always, and
 ## Added the same day, 09:35
 
 The decision above did not hold. At 09:17 the phone opened the page with the fixed rule and said a root of 912 and a window of 844: on its iOS, a root as tall as the screen is not enough. Since 09:26 the page tries five known ways, each on top of the last (`fits` in `boot.js`), and says to the log which one gave the whole screen. The one that does stays, and the others go.
+
+## Added the same day, 12:12
+
+At 12:10 the phone (iOS 27.3.1) said a window of 912 at the first try, which is the fixed rule of `app.css` alone, 1.2 s after the start, and the person's photo has the whole screen. So the note of 09:35 was wrong, or half of it: the measure of 09:17 was taken half a second after the start, when the window had not grown yet. Whether it grew after that is not known, so `fits` stays for now: it does nothing when the first try is enough, and says so to the log. It goes, with `screen_said`, when a few more starts say the same.
+
+What was left was the room under the places. The system keeps 34 for its line, and Moe now takes 21 of them, as an iPhone does when it lies.

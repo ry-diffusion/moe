@@ -93,7 +93,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         typing
     };
-    let under = if typing > 0.0 { 0.0 } else { under };
+    // An iPhone that stands keeps 34 for the line at its foot, and 21 when it lies: the line fits in that too, and what is over it is not left
+    // floating. More than 34 is the buttons of an Android, which are touched.
+    let under = match under {
+        _ if typing > 0.0 => 0.0,
+        line if line <= 34.0 => line.min(21.0),
+        buttons => buttons,
+    };
     let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
     let float = conversation::Float {
         glass: s.glass.pick(cx.system_reduced_transparency()),

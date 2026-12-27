@@ -173,6 +173,11 @@ fn a_page_of_a_phone_is_the_whole_screen_and_a_strip_is_no_keyboard() {
         (bar[1] + bar[3] - 874.0).abs() < 1.0,
         "{bar:?}: at the edge"
     );
+    let place = rect(&rt, "nav-projects");
+    assert!(
+        (place[1] + place[3] - (874.0 - 21.0)).abs() < 1.0,
+        "{place:?}: close over the line of the iPhone"
+    );
     assert!(
         rect(&rt, "sheet")[1].abs() < 1.0,
         "and the page at the other"
