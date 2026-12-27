@@ -16,7 +16,7 @@ use crate::agent_browser::{self as agents, PageInput};
 use crate::app::State;
 use crate::browser::{self as act, Failed, Go, Hand, Held, Shape, Tab};
 
-fn tool(
+pub(super) fn tool(
     s: &State,
     k: &Kit,
     (key, icon, name): (&str, &'static Icon, &str),
@@ -28,7 +28,7 @@ fn tool(
     quiet_icon(k, key, look.disabled(off).on_press(press)).help(name)
 }
 
-fn list(s: &State, k: &Kit) -> El {
+pub(super) fn list(s: &State, k: &Kit) -> El {
     let what = ("view-list", &icons::COLUMNS, "view-all");
     tool(s, k, what, false, |s, _| s.views.open = None)
 }

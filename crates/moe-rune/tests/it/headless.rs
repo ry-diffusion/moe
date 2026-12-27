@@ -396,7 +396,11 @@ fn every_state_is_drawn(of: &str) {
         ),
         ("design-wide", "3", "frame-stage + frame-send"),
         ("views", "3", "view-1 + view-3 + o agente está usando"),
-        ("view-live", "3", "view-screen + view-give + view-address"),
+        (
+            "view-live",
+            "3",
+            "view-screen + view-give + view-address + bar-name + Pedidos do dia",
+        ),
         (
             "view-needs",
             "3",
@@ -405,7 +409,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "view-design",
             "3",
-            "view-screen + view-live-7 + design-save-design/loja.figcraft + view-give",
+            "view-screen + view-live-7 + design-save-design/loja.figcraft + bar-name + loja (Design)",
         ),
         (
             "view-served",
@@ -420,7 +424,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "view-new",
             "3",
-            "view-new-page + view-new-address + web-port-5173 + design-open-design/loja.figcraft",
+            "bar-name + Nova aba + view-new-page + view-new-address + web-port-5173 + design-open-design/loja.figcraft",
         ),
         (
             "results",
@@ -430,7 +434,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "view-saved",
             "3",
-            "view-saved-page + 1 falhou + picture-open-view-step-3",
+            "bar-name + view-saved-page + 1 falhou + picture-open-view-step-3",
         ),
         ("plugin", "3", "Uma venda falhou + plugin-notice-0"),
         ("plugin-menu", "3", "plugin-does-0 + agent-band-0"),

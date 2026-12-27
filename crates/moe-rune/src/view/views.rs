@@ -6,11 +6,13 @@ use moe_kit::button::{quiet_icon, small};
 use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::controls::tabs;
 use moe_kit::icons;
-use moe_kit::{TOUCH_SLOP, Width, bar_h, width};
-use moe_proto::{Command, SavedView, ViewAct, ViewDriver, ViewInfo, ViewShape};
-use rune::{El, Icon, Key, Phase, PointerKind, SurfaceFit, Tx, col, el};
+use moe_kit::nav::tight;
+use moe_kit::{BAR_PROJECT_W, TOUCH_SLOP, Width, bar_h, width};
+use moe_proto::{Command, SavedView, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewShape};
+use rune::{El, Key, Phase, PointerKind, SurfaceFit, Tx, col, el, text};
 use rune_kit::{IconButton, Kit, TextInput};
 
+use super::browser::{list as list_of_all, tool};
 use super::conversation::{bar_of, framed};
 use super::panel::design;
 use super::settings::general::engine_files;
@@ -19,16 +21,23 @@ use crate::beside::{Answer, Ask};
 use crate::browser::{EngineHas, OWN, may_open};
 use crate::inside::Doubt;
 use crate::model::Event;
+use crate::project;
 use crate::talk::Picture;
-use crate::tree::{ViewId, live_in};
+use crate::tree::{ViewId, live_in, project_of};
 use crate::views as act;
 
 /// The part that has the keyboard.
 const SCREEN: &str = "view-screen";
 
 pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let bar = bar_of(s, k, layer, Vec::new(), Vec::new());
-    let inside = match (act::looked_at(s), &s.views.saved) {
+    let live = act::looked_at(s);
+    let ends = match (live, &s.views.saved) {
+        (Some(view), _) if !view.kind.is_page() && !narrow(k) => app_tools(s, k, view),
+        (None, None) if !s.views.fresh && !s.views.results => vec![plus(s, k)],
+        _ => Vec::new(),
+    };
+    let bar = bar_of(s, k, layer, said(s, k, live), ends);
+    let inside = match (live, &s.views.saved) {
         (Some(view), _) if view.view >= OWN => super::browser::page(s, k, view),
         (Some(view), _) => one(s, k, view),
         (_, Some(view)) => saved(s, k, view),
@@ -52,6 +61,90 @@ fn name(s: &State, view: &ViewInfo) -> String {
     } else {
         view.title.clone()
     }
+}
+
+/// The project and what is on screen, as over the other pages. What is no page of a site says what it is.
+fn said(s: &State, k: &Kit, live: Option<&ViewInfo>) -> Vec<El> {
+    let (i, m) = (&s.i18n, &s.model);
+    let of = live.and_then(|v| {
+        let talk = || v.session_id.as_ref().and_then(|id| m.session(id));
+        let theirs = || talk().map(|t| project_of(t, m.grouped()));
+        v.project.clone().or_else(theirs)
+    });
+    let of = of.or_else(|| m.focused().map(String::from));
+    let here = match (live, &s.views.saved) {
+        (Some(view), _) => {
+            let kind = match view.kind {
+                ViewKind::Device => Some("view-phone"),
+                _ => view.design.is_some().then_some("view-design"),
+            };
+            let name = name(s, view);
+            match kind {
+                Some(kind) => i.ta(
+                    "view-of-kind",
+                    &[("name", name.into()), ("kind", i.t(kind).into())],
+                ),
+                None => name,
+            }
+        }
+        (_, Some(saved)) => saved.title.clone(),
+        _ if s.views.fresh => i.t("view-new"),
+        _ if s.views.results => i.t("results-title"),
+        _ => i.t("view-title"),
+    };
+    let words = |s: String, ink| text(s).font(k.ty.ui).color(ink).truncate();
+    let of = of.map(|of| {
+        [
+            words(project::name(s, &of), k.c.text_muted).max_w(BAR_PROJECT_W),
+            words("/".into(), k.c.text_faint),
+        ]
+    });
+    let here = words(here, k.c.text_base).shrink();
+    of.into_iter().flatten().chain([here]).collect()
+}
+
+/// The way to a new tab.
+fn plus(s: &State, k: &Kit) -> El {
+    let name = s.i18n.t("view-new");
+    let look = IconButton::new(&icons::PLUS)
+        .label(name.clone())
+        .on_press(|s: &mut State, tx: &mut Tx| act::new(s, tx));
+    quiet_icon(k, "view-new", look).help(name)
+}
+
+fn close(s: &State, k: &Kit) -> El {
+    let what = ("view-close", &icons::X, "web-close-page");
+    tool(s, k, what, false, |s, _| {
+        if let Some(view) = s.views.open {
+            act::send(s, Command::CloseView { view });
+        }
+    })
+}
+
+/// The page goes back to the agent it was taken from. One that is of no conversation was taken from nobody.
+fn give(s: &State, k: &Kit, view: &ViewInfo) -> Option<El> {
+    let taken = view.driver == ViewDriver::Person && view.session_id.is_some();
+    taken.then(|| {
+        small(k, "view-give", s.i18n.t("web-give"), |b| {
+            b.on_press(|s: &mut State, _: &mut Tx| act::act(s, ViewAct::Give))
+        })
+    })
+}
+
+/// The window's bar has room for the name alone.
+fn narrow(k: &Kit) -> bool {
+    width(k) == Width::Compact || tight(k)
+}
+
+/// An app has no address and goes nowhere: what is done to it is at the end of the window's bar, or under it where that is narrow.
+fn app_tools(s: &State, k: &Kit, view: &ViewInfo) -> Vec<El> {
+    // The arrow of a phone goes to the list already.
+    let all = (width(k) != Width::Compact).then(|| list_of_all(s, k));
+    let design = view.project.as_deref().zip(view.design.as_deref());
+    let saves = design.map(|(of, path)| design::saves(s, k, of, path));
+    let saves = saves.into_iter().flatten();
+    let ends = give(s, k, view).into_iter().chain(saves).chain(all);
+    ends.chain([close(s, k)]).collect()
 }
 
 /// Of which session it is, and who drives it.
@@ -111,19 +204,13 @@ fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
 /// The tabs that are open now: of the project of the list, or of all of them when it is of all.
 fn list(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
-    let plus = IconButton::new(&icons::PLUS)
-        .label(i.t("view-new"))
-        .on_press(|s: &mut State, tx: &mut Tx| act::new(s, tx));
-    let plus = quiet_icon(k, "view-new", plus).help(i.t("view-new"));
-    let title = look::part(k, i.t("view-title"), Some(plus));
     let m = &s.model;
     let live: Vec<&ViewInfo> = match m.focused() {
         Some(of) => live_in(&m.live_views, m.listed(), m.grouped(), of).collect(),
         None => m.live_views.iter().collect(),
     };
     if live.is_empty() {
-        let none = empty(k, "views-none", &icons::LAPTOP, i.t("view-none"), None);
-        return col().w_full().child(title).child(none);
+        return empty(k, "views-none", &icons::LAPTOP, i.t("view-none"), None);
     }
     let rows = live.into_iter().map(|view| {
         let no = view.view;
@@ -136,9 +223,7 @@ fn list(s: &State, k: &Kit) -> El {
             .on_press(move |s: &mut State| s.views.open = Some(no));
         look::small_view(k, s.views.thumbs.get(&no), row_of)
     });
-    let rows = rows.collect();
-    let all = col().w_full().child(title).child(look::lines(rows));
-    look::scrolls("views-list", all)
+    look::scrolls("views-list", look::lines(rows.collect()))
 }
 
 /// A new tab before it has an address.
@@ -190,7 +275,6 @@ fn fresh(s: &State, k: &Kit) -> El {
 /// What the tests and the agents of the project left.
 fn results(s: &State, k: &Kit) -> El {
     let (i, m) = (&s.i18n, &s.model);
-    let title = look::part(k, i.t("results-title"), None);
     let rows = m.saved_views().iter().map(|view| {
         let id = ViewId::Saved(view.id);
         let talk = m.session(&view.session_id).map(|t| t.title.clone());
@@ -210,9 +294,7 @@ fn results(s: &State, k: &Kit) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| act::show(s, tx.clock(), id));
         look::small_view(k, first, row_of)
     });
-    let rows = rows.collect();
-    let all = col().w_full().child(title).child(look::lines(rows));
-    look::scrolls("results-list", all)
+    look::scrolls("results-list", look::lines(rows.collect()))
 }
 
 /// The servers that run on this computer: one press opens each.
@@ -266,11 +348,6 @@ fn shapes(s: &State, k: &Kit, phone: bool) -> El {
 
 fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
     let i = &s.i18n;
-    let tool = |key: &str, icon: &'static Icon, name: &str, press: fn(&mut State, &mut Tx)| {
-        let name = i.t(name);
-        let button = IconButton::new(icon).label(name.clone()).on_press(press);
-        quiet_icon(k, key, button).help(name)
-    };
     let address = TextInput::new(&s.views.address)
         .label(i.t("web-address"))
         .placeholder(view.url.clone())
@@ -291,48 +368,23 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
             }
         });
     let no = view.view;
-    let list = tool("view-list", &icons::COLUMNS, "view-all", |s, _| {
-        s.views.open = None
-    });
-    let close = tool("view-close", &icons::X, "web-close-page", |s, _| {
-        if let Some(view) = s.views.open {
-            act::send(s, Command::CloseView { view });
-        }
-    });
+    let (list, close) = (list_of_all(s, k), close(s, k));
+    let back = ("view-back", &icons::CARET_LEFT, "web-back");
+    let forward = ("view-forward", &icons::CARET_RIGHT, "web-forward");
+    let reload = ("view-reload", &icons::ARROW_CLOCKWISE, "web-reload");
     let mut moves = vec![
-        tool("view-back", &icons::CARET_LEFT, "web-back", |s, _| {
-            act::act(s, ViewAct::Back)
-        }),
-        tool(
-            "view-forward",
-            &icons::CARET_RIGHT,
-            "web-forward",
-            |s, _| act::act(s, ViewAct::Forward),
-        ),
-        tool(
-            "view-reload",
-            &icons::ARROW_CLOCKWISE,
-            "web-reload",
-            |s, _| act::act(s, ViewAct::Reload),
-        ),
+        tool(s, k, back, false, |s, _| act::act(s, ViewAct::Back)),
+        tool(s, k, forward, false, |s, _| act::act(s, ViewAct::Forward)),
+        tool(s, k, reload, false, |s, _| act::act(s, ViewAct::Reload)),
     ];
     let address = look::typed(k, "view-address".into(), address.build(k));
-    let give = (view.driver == ViewDriver::Person).then(|| {
-        small(k, "view-give", i.t("web-give"), |b| {
-            b.on_press(|s: &mut State, _: &mut Tx| act::act(s, ViewAct::Give))
-        })
-    });
+    let give = give(s, k, view);
     let shapes = shapes(s, k, view.shape == ViewShape::Phone);
-    // An app has no address, and goes nowhere.
     let bars = if !view.kind.is_page() {
-        let title = look::part(k, name(s, view), None).grow(1.0).shrink();
-        let design = view.project.as_deref().zip(view.design.as_deref());
-        let saves = design.map(|(of, path)| design::saves(s, k, of, path));
-        let mut all = vec![list, title];
-        all.extend(give);
-        all.extend(saves.into_iter().flatten());
-        all.push(close);
-        vec![look::bar("view-bar", all)]
+        let mut all = vec![look::space()];
+        all.extend(app_tools(s, k, view));
+        let under = narrow(k).then(|| look::bar("view-bar", all));
+        under.into_iter().collect()
     // A phone has no room for all of it in one line.
     } else if width(k) == Width::Compact {
         // Its own room is the one of a phone already.
