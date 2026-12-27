@@ -1983,6 +1983,9 @@ pub fn app(state: State) -> App<State> {
     // Only when it is used: with a compositor installed Rune needs a graphics card even to draw one image without a window.
     let lens = state.glass == Glass::Lens;
     let app = spec.with_state(state).chrome(CHROME);
+    // For the view to change it. Anywhere else it would take the system's frame away.
+    #[cfg(target_os = "macos")]
+    let app = app.titlebar(moe_kit::values::TITLEBAR);
     let app = app
         .on_url_change(swipe::moved)
         .on_ime(composed)

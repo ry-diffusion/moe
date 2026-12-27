@@ -119,8 +119,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .is_none()
         .then(|| sidebar::rail(s, &k, side.is_none()))
         .flatten();
+    let stand = column.is_some() && sidebar::lights_stand(side.is_none());
+    if stand {
+        cx.set_titlebar(moe_kit::values::TITLEBAR_COLUMN);
+    }
     if let Some(tell) = &s.lights {
-        tell(column.is_some() && sidebar::lights_stand(side.is_none()));
+        tell(stand);
     }
     // One that a finger takes away goes with it, and the one that was under it is there already.
     let by_hand = s.swipe.held || s.swipe.landed;

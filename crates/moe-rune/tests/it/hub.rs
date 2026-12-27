@@ -149,8 +149,13 @@ fn the_list_hides_in_the_hub_and_is_as_it_was_out_of_it() {
         !there(&rt, "sidebar") && there(&rt, "rail-hub"),
         "and the way out stays"
     );
+    // On a Mac the window's own buttons stand in the column, and Rune is told how much room they need: it is the only one to size it.
+    let told = |rt: &Runtime<State>| rt.titlebar_set().titlebar;
+    let column = cfg!(target_os = "macos").then_some(moe_kit::values::TITLEBAR_COLUMN);
+    assert_eq!(told(&rt), column);
     rt.click("rail-home");
     run(&mut rt);
+    assert_eq!(told(&rt), None);
     assert!(there(&rt, "sidebar"));
     // Asked for in the Hub, it is there the next time too.
     rt.click("rail-hub");

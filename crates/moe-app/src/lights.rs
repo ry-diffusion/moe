@@ -3,6 +3,9 @@
 //! AppKit puts them back in a row whenever it lays the title bar out, and Rune then puts that row in its place, measuring how far apart they
 //! are from where it finds them. So they are moved in the notice AppKit sends for each frame that changes. In the middle of its own layout
 //! AppKit lets go of what is asked for the view it is moving; Rune comes right after that layout, and its notices are the ones that count.
+//!
+//! Only the three are moved, never what holds them: its height is Rune's, who is told a place that makes room for the column
+//! (`moe_kit::values::TITLEBAR_COLUMN`). With two heights for it each layout asked for another, and AppKit throws after so many.
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
@@ -30,8 +33,8 @@ struct Lights {
     /// What clips the bar and gives it its height.
     around: Retained<NSView>,
     stand: Cell<Option<Stand>>,
-    /// The row, as it was: how far apart, how far down, and the height it needs.
-    row: Cell<(f64, f64, f64)>,
+    /// The row, as it was: how far apart, and how far down.
+    row: (f64, f64),
     moving: Cell<bool>,
     told: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>>,
 }
@@ -83,11 +86,11 @@ impl Lights {
             (bar, around)
         };
         let [first, second] = [&buttons[0], &buttons[1]].map(|b| b.frame().origin);
-        let row = (second.x - first.x, first.y, around.frame().size.height);
+        let row = (second.x - first.x, first.y);
         if row.0 <= 0.0 {
             return None;
         }
-        let lights = Rc::new(Self { window: Weak::from_retained(&window.retain()), buttons, bar, around, stand: Cell::new(None), row: Cell::new(row), moving: Cell::new(false), told: RefCell::default() });
+        let lights = Rc::new(Self { window: Weak::from_retained(&window.retain()), buttons, bar, around, stand: Cell::new(None), row, moving: Cell::new(false), told: RefCell::default() });
         let center = NSNotificationCenter::defaultCenter();
         let views = lights.buttons.iter().map(|b| -> &NSView { b }).chain([&*lights.around]);
         for view in views {
@@ -106,20 +109,18 @@ impl Lights {
         Some(lights)
     }
 
-    /// The window, when the buttons are in it: in full screen the system has them in a bar of its own.
-    fn window(&self) -> Option<Retained<NSWindow>> {
-        self.window.load().filter(|w| !w.styleMask().contains(NSWindowStyleMask::FullScreen))
+    /// There the system has them in a bar of its own.
+    fn full_screen(&self) -> bool {
+        self.window.load().is_none_or(|w| w.styleMask().contains(NSWindowStyleMask::FullScreen))
     }
 
     fn place(&self) {
-        let (Some(at), Some(window)) = (self.stand.get(), self.window()) else { return };
-        if self.moving.replace(true) {
+        let Some(at) = self.stand.get() else { return };
+        if self.full_screen() || self.moving.replace(true) {
             return;
         }
         let size = self.buttons[0].frame().size;
         let [middle, top, step] = [at.middle, at.top, at.step].map(f64::from);
-        // A press out of what holds them does not reach them.
-        self.reach(&window, top * 2.0 + step * 2.0 + size.height);
         for (n, b) in (0_u8..).zip(&self.buttons) {
             self.put(b, middle - size.width / 2.0, top + step * f64::from(n));
         }
@@ -127,10 +128,11 @@ impl Lights {
     }
 
     fn lay(&self) {
-        let Some(window) = self.window() else { return };
+        if self.full_screen() {
+            return;
+        }
         self.moving.set(true);
-        let (apart, y, height) = self.row.get();
-        self.reach(&window, height);
+        let (apart, y) = self.row;
         let x = self.buttons[0].frame().origin.x;
         for (n, b) in (0_u8..).zip(&self.buttons) {
             b.setFrameOrigin(NSPoint::new(x + apart * f64::from(n), y));
@@ -138,15 +140,6 @@ impl Lights {
         self.moving.set(false);
         // Rune knows where the row goes, and now finds them apart again.
         self.bar.setNeedsLayout(true);
-    }
-
-    fn reach(&self, window: &NSWindow, height: f64) {
-        let mut frame = self.around.frame();
-        frame.size.height = height;
-        frame.origin.y = window.frame().size.height - height;
-        if self.around.frame() != frame {
-            self.around.setFrame(frame);
-        }
     }
 
     fn put(&self, b: &NSButton, x: f64, top: f64) {

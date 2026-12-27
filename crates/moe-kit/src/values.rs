@@ -102,6 +102,11 @@ pub const LIGHTS_MIDDLE: f32 = GCOL_W / 2.0;
 pub const LIGHTS_TOP: f32 = 16.0;
 pub const LIGHTS_STEP: f32 = 22.0;
 pub const LIGHTS_H: f32 = LIGHTS_TOP + LIGHTS_STEP * 3.0;
+/// The bar over the page, and the same while the three stand in the column: Rune makes what holds them as high as the place it is told
+/// needs, with as much under a button as over it, and the middle one's makes room for the three. A press out of there reaches none.
+pub const TITLEBAR: rune::Titlebar = rune::Titlebar::new(BAR_H);
+pub const TITLEBAR_COLUMN: rune::Titlebar =
+    TITLEBAR.traffic_lights(LIGHTS_MIDDLE, LIGHTS_TOP + LIGHTS_STEP);
 pub const BAR_GAP: f32 = z(2.0);
 /// The chip of what is in progress and its list: `progress_chip.rs`.
 pub const PROGRESS_CHIP_W: f32 = z(180.0);
