@@ -101,6 +101,8 @@ fn a_project_changes_machine_on_its_own_settings_and_asks_when_workers_are_at_wo
     let (host, mut rt) = on_page(Scenario::MachinesFull);
     let place = |p: &str| format!("set-of-place-oficina-/exemplo/{p}");
     click(&mut rt, "set-open-oficina-/exemplo/proj-a");
+    // A computer that is only in the account is one more place, with no address to type (card MOE-1385).
+    assert!(get(&rt, &format!("{}-estudio", place("proj-a"))).is_some());
     click(&mut rt, &format!("{}-local", place("proj-a")));
     assert_eq!(host.wrote(), [], "it asks first");
     assert!(says(&rt, "4 agentes estão trabalhando. Eles não param"));

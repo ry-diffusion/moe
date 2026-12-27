@@ -444,6 +444,9 @@ impl Drop for Offer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         hold(&self.state).tunnel = None;
+        if self.is_of_account() {
+            moe_host::run_task::remote::set_of_account(Vec::new());
+        }
     }
 }
 
@@ -668,7 +671,10 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
                     if let (Place::Central(central), Some(me), Some(views)) = (&at, me, remote.upgrade().and_then(|r| r.views())) {
                         views.set_door(Some(format!("{}/v/#{me}.", central.address())));
                     }
-                    hold(state).others = machines.into_iter().filter(|m| !m.here).map(Into::into).collect();
+                    let others: Vec<Peer> = machines.into_iter().filter(|m| !m.here).map(Into::into).collect();
+                    // Each of them may run the tasks of a project (ADR 0206).
+                    moe_host::run_task::remote::set_of_account(others.iter().map(|p| (p.name.clone(), p.id.clone())).collect());
+                    hold(state).others = others;
                     continue;
                 }
                 if let (Place::Central(central), Ok(Belongs { account })) = (&at, serde_json::from_str(&text)) {

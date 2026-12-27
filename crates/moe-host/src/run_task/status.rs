@@ -172,7 +172,7 @@ pub fn refresh(now: i64, read_counts: bool) {
     if read_counts {
         CODES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         // A file that does not parse keeps the last names; Settings → Machines says what is wrong with it.
-        if let Ok(hosts) = super::remote::hosts() {
+        if let Ok(hosts) = super::remote::places() {
             super::remote::set_known(hosts.into_keys().collect());
         }
         let mut counts = Vec::new();

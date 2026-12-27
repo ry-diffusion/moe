@@ -27,7 +27,7 @@ Commands:
   bench               benchmark of agent setups
   warm-plugins        compile the bundled plugins into the cache
 
-Moe itself runs these: hold, cargo-shim, tool-shim, task-run, task-attach, task-guard
+Moe itself runs these: hold, cargo-shim, tool-shim, task-run, task-attach, task-guard, task-line
 
 Options:
   -h, --help     print this help

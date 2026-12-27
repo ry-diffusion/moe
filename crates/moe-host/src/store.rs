@@ -190,7 +190,7 @@ pub fn prefill_settings() {
     SETTINGS_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let started = settings_generation();
     if let Some(rows) = read("settings", |db| db.settings_small(SETTING_MAX_LEN)) {
-        let hosts = crate::run_task::remote::hosts().unwrap_or_else(|e| {
+        let hosts = crate::run_task::remote::places().unwrap_or_else(|e| {
             tracing::warn!(error = %e, "the list of machines cannot be read; their worker limits are looked at again on the next start");
             crate::run_task::remote::Hosts::new()
         });

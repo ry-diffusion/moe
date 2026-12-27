@@ -188,10 +188,27 @@ impl Drop for WsClient {
 
 /// Reads the socket this often, so the loop notices a command to send, a stop and a ping due.
 const POLL: Duration = Duration::from_millis(25);
+/// How long one turn of the loop waits for a socket that is full, before it reads again.
+const WRITES_WITHIN: Duration = Duration::from_millis(2);
 const HANDSHAKE_WITHIN: Duration = Duration::from_secs(10);
 const PING_EVERY: Duration = Duration::from_secs(15);
 /// No frame at all for this long (a ping would have been answered): the link is dead.
 const SILENCE: Duration = Duration::from_secs(60);
+
+/// Whether the socket only had no time for it: what it did not take is kept, in order, for the next turn.
+fn is_late(e: &tungstenite::Error) -> bool {
+    use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+    matches!(e, tungstenite::Error::Io(e) if matches!(e.kind(), WouldBlock | TimedOut | Interrupted))
+}
+
+/// Puts it on the socket, or behind what waits there already. True when something waits.
+fn put(ws: &mut Ws, message: Message) -> Result<bool, String> {
+    match ws.send(message) {
+        Ok(()) => Ok(false),
+        Err(e) if is_late(&e) => Ok(true),
+        Err(e) => Err(e.to_string()),
+    }
+}
 
 enum Ended {
     Stopped,
@@ -335,6 +352,9 @@ impl Ctx {
         // Frames of the streams of the connection before went with them.
         while self.to_send.try_recv().is_ok() {}
         let _ = ws.get_ref().set_read_timeout(Some(POLL));
+        // Two that write to each other and read nothing wait for each other: this one goes on reading (card MOE-1385).
+        let _ = ws.get_ref().set_write_timeout(Some(WRITES_WITHIN));
+        let mut behind = false;
         let mut heard = Instant::now();
         let mut pinged = Instant::now();
         loop {
@@ -349,12 +369,12 @@ impl Ctx {
                         let bytes = CommandFrame { v: PROTOCOL, id, command }.to_wire();
                         match bytes {
                             Ok(b) => {
-                                if let Err(e) = ws.send(Message::Binary(b.into())) {
-                                    // Not on the wire for sure: it fails with the rest of what was in flight.
-                                    pending.push(id);
-                                    return Ended::Lost(e.to_string());
-                                }
+                                // On the wire or not, it fails with the rest of what was in flight.
                                 pending.push(id);
+                                match put(&mut ws, Message::Binary(b.into())) {
+                                    Ok(late) => behind |= late,
+                                    Err(e) => return Ended::Lost(e),
+                                }
                             }
                             Err(e) => self.fail(id, &format!("the command did not encode: {e}")),
                         }
@@ -364,15 +384,26 @@ impl Ctx {
                     Err(TryRecvError::Disconnected) => return Ended::Stopped,
                 }
             }
-            while let Ok(frame) = self.to_send.try_recv() {
-                if let Err(e) = ws.send(Message::Binary(frame.encode().into())) {
-                    return Ended::Lost(e.to_string());
+            if behind {
+                match ws.flush() {
+                    Ok(()) => behind = false,
+                    Err(e) if is_late(&e) => {}
+                    Err(e) => return Ended::Lost(e.to_string()),
+                }
+            }
+            // The rest stays where it is until the socket took what it has.
+            while !behind {
+                let Ok(frame) = self.to_send.try_recv() else { break };
+                match put(&mut ws, Message::Binary(frame.encode().into())) {
+                    Ok(late) => behind = late,
+                    Err(e) => return Ended::Lost(e),
                 }
             }
             if pinged.elapsed() >= PING_EVERY {
                 pinged = Instant::now();
-                if let Err(e) = ws.send(Message::Ping(Vec::new().into())) {
-                    return Ended::Lost(e.to_string());
+                match put(&mut ws, Message::Ping(Vec::new().into())) {
+                    Ok(late) => behind |= late,
+                    Err(e) => return Ended::Lost(e),
                 }
             }
             match ws.read() {
@@ -408,7 +439,7 @@ impl Ctx {
                 }
                 Ok(Message::Text(_)) => return Ended::Lost("the host sent a text frame (every frame is binary)".into()),
                 Ok(_) => heard = Instant::now(),
-                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {
+                Err(e) if is_late(&e) => {
                     if heard.elapsed() > SILENCE {
                         return Ended::Lost("the host went silent".into());
                     }

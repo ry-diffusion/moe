@@ -164,6 +164,7 @@ impl Kept {
                 }],
                 problem: None,
                 max_slots: 8,
+                of_account: vec!["estudio".into()],
                 this_computer: ThisComputer {
                     cores: 10,
                     heavy_slots: 1,

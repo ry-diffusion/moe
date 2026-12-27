@@ -29,6 +29,74 @@ pub(crate) fn ssh_program() -> String {
     "ssh".into()
 }
 
+/// How a computer of the account is written where a target of `ssh` goes: `git` and `rsync` read a host in it, and nobody's network has one.
+const ACCOUNT: &str = ".moe-account";
+
+pub fn target_of(id: &str) -> String {
+    format!("c-{id}{ACCOUNT}")
+}
+
+/// The computer of the account this target is.
+pub fn id_of(target: &str) -> Option<&str> {
+    target.strip_prefix("c-")?.strip_suffix(ACCOUNT)
+}
+
+/// What a script starts to run something at `target`, ready for a shell: `ssh`, or this same program over the line of the account.
+fn carrier(ssh: &str, target: &str) -> String {
+    if id_of(target).is_none() {
+        return format!("{} {SSH_OPTIONS}", quote(ssh));
+    }
+    let me = std::env::current_exe().unwrap_or_else(|_| "moe".into());
+    format!("{} task-line", quote(&me.display().to_string()))
+}
+
+/// The other computers of the account: what each is called, and its id.
+static OF_ACCOUNT: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The line of the account says who is on it.
+pub fn set_of_account(all: Vec<(String, String)>) {
+    *OF_ACCOUNT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = all;
+}
+
+/// Everywhere a task may be told to run: the user's list, and the computers of their account that are in it by no other name.
+pub fn places() -> Result<Hosts, String> {
+    let mut all = hosts()?;
+    let of = OF_ACCOUNT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let same: Vec<String> = all.keys().filter_map(|name| host_name(name)).collect();
+    for (name, id) in of.iter().filter(|(name, _)| !same.contains(&plain(name))) {
+        all.entry(name.clone()).or_insert_with(|| target_of(id));
+    }
+    Ok(all)
+}
+
+fn plain(host: &str) -> String {
+    host.trim().trim_end_matches(".local").to_lowercase()
+}
+
+/// Where what a machine calls itself is kept, by its name in the list.
+fn host_names() -> PathBuf {
+    crate::settings::data_dir().join("task-host-names")
+}
+
+/// What a machine of the list calls itself, once a task ran there: the same computer may be in the account under that name.
+fn host_name(name: &str) -> Option<String> {
+    let kept = std::fs::read_to_string(host_names().join(name)).ok()?;
+    Some(plain(&kept)).filter(|n| !n.is_empty())
+}
+
+/// After a task ran on it: asks once what it calls itself.
+pub fn learn_name(name: &str, target: &str) {
+    if id_of(target).is_some() || host_name(name).is_some() || name.contains(['/', '\\']) {
+        return;
+    }
+    if let Ok(said) = ask(&ssh_program(), target, "hostname", Duration::from_secs(15)) {
+        let kept = std::fs::create_dir_all(host_names()).and_then(|()| std::fs::write(host_names().join(name), said.trim()));
+        if let Err(error) = kept {
+            tracing::warn!(%error, name, "what a machine calls itself was not kept");
+        }
+    }
+}
+
 /// The `on` value that forces this machine.
 pub const LOCAL: &str = "local";
 
@@ -172,7 +240,9 @@ pub fn script(ssh: &str, target: &str, top: &Path, sub: &Path, cmd: &str, base: 
             quote(base)
         )
     });
-    let ssh = format!("{} {SSH_OPTIONS}", quote(ssh));
+    let ssh = carrier(ssh, target);
+    // Git asks a program it does not know what it is; this one takes a host and a command.
+    let variant = if id_of(target).is_some() { "GIT_SSH_VARIANT=simple " } else { "" };
     format!(
         r#"set -e
 tmp=$(mktemp -d)
@@ -185,7 +255,7 @@ tree=$(GIT_INDEX_FILE="$tmp/index" git write-tree)
 parent=
 {parent}commit=$(git commit-tree "$tree" $parent -m "moe run_task" </dev/null)
 {ssh} {target} {init} </dev/null
-GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "${{commit}}:refs/moe/run" </dev/null
+{variant}GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "${{commit}}:refs/moe/run" </dev/null
 {ssh} {target} {run}"#,
         target = quote(target),
         init = quote(&format!("git init -q {}", quote(&dir))),
@@ -200,7 +270,7 @@ GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "${{commit}}:refs/
 /// script runs. They come from the folder of the `slot` the run held. Symbolic links are not copied.
 pub fn fetch(ssh: &str, target: &str, top: &Path, slot: usize, outputs: &[String]) -> String {
     let dir = remote_dir(top, slot);
-    let rsh = quote(&format!("{} {SSH_OPTIONS}", quote(ssh)));
+    let rsh = quote(&carrier(ssh, target));
     outputs
         .iter()
         .map(|path| {
@@ -227,7 +297,7 @@ pub fn views(run: &str) -> String {
 /// Brings them here, and removes them there.
 pub fn fetch_views(target: &str, run: &str, to: &Path) {
     let (ssh, there) = (ssh_program(), views(run));
-    let rsh = format!("{} {SSH_OPTIONS}", quote(&ssh));
+    let rsh = carrier(&ssh, target);
     let line = format!("mkdir -p {to} && rsync -rtz -e {} {} {to}/ && {rsh} {} {}", quote(&rsh), quote(&format!("{target}:{there}/")), quote(target), quote(&format!("rm -rf {}", quote(&there))), to = quote(&to.display().to_string()));
     let done = std::process::Command::new("/bin/sh").arg("-c").arg(line).stdin(std::process::Stdio::null()).output();
     match done {

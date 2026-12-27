@@ -369,6 +369,9 @@ fn run(r: &mut Record, also: Option<&Path>) -> i32 {
         super::remote::fetch_views(target, &r.id, &views);
     }
     let ok = status.is_some_and(|s| s.success());
+    if let (Some(host), Some(target)) = (r.remote().filter(|_| ok), &r.target) {
+        super::remote::learn_name(host, target);
+    }
     let _ = writeln!(log, "\n# exit {}", code.map_or_else(|| "signal".to_string(), |c| c.to_string()));
     end(r, if ok { State::Done } else { State::Failed }, code, Some(&text))
 }

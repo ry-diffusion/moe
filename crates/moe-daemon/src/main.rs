@@ -60,6 +60,8 @@ fn main() -> Result<()> {
         Some("task-run") => std::process::exit(moe_host::run_task::runner::main(&args[1..])),
         Some("task-attach") => std::process::exit(moe_host::run_task::runner::attach_main(&args[1..])),
         Some("task-guard") => std::process::exit(moe_host::run_task::guard::hook_main()),
+        #[cfg(unix)]
+        Some("task-line") => std::process::exit(moe_host::run_task::line::main(&args[1..])),
         Some("tool-shim") => std::process::exit(moe_host::run_task::guard::shim_main(&args[1..])),
         Some("browser") => std::process::exit(moe_engine::playwright::run(&args[1..], &std::env::current_dir()?, &moe_db::data_dir())),
         Some("--version" | "-V") => {

@@ -596,6 +596,7 @@ fn replies() -> Vec<Reply> {
             problem: Some(s("line 3 cannot be read")),
             max_slots: 8,
             this_computer: ThisComputer { cores: 10, heavy_slots: 4, max_heavy_slots: 64, gate_slots: 1, max_gate_slots: 4, build_cores: 8 },
+            of_account: vec![s("laptop")],
         }),
         Reply::MachineTest(MachineTest { git: true, cargo: false, free: Some(2_147_483_648) }),
         Reply::MachineSetup(MachineSetup { system: s("Linux x86_64"), steps: vec![SetupStep { step: s("install"), done: true, command: s("moe-daemon devbox add ana@example.com") }] }),

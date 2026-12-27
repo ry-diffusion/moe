@@ -663,6 +663,36 @@ fn closing_the_link_stops_the_command_on_the_host() {
     }
 }
 
+// ---- a computer of the account (card MOE-1385) ----
+
+#[test]
+fn a_computer_of_the_account_is_reached_by_this_program_and_never_by_ssh() {
+    let target = remote::target_of("-aB_9");
+    assert_eq!((remote::id_of(&target), remote::id_of("user@example.com"), remote::id_of("box")), (Some("-aB_9"), None, None));
+    let p = project("account-script", "");
+    let there = remote::script("ssh", &target, &p, Path::new(""), "true", None, 1) + &remote::fetch("ssh", &target, &p, 1, &["out".into()]);
+    assert!(!there.contains("BatchMode") && there.matches("task-line").count() == 4, "{there}");
+    assert!(there.contains("GIT_SSH_VARIANT=simple GIT_SSH_COMMAND="), "{there}");
+    let by_ssh = remote::script("ssh", "user@example.com", &p, Path::new(""), "true", None, 1);
+    assert!(!by_ssh.contains("task-line") && !by_ssh.contains("GIT_SSH_VARIANT"));
+}
+
+/// The devbox was in both lists, as two computers.
+#[test]
+fn a_computer_in_both_lists_is_there_once_with_the_address_the_person_gave() {
+    let dir = crate::settings::data_dir();
+    std::fs::create_dir_all(dir.join("task-host-names")).unwrap();
+    std::fs::write(remote::hosts_path(), "oficina = \"user@example.com\"\n").unwrap();
+    std::fs::write(dir.join("task-host-names/oficina"), "Vps-1.local\n").unwrap();
+    remote::set_of_account(vec![("vps-1".into(), "x1".into()), ("mac".into(), "x2".into())]);
+    let all = remote::places();
+    remote::set_of_account(vec![]);
+    let alone = remote::places();
+    std::fs::remove_file(remote::hosts_path()).unwrap();
+    assert_eq!(all.unwrap().into_iter().collect::<Vec<_>>(), [("mac".into(), remote::target_of("x2")), ("oficina".into(), "user@example.com".into())]);
+    assert_eq!(alone.unwrap().len(), 1, "out of the account");
+}
+
 // ---- more than one slot on a machine (card MOE-1167) ----
 
 #[test]

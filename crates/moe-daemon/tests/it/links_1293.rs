@@ -55,13 +55,13 @@ impl Moe {
         Self { remote, auth, prompt }
     }
 
-    fn pair(&self, scope: Scope, name: &str) -> String {
+    pub fn pair(&self, scope: Scope, name: &str) -> String {
         let (code, _) = self.auth.issue_code(scope).unwrap();
         self.auth.pair(std::net::Ipv4Addr::LOCALHOST.into(), code.expose(), name).unwrap().token.expose().to_string()
     }
 
     /// Puts this Moe on the line of `hub`, and waits until it is there. Its id among the peers.
-    fn joins(&self, hub: &Moe, name: &str) -> String {
+    pub fn joins(&self, hub: &Moe, name: &str) -> String {
         let token = hub.pair(Scope::Control, name);
         self.remote.offer("hub", reach(hub.remote.addr().unwrap(), &token)).unwrap();
         until("the other Moe is on the line", || hub.peer(name).is_some() && self.remote.through().is_some_and(|t| t.linked));

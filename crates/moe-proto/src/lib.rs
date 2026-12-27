@@ -29,6 +29,7 @@ mod model;
 pub mod client;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod forward;
+pub mod exec;
 pub mod mux;
 pub mod pair;
 mod panels;

@@ -15,6 +15,10 @@ pub struct Machines {
     /// The most tasks at once a project may have on a machine.
     pub max_slots: u32,
     pub this_computer: ThisComputer,
+    /// The other computers of the person's account, by name: a project may run its tasks on them too, with no address (ADR 0206). One that is in
+    /// the list is not here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub of_account: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

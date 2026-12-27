@@ -365,10 +365,12 @@ fn place(
     title: &str,
 ) -> Option<El> {
     let (now, working) = lives(s, path)?;
-    if of.machines.is_empty() {
+    let others = of.machines.iter().map(|m| m.name.as_str());
+    let others = others.chain(of.of_account.iter().map(String::as_str));
+    let names = std::iter::once(HERE).chain(others);
+    if names.clone().count() == 1 {
         return None;
     }
-    let names = std::iter::once(HERE).chain(of.machines.iter().map(|m| m.name.as_str()));
     let all = names.map(|n| (n.to_string(), title_of(s, n))).collect();
     let key = format!("set-of-place-{}-{path}", m.machine);
     let to = |machine: String| {

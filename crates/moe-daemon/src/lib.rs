@@ -14,6 +14,8 @@ pub mod auth;
 pub mod browser;
 pub mod cli;
 pub mod design;
+#[cfg(unix)]
+pub mod exec_stream;
 pub mod devbox;
 pub mod limits;
 pub mod links;

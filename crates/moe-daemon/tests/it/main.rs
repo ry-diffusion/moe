@@ -8,6 +8,8 @@ mod devbox_605;
 mod design_1312;
 #[cfg(unix)]
 mod devices_1224;
+#[cfg(unix)]
+mod exec_1385;
 mod links_1293;
 #[cfg(unix)]
 mod machines_1224;

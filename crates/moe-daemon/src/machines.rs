@@ -108,7 +108,9 @@ fn list(remote: &Remote) -> Machines {
         name,
         address,
     };
+    let of_account = remote::places().unwrap_or_default().into_iter().filter(|(_, target)| remote::id_of(target).is_some());
     Machines {
+        of_account: of_account.map(|(name, _)| name).collect(),
         machines: hosts.into_iter().map(info).collect(),
         problem,
         max_slots: n(remote::MAX_SLOTS),

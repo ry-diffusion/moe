@@ -192,7 +192,7 @@ pub struct GateHost {
 impl GateHost {
     fn of(root: &Path) -> Option<Self> {
         let name = super::environment(root)?;
-        let target = crate::run_task::remote::hosts().and_then(|h| h.get(&name).cloned().ok_or_else(|| "a máquina não está mais na lista (Ajustes → Máquinas)".into()));
+        let target = crate::run_task::remote::places().and_then(|h| h.get(&name).cloned().ok_or_else(|| "a máquina não está mais na lista (Ajustes → Máquinas)".into()));
         Some(Self { name, target, ssh: "ssh".into(), base: super::base_branch(root) })
     }
 }

@@ -13,12 +13,16 @@ use std::sync::Arc;
 use moe_host::hub::Hub;
 use moe_host::local::{my_uid, socket_path};
 use moe_host::ownership::Ownership;
+use moe_host::run_task::line::{Came, Line};
+use moe_proto::exec::{EXEC_KIND, EXEC_ON};
+use moe_proto::{ErrorCode, ProtoError};
 
-use crate::auth::Auth;
+use crate::auth::{Actor, Auth};
 use crate::remote::{Remote, RemoteRef};
 use crate::ports::Ports;
 use crate::net::{Acceptor, Config, Role, RootsFn, local_connection};
-use crate::streams::Registry;
+use crate::policy::Scope;
+use crate::streams::{Backend, Builtin, Kinds, Read, Registry};
 
 /// The open channel. Dropping it closes every connection and removes the socket.
 pub struct LocalServer {
@@ -79,6 +83,7 @@ fn serve(owner: &Ownership, hub: &Hub, roots: RootsFn, auth: &Arc<Auth>, uid: u3
     cfg.project_roots = Some(roots);
     cfg.remote = remote;
     cfg.streams.ports = ports;
+    cfg.streams.kinds = Arc::new(Here(cfg.remote.clone()));
     hub.retain_events(cfg.ring);
     let (hub, wake, registry) = (hub.clone(), path.clone(), Arc::new(Registry::default()));
     let acceptor = Acceptor::start(
@@ -90,6 +95,55 @@ fn serve(owner: &Ownership, hub: &Hub, roots: RootsFn, auth: &Arc<Auth>, uid: u3
     )?;
     tracing::info!(path = %path.display(), "local channel open, for this user only");
     Ok(LocalServer { path, made, acceptor: Some(acceptor) })
+}
+
+/// The kinds of the local channel: the ones of every connection, and a command on another computer of the account (ADR 0206).
+struct Here(RemoteRef);
+
+impl Kinds for Here {
+    fn need(&self, kind: &str) -> Option<Scope> {
+        if kind.starts_with(EXEC_ON) { Some(Scope::Control) } else { Builtin.need(kind) }
+    }
+
+    fn open(&self, kind: &str, port: u16) -> Result<Box<dyn Backend>, ProtoError> {
+        Builtin.open(kind, port)
+    }
+
+    fn open_in(&self, kind: &str, port: u16, roots: &[PathBuf]) -> Result<Box<dyn Backend>, ProtoError> {
+        let Some(id) = kind.strip_prefix(EXEC_ON) else { return Builtin.open_in(kind, port, roots) };
+        let remote = self.0.upgrade();
+        let there = remote.as_ref().and_then(|r| r.peers(&Actor::Local).into_iter().find(|p| p.id == id));
+        let there = there.ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "that computer is not in the account"))?;
+        // Whoever reaches this socket may be an agent: it runs nothing on a computer the person gave to no project.
+        if !roots.iter().any(|p| moe_host::orchestra::environment(p).as_ref() == Some(&there.name)) {
+            let why = format!("no project runs its tasks on {}: the person chooses it in the project's settings", there.name);
+            return Err(ProtoError::new(ErrorCode::Forbidden, why));
+        }
+        let to = remote.filter(|_| !there.away).and_then(|r| r.way_to(id));
+        let to = to.ok_or_else(|| ProtoError::new(ErrorCode::NotAvailable, format!("{} is not on now", there.name)))?;
+        Ok(Box::new(There(Line::open(to, EXEC_KIND))))
+    }
+}
+
+/// The stream of the other computer, passed on.
+struct There(Line);
+
+impl Backend for There {
+    fn write(&mut self, data: &[u8]) {
+        self.0.write(data);
+    }
+
+    fn read(&mut self, max: usize) -> Read {
+        match self.0.read(max) {
+            Came::Data(data) => Read::Data(data),
+            Came::Nothing => Read::Idle,
+            Came::Over(why) => Read::Done(why),
+        }
+    }
+
+    fn consumed(&mut self) -> usize {
+        self.0.took()
+    }
 }
 
 /// Removes the socket of a process that is gone. One that answers, or a file that is not a socket, is left alone and is an error.

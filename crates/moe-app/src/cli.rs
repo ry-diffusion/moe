@@ -59,6 +59,9 @@ pub fn subcommand(args: &[String]) -> Option<Result<()>> {
         "task-run" => std::process::exit(moe_host::run_task::runner::main(rest)),
         "task-attach" => std::process::exit(moe_host::run_task::runner::attach_main(rest)),
         "task-guard" => std::process::exit(moe_host::run_task::guard::hook_main()),
+        // In the place of `ssh`, for a computer of the account (ADR 0206).
+        #[cfg(unix)]
+        "task-line" => std::process::exit(moe_host::run_task::line::main(rest)),
         "tool-shim" => std::process::exit(moe_host::run_task::guard::shim_main(rest)),
         "mcp" => {
             init_tracing("info", true);

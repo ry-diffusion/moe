@@ -31,6 +31,9 @@ Envelope {
                     max_gate_slots: 4,
                     build_cores: 8,
                 },
+                of_account: [
+                    "laptop",
+                ],
             },
         ),
     },

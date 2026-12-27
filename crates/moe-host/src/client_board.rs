@@ -450,7 +450,7 @@ fn count(n: i64) -> u32 {
 
 /// The names in the user's list of machines, read off the actor.
 async fn listed_machines() -> Result<Vec<String>, ProtoError> {
-    let hosts = smol::unblock(crate::run_task::remote::hosts).await.map_err(|e| refuse(ErrorCode::Internal, Reason::SystemFailed, e))?;
+    let hosts = smol::unblock(crate::run_task::remote::places).await.map_err(|e| refuse(ErrorCode::Internal, Reason::SystemFailed, e))?;
     Ok(hosts.into_keys().collect())
 }
 

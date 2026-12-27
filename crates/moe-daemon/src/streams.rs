@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use moe_engine::wire::VIEW_KIND;
+use moe_proto::exec::{EXEC_KIND, EXEC_ON, EXEC_WINDOW};
 use moe_proto::wire::StreamFrame;
 use moe_proto::{ErrorCode, Event, ProtoError, StreamOpened};
 
@@ -84,7 +85,7 @@ pub struct Builtin;
 
 impl Kinds for Builtin {
     fn need(&self, kind: &str) -> Option<Scope> {
-        if kind == TERM_KIND {
+        if kind == TERM_KIND || (cfg!(unix) && kind == EXEC_KIND) {
             return Some(Scope::Control);
         }
         #[cfg(any(test, feature = "test-streams"))]
@@ -105,6 +106,10 @@ impl Kinds for Builtin {
     fn open_in(&self, kind: &str, port: u16, roots: &[PathBuf]) -> Result<Box<dyn Backend>, ProtoError> {
         if kind == TERM_KIND {
             return crate::term_stream::open(roots);
+        }
+        #[cfg(unix)]
+        if kind == EXEC_KIND {
+            return Ok(Box::new(crate::exec_stream::Exec::default()));
         }
         self.open(kind, port)
     }
@@ -189,6 +194,8 @@ struct Open {
     /// What the daemon may still send: the client's grants not yet used.
     out_credit: u64,
     next_out_seq: u32,
+    /// The credit its client has when it is all given back.
+    window: u32,
     _permit: Permit,
 }
 
@@ -291,10 +298,11 @@ impl Mux {
         };
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
-        let window = self.cfg.window;
+        let far = name == EXEC_KIND || name.starts_with(EXEC_ON);
+        let window = if far { EXEC_WINDOW } else { self.cfg.window };
         self.streams.insert(
             id,
-            Open { kind: name.to_string(), need, backend, in_left: u64::from(window), to_grant: 0, next_in_seq: 0, out_credit: 0, next_out_seq: 0, _permit: permit },
+            Open { kind: name.to_string(), need, backend, in_left: u64::from(window), to_grant: 0, next_in_seq: 0, out_credit: 0, next_out_seq: 0, window, _permit: permit },
         );
         Ok((StreamOpened { stream: id, window: Some(window) }, name.to_string()))
     }
@@ -381,7 +389,6 @@ impl Mux {
     /// backend consumed, and the streams that ended. A stream without credit costs nothing and delays no other.
     pub fn pump(&mut self) -> Pumped {
         let mut out = Pumped::default();
-        let window = u64::from(self.cfg.window);
         let mut ended = Vec::new();
         for (&id, s) in &mut self.streams {
             for _ in 0..PUMP_CHUNKS {
@@ -405,6 +412,7 @@ impl Mux {
                     }
                 }
             }
+            let window = u64::from(s.window);
             s.to_grant += s.backend.consumed() as u64;
             // In halves, like the client: one credit event per half window consumed, not one per frame.
             if s.to_grant > 0 && (s.to_grant >= (window / 2).max(1) || s.in_left == 0) {

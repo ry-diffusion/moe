@@ -135,7 +135,7 @@ impl Host {
                 if let Some(e) = p.error {
                     text.push_str(&format!("\n(.moe/tasks.toml has an error: {e})"));
                 }
-                match super::remote::hosts() {
+                match super::remote::places() {
                     Ok(h) if h.is_empty() => {}
                     Ok(h) => text.push_str(&format!("\n\nMachines for `on` (listed by the user): {}", h.into_keys().collect::<Vec<_>>().join(", "))),
                     Err(e) => text.push_str(&format!("\n\n({e})")),

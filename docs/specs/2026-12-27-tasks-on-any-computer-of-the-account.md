@@ -18,6 +18,7 @@ A person's computers are in two lists. One is of their account: a Moe that signe
 
 - It gives nobody a new right. Who may control a computer already opens a terminal on it; `exec` asks for the same scope, and an orchestrator or a worker still only reaches the computers its project was given.
 - It does not deploy or migrate anywhere else: those stay on this computer (ADR 0124).
+- A run over this line does not outlive Moe: when Moe starts again here, or the server does, the run fails and says that the line fell. By `ssh` it goes on, as before.
 - It does not find the direct way by itself when both computers are on one network. That is for later.
 
 ## How anybody checks it

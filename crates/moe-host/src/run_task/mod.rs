@@ -16,6 +16,8 @@
 
 pub mod guard;
 pub mod host;
+#[cfg(unix)]
+pub mod line;
 pub mod remote;
 pub mod runner;
 pub mod status;
@@ -141,7 +143,7 @@ fn to_base36(mut n: u128) -> String {
 
 /// Resolves a task and writes its record (queued), without starting anything: [`start`] does both.
 pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Record, StartError> {
-    prepare_with(ask, rules, crate::orchestra::environment(&main_repo(&project_root(&ask.cwd))), remote::hosts)
+    prepare_with(ask, rules, crate::orchestra::environment(&main_repo(&project_root(&ask.cwd))), remote::places)
 }
 
 /// Where a run goes: the machine's name and address (None, None: here; a name with no address: declared, not listed, so here).
