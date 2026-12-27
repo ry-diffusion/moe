@@ -314,6 +314,7 @@ func (s *Server) rename(w http.ResponseWriter, r *http.Request, id string) error
 	if err != nil {
 		return err
 	}
+	defer s.tellWho(id)
 	return s.must(w, "UPDATE accounts SET name = ? WHERE id = ?", name, id)
 }
 
@@ -326,6 +327,7 @@ func (s *Server) nameDevice(w http.ResponseWriter, r *http.Request, mine session
 }
 
 func (s *Server) setPhoto(w http.ResponseWriter, r *http.Request, id string) error {
+	defer s.tellWho(id)
 	if r.Method == http.MethodDelete {
 		return s.must(w, "UPDATE accounts SET photo = NULL, photo_at = NULL WHERE id = ?", id)
 	}

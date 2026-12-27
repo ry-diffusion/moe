@@ -146,6 +146,7 @@ func (s *Server) door(host, web string) http.Handler {
 	on("GET /v1/link", s.link)
 	on("GET /v1/link/{call}", s.answer)
 	on("GET /v1/to/{path...}", s.to)
+	on("GET /v1/view/{id}", s.view)
 
 	in := func(pattern string, h func(http.ResponseWriter, *http.Request, session) error) {
 		on(pattern, func(w http.ResponseWriter, r *http.Request) error {

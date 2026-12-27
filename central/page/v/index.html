@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Moe</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="view.css">
+</head>
+<body>
+<main id="page" class="alone"></main>
+<div id="live" hidden>
+  <div id="stage"><canvas id="screen" tabindex="0"></canvas><div id="points" aria-hidden="true"></div><div id="wait" class="loading" role="status"><span></span></div></div>
+  <footer><ul id="who"></ul><button id="type" class="small"></button></footer>
+  <textarea id="keys" autocapitalize="off" autocomplete="off" spellcheck="false" rows="1"></textarea>
+</div>
+<div id="notice" role="status" aria-live="polite"></div>
+<script type="module" src="view.js"></script>
+</body>
+</html>

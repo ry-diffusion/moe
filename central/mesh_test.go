@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -56,6 +57,7 @@ type moe struct {
 	line      *websocket.Conn
 	asks      chan map[string]any
 	lists     chan []any
+	whose     chan map[string]any
 	ended     chan websocket.CloseError
 }
 
@@ -105,7 +107,7 @@ func (w *town) adds(owner *browser, name string) (id, token string) {
 func (w *town) moe(owner *browser, name string) *moe {
 	w.Helper()
 	id, token := w.adds(owner, name)
-	m := &moe{id: id, token: token, asks: make(chan map[string]any, 8), lists: make(chan []any, 8), ended: make(chan websocket.CloseError, 1)}
+	m := &moe{id: id, token: token, asks: make(chan map[string]any, 8), lists: make(chan []any, 8), whose: make(chan map[string]any, 8), ended: make(chan websocket.CloseError, 1)}
 	m.line, _ = w.dial("/v1/link", "Authorization", "Bearer "+token)
 	if m.line == nil {
 		w.Fatal("no line")
@@ -126,6 +128,8 @@ func (w *town) moe(owner *browser, name string) *moe {
 			_ = json.Unmarshal(b, &said)
 			if list, there := said["machines"].([]any); there {
 				m.lists <- list
+			} else if who, there := said["account"].(map[string]any); there {
+				m.whose <- who
 			} else {
 				m.asks <- said
 			}
@@ -401,4 +405,68 @@ func TestAMachineIsAddedByWhoIsInWhileItAsks(t *testing.T) {
 	if list := w.owner.ask(200, "GET", "/api/me", nil)["machines"].([]any); len(list) != 1 {
 		t.Fatal(list)
 	}
+}
+
+func TestAMachineKnowsWhoseItIs(t *testing.T) {
+	w := port(t)
+	m := w.moe(w.owner, "MacBook")
+	if who := <-m.whose; who["name"] != "owner" {
+		t.Fatal(who)
+	}
+	w.owner.ask(200, "PATCH", "/api/me", map[string]string{"name": "Ana Clara"})
+	if who := <-m.whose; who["name"] != "Ana Clara" {
+		t.Fatal(who)
+	}
+	w.owner.send("PUT", "/api/me/photo", png)
+	if who := <-m.whose; who["photo"] != base64.StdEncoding.EncodeToString(png) {
+		t.Fatal(who)
+	}
+	w.owner.ask(200, "DELETE", "/api/me/photo", nil)
+	if who := <-m.whose; who["photo"] != nil {
+		t.Fatal(who)
+	}
+}
+
+// A guest is in no account: with the link they get to the machine, which rules them, and to nothing else of this server.
+func TestAGuestReachesTheMachineOfTheirLinkAndNothingElse(t *testing.T) {
+	w := port(t)
+	m := w.moe(w.owner, "MacBook")
+	go func() {
+		// It is told that it is a guest, and of no device and no scope.
+		if ask := <-m.asks; ask["guest"] != true || ask["scope"] != nil || ask["device"] != nil {
+			t.Error(ask)
+		} else {
+			m.asks <- ask
+			m.echoes(w)
+		}
+	}()
+	c, status := w.dial("/v1/view/"+m.id, "Origin", at)
+	if c == nil {
+		t.Fatal(status)
+	}
+	says(t, c, "the key")
+	if _, status := w.dial("/v1/view/"+m.id, "Origin", "https://evil.example"); status != 403 {
+		t.Error("a page of somebody else's: ", status)
+	}
+	for _, path := range []string{"/api/machines/asked/x", "/photo/x"} {
+		w.browser().refused(401, "out", "GET", path, nil)
+	}
+	gone, _ := w.dial("/v1/view/nobody", "Origin", at)
+	ends(t, gone, "ended")
+	// The guests of a machine are few, and take no room from its person.
+	all := []*websocket.Conn{c}
+	for len(all) < guestsMost {
+		g, _ := w.dial("/v1/view/"+m.id, "Origin", at)
+		says(t, g, "me too")
+		all = append(all, g)
+	}
+	more, _ := w.dial("/v1/view/"+m.id, "Origin", at)
+	ends(t, more, "away")
+	mine, status := w.dial("/v1/to/"+m.id, "Cookie", w.owner.cookie(), "Origin", at)
+	if mine == nil {
+		t.Fatal(status)
+	}
+	says(t, mine, "my own machine")
+	w.owner.ask(200, "DELETE", "/api/machines/"+m.id, nil)
+	ends(t, all[0], "revoked")
 }

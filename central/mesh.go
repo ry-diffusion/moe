@@ -25,6 +25,7 @@ const (
 	answerIn    = 10 * time.Second
 	messageMost = 1<<20 + 1
 	openMost    = 32
+	guestsMost  = 16
 )
 
 type machine struct {
@@ -43,9 +44,10 @@ type call struct {
 	back    chan *websocket.Conn
 }
 
-// pass is a device on a Moe.
+// pass is a device on a Moe, or a guest: someone who is in no account and has a link of a view of it.
 type pass struct {
 	session, account, machine string
+	guest                     bool
 	stop                      context.CancelCauseFunc
 }
 
@@ -264,6 +266,26 @@ func (s *Server) tell(account string) {
 	}
 }
 
+// tellWho says to the machines of the account that are on whose they are, which is what each shows in its window: the name, and the photo as it is.
+func (s *Server) tellWho(account string) {
+	var name string
+	var photo []byte
+	if s.db.QueryRow("SELECT name, photo FROM accounts WHERE id = ?", account).Scan(&name, &photo) != nil {
+		return
+	}
+	list, err := s.machines(account)
+	if err != nil {
+		return
+	}
+	s.mesh.mu.Lock()
+	defer s.mesh.mu.Unlock()
+	for _, p := range list {
+		if l := s.mesh.lines[p.ID]; l != nil {
+			l.tell(map[string]any{"account": map[string]any{"name": name, "photo": photo}})
+		}
+	}
+}
+
 // tell never waits: a line that does not read is one that fell.
 func (l *line) tell(what any) bool {
 	select {
@@ -323,6 +345,7 @@ func (s *Server) link(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.seen(is)
 	s.tell(is.account)
+	s.tellWho(is.account)
 
 	go func() {
 		// What a line says back is only that it is there.
@@ -421,69 +444,129 @@ func (s *Server) to(w http.ResponseWriter, r *http.Request) error {
 		return no{http.StatusNotFound, "gone"}
 	}
 
+	p := &pass{session: who.id, account: who.account, machine: id}
+	c, err := s.call(r, p, map[string]any{"device": who.id, "name": name, "scope": "control"}, func() error {
+		// It was taken off while it asked.
+		_, _, err := s.caller(r)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	defer c.close()
+	here, err := accept(w, r)
+	if err != nil {
+		c.there.CloseNow()
+		return nil
+	}
+	c.join(here)
+	return nil
+}
+
+// view opens a view for who has its link. This server does not know which links are good, and does not read the key: that is the first thing the
+// guest says to the Moe, which rules it. What is known here is that the machine is there, and that few come at once.
+func (s *Server) view(w http.ResponseWriter, r *http.Request) error {
+	here, err := accept(w, r)
+	if err != nil {
+		return nil
+	}
+	defer here.CloseNow()
+	p := &pass{machine: r.PathValue("id"), guest: true}
+	err = s.db.QueryRow("SELECT account FROM machines WHERE id = ?", p.machine).Scan(&p.account)
+	if errors.Is(err, sql.ErrNoRows) {
+		here.Close(websocket.StatusPolicyViolation, "ended")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// A page is told why by the end of its socket: of a refusal before it, it hears nothing.
+	c, err := s.call(r, p, map[string]any{"guest": true}, func() error { return nil })
+	if err != nil {
+		here.Close(websocket.StatusTryAgainLater, "away")
+		return nil
+	}
+	defer c.close()
+	c.join(here)
+	return nil
+}
+
+// called is a Moe that dialled back for a pass.
+type called struct {
+	there *websocket.Conn
+	ctx   context.Context
+	stop  context.CancelCauseFunc
+	close func()
+}
+
+// call asks the machine of p to dial back, and tells it for whom. `still` is asked once p can be cut.
+func (s *Server) call(r *http.Request, p *pass, whom map[string]any, still func() error) (*called, error) {
 	ctx, stop := context.WithCancelCause(context.WithoutCancel(r.Context()))
-	defer stop(nil)
-	p := &pass{who.id, who.account, id, stop}
-	made := call{id, make(chan *websocket.Conn, 1)}
+	p.stop = stop
+	made := call{p.machine, make(chan *websocket.Conn, 1)}
 	s.mesh.mu.Lock()
-	l := s.mesh.lines[id]
-	open := 0
+	l := s.mesh.lines[p.machine]
+	open, most := 0, openMost
+	if p.guest {
+		most = guestsMost
+	}
 	for other := range s.mesh.passes {
-		if other.account == who.account {
+		if other.guest == p.guest && other.account == p.account {
 			open++
 		}
 	}
-	if l == nil || open >= openMost {
+	if l == nil || open >= most {
 		s.mesh.mu.Unlock()
-		return no{http.StatusServiceUnavailable, "away"}
+		stop(nil)
+		return nil, no{http.StatusServiceUnavailable, "away"}
 	}
 	s.mesh.last++
 	n := s.mesh.last
 	s.mesh.calls[n], s.mesh.passes[p] = made, true
-	told := l.tell(map[string]any{"open": n, "device": who.id, "name": name, "scope": "control"})
+	whom["open"] = n
+	told := l.tell(whom)
 	s.mesh.mu.Unlock()
-	defer func() {
+	c := &called{ctx: ctx, stop: stop, close: func() {
 		s.mesh.mu.Lock()
 		delete(s.mesh.calls, n)
 		delete(s.mesh.passes, p)
 		s.mesh.mu.Unlock()
+		stop(nil)
 		// It may have come at the very end.
 		select {
 		case late := <-made.back:
 			late.CloseNow()
 		default:
 		}
-	}()
-	// It was taken off while it asked.
-	if _, _, err := s.caller(r); err != nil {
-		return err
+	}}
+	if err := still(); err != nil {
+		c.close()
+		return nil, err
 	}
-
-	var there *websocket.Conn
 	select {
-	case there = <-made.back:
+	case c.there = <-made.back:
 	case <-time.After(answerIn):
 	case <-r.Context().Done():
 	case <-ctx.Done():
 	}
-	if !told || there == nil {
-		return no{http.StatusServiceUnavailable, "away"}
+	if !told || c.there == nil {
+		c.close()
+		return nil, no{http.StatusServiceUnavailable, "away"}
 	}
-	here, err := accept(w, r)
-	if err != nil {
-		there.CloseNow()
-		return nil
-	}
+	return c, nil
+}
+
+// join passes what the two say until one of them ends it, or it is cut.
+func (c *called) join(here *websocket.Conn) {
 	var both sync.WaitGroup
-	both.Go(func() { stop(pour(here, there)) })
-	both.Go(func() { stop(pour(there, here)) })
-	<-ctx.Done()
+	both.Go(func() { c.stop(pour(here, c.there)) })
+	both.Go(func() { c.stop(pour(c.there, here)) })
+	<-c.ctx.Done()
 	var ends sync.WaitGroup
-	ends.Go(func() { end(here, ctx) })
-	ends.Go(func() { end(there, ctx) })
+	ends.Go(func() { end(here, c.ctx) })
+	ends.Go(func() { end(c.there, c.ctx) })
 	ends.Wait()
 	both.Wait()
-	return nil
 }
 
 // caller is the device that asks, or the machine.

@@ -1,0 +1,250 @@
+/** A view of somebody's Moe, seen and touched by a link (`crates/moe-daemon/src/views/shares.rs`). The key is after the `#`, which no server is sent. */
+
+const PT = {
+  title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", name: "Seu nome", enter: "Entrar",
+  owner: "Dono", you: "Você", keys: "Teclado", screen: "Tela compartilhada", again: "Sem conexão. Tentando de novo…", back: "De volta.",
+  ended: "Este convite acabou", endedWhy: "Quem compartilhou encerrou, ou passaram as 24 horas. Peça um link novo.",
+  full: "A tela está cheia", fullWhy: "Já tem gente demais nela agora. Tente de novo daqui a pouco.", away: "O computador está desligado", awayWhy: "Quem compartilhou precisa estar com o Moe aberto. Tente de novo daqui a pouco.",
+  what: "Este link está incompleto", whatWhy: "Copie o endereço inteiro, até a última letra, e abra de novo.", retry: "Tentar de novo",
+};
+const EN = {
+  title: "You are invited", why: "Somebody shared a screen with you. You can watch it live, touch it and type in it, together with whoever is there.", name: "Your name", enter: "Come in",
+  owner: "Owner", you: "You", keys: "Keyboard", screen: "Shared screen", again: "No connection. Trying again…", back: "Back again.",
+  ended: "This invite is over", endedWhy: "Whoever shared it ended it, or its 24 hours went by. Ask for a new link.",
+  full: "The screen is full", fullWhy: "There are too many people in it now. Try again in a while.", away: "The computer is off", awayWhy: "Whoever shared it has to have Moe open. Try again in a while.",
+  what: "This link is not complete", whatWhy: "Copy the whole address, to its last letter, and open it again.", retry: "Try again",
+};
+const pt = navigator.language.toLowerCase().startsWith("pt");
+const T = pt ? PT : EN;
+document.documentElement.lang = pt ? "pt-BR" : "en";
+
+const $ = (id) => document.getElementById(id);
+const [page, live, stage, screen, points, wait, who, type, keys, notice] = ["page", "live", "stage", "screen", "points", "wait", "who", "type", "keys", "notice"].map($);
+/** Of each one in the view, by their number: the same in Moe (`moe_kit::beside::GUESTS`). */
+const COLOURS = ["#ff7b52", "#3ddbd9", "#be95ff", "#42be65", "#ff7eb6", "#f1c21b", "#78a9ff", "#d4bbff", "#08bdba"];
+const ARROW = "M220.49,207.8,207.8,220.49a12,12,0,0,1-17,0l-56.57-56.57L115,214.08l-.13.33A15.84,15.84,0,0,1,100.26,224l-.78,0a15.82,15.82,0,0,1-14.41-11L32.8,52.92A15.95,15.95,0,0,1,52.92,32.8L213,85.07a16,16,0,0,1,1.41,29.8l-.33.13-50.16,19.27,56.57,56.56A12,12,0,0,1,220.49,207.8Z";
+
+let name = "";
+let me = 0;
+let socket;
+/** The page's size in its own points, which is what a touch is said in. */
+let size = [0, 0];
+let others = [];
+let tries = 0;
+
+function h(tag, props = {}, ...inside) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v);
+  e.append(...inside);
+  return e;
+}
+
+function alone(title, why, ...inside) {
+  live.hidden = true;
+  page.hidden = false;
+  page.replaceChildren(h("div", { class: "hero" }, h("img", { src: "/icon.png", alt: "" }), h("h1", {}, title), h("p", {}, why)), ...inside);
+}
+
+const over = (word) => alone(T[word], T[`${word}Why`], ...(word === "ended" || word === "what" ? [] : [h("div", { class: "stack" }, h("button", { class: "first", onclick: () => enter() }, T.retry))]));
+
+function hello() {
+  const field = h("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: "", value: localStorage.guest ?? "" });
+  const go = (e) => {
+    e.preventDefault();
+    name = localStorage.guest = field.value.trim();
+    if (name) enter();
+  };
+  alone(T.title, T.why, h("form", { class: "stack", onsubmit: go }, h("label", {}, T.name, field), h("button", { class: "first" }, T.enter)));
+  field.focus();
+}
+
+function enter() {
+  page.hidden = true;
+  live.hidden = false;
+  wait.hidden = false;
+  tries = 0;
+  connect();
+}
+
+// ---- the line -------------------------------------------------------------------------------------------------------------------
+
+const say = (what) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(what));
+
+function connect() {
+  const [machine, key] = location.hash.slice(1).split(".");
+  if (!machine || !key) return over("what");
+  const mine = (socket = new WebSocket(`${location.protocol === "http:" ? "ws" : "wss"}://${location.host}/v1/view/${encodeURIComponent(machine)}`));
+  mine.binaryType = "arraybuffer";
+  mine.onopen = () => {
+    say({ key, name });
+    room();
+  };
+  mine.onmessage = ({ data }) => (typeof data === "string" ? told(JSON.parse(data)) : picture(data));
+  mine.onclose = ({ reason }) => {
+    if (mine !== socket) return;
+    if (["ended", "full", "what"].includes(reason)) return over(reason);
+    // The first time, somebody has to be told that nobody is there; later it is a line that fell.
+    if (++tries > 5) return over("away");
+    notice.textContent = T.again;
+    setTimeout(connect, Math.min(1000 * 2 ** tries, 8000));
+  };
+}
+
+function told(said) {
+  if (said.you !== undefined) {
+    me = said.you;
+    if (said.title) document.title = said.title;
+    if (tries && notice.textContent) {
+      notice.textContent = T.back;
+      setTimeout(() => (notice.textContent = ""), 2000);
+    }
+    tries = 0;
+  }
+  if (said.who) {
+    others = said.who;
+    size = said.size;
+    draw();
+  }
+}
+
+const label = (w) => w.name || (w.n === 0 ? T.owner : "?");
+
+function draw() {
+  who.replaceChildren(...[{ n: me, name: `${name} (${T.you.toLowerCase()})` }, ...others].map((w) => {
+    const li = h("li", {}, label(w));
+    li.style.setProperty("--who", COLOURS[w.n % COLOURS.length]);
+    return li;
+  }));
+  place();
+}
+
+/** The pointers are kept from one time to the next, so that each goes to its new place and does not jump there. */
+function place() {
+  const here = new Set();
+  const { left, top, width, height } = screen.getBoundingClientRect();
+  const from = stage.getBoundingClientRect();
+  for (const w of others) {
+    if (!w.at || !size[0]) continue;
+    const id = `point-${w.n}`;
+    here.add(id);
+    let e = $(id);
+    if (!e) {
+      e = h("div", { id, class: "point" });
+      e.innerHTML = `<svg viewBox="0 0 256 256" fill="currentColor"><path d="${ARROW}"/></svg>`;
+      e.append(h("b", {}, label(w)));
+      e.style.setProperty("--who", COLOURS[w.n % COLOURS.length]);
+      points.append(e);
+    }
+    e.lastChild.textContent = label(w);
+    e.style.transform = `translate(${left - from.left + (w.at[0] / size[0]) * width}px, ${top - from.top + (w.at[1] / size[1]) * height}px)`;
+  }
+  for (const e of [...points.children]) if (!here.has(e.id)) e.remove();
+}
+
+const pen = screen.getContext("2d");
+async function picture(data) {
+  const head = new DataView(data);
+  const image = await createImageBitmap(new Blob([new Uint8Array(data, 8)], { type: "image/jpeg" })).catch(() => null);
+  if (image) {
+    size = [head.getUint16(4, true), head.getUint16(6, true)];
+    if (screen.width !== image.width || screen.height !== image.height) [screen.width, screen.height] = [image.width, image.height];
+    pen.drawImage(image, 0, 0);
+    image.close();
+    wait.hidden = true;
+    place();
+  }
+  // Nobody looks at a page that is hidden: it asks for no more until it is back.
+  if (document.hidden) await new Promise((go) => document.addEventListener("visibilitychange", go, { once: true }));
+  say("Got");
+}
+
+const room = () => say({ Room: { width: Math.round(stage.clientWidth), height: Math.round(stage.clientHeight), scale: devicePixelRatio } });
+new ResizeObserver(() => { room(); place(); }).observe(stage);
+setInterval(() => say("Here"), 20000);
+
+// ---- the hand -------------------------------------------------------------------------------------------------------------------
+
+const NAMES = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+const input = (what) => say({ Input: what });
+
+function at(e) {
+  const { left, top, width, height } = screen.getBoundingClientRect();
+  const inside = (v, most) => Math.min(Math.max(v, 0), most);
+  return { x: inside(((e.clientX - left) / width) * size[0], size[0]), y: inside(((e.clientY - top) / height) * size[1], size[1]) };
+}
+
+let next;
+/** The newest place, once for each frame of the screen. */
+function move(e) {
+  if (!next) requestAnimationFrame(() => { input({ Move: next }); next = null; });
+  next = at(e);
+}
+
+let finger;
+screen.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  screen.setPointerCapture(e.pointerId);
+  screen.focus({ preventScroll: true });
+  if (e.pointerType === "mouse") return input({ Down: at(e) });
+  finger = { ...at(e), id: e.pointerId, far: false, from: [e.clientX, e.clientY] };
+});
+screen.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "mouse") return move(e);
+  if (finger?.id !== e.pointerId) return;
+  // A finger that goes far enough scrolls, as on any page; one that stayed is a press.
+  if (!finger.far && Math.hypot(e.clientX - finger.from[0], e.clientY - finger.from[1]) < 8) return;
+  const now = at(e);
+  input({ Wheel: { ...now, dx: finger.x - now.x, dy: finger.y - now.y } });
+  Object.assign(finger, now, { far: true });
+});
+const lift = (e) => {
+  if (e.pointerType === "mouse") return e.button === 0 && input({ Up: at(e) });
+  if (finger?.id === e.pointerId && !finger.far && e.type === "pointerup") {
+    input({ Down: at(e) });
+    input({ Up: at(e) });
+  }
+  finger = null;
+};
+screen.addEventListener("pointerup", lift);
+screen.addEventListener("pointercancel", lift);
+screen.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const by = e.deltaMode === 1 ? 16 : 1;
+  input({ Wheel: { ...at(e), dx: e.deltaX * by, dy: e.deltaY * by } });
+}, { passive: false });
+screen.addEventListener("contextmenu", (e) => e.preventDefault());
+
+screen.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.isComposing) return;
+  if (NAMES.includes(e.key)) input({ Key: e.key });
+  else if ([...e.key].length === 1) input({ Text: e.key });
+  else return;
+  e.preventDefault();
+});
+screen.addEventListener("paste", (e) => {
+  const words = e.clipboardData?.getData("text/plain");
+  if (words) input({ Text: words.slice(0, 1000) });
+});
+
+// The keyboard of a phone writes in a field and says little of its keys: what is in it goes to the page, and it stays with one letter to erase.
+const KEPT = "\u200b";
+type.addEventListener("click", () => { keys.value = KEPT; keys.focus({ preventScroll: true }); });
+keys.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== "Tab") return;
+  e.preventDefault();
+  input({ Key: e.key });
+});
+const typed = () => {
+  const words = keys.value.replace(KEPT, "");
+  if (words) input({ Text: words });
+  else if (!keys.value) input({ Key: "Backspace" });
+  keys.value = KEPT;
+};
+keys.addEventListener("input", (e) => { if (!e.isComposing) typed(); });
+keys.addEventListener("compositionend", typed);
+
+type.textContent = T.keys;
+screen.setAttribute("aria-label", T.screen);
+wait.setAttribute("aria-label", T.screen);
+screen.setAttribute("role", "application");
+location.hash.includes(".") ? hello() : over("what");
