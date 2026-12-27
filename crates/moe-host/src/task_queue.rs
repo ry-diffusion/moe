@@ -53,7 +53,16 @@ pub fn base() -> PathBuf {
     let name = format!("moe-queues-{}", user_id());
     let tmp = std::env::temp_dir();
     let tmp = if tmp.to_string_lossy().chars().any(char::is_whitespace) { PathBuf::from("/tmp") } else { tmp };
-    tmp.join(name)
+    let dir = tmp.join(name);
+    // The number of a process comes back: what a test of another day left under it is not this one's.
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        static FRESH: std::sync::Once = std::sync::Once::new();
+        FRESH.call_once(|| {
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+    dir
 }
 
 /// Creates `dir` (the [`base`]) as a private directory of this user, or checks that the one already there is: a real directory, not a
@@ -586,6 +595,16 @@ pub const POLL: Duration = if cfg!(test) { Duration::from_millis(10) } else { Du
 
 #[cfg(test)]
 mod tests {
+    /// The number of a process comes back on a Mac, and with it the tasks a test of another day left (2026-12-27).
+    #[test]
+    fn a_test_starts_with_nothing_of_the_process_that_had_its_number() {
+        let left = std::env::temp_dir().join(format!("moe-queues-test-{}", std::process::id())).join("tasks/old");
+        std::fs::create_dir_all(&left).unwrap();
+        assert!(left.starts_with(base()) && !left.exists());
+        std::fs::create_dir_all(&left).unwrap();
+        assert!(base().join("tasks/old").exists(), "only once");
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_base_must_be_private_to_the_user() {
