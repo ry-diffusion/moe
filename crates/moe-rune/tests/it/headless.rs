@@ -453,7 +453,7 @@ fn every_state_is_drawn(of: &str) {
         ("thinking", "3", "thinking"),
         ("thinking-long", "3", "\"thinking\" + 1h01m"),
         ("starting", "3", "Iniciando Claude Code… + 1h01m"),
-        ("queue", "3", "Entrando no turno"),
+        ("queue", "3", "Entra depois deste passo"),
         (
             "group",
             "3",

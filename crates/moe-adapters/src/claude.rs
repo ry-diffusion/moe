@@ -944,6 +944,14 @@ impl Translate {
                 if !t.steers.is_empty() {
                     // The CLI runs the late steer next; the prompt ends with that turn.
                     tracing::info!(pending = t.steers.len(), "turn ended before a steer was read; waiting for its turn");
+                    // Its echo only comes when that turn begins, up to half a minute later: Moe shows it as
+                    // taken now. One the person is changing is left alone: it may still be withdrawn.
+                    let Turn { steers, changes, .. } = &mut *t;
+                    let mut taken: Vec<u64> = steers.iter_mut().filter(|(uuid, _)| !changes.values().any(|(u, ..)| u == *uuid)).filter_map(|(_, s)| s.message.take()).collect();
+                    taken.sort_unstable();
+                    for message in taken {
+                        self.up(json!({"sessionUpdate": "_moe_steer_taken", "messageId": message}));
+                    }
                 }
                 // Callbacks and pipe writes run after the guard drops (they may re-enter the adapter).
                 let finished = t.take_finish();
@@ -1523,6 +1531,36 @@ mod tests {
         std::thread::spawn(move || c.cancel());
         assert_eq!(rx2.recv_timeout(std::time::Duration::from_secs(10)).expect("change reply re-entering the adapter deadlocked").unwrap()["applied"], false);
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("done re-entering cancel deadlocked").unwrap()["stopReason"], "cancelled");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_message_the_turn_ended_before_is_taken_at_once_and_only_once() {
+        let file = std::env::temp_dir().join(format!("moe-late-steer-{}.jsonl", std::process::id()));
+        let claude = Arc::new(claude_writing_to(&file));
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let mut t = claude.turn.lock().unwrap();
+            t.done = Some(Box::new(move |r| tx.send(r).unwrap()));
+            for (uuid, message) in [("late", 1), ("being-changed", 2)] {
+                t.steers.insert(uuid.into(), Steer { message: Some(message), blocks: vec![] });
+            }
+            t.changes.insert("r".into(), ("being-changed".into(), false, Box::new(|_| {})));
+        }
+        let left = |uuid: &str| claude.turn.lock().unwrap().steers.get(uuid).map(|s| s.message);
+        let mut st = Translate { acp: Acp::new(), sid: "s".into(), cwd: std::env::temp_dir(), guard: false, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, compacted: false, cache_ttl_secs: None };
+        let result = json!({"type": "result", "subtype": "success", "usage": {}});
+        st.on(&claude, &result);
+        assert_eq!(left("late"), Some(None), "told to Moe, and still waited for");
+        assert_eq!(left("being-changed"), Some(Some(2)), "it can still be withdrawn");
+        assert!(rx.try_recv().is_err(), "the prompt ends with the turn of the late message");
+        for uuid in ["late", "being-changed"] {
+            st.on(&claude, &json!({"type": "user", "uuid": uuid, "message": {"content": []}}));
+            assert_eq!(left(uuid), None);
+        }
+        st.on(&claude, &result);
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap()["stopReason"], "end_turn");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

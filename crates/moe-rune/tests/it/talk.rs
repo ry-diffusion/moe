@@ -414,7 +414,7 @@ fn what_the_orchestrator_suggests_is_sent_from_its_row_and_only_once() {
 fn what_waits_for_the_agent_is_under_the_last_item_and_can_be_sent_or_deleted() {
     let host = TestHost::new(Scenario::Queue);
     let mut rt = opened(&host, ITEMS, 800.0);
-    says(&rt, &["Use a cor nova.", "Entrando no turno", "Na fila"]);
+    says(&rt, &["Use a cor nova.", "Entra depois deste passo", "Na fila"]);
     says(
         &rt,
         &[
