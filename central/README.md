@@ -1,0 +1,21 @@
+# The central server
+
+One account for a person's Moes: signing in, their devices, and the owner's panel. What it is for, and what it does not do: [the spec](../docs/specs/2026-12-27-a-central-server.md).
+
+It is one Go program with its store in one SQLite file. The page (`page/`) is inside it.
+
+```sh
+go test -race ./...
+MOE_ADDRESS=http://localhost:8787 MOE_SETUP=ANYTHINGYOULIKE go run .
+```
+
+| Variable | What it is |
+|---|---|
+| `MOE_ADDRESS` | The address people open: `https://` and the host, nothing after it. Any other host gets a 404. |
+| `MOE_SETUP` | The code of the first account, which is the owner's. It opens nothing after that. |
+| `GITHUB_ID`, `GITHUB_SECRET` | An OAuth app of GitHub whose callback is `<address>/back/github`. Without both, the button is not there. |
+| `GOOGLE_ID`, `GOOGLE_SECRET` | The same at Google, with `<address>/back/google`. |
+| `MOE_DATA` | The folder of the store. On Railway it is the volume, and it does not start without one. |
+| `PORT` | 8787 when it is not said. |
+
+HTTPS ends before it: put it behind something that gives a certificate. On Railway, one service with this folder, one volume, one custom domain, and Serverless off.

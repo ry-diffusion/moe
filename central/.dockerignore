@@ -1,0 +1,4 @@
+data
+*.md
+*_test.go
+.env*
