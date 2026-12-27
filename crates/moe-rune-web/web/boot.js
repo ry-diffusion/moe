@@ -54,9 +54,30 @@ async function renews() {
   if (now && !import.meta.url.endsWith(now)) location.reload();
 }
 
+// The bar of glass over the keyboard of an iPhone (Safari 26 on) has room of its own over it. With `resizes-content` the page ends above that
+// room, and nothing can be drawn there; without it the page keeps its height and Moe is told how much is covered (`keyboard_air`, MOE-1367).
+// What the phone says once the keyboard is up goes to the server's log, as in `fits`.
+function keyboard() {
+  const agent = navigator.userAgent ?? "";
+  if (!agent.includes("iPhone") || !(Number(agent.match(/Version\/(\d+)/)?.[1]) >= 26)) return;
+  const meta = document.querySelector("meta[name=viewport]");
+  meta.content = meta.content.replace(/,? *interactive-widget=[a-z-]+/, "");
+  const view = window.visualViewport;
+  let said = false, after = 0;
+  view?.addEventListener("resize", () => {
+    clearTimeout(after);
+    after = setTimeout(() => {
+      if (said || screen.height - view.height < 200) return;
+      said = true;
+      fetch(`/assets/screen/keyboard-in${innerHeight}-seen${Math.round(view.height)}-top${Math.round(view.offsetTop)}`).catch(() => {});
+    }, 600);
+  });
+}
+
 async function open() {
   // The size of the page is worth less than the page.
   fits().catch((e) => console.error(e));
+  try { keyboard(); } catch (e) { console.error(e); }
   document.addEventListener("visibilitychange", renews);
   const { default: init, start } = await import("/assets/__GLUE__");
   // The entries of a page that was loaded before are not of this one.

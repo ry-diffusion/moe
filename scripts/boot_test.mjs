@@ -42,3 +42,23 @@ test("a phone where it cannot be tried opens it too", async () => {
   assert.deepEqual(opened, OPEN);
   assert.equal(errors.length, 1);
 });
+
+test("only an iPhone with the bar of glass keeps the page whole under the keyboard, and says once what it covers", async () => {
+  const start = async (userAgent) => {
+    const meta = { content: "width=device-width, viewport-fit=cover, interactive-widget=resizes-content" };
+    const heard = [], view = { height: 476, offsetTop: 0, addEventListener: (_, f) => heard.push(f) };
+    const document = { cookie: "moe_csrf=1", visibilityState: "visible", documentElement: { style: {}, getBoundingClientRect: () => ({ height: 912 }) }, body: { style: {} }, getElementById: () => ({ remove() {} }), querySelector: () => meta, addEventListener() {} };
+    const { opened, errors } = await starts({ document, navigator: { userAgent }, window: { visualViewport: view }, clearTimeout() {} });
+    assert.deepEqual(opened, OPEN);
+    assert.deepEqual(errors, []);
+    return { content: meta.content, heard };
+  };
+  const glass = await start("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Version/27.3.1 Mobile/15E148 Safari/604.1");
+  assert.equal(glass.content, "width=device-width, viewport-fit=cover");
+  assert.equal(glass.heard.length, 1);
+  for (const other of ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) Version/18.6 Mobile/15E148", "Mozilla/5.0 (Linux; Android 16) Chrome/140 Mobile"]) {
+    const { content, heard } = await start(other);
+    assert.match(content, /interactive-widget=resizes-content/);
+    assert.equal(heard.length, 0);
+  }
+});
