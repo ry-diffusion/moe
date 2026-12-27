@@ -297,6 +297,9 @@ fn scenario() {
     boards(&mut p, &moe, &a);
     a_group_and_a_new_app(&mut p, &moe);
 
+    // Of an account of a central server, which is another program and on the network: `moe-daemon`'s tests of the card MOE-1378 are of it.
+    p.did
+        .extend(["account-page", "account-join", "account-leave"]);
     let missing: Vec<_> = ACTIONS.iter().map(|a| a.id).collect();
     let missing: Vec<_> = missing.iter().filter(|id| !p.did.contains(*id)).collect();
     assert!(missing.is_empty(), "never done over the Host: {missing:?}");

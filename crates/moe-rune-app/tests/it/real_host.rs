@@ -192,7 +192,8 @@ fn scenario() {
     let written = rt.state.model.draft().map(|d| d.text.text.clone());
     assert_eq!(written.as_deref(), Some("olá, à ação"));
     rt.click("composer-machine");
-    until(&mut rt, "Não foi possível ler as máquinas");
+    // What this device may not read of the project's tasks is not said there, and the computers are.
+    until(&mut rt, "machine-set");
     rt.key(rune::KeyEvent::from(rune::Key::Escape));
     // Neither the model nor the mode is offered to it.
     assert!(!shown(&rt).contains("composer-mode"));
