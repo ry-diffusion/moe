@@ -17,30 +17,58 @@ async function pair() {
   location.replace("/pair");
 }
 
-// On an installed iPhone page, WebKit can leave one or both safe areas out of the viewport height
-// even when the page starts behind the clock. Check both the canvas viewport and Rune's 100lvh probe.
+// What a keyboard takes is more than this, and what an iPhone leaves out of an installed page is less.
+const KEYBOARD = 120;
+let probe, settled;
+
+// An installed page on an iPhone starts behind the clock and is told it is as tall as the screen without it: a strip is left at the foot. The
+// height is then the one of the screen, but with a keyboard up, which Rune sees to.
 function whole() {
   const root = document.documentElement;
-  if (navigator.standalone !== true || innerHeight <= innerWidth) {
-    root.classList.remove("short");
-    return;
-  }
-  const probe = document.body.appendChild(document.createElement("div"));
-  probe.className = "inset";
-  const style = getComputedStyle(probe);
-  const top = parseFloat(style.paddingTop);
-  const bottom = parseFloat(style.paddingBottom);
+  const { paddingTop, paddingBottom } = getComputedStyle(probe);
+  const [top, bottom] = [paddingTop, paddingBottom].map(parseFloat);
+  const seen = window.visualViewport;
+  const typing = seen && seen.scale < 1.01 && innerHeight - seen.height > KEYBOARD;
   const lacks = screen.height - Math.min(innerHeight, probe.offsetHeight || innerHeight);
-  probe.remove();
-  // A taller gap can be the keyboard. Leave that to Rune's visual viewport handling.
-  const short = top > 0 && [top, bottom, top + bottom].some((inset) => inset > 0 && Math.abs(lacks - inset) < 4);
+  const short = navigator.standalone === true && innerHeight > innerWidth && top > 0 && lacks > 0 && lacks < KEYBOARD && !typing;
   root.style.setProperty("--full", `${screen.height}px`);
   root.classList.toggle("short", short);
+  return `${screen.width}x${screen.height}-in${innerHeight}-lvh${probe.offsetHeight}-vv${Math.round(seen?.height ?? 0)}-t${top}-b${bottom}-app${navigator.standalone}-short${short}`;
+}
+
+// The iPhone says its insets some time after the page starts, and the height some time after the keyboard goes, with no event of its own: so it
+// is measured at each thing that may change it, and once more when that is over.
+function measures() {
+  probe = document.body.appendChild(document.createElement("div"));
+  probe.className = "inset";
+  let told;
+  const again = () => {
+    whole();
+    clearTimeout(settled);
+    settled = setTimeout(() => {
+      const now = `${whole()}-canvas${Math.round(document.querySelector("canvas")?.getBoundingClientRect().height ?? 0)}`;
+      // Said to the server's log, as the name of a file that is not there: until the foot was seen right on a real iPhone (MOE-1336).
+      if (navigator.standalone === true && now !== told) fetch(`/assets/screen/${told = now}`).catch(() => {});
+    }, 500);
+  };
+  new ResizeObserver(again).observe(probe);
+  for (const what of ["resize", "pageshow", "orientationchange"]) addEventListener(what, again);
+  for (const what of ["visibilitychange", "focusin", "focusout"]) document.addEventListener(what, again);
+  window.visualViewport?.addEventListener("resize", again);
+  again();
+}
+
+// An app of the home screen is kept for days as it was: back on the screen, it takes the version the server has now. What was written is kept.
+async function renews() {
+  if (document.visibilityState !== "visible") return;
+  const page = await fetch("/", { cache: "no-store" }).then((r) => r.ok && !r.redirected ? r.text() : "", () => "");
+  const [now] = page.match(/boot-[0-9a-f]+\.js/) ?? [];
+  if (now && !import.meta.url.endsWith(now)) location.reload();
 }
 
 async function open() {
-  whole();
-  addEventListener("resize", whole);
+  measures();
+  document.addEventListener("visibilitychange", renews);
   const { default: init, start } = await import("/assets/__GLUE__");
   // The entries of a page that was loaded before are not of this one.
   history.replaceState(null, "", location.pathname);

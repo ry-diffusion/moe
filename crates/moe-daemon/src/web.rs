@@ -296,6 +296,18 @@ pub(crate) fn base(status: u16, cache: &'static str) -> Response {
     }
 }
 
+/// The measures an installed page says of its screen (`measures` in boot.js), for the log: nobody has a real iPhone at hand while this is
+/// written. Anybody who reaches the page can write here, so it is short, plain, and a few lines for each start.
+// shortcut: a line of the log, to go when the foot of the page was seen right on a real iPhone (MOE-1336).
+pub fn screen_said(path: &str) -> Option<&str> {
+    static LEFT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(200);
+    let said = path.strip_prefix("/assets/screen/")?;
+    let plain = said.len() <= 160 && said.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b));
+    let one = |n: u32| n.checked_sub(1);
+    use std::sync::atomic::Ordering::Relaxed;
+    (plain && LEFT.fetch_update(Relaxed, Relaxed, one).is_ok()).then_some(said)
+}
+
 /// The answer to a request that is not a WebSocket upgrade, from `bundle` (none: nothing is served, every path is a 404).
 pub fn respond(bundle: Option<&Bundle>, head: &Head) -> Response {
     let get = head.method == "GET";
@@ -376,6 +388,15 @@ mod tests {
         assert!(Head::parse(b"GET http://evil/ HTTP/1.1\r\n\r\n").is_none(), "absolute-form target");
         assert!(Head::parse(b"GET *\r\n\r\n").is_none());
         assert!(Head::parse(b"\x00\xff").is_none());
+    }
+
+    #[test]
+    fn what_a_page_says_of_its_screen_is_short_and_plain() {
+        assert_eq!(screen_said("/assets/screen/420x912-in844-t68-appt"), Some("420x912-in844-t68-appt"));
+        for no in ["/assets/a.js".to_string(), "/assets/screen/a%0ab".into(), "/assets/screen/a b".into(), format!("/assets/screen/{}", "a".repeat(161))] {
+            assert_eq!(screen_said(&no), None, "{no}");
+        }
+        assert_eq!((0..500).filter(|_| screen_said("/assets/screen/a").is_some()).count(), 199, "it does not fill the log");
     }
 
     #[test]

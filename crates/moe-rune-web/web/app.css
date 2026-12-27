@@ -1,5 +1,7 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; overscroll-behavior: none; }
 .inset { position: fixed; top: 0; width: 0; height: 100lvh; box-sizing: border-box; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); visibility: hidden; pointer-events: none; }
+/* The caret is drawn by the interface: the phone's own would be a blue mark at the corner, where the field it writes in is. */
+textarea, input { caret-color: transparent; }
 /* See `whole` in boot.js. The last are what Rune draws on, and what it measures the height with. */
 html.short { height: var(--full); overflow: visible; }
 html.short body { height: var(--full); }

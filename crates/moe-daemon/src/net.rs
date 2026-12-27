@@ -643,7 +643,12 @@ mod server {
                 Some(remote) => remote.designs().respond(&h),
                 None => web::respond(None, &h),
             },
-            (Some(h), Role::Main) => web::respond(cfg.bundle.as_deref(), &h),
+            (Some(h), Role::Main) => {
+                if let Some(said) = web::screen_said(&h.path) {
+                    tracing::info!(said, "the screen of a phone");
+                }
+                web::respond(cfg.bundle.as_deref(), &h)
+            }
             (Some(h), Role::Pairing) => pairing_page(stream, cfg, &h, peer),
             (None, _) => web::bad_request(),
         };
