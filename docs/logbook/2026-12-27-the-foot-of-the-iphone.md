@@ -33,3 +33,7 @@ The height of the root is a rule of `app.css` for an installed page, always, and
 - What only happens on a device needs that device's numbers before the second try, not the fifth.
 - A correction that is measured by what it corrects ends itself.
 - A test of a file that runs by itself runs all of it.
+
+## Added the same day, 09:35
+
+The decision above did not hold. At 09:17 the phone opened the page with the fixed rule and said a root of 912 and a window of 844: on its iOS, a root as tall as the screen is not enough. Since 09:26 the page tries five known ways, each on top of the last (`fits` in `boot.js`), and says to the log which one gave the whole screen. The one that does stays, and the others go.
