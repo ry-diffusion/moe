@@ -180,6 +180,7 @@ impl View {
             driver,
             kind: self.kind,
             shape: self.shape,
+            served: self.served.is_some(),
             blocked: false,
         }
     }
@@ -309,6 +310,14 @@ impl Views {
         state.views.push(View { served: Some(port), title, ..View::new(no, url.into(), session) });
         drop(state);
         self.changed();
+    }
+
+    /// The engine was installed, removed or turned on or off: what cannot be opened can now, or the other way.
+    pub(crate) fn follow_engine(&self, was: &mut Option<bool>) {
+        let now = Some(self.ready());
+        if std::mem::replace(was, now).is_some_and(|was| Some(was) != now) {
+            self.changed();
+        }
     }
 
     /// Its program is gone.
@@ -1044,6 +1053,31 @@ mod tests {
         drop(look);
         assert_eq!(lock(&app.0).last().map(String::as_str), Some("nobody"));
         assert!(views.close(no) && views.list().is_empty());
+    }
+
+    /// Card MOE-1353: the person downloads the engine after the page was made, and every window hears of it.
+    #[test]
+    fn a_page_that_waited_for_the_engine_is_told_again_when_it_is_there() {
+        struct Later(Arc<std::sync::atomic::AtomicBool>);
+        impl Source for Later {
+            fn ready(&self) -> bool {
+                self.0.load(Ordering::Relaxed)
+            }
+            fn start(&self) -> Result<Arc<dyn Engine>, String> {
+                Err("no engine".into())
+            }
+        }
+        let there = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let views = Views::new(Box::new(Later(there.clone())));
+        views.serve(5173, "http://localhost:5173/", "vitest".into(), None);
+        let (mut was, says) = (None, |views: &Views| (views.list()[0].served, views.list()[0].blocked));
+        assert_eq!(says(&views), (true, true));
+        let before = views.version();
+        (0..2).for_each(|_| views.follow_engine(&mut was));
+        assert_eq!(views.version(), before, "nothing changed");
+        there.store(true, Ordering::Relaxed);
+        views.follow_engine(&mut was);
+        assert!(views.version() > before && says(&views) == (true, false));
     }
 
     /// What `moe browser` says on another machine is what the Host looks for in the log.

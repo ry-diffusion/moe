@@ -14,6 +14,7 @@ use moe_proto::{
 use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Tx, Waker};
 
 use crate::app::State;
+use crate::browser::EngineHas;
 use crate::model::{Event as Act, Read};
 use crate::talk::Picture as Shown;
 use crate::tree::{ViewId, project_of};
@@ -63,6 +64,10 @@ pub struct Views {
     pub refused: bool,
     pub keys: TextEdit,
     listed: bool,
+    /// The list came once: what was in it was there before, and is no news.
+    known: bool,
+    /// The last one a program made since then, and its name.
+    pub made: Option<(u16, String)>,
     /// The view the stream is of, and the answer that opens it.
     of: Option<u16>,
     asked: Option<RequestId>,
@@ -114,7 +119,7 @@ impl Views {
     }
 
     /// What of the connection is about the views.
-    pub(crate) fn heard(&mut self, env: &Envelope) {
+    pub fn heard(&mut self, env: &Envelope) {
         match &env.event {
             Event::ViewsChanged { views } => self.lists(views.clone()),
             Event::Reply { id, reply } => match reply {
@@ -159,6 +164,19 @@ impl Views {
             .is_some_and(|open| !views.iter().any(|v| v.view == open))
         {
             self.open = None;
+        }
+        // The engine is there now: the page opens for who waits for it, once its room is said again.
+        let waits = |all: &[ViewInfo]| all.iter().any(|v| Some(v.view) == self.open && v.blocked);
+        if waits(&self.list) && !waits(&views) {
+            self.said = None;
+        }
+        // The last is enough: all of them are in the list.
+        let had = |v: &ViewInfo| self.list.iter().any(|old| old.view == v.view);
+        let new = views.iter().rfind(|v| v.served && !had(v));
+        if std::mem::replace(&mut self.known, true)
+            && let Some(new) = new
+        {
+            self.made = Some((new.view, new.title.clone()));
         }
         self.list = views;
     }
@@ -349,6 +367,26 @@ pub(crate) fn shape(s: &mut State, phone: bool) {
         act(s, ViewAct::Shape(shape_of(phone)));
         // The page of a computer is drawn for this room, which has to be said again.
         s.views.said = None;
+    }
+}
+
+/// This view cannot be opened on the Host's computer as it is.
+pub(crate) fn blocked(s: &State, view: u16) -> bool {
+    s.views.list.iter().any(|v| v.view == view && v.blocked)
+}
+
+/// The engine is missing here, and may be got from here.
+pub(crate) fn may_get(s: &State) -> bool {
+    let engine = s.browser.engine.as_ref().filter(|_| s.model.local);
+    engine.is_some_and(|e| matches!(e.has(), EngineHas::Absent { .. } | EngineHas::Failed { .. }))
+}
+
+/// Gets it: the person pressed.
+pub(crate) fn get_engine(s: &State) {
+    let waker = s.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
+    if let Some(engine) = &s.browser.engine {
+        engine.set_on(true);
+        engine.install(waker);
     }
 }
 

@@ -68,8 +68,9 @@ fn place_in(text: &str, port: u16) -> Option<String> {
 pub fn watch(views: &Arc<Views>, ports: Arc<Ports>, written: impl Fn() -> Vec<String> + Send + 'static) {
     let views = Arc::downgrade(views);
     let work = move || {
-        let mut seen = Seen::default();
+        let (mut seen, mut engine) = (Seen::default(), None);
         while let Some(views) = views.upgrade() {
+            views.follow_engine(&mut engine);
             seen.turn(&ports.refresh(false).0, &views, |port| {
                 let said = written().iter().find_map(|text| place_in(text, port));
                 page_of(port, said)

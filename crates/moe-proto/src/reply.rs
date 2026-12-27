@@ -755,6 +755,9 @@ pub struct ViewInfo {
     pub kind: ViewKind,
     #[serde(default, skip_serializing_if = "crate::ViewShape::is_computer")]
     pub shape: crate::ViewShape,
+    /// A program serves it: nobody asked for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub served: bool,
     /// It cannot be opened: the computer has no browser engine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,

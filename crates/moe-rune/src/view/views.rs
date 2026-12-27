@@ -12,7 +12,9 @@ use rune::{El, Icon, Key, Phase, PointerKind, SurfaceFit, Tx, col, el};
 use rune_kit::{IconButton, Kit, TextInput};
 
 use super::conversation::{bar_of, framed};
+use super::settings::general::engine_files;
 use crate::app::State;
+use crate::browser::EngineHas;
 use crate::model::Event;
 use crate::talk::Picture;
 use crate::tree::{ViewId, live_in};
@@ -143,15 +145,18 @@ fn fresh(s: &State, k: &Kit) -> El {
         .on_submit(|s: &mut State, _: &mut Tx| act::go_new(s));
     let address = address.build(k).key("view-new-address");
     let address = look::typed(k, "view-new-box".into(), address);
+    let needs = needs(s, k);
     let said = match &s.views.trouble {
-        Some(_) => i.t("view-no-engine"),
+        Some(_) if !s.model.local => i.t("view-no-engine"),
+        Some(why) => why.clone(),
         None if s.views.refused => i.t("view-refused"),
         None => i.t("view-new-hint"),
     };
     let shapes = (width(k) != Width::Compact).then(|| shapes(s, k, s.views.phone));
     let bar = [Some(all), Some(address), shapes].into_iter().flatten();
     let bar = look::bar("view-new-bar", bar.collect());
-    let inside = col().w_full().child(bar).child(look::hint(k, said));
+    let under = needs.unwrap_or_else(|| look::hint(k, said));
+    let inside = col().w_full().child(bar).child(under);
     look::scrolls("view-new-page", inside)
 }
 
@@ -181,6 +186,29 @@ fn results(s: &State, k: &Kit) -> El {
     let rows = rows.collect();
     let all = col().w_full().child(title).child(look::lines(rows));
     look::scrolls("results-list", all)
+}
+
+/// What is missing on this computer to draw a page, and the way to get it, where the page would be. `None`: nothing is, or the computer is
+/// another one.
+fn needs(s: &State, k: &Kit) -> Option<El> {
+    let engine = s.browser.engine.as_ref().filter(|_| s.model.local)?;
+    let there = matches!(engine.has(), EngineHas::Installed { .. });
+    let (said, does) = if !there {
+        let (said, does) = engine_files(s, k)?;
+        (format!("{} {said}", s.i18n.t("view-needs")), does)
+    } else if !engine.on() {
+        let on = small(k, "view-engine-on", s.i18n.t("view-engine-on"), |b| {
+            b.on_press(|s: &mut State| {
+                if let Some(engine) = &s.browser.engine {
+                    engine.set_on(true);
+                }
+            })
+        });
+        (s.i18n.t("view-engine-off"), Some(on))
+    } else {
+        return None;
+    };
+    Some(empty(k, "view-needs", &icons::DOWNLOAD_SIMPLE, said, does))
 }
 
 /// As what device a tab is seen.
@@ -292,12 +320,17 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
             look::live(last).children(waits.then(|| look::hint(k, i.t(said))))
         }
     };
-    let page = look::framed_page(touched(picture.label(name(s, view))));
+    let needs = view.blocked.then(|| needs(s, k)).flatten();
+    let types = width(k) == Width::Compact && needs.is_none();
+    let page = match needs {
+        Some(needs) => needs,
+        None => look::framed_page(touched(picture.label(name(s, view)))),
+    };
     let whole = col().w_full().h_full().min_h(0.0);
     let refused = s.views.refused.then(|| look::hint(k, i.t("view-refused")));
     let whole = whole.children(bars).children(refused).child(page);
     // A phone's keyboard comes up for a field, and for nothing else.
-    whole.children((width(k) == Width::Compact).then(|| keyboard(s, k)))
+    whole.children(types.then(|| keyboard(s, k)))
 }
 
 /// What a finger or a pointer does over the picture, told in the page's own points.

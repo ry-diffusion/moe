@@ -9,13 +9,13 @@ use moe_core::tiles::Pane;
 use moe_kit::check::broken;
 use moe_kit::{WINDOW, WINDOW_MIN};
 use moe_proto::client::Link;
-use moe_proto::{Command, Event as HostEvent};
+use moe_proto::{Command, Event as HostEvent, ViewInfo};
 use moe_rune::agent_browser::{self, AgentPage, PageInput};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::artifacts;
 use moe_rune::bare::Bare;
 use moe_rune::beside::Ask;
-use moe_rune::browser::{self, Failed, Go, Opening, Opens, Page, Picked};
+use moe_rune::browser::{self, Engine, EngineHas, Failed, Go, Opening, Opens, Page, Picked};
 use moe_rune::design;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::load::LoadError;
@@ -812,6 +812,125 @@ fn the_notice_of_a_server_and_its_line_in_the_browser_open_its_page() {
             assert_eq!(*made.went.borrow(), [to], "{key}, {size:?}");
         }
     }
+}
+
+/// The engine of the browser, as a test says it is.
+#[derive(Default)]
+struct Files {
+    there: Cell<bool>,
+    installs: Cell<u32>,
+}
+
+impl Engine for Files {
+    fn has(&self) -> EngineHas {
+        if self.there.get() {
+            return EngineHas::Installed {
+                version: "1".into(),
+            };
+        }
+        EngineHas::Absent {
+            download: 141_000_000,
+            disk: 359_000_000,
+        }
+    }
+    fn on(&self) -> bool {
+        true
+    }
+    fn set_on(&self, _: bool) {}
+    fn install(&self, _: rune::Waker) {
+        self.installs.set(self.installs.get() + 1);
+    }
+    fn cancel(&self) {}
+    fn remove(&self) {}
+}
+
+fn page_of(view: u16, title: &str, blocked: bool) -> ViewInfo {
+    ViewInfo {
+        view,
+        url: format!("http://localhost:{}/", 5000 + view),
+        title: title.into(),
+        served: true,
+        blocked,
+        ..ViewInfo::default()
+    }
+}
+
+/// Card MOE-1353: what is missing is asked for where and when a program makes a page, and nothing is downloaded before the press.
+#[test]
+fn a_page_a_program_makes_is_said_once_and_asks_for_the_browser_there() {
+    for (size, dark) in EVERY_WAY {
+        let host = TestHost::new(Scenario::Beside).at_rest();
+        let mut state = window(vec![host.named("a")]);
+        let files = Rc::new(Files::default());
+        state.browser.engine = Some(files.clone());
+        let mut rt = app(state).headless_runtime(size, Env::new(dark, 1.0));
+        run(&mut rt, 0.5);
+        let served = |rt: &Runtime<State>| {
+            let all = rt.state.model.notices.iter();
+            let made = |n: &&moe_rune::writes::Notice| matches!(n.end, End::Served { .. });
+            all.filter(made).count()
+        };
+        let tells = |rt: &mut Runtime<State>, views: &[ViewInfo]| {
+            host.emit(HostEvent::ViewsChanged {
+                views: views.to_vec(),
+            });
+            run(rt, 0.5);
+        };
+        tells(&mut rt, &[page_of(6, "vitest", true)]);
+        assert_eq!(served(&rt), 1);
+        // The list comes again for anything that changes in it.
+        tells(&mut rt, &[page_of(6, "vitest 2", true)]);
+        assert_eq!(served(&rt), 1);
+        let found = broken(&rt, part);
+        assert!(found.is_empty(), "{size:?}: {found:#?}");
+        assert_eq!(files.installs.get(), 0, "nobody pressed");
+        let key = |rt: &Runtime<State>, starts: &str| {
+            let all = rt.elements();
+            let mut keys = all.iter().filter_map(|e| e.key.clone());
+            keys.find(|k| k.starts_with(starts))
+        };
+        let press = key(&rt, "open-view-").expect("nothing to press");
+        rt.click(&press);
+        run(&mut rt, 0.5);
+        assert_eq!((files.installs.get(), served(&rt)), (1, 0));
+        assert_eq!(rt.state.views.open, Some(6));
+        assert!(key(&rt, "view-needs").is_some() && key(&rt, "view-screen").is_none());
+        let found = broken(&rt, part);
+        assert!(found.is_empty(), "{size:?}: {found:#?}");
+        // It is there: the page takes the place of the request by itself.
+        files.there.set(true);
+        tells(&mut rt, &[page_of(6, "vitest", false)]);
+        assert!(key(&rt, "view-needs").is_none() && key(&rt, "view-screen").is_some());
+        // With the engine a press only opens.
+        tells(
+            &mut rt,
+            &[page_of(6, "vitest", false), page_of(7, "loja", false)],
+        );
+        let press = key(&rt, "open-view-").expect("nothing to press");
+        rt.click(&press);
+        run(&mut rt, 0.5);
+        assert_eq!((files.installs.get(), rt.state.views.open), (1, Some(7)));
+    }
+}
+
+#[test]
+fn what_already_ran_when_the_window_opened_is_no_news() {
+    let mut views = moe_rune::views::Views::default();
+    let tells = |views: &mut moe_rune::views::Views, list: Vec<ViewInfo>| {
+        let event = HostEvent::ViewsChanged { views: list };
+        views.heard(&moe_proto::Envelope {
+            v: moe_proto::PROTOCOL,
+            seq: 1,
+            ts: 0,
+            event,
+        });
+        views.made.take()
+    };
+    let first = vec![page_of(1, "vitest", false)];
+    assert_eq!(tells(&mut views, first.clone()), None);
+    let mut more = first;
+    more.push(page_of(2, "loja", false));
+    assert_eq!(tells(&mut views, more), Some((2, "loja".into())));
 }
 
 /// An agent's page with nothing behind it: it says what a test puts in it.

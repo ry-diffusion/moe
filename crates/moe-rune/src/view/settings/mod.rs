@@ -30,7 +30,7 @@ mod advanced;
 mod bots;
 mod connections;
 mod engines;
-mod general;
+pub(in crate::view) mod general;
 mod machines;
 mod permissions;
 mod plugins;

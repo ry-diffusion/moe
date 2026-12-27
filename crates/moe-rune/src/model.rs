@@ -767,6 +767,11 @@ pub enum Event {
     Github(String),
     /// The pages that are open now.
     LiveViews(Vec<ViewInfo>),
+    /// A program made this view.
+    ViewServed {
+        view: u16,
+        title: String,
+    },
     /// Shows the board of this project.
     Board(String),
     /// This card is about to be read in full; `None` when it closes.
@@ -1079,6 +1084,14 @@ impl Model {
     pub fn saved_steps(&self, id: i64) -> Option<&Load<Vec<SavedStep>>> {
         let one = self.saved.one.as_ref();
         one.filter(|o| o.0 == id).map(|o| &o.1.load)
+    }
+
+    /// A program made a view: it is said once, in the place of the words about its port.
+    fn tell_served(&mut self, now: f64, view: u16, title: String) {
+        self.notices
+            .retain(|n| !matches!(n.end, End::Listens { .. } | End::Served { .. }));
+        let end = End::Served { view, title };
+        self.tell(0, Some(now + UNDO_AFTER), writes::SERVED, end);
     }
 
     /// Asks for them when the list is of another project, or its conversations have another number of them. Nothing else tells.
@@ -1394,7 +1407,12 @@ impl Model {
         self.told = Fetch::default();
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
-        let theirs = |n: &Notice| matches!(n.end, End::Done { .. } | End::Listens { .. });
+        let theirs = |n: &Notice| {
+            matches!(
+                n.end,
+                End::Done { .. } | End::Listens { .. } | End::Served { .. }
+            )
+        };
         self.notices.retain(|n| !theirs(n));
         for p in lost {
             self.tell(p.id, None, p.what, End::Unknown);
@@ -3163,6 +3181,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects
         }
         Event::Fold(key) => m.fold(now, key),
+        Event::ViewServed { view, title } => {
+            m.tell_served(now, view, title);
+            Effects::one(Effect::Redraw)
+        }
         Event::LiveViews(views) => {
             m.live_views = views;
             Effects::one(Effect::Redraw)

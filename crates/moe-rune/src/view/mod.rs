@@ -295,6 +295,11 @@ pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<Stri
             let at = crate::browser::name_of(*port, program);
             return (i.t(n.what), Some(at));
         }
+        End::Served { view, title } => {
+            let blocked = crate::views::blocked(s, *view);
+            let what = i.ta(n.what, &[("name", title.as_str().into())]);
+            return (what, blocked.then(|| i.t("view-served-needs")));
+        }
         End::Downloaded { name, done } => {
             let end = if *done { "done" } else { "failed" };
             return (i.t(&format!("{}-{end}", n.what)), Some(name.clone()));
@@ -353,7 +358,7 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
             End::Done { .. } | End::Downloaded { done: true, .. } => Tone::Success,
             End::Refused(_) | End::Downloaded { done: false, .. } => Tone::Danger,
             End::NotSent | End::Unknown | End::Fell(_) => Tone::Warning,
-            End::Listens { .. } => Tone::Accent,
+            End::Listens { .. } | End::Served { .. } => Tone::Accent,
         };
         let back = matches!(n.end, End::Done { undo: Some(_) });
         let undo = back.then(|| {
@@ -368,6 +373,28 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 move |s: &mut State, tx: &mut Tx| crate::browser::open_found(s, tx.clock(), id),
             )
         });
+        let served = match &n.end {
+            End::Served { view, .. } => Some(*view),
+            _ => None,
+        };
+        let opens = opens.or(served.map(|view| {
+            // The way to get what is missing is there, and nothing is got before the press.
+            let gets = crate::views::blocked(s, view) && crate::views::may_get(s);
+            let name = if gets {
+                "set-browser-engine-download"
+            } else {
+                "port-open"
+            };
+            notice_action(k, &format!("open-view-{id}"), i.t(name), tone).on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    s.send(tx.clock(), Event::Dismiss(id));
+                    if gets {
+                        crate::views::get_engine(s);
+                    }
+                    crate::views::show(s, tx.clock(), crate::tree::ViewId::Live(view));
+                },
+            )
+        }));
         let close = notice_close(k, &format!("dismiss-{id}"), i.t("act-close")).on_press(
             move |s: &mut State| {
                 s.send(0.0, Event::Dismiss(id));

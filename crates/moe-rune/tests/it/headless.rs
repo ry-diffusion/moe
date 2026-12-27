@@ -119,6 +119,8 @@ const EVERY_WAY: &[&str] = &[
     "design-wide",
     "views",
     "view-live",
+    "view-needs",
+    "view-served",
     "project-views",
     "view-saved",
     "view-new",
@@ -396,6 +398,16 @@ fn every_state_is_drawn(of: &str) {
         ("design-wide", "3", "frame-stage + frame-send"),
         ("views", "3", "view-1 + view-3 + o agente está usando"),
         ("view-live", "3", "view-screen + view-give + view-address"),
+        (
+            "view-needs",
+            "3",
+            "view-needs + set-browser-engine-get + 141",
+        ),
+        (
+            "view-served",
+            "3",
+            "vitest abriu uma página + open-view- + Baixar",
+        ),
         (
             "project-views",
             "3",

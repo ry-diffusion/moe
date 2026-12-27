@@ -60,6 +60,11 @@ pub enum End {
     },
     /// Nothing was asked: the last run of the app ended by itself at this time.
     Fell(String),
+    /// Nothing was asked: a program made this view.
+    Served {
+        view: u16,
+        title: String,
+    },
     /// Nothing was asked: a page of the browser saved a file, or did not get to.
     Downloaded {
         name: String,
@@ -70,6 +75,7 @@ pub enum End {
 const UNARCHIVE: &str = "write-unarchive";
 /// A server that was found, which no command says either.
 pub(crate) const FOUND_PORT: &str = "port-found";
+pub(crate) const SERVED: &str = "view-served";
 pub(crate) const ADD_PROJECT: &str = "write-add-project";
 pub(crate) const NEW_PROJECT: &str = "write-new-project";
 /// These are done by this computer: no command says them.

@@ -12,6 +12,7 @@ use moe_proto::{
 
 use super::{PROJECTS, ago};
 use crate::app::State;
+use crate::browser::{Engine, EngineHas};
 use crate::inside::Doubt;
 use crate::talk::drawing;
 
@@ -29,6 +30,7 @@ pub(super) struct Held {
     comments: Vec<DesignComment>,
     pub side: bool,
     on: bool,
+    serves: bool,
 }
 
 impl Held {
@@ -42,6 +44,7 @@ impl Held {
             comments: comments(),
             side: false,
             on: true,
+            serves: false,
         }
     }
 }
@@ -258,6 +261,47 @@ fn views() -> Vec<ViewInfo> {
             ..view(5, "Meu app", "", ViewDriver::Nobody)
         },
     ]
+}
+
+/// A computer without the engine of the browser, as each one starts.
+struct NoEngine;
+
+impl Engine for NoEngine {
+    fn has(&self) -> EngineHas {
+        EngineHas::Absent {
+            download: 141_000_000,
+            disk: 359_000_000,
+        }
+    }
+    fn on(&self) -> bool {
+        true
+    }
+    fn set_on(&self, _: bool) {}
+    fn install(&self, _: rune::Waker) {}
+    fn cancel(&self) {}
+    fn remove(&self) {}
+}
+
+/// A page a program made where there is no engine to draw it.
+fn served() -> ViewInfo {
+    ViewInfo {
+        view: 6,
+        url: "http://localhost:51204/__vitest__/".into(),
+        title: "vitest".into(),
+        session_id: Some("s0".into()),
+        served: true,
+        blocked: true,
+        ..ViewInfo::default()
+    }
+}
+
+/// A program makes a page on a computer without the engine of the browser.
+pub fn serves(s: &mut State, then: fn(&mut State, f64)) {
+    let host = super::TestHost::new(super::Scenario::Beside);
+    host.with(|h| h.beside.serves = true);
+    super::scene_on(s, &host, true);
+    s.browser.engine = Some(std::rc::Rc::new(NoEngine));
+    s.once_listed = Some(then);
 }
 
 /// The page "Views" with pictures of the first two, and one of them open.
@@ -581,7 +625,11 @@ pub(super) fn answer(cmd: &Command, held: &mut Held) -> Result<Reply, ProtoError
             unsupported: false,
         }
         .into(),
-        Command::ListViews => Reply::Views(ViewsReply { views: views() }),
+        Command::ListViews => {
+            let mut views = views();
+            views.extend(held.serves.then(served));
+            Reply::Views(ViewsReply { views })
+        }
         Command::OpenView {
             url,
             session_id,

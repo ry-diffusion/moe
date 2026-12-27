@@ -433,7 +433,7 @@ fn github_board() -> GithubBoard {
 }
 
 fn view_sample() -> ViewInfo {
-    ViewInfo { view: 1, url: s("http://localhost:3000/"), title: s("Home"), session_id: Some(s("k1")), from: None, driver: ViewDriver::Agent, kind: ViewKind::Page, shape: ViewShape::Computer, blocked: false }
+    ViewInfo { view: 1, url: s("http://localhost:3000/"), title: s("Home"), session_id: Some(s("k1")), from: None, driver: ViewDriver::Agent, kind: ViewKind::Page, shape: ViewShape::Computer, served: false, blocked: false }
 }
 
 /// One sample per [`Reply`] kind, in `Reply::KINDS` order.
@@ -764,7 +764,7 @@ fn the_shape_of_a_view_is_additive() {
     let act = Command::ActOnView { view: 1, act: ViewAct::Shape(ViewShape::Phone) };
     assert_eq!(serde_json::to_value(&act).unwrap()["data"]["act"], serde_json::json!({ "shape": "phone" }));
     let page = serde_json::to_value(view_sample()).unwrap();
-    assert!(["shape", "kind", "blocked"].iter().all(|new| page.get(new).is_none()), "{page}");
+    assert!(["shape", "kind", "served", "blocked"].iter().all(|new| page.get(new).is_none()), "{page}");
     let app = ViewInfo { kind: ViewKind::App, ..view_sample() };
     assert_eq!(serde_json::to_value(&app).unwrap()["kind"], "app");
 }

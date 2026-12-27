@@ -757,6 +757,9 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if s.views.list != s.model.live_views {
             changed |= s.send(now, Event::LiveViews(s.views.list.clone()));
         }
+        if let Some((view, title)) = s.views.made.take() {
+            changed |= s.send(now, Event::ViewServed { view, title });
+        }
         changed |= s.send(now, Event::Arrived(env));
     }
     changed |= crate::views::follow(s, now);
@@ -1611,6 +1614,17 @@ pub fn app(state: State) -> App<State> {
             ("view-live", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| {
                     fixture::beside::looks(s, Some(2))
+                });
+            }),
+            ("view-needs", |s| {
+                fixture::beside::serves(s, |s, _| {
+                    (s.views.page, s.views.open) = (true, Some(6));
+                });
+            }),
+            ("view-served", |s| {
+                fixture::beside::serves(s, |s, now| {
+                    let title = "vitest".into();
+                    s.send(now, Event::ViewServed { view: 6, title });
                 });
             }),
             ("plugin", |s| {
