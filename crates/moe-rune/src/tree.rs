@@ -120,6 +120,8 @@ pub enum Row {
         id: ViewId,
         project: String,
         title: String,
+        /// It is the screen of an app or of a device, and not a page.
+        app: bool,
         works: bool,
         failed: bool,
     },
@@ -421,6 +423,7 @@ fn views(look: &Look, path: &str) -> Vec<Row> {
         } else {
             v.title.clone()
         },
+        app: !v.kind.is_page(),
         works: v.driver == ViewDriver::Agent,
         failed: false,
     });
@@ -441,6 +444,7 @@ fn results(look: &Look, path: &str) -> Vec<Row> {
             Some((_, test)) if v.ran => test.into(),
             _ => v.title.clone(),
         },
+        app: false,
         works: false,
         failed: v.failed > 0,
     });

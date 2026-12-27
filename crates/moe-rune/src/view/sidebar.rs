@@ -701,11 +701,13 @@ fn draw(
         Row::View {
             id,
             title,
+            app,
             works,
             failed,
             ..
         } => {
             let icon = match id {
+                ViewId::Live(_) if *app => "package",
                 ViewId::Live(_) => "globe-simple",
                 ViewId::Saved(..) => "list-checks",
             };

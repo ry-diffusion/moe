@@ -718,7 +718,26 @@ pub enum ViewDriver {
     Person,
 }
 
-/// A view: one page (ADR 0197).
+/// What makes the picture of a view (`docs/specs/2026-12-27-views-are-made-by-what-runs.md`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewKind {
+    /// A page of the browser engine: it has an address, and goes back and forward.
+    #[default]
+    Page,
+    /// An app that draws itself.
+    App,
+    /// The screen of a phone, a real one or a simulated one.
+    Device,
+}
+
+impl ViewKind {
+    pub fn is_page(&self) -> bool {
+        *self == Self::Page
+    }
+}
+
+/// A view: one page (ADR 0197), or the screen of an app or of a device.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ViewInfo {
     pub view: u16,
@@ -732,6 +751,8 @@ pub struct ViewInfo {
     pub from: Option<u16>,
     #[serde(default)]
     pub driver: ViewDriver,
+    #[serde(default, skip_serializing_if = "ViewKind::is_page")]
+    pub kind: ViewKind,
     #[serde(default, skip_serializing_if = "crate::ViewShape::is_computer")]
     pub shape: crate::ViewShape,
     /// It cannot be opened: the computer has no browser engine.

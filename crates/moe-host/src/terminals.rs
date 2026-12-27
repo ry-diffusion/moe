@@ -100,6 +100,11 @@ impl Tabs {
         self.of.values_mut().flatten().find(|t| t.id.to_string() == tab)
     }
 
+    /// The last `lines` of each tab.
+    pub fn tails(&self, lines: usize) -> Vec<String> {
+        self.of.values().flatten().map(|t| t.term.tail(lines)).collect()
+    }
+
     /// The shells, for the task manager: whose, its pid, and the title of its tab.
     pub fn shells(&self) -> Vec<(Owner, u32, String)> {
         self.of.iter().flat_map(|(sid, tabs)| tabs.iter().filter_map(|t| Some((Owner::Term(*sid, t.id), t.term.pid()?, t.title.clone())))).collect()

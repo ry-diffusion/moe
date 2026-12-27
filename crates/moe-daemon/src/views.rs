@@ -12,7 +12,7 @@ use base64::Engine as _;
 use moe_core::agent_page as words;
 use moe_core::web::agent_address;
 use moe_engine::wire::{Cast, Input, Nav, PICTURE_HEADER, PICTURE_MOST, Size, Viewer};
-use moe_proto::{Command, ErrorCode, ProtoError, Reply, ViewAct, ViewDriver, ViewInfo, ViewShape, ViewsReply};
+use moe_proto::{Command, ErrorCode, ProtoError, Reply, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewShape, ViewsReply};
 use serde_json::{Value, json};
 
 use crate::streams::{Backend, Read};
@@ -52,28 +52,49 @@ pub struct Surfaces {
 
 pub type Slot = Arc<Mutex<Surfaces>>;
 
-/// The engine, as far as the views need it. `moe_engine::host::Engine` is the one there is; tests bring their own.
+/// What draws views. `moe_engine::host::Engine` draws every page. An app that draws itself, or the screen of a device, is one of these with a
+/// single view in it, given to [`Views::show`]: it has the ones with no body, and the others are only for pages.
 pub trait Engine: Send + Sync {
-    fn open(&self, url: &str, size: Size, slot: Slot) -> u64;
-    fn close(&self, page: u64);
-    fn go(&self, page: u64, url: &str);
-    fn nav(&self, page: u64, nav: Nav);
-    fn run(&self, page: u64, body: &str) -> u64;
-    fn ran(&self, page: u64, seq: u64) -> Option<String>;
-    fn loaded(&self, page: u64) -> bool;
-    fn refused(&self, page: u64) -> Option<String>;
-    fn console(&self, page: u64) -> Vec<(String, String)>;
-    fn crashed(&self, page: u64) -> bool;
     fn gone(&self) -> bool;
     fn size(&self, page: u64, size: Size);
     fn input(&self, page: u64, input: Input);
+    /// `None`: nobody looks, so nothing has to be drawn.
     fn watch(&self, page: u64, cast: Option<Cast>);
-    fn freeze(&self, page: u64, frozen: bool);
     /// The newest picture, when it is not number `seen`: its number and the JPEG in base64.
     fn shot(&self, page: u64, seen: u64) -> Option<(u64, Arc<str>)>;
+
+    fn open(&self, _url: &str, _size: Size, _slot: Slot) -> u64 {
+        0
+    }
+    fn close(&self, _page: u64) {}
+    fn freeze(&self, _page: u64, _frozen: bool) {}
+    fn go(&self, _page: u64, _url: &str) {}
+    fn nav(&self, _page: u64, _nav: Nav) {}
+    fn run(&self, _page: u64, _body: &str) -> u64 {
+        0
+    }
+    fn ran(&self, _page: u64, _seq: u64) -> Option<String> {
+        None
+    }
+    fn loaded(&self, _page: u64) -> bool {
+        true
+    }
+    fn refused(&self, _page: u64) -> Option<String> {
+        None
+    }
+    fn console(&self, _page: u64) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn crashed(&self, _page: u64) -> bool {
+        false
+    }
     /// Address and title.
-    fn at(&self, page: u64) -> Option<(String, String)>;
-    fn popups(&self, page: u64) -> Vec<String>;
+    fn at(&self, _page: u64) -> Option<(String, String)> {
+        None
+    }
+    fn popups(&self, _page: u64) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Where the engine comes from.
@@ -106,6 +127,9 @@ struct View {
     looking: Vec<(u64, Option<(u32, u32)>)>,
     cast: Option<Cast>,
     slot: Slot,
+    kind: ViewKind,
+    /// What draws it, when it is not a page.
+    own: Option<Arc<dyn Engine>>,
 }
 
 impl View {
@@ -129,7 +153,14 @@ impl View {
             looking: Vec::new(),
             cast: None,
             slot: Slot::default(),
+            kind: ViewKind::Page,
+            own: None,
         }
+    }
+
+    /// What draws it: its own, or the browser engine there is.
+    fn drawn_by(&self, engine: Option<&Arc<dyn Engine>>) -> Option<Arc<dyn Engine>> {
+        self.own.as_ref().or(engine).cloned()
     }
 
     fn info(&self) -> ViewInfo {
@@ -138,13 +169,16 @@ impl View {
             (false, true) => ViewDriver::Agent,
             _ => ViewDriver::Nobody,
         };
+        // What a program puts after the "?" may be its key: who looks has no use for it.
+        let url = self.url.split('?').next().filter(|_| self.served.is_some());
         ViewInfo {
             view: self.no,
-            url: self.url.clone(),
+            url: url.unwrap_or(&self.url).to_string(),
             title: self.title.clone(),
             session_id: self.session.clone(),
             from: self.from,
             driver,
+            kind: self.kind,
             shape: self.shape,
             blocked: false,
         }
@@ -217,7 +251,7 @@ impl Views {
 
     pub fn list(&self) -> Vec<ViewInfo> {
         let blocked = !self.ready();
-        let info = |v: &View| ViewInfo { blocked: blocked && v.page.is_none(), ..v.info() };
+        let info = |v: &View| ViewInfo { blocked: blocked && v.page.is_none() && v.own.is_none(), ..v.info() };
         lock(&self.state).views.iter().map(info).collect()
     }
 
@@ -231,7 +265,7 @@ impl Views {
         let mut state = lock(&self.state);
         state.engine = Some(engine.clone());
         // The pages of an engine that ended went with it.
-        state.views.iter_mut().for_each(|v| (v.page, v.cast) = (None, None));
+        state.views.iter_mut().filter(|v| v.own.is_none()).for_each(|v| (v.page, v.cast) = (None, None));
         drop(state);
         tick(self.me.clone(), Arc::downgrade(&engine));
         Ok(engine)
@@ -289,10 +323,10 @@ impl Views {
         let mut state = lock(&self.state);
         let Some(at) = state.views.iter().position(|v| v.no == no) else { return false };
         let gone = state.views.remove(at);
-        if let (Some(engine), Some(page)) = (&state.engine, gone.page) {
+        if let (Some(engine), Some(page)) = (gone.drawn_by(state.engine.as_ref()), gone.page) {
             engine.close(page);
         }
-        if state.views.is_empty() {
+        if state.views.iter().all(|v| v.own.is_some()) {
             state.engine = None;
         }
         drop(state);
@@ -302,7 +336,8 @@ impl Views {
 
     /// Makes sure the view's page is there and awake, then hands it over.
     fn with<T>(&self, no: u16, f: impl FnOnce(&dyn Engine, u64, &mut View) -> T) -> Result<T, String> {
-        let engine = self.engine()?;
+        let own = lock(&self.state).views.iter().find(|v| v.no == no).and_then(|v| v.own.clone());
+        let engine = own.map_or_else(|| self.engine(), Ok)?;
         let mut state = lock(&self.state);
         wake(&mut state, no);
         let view = state.views.iter_mut().find(|v| v.no == no).ok_or("there is no such view")?;
@@ -311,7 +346,23 @@ impl Views {
         Ok(f(engine.as_ref(), page, view))
     }
 
+    /// An app or a device shows its screen: it is a view until [`Views::close`], which is called when it ends. Nothing brings one yet: the
+    /// socket of `moe view run` and the simulators come here (card MOE-1352, `docs/specs/2026-12-27-views-are-made-by-what-runs.md`).
+    pub fn show(&self, kind: ViewKind, screen: Arc<dyn Engine>, title: String, size: Size, session: Option<String>) -> u16 {
+        let mut state = lock(&self.state);
+        state.next = state.next.wrapping_add(1).max(1);
+        let no = state.next;
+        state.views.push(View { kind, title, size, page: Some(0), own: Some(screen), ..View::new(no, String::new(), session) });
+        drop(state);
+        self.changed();
+        no
+    }
+
     fn act(&self, no: u16, act: &ViewAct) -> Result<(), String> {
+        let page = lock(&self.state).views.iter().any(|v| v.no == no && v.own.is_none());
+        if !page && !matches!(act, ViewAct::Give) {
+            return Err("it is not a page".into());
+        }
         match act {
             ViewAct::Give => {
                 let mut state = lock(&self.state);
@@ -397,7 +448,7 @@ impl Views {
         let mut changed = false;
         let mut popups = Vec::new();
         for v in &mut state.views {
-            let Some(page) = v.page else { continue };
+            let Some(page) = v.page.filter(|_| v.own.is_none()) else { continue };
             if let Some((url, title)) = engine.at(page) {
                 if !url.is_empty() && url != v.url {
                     (v.url, changed) = (url, true);
@@ -418,10 +469,10 @@ impl Views {
             }
         }
         if engine.gone() {
-            state.views.iter_mut().for_each(|v| (v.page, v.cast) = (None, None));
+            state.views.iter_mut().filter(|v| v.own.is_none()).for_each(|v| (v.page, v.cast) = (None, None));
             changed = true;
         }
-        if engine.gone() || state.views.iter().all(|v| v.page.is_none()) {
+        if engine.gone() || state.views.iter().all(|v| v.page.is_none() || v.own.is_some()) {
             state.engine = None;
         }
         drop(state);
@@ -439,7 +490,7 @@ impl Views {
 /// Opens the page of a view that has none and lets a frozen one run.
 fn wake(state: &mut State, no: u16) {
     let Some(engine) = state.engine.clone() else { return };
-    let Some(v) = state.views.iter_mut().find(|v| v.no == no) else { return };
+    let Some(v) = state.views.iter_mut().find(|v| v.no == no && v.own.is_none()) else { return };
     match v.page {
         None => {
             v.page = Some(engine.open(&v.url, v.size, v.slot.clone()));
@@ -528,8 +579,9 @@ impl Looking {
     /// room of who looks.
     fn draw_for(&self) {
         let mut state = lock(&self.views.state);
-        let Some(engine) = state.engine.clone() else { return };
+        let engine = state.engine.clone();
         let Some(v) = state.views.iter_mut().find(|v| v.no == self.no) else { return };
+        let Some(engine) = v.drawn_by(engine.as_ref()) else { return };
         let pixels = |s: Size| {
             let side = |points: u32| ((points as f32 * s.scale) as u32).min(CAST_SIDE);
             (side(s.width), side(s.height))
@@ -552,7 +604,7 @@ impl Looking {
     pub fn picture(&mut self) -> Result<Option<Vec<u8>>, ()> {
         let state = lock(&self.views.state);
         let v = state.views.iter().find(|v| v.no == self.no).ok_or(())?;
-        let (Some(engine), Some(page), true) = (state.engine.clone(), v.page, self.pictures) else {
+        let (Some(engine), Some(page), true) = (v.drawn_by(state.engine.as_ref()), v.page, self.pictures) else {
             return Ok(None);
         };
         let size = v.size;
@@ -595,7 +647,7 @@ impl Drop for Looking {
         if v.hand == Some(self.id) {
             v.hand = None;
         }
-        if let (Some(engine), Some(page)) = (engine, v.page) {
+        if let (Some(engine), Some(page)) = (v.drawn_by(engine.as_ref()), v.page) {
             recast(engine.as_ref(), page, v);
         }
     }
@@ -666,7 +718,7 @@ impl Backend for Viewing {
 impl Views {
     fn of_session(&self, session: &str) -> Option<(u16, bool)> {
         let state = lock(&self.state);
-        let mine = state.views.iter().filter(|v| v.session.as_deref() == Some(session));
+        let mine = state.views.iter().filter(|v| v.session.as_deref() == Some(session) && v.own.is_none());
         // The one it drives; else the newest of its session.
         let all: Vec<&View> = mine.collect();
         let v = all.iter().rev().find(|v| v.agent).or(all.last())?;
@@ -929,6 +981,71 @@ impl Engine for moe_engine::host::Engine {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    struct NoEngine;
+
+    impl Source for NoEngine {
+        fn ready(&self) -> bool {
+            false
+        }
+        fn start(&self) -> Result<Arc<dyn Engine>, String> {
+            Err("no engine".into())
+        }
+    }
+
+    /// An app that draws itself, as far as the views see it.
+    #[derive(Default)]
+    struct App(Mutex<Vec<String>>);
+
+    impl App {
+        fn heard(&self, what: String) {
+            lock(&self.0).push(what);
+        }
+    }
+
+    impl Engine for App {
+        fn gone(&self) -> bool {
+            false
+        }
+        fn size(&self, _: u64, size: Size) {
+            self.heard(format!("{}x{}", size.width, size.height));
+        }
+        fn input(&self, _: u64, input: Input) {
+            self.heard(format!("{input:?}"));
+        }
+        fn watch(&self, _: u64, cast: Option<Cast>) {
+            self.heard(if cast.is_some() { "looks" } else { "nobody" }.into());
+        }
+        fn shot(&self, _: u64, seen: u64) -> Option<(u64, Arc<str>)> {
+            (seen < 1).then(|| (1, base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 9]).into()))
+        }
+    }
+
+    /// Card MOE-1352: what an app or a simulator needs is only this.
+    #[test]
+    fn an_app_shows_its_screen_with_no_browser_engine() {
+        let views = Views::new(Box::new(NoEngine));
+        let app = Arc::new(App::default());
+        let size = Size { width: 390, height: 844, scale: 2.0 };
+        let no = views.show(ViewKind::App, app.clone(), "Meu app".into(), size, Some("s1".into()));
+        let info = views.list().remove(0);
+        assert_eq!((info.kind, info.title.as_str(), info.blocked, info.session_id.as_deref()), (ViewKind::App, "Meu app", false, Some("s1")));
+        let mut look = views.look(no).unwrap();
+        look.say(Viewer::Room(Size { width: 400, height: 700, scale: 2.0 }), true);
+        let picture = look.picture().unwrap().expect("its picture");
+        assert_eq!(picture, [3, 0, 0, 0, 144, 1, 188, 2, 0xff, 0xd8, 9], "how long it is, the size, and the picture");
+        look.say(Viewer::Input(Input::Text("oi".into())), true);
+        assert_eq!(views.list()[0].driver, ViewDriver::Person);
+        assert_eq!(*lock(&app.0), ["400x700", "looks", "Text(\"oi\")"]);
+        // It is no page: it goes nowhere, and an agent's browser is not it.
+        assert!(views.act(no, &ViewAct::Back).is_err() && views.act(no, &ViewAct::Give).is_ok());
+        assert_eq!(views.tool("s1", "browser_snapshot", &json!({})).unwrap_err(), words::NO_PAGE);
+        drop(look);
+        assert_eq!(lock(&app.0).last().map(String::as_str), Some("nobody"));
+        assert!(views.close(no) && views.list().is_empty());
+    }
+
     /// What `moe browser` says on another machine is what the Host looks for in the log.
     #[test]
     fn the_host_and_moe_browser_have_the_same_words() {
