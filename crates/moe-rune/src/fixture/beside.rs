@@ -7,7 +7,7 @@ use moe_proto::{
     PluginBand, PluginBlock, PluginButton, PluginButtonStyle, PluginChip, PluginColor,
     PluginEffect, PluginFact, PluginNotice, PluginRow, PluginSection, PluginStat, PluginUi,
     PluginView, PluginViewInfo, ProcessEnded, ProcessUse, ProtoError, Reason, Reply, SideChat,
-    ViewDriver, ViewInfo, ViewsReply, WorktreeInfo, WorktreeSize,
+    ViewDriver, ViewInfo, ViewKind, ViewsReply, WorktreeInfo, WorktreeSize,
 };
 
 use super::{PROJECTS, ago};
@@ -252,6 +252,11 @@ fn views() -> Vec<ViewInfo> {
             ViewDriver::Person,
         ),
         view(3, "", "http://localhost:3000/", ViewDriver::Nobody),
+        ViewInfo {
+            kind: ViewKind::App,
+            session_id: Some("s1".into()),
+            ..view(5, "Meu app", "", ViewDriver::Nobody)
+        },
     ]
 }
 

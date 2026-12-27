@@ -57,11 +57,8 @@ fn about(s: &State, view: &ViewInfo) -> String {
         ViewDriver::Person => Some(s.i18n.t("view-person")),
         ViewDriver::Nobody => None,
     };
-    let all = [
-        session.map(|r| r.title.clone()),
-        driver,
-        Some(view.url.clone()),
-    ];
+    let url = Some(view.url.clone()).filter(|_| view.kind.is_page());
+    let all = [session.map(|r| r.title.clone()), driver, url];
     all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
@@ -253,8 +250,13 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
         })
     });
     let shapes = shapes(s, k, view.shape == ViewShape::Phone);
+    // An app has no address, and goes nowhere.
+    let bars = if !view.kind.is_page() {
+        let title = look::part(k, name(s, view), None).grow(1.0).shrink();
+        let all = [Some(list), Some(title), give, Some(close)];
+        vec![look::bar("view-bar", all.into_iter().flatten().collect())]
     // A phone has no room for all of it in one line.
-    let bars = if width(k) == Width::Compact {
+    } else if width(k) == Width::Compact {
         // Its own room is the one of a phone already.
         moves.push(look::space());
         moves.extend(give);

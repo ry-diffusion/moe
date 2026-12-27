@@ -2,7 +2,7 @@
 
 Card: MOE-1352. It takes the place of the sections "A View in Moe" and "How a recording is a test" of [the first plan](../plans/2026-12-26-views.md), which was read in another way than the person meant.
 
-Status: the first door is being built; the person has to agree with the other two.
+Status: the first door is built. The person said on 2026-12-27 that the other two come later, and that what they need has to be ready now.
 
 ## The problem
 
@@ -51,6 +51,14 @@ A first shape, to be agreed on:
 - `moe view open <address>`: a page as a View, for a program Moe did not notice.
 - `moe view run -- <command>`: runs an app with `MOE_VIEW` set to a socket of its own. The app sends its name, its size and its pictures, and gets touches, keys and its new size. When it ends the View ends.
 - A small crate for Rust, used by Rune, so that an app made with it is a View with one line.
+
+## What is ready for the other two doors
+
+- `ViewKind` in the protocol: page, app, device. The list, the page of a view and the phone already draw one that is not a page: no address, no back and forward, touches and keys as in any other.
+- `Views::show` in `crates/moe-daemon/src/views.rs` takes what draws the view, an `Engine` with five things to say: whether it is gone, its size, a touch or a key, whether somebody looks, and its newest picture. `Views::close` ends it.
+- Its test is `an_app_shows_its_screen_with_no_browser_engine`.
+
+What is left for each: the second needs the socket of `moe view run` and the crate for apps. The third needs somebody to read the screen of the simulator and to send it touches; an iPhone's needs Apple's simulator on the computer, about 10 GB.
 
 ## How anybody checks it
 
