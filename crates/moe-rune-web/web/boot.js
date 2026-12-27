@@ -85,7 +85,7 @@ async function open() {
   // Without it everything works, and starts slower.
   navigator.serviceWorker?.register("/sw.js").catch(() => {});
   await init({ module_or_path: "/assets/__WASM__" });
-  start((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/v1");
+  start((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/v1", "/assets/__MERMAID__");
   document.getElementById("wait").remove();
   const now = performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname).filter((p) => p.startsWith("/assets/"));
   navigator.serviceWorker?.ready.then((sw) => sw.active?.postMessage(now)).catch(() => {});

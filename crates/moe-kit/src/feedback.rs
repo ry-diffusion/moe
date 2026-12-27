@@ -16,7 +16,15 @@ pub fn loading(k: &Kit) -> El {
     loading_with(k, Vec::new())
 }
 
-/// The same with what there is to say and to do under it. The shape stays where it was without them.
+/// More of what is there already: a line at the end that it comes to, and not a place of its own.
+pub fn loading_line(k: &Kit, said: String) -> El {
+    let words = text(said.clone()).font(k.ty.text_small);
+    let line = row().w_full().padding(SP_4).gap(SP_2).center();
+    let line = line.child(loader(k, &said));
+    line.child(words.color(k.c.text_faint).a11y_hidden())
+}
+
+/// [`loading`] with what there is to say and to do under it. The shape stays where it was without them.
 pub fn loading_with(k: &Kit, under: Vec<El>) -> El {
     let shape = morphing(k, LOADING, k.c.text_accent);
     let under = col()

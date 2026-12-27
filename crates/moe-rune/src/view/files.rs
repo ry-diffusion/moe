@@ -319,7 +319,13 @@ fn file(s: &State, k: &Kit, of: &str, path: &str) -> El {
     let words = ("file-failed", "file-wait");
     of_read(s, k, asked.map(|f| &f.1), words, read, |all| {
         if path.ends_with(".md") {
-            return said(k, Markdown::new(all.clone()), false);
+            let states = path.contains("docs/state-machines/");
+            let all = if states {
+                moe_core::docs::with_diagram(all)
+            } else {
+                all.as_str().into()
+            };
+            return said(k, Markdown::new(all.into_owned()), false);
         }
         // The way to all of it is over the words.
         let from = s.files.line.map_or(0, |n| n.saturating_sub(BEFORE));

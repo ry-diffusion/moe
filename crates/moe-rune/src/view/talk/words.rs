@@ -201,7 +201,7 @@ pub(super) fn answer(t: Talk<'_>, from: usize, said: &str, images: &[Img], live:
                 let name = t.i().ta("rune-picture", &[("n", (n + 1).into())]);
                 picture(t, &Picture::of(&drawing(&svg)), &name, DRAWING_H)
             }
-            Segment::Mermaid(source) => look::source_box(t.k, "mermaid", &fence(&source, "")),
+            Segment::Mermaid(source) => markdown(t, t.k, key, &fence(&source, "mermaid"), live),
             Segment::Chart(chart) => chart_of(t.k, key, chart),
         }
     });

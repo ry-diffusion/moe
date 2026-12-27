@@ -11,7 +11,7 @@ textarea, input { caret-color: transparent; }
 [hidden] { display: none !important; }
 /* Until the interface draws: a shape that turns, as its own loader. */
 #wait { position: fixed; inset: 0; display: grid; place-items: center; }
-#wait span { width: 40px; height: 40px; border-radius: 12px; background: #b83a0b; animation: turn 1.6s cubic-bezier(.5, .2, 0, .8) infinite; }
+#wait span { width: 48px; height: 48px; border-radius: 12px; background: #b83a0b; animation: turn 1.6s cubic-bezier(.5, .2, 0, .8) infinite; }
 @keyframes turn { 50% { border-radius: 50%; } 100% { transform: rotate(180deg); } }
 @media (prefers-color-scheme: dark) { html, body { background: #161616; } #wait span { background: #ff7b52; } #unpaired { background: #161616; color: #f4f4f4; } #unpaired p { color: #a8a8a8; } }
 @media (prefers-reduced-motion: reduce) { #wait span { animation: none; } }

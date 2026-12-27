@@ -219,7 +219,7 @@ fn inside(t: Talk<'_>, a: &Artifact) -> El {
             let of = Picture::of(&drawing(&a.content));
             picture(t, &of, &a.title, ARTIFACT_DRAWING_H)
         }
-        "mermaid" => look::source_box(k, "mermaid", &fence(&a.content, "")),
+        "mermaid" => look::code(k, &fence(&a.content, "mermaid")),
         "diff" => look::patch(k, &a.content),
         "code" | "html" => look::code(k, &fence(&a.content, "")),
         _ => markdown(t, k, "artifact-md".into(), &a.content, false),

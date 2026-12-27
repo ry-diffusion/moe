@@ -417,7 +417,9 @@ impl Sheets {
                 .into()
             }
             Command::GetProjectFile { path, .. } => {
-                let markdown = if path.ends_with(".md") {
+                let markdown = if path.starts_with("docs/state-machines/") {
+                    "# Um pedido\n\nUm pedido está em um estado por vez.\n\n| Estado | Evento | Vai para | O que mais acontece |\n|---|---|---|---|\n| aberto | o pagamento entra | pago | a loja é avisada |\n| aberto | passam 3 dias | cancelado | o estoque volta |\n| pago | a loja separa | enviado | o cliente recebe o código |\n| pago, enviado | o cliente desiste | devolvido | |\n| enviado | chega na casa | entregue | |\n| entregue | há defeito | devolvido | |\n| qualquer | alguém comenta | qualquer | |\n\n## O que não encaixa\n\n- Um pagamento repetido é devolvido.\n"
+                } else if path.ends_with(".md") {
                     "# Os preços vêm do servidor\n\nDuas telas mostravam totais diferentes.\n\n## Decisão\n\nO servidor soma, e as telas só mostram.\n"
                 } else {
                     "/// A loja.\npub fn total(itens: &[Item]) -> u64 {\n    itens.iter().map(|i| i.preco).sum()\n}\n"
@@ -742,13 +744,14 @@ pub(crate) fn section(s: &mut crate::app::State, now: f64, to: crate::board::Sec
 }
 
 /// The files of the project of the example.
-const FILES: [&str; 8] = [
+const FILES: [&str; 9] = [
     ".moe/skills/estilo.md",
     "Cargo.toml",
     "docs/adr/0001-uma-loja.md",
     "docs/adr/0002-precos.md",
     "docs/logbook/2026-12-26-noite.md",
     "docs/specs/carrinho.md",
+    "docs/state-machines/pedido.md",
     "src/loja.rs",
     "src/loja/vitrine.rs",
 ];

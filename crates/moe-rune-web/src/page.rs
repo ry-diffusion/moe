@@ -37,9 +37,11 @@ fn paint_around(dark: bool, framed: bool) {
     }
 }
 
-/// Fills the page with the interface, reading the daemon at `url` (`wss://host/v1`).
+/// Fills the page with the interface, reading the daemon at `url` (`wss://host/v1`). `diagrams`: where the module that draws them is, which comes
+/// only when there is one to draw.
 #[wasm_bindgen]
-pub fn start(url: String) {
+pub fn start(url: String, diagrams: String) {
+    moe_rune::app::diagrams_from(&diagrams);
     // `dev` of `dev.example.com`; an address of numbers is said whole.
     let host = url.split('/').nth(2).unwrap_or("Moe");
     let first = host.split(['.', ':']).next().unwrap_or(host);

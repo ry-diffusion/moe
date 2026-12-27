@@ -837,7 +837,14 @@ fn composed(s: &mut State, ime: &rune::Ime, tx: &mut Tx) -> bool {
     crate::views::composed(s, ime) || crate::browser::composed(s, ime) || term::composed(s, ime, tx)
 }
 
+/// In a page the diagrams are drawn by a module of their own, which is at this address.
+pub fn diagrams_from(url: &str) {
+    rune_kit::mermaid::set_web_mermaid_url(url);
+}
+
 fn setup(s: &mut State, waker: Waker) {
+    let came = waker.clone();
+    rune_kit::mermaid::set_web_waker(move || came());
     s.decoder = Some(ImageCache::new(waker.clone()));
     s.waker = Some(waker);
 }
@@ -1312,6 +1319,13 @@ pub fn app(state: State) -> App<State> {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
                     crate::files::open(s, now, crate::files::Shelf::Decisions);
                     crate::files::read(s, now, "docs/adr/0002-precos.md".into());
+                });
+            }),
+            ("diagram", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Machines);
+                    crate::files::read(s, now, "docs/state-machines/pedido.md".into());
                 });
             }),
             ("source", |s| {

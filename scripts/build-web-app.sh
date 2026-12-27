@@ -27,6 +27,13 @@ if [ "$want" != "$have" ]; then
   echo "wasm-bindgen-cli is $have but Cargo.lock has wasm-bindgen $want: cargo install wasm-bindgen-cli --version $want" >&2
   exit 1
 fi
+# Rune draws the diagrams of a page in a module of its own, which it builds as its scripts/web-build.sh does. The revision is the one of Cargo.toml.
+rev=$(sed -n 's/^rune = .*rev = "\(.\{7\}\).*/\1/p' Cargo.toml)
+rune=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/rune-*/"$rev" | head -1)
+RUSTFLAGS="-C link-arg=--max-memory=67108864" CARGO_INCREMENTAL=0 cargo build --locked --release --target wasm32-unknown-unknown \
+  --manifest-path "$rune/tools/mermaid-wasm/Cargo.toml" --target-dir target/mermaid-wasm
+diagrams=target/mermaid-wasm/wasm32-unknown-unknown/release/mermaid_wasm.wasm
+
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out/bindgen" "$wasm"
 
 raw="$out/bindgen/moe_rune_web_bg.wasm"
@@ -75,7 +82,8 @@ add() {
 }
 wasm_name=$(add "$shipped" moe_rune_web_bg wasm)
 glue_name=$(add "$out/bindgen/moe_rune_web.js" moe_rune_web js)
-sed -e "s|__GLUE__|$glue_name|" -e "s|__WASM__|$wasm_name|" crates/moe-rune-web/web/boot.js > "$out/boot.js"
+mermaid_name=$(add "$diagrams" mermaid wasm)
+sed -e "s|__GLUE__|$glue_name|" -e "s|__WASM__|$wasm_name|" -e "s|__MERMAID__|$mermaid_name|" crates/moe-rune-web/web/boot.js > "$out/boot.js"
 boot_name=$(add "$out/boot.js" boot js)
 css_name=$(add crates/moe-rune-web/web/app.css app css)
 icon_name=$(add crates/moe-rune-web/web/icon.png icon png)
@@ -89,7 +97,7 @@ sed -e "s|__BOOT__|$boot_name|" -e "s|__CSS__|$css_name|" -e "s|__APP__|$app_nam
 cp crates/moe-rune-web/web/sw.js "$b/sw.js"
 
 # Compress what counts, then the manifest.
-for f in "$b/index.html" "$b/assets/$wasm_name" "$b/assets/$glue_name" "$b/assets/$boot_name" "$b/assets/$css_name"; do
+for f in "$b/index.html" "$b/assets/$wasm_name" "$b/assets/$glue_name" "$b/assets/$boot_name" "$b/assets/$css_name" "$b/assets/$mermaid_name"; do
   # The largest takes a minute, and it was compressed above to be measured.
   if [ "$f" = "$b/assets/$wasm_name" ] && [ "$shipped" = "$raw" ]; then cp "$out/raw.wasm.br" "$f.br"; else brotli -q "${WEB_BROTLI:-11}" -f -o "$f.br" "$f"; fi
 done

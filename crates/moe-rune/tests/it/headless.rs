@@ -536,6 +536,7 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "file-in-docs/adr/0002-precos.md + O servidor soma",
         ),
+        ("diagram", "3", "Diagramas + stateDiagram-v2 + O que não encaixa"),
         ("source", "3", "folder-in-docs + files-search"),
         ("docs-empty", "3", "files-pick + docs/plans"),
         ("list", "3", "session-s0"),

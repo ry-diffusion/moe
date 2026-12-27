@@ -10,8 +10,7 @@ use moe_kit::floating::{Glass, edge, floating, floats, on_glass, over_page, tool
 use moe_kit::motion::still;
 use moe_kit::nav::tight;
 use moe_kit::{
-    BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, SP_5, TALK_W, Width, above, bar_h, icons,
-    width,
+    BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_5, TALK_W, Width, above, bar_h, icons, width,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -490,7 +489,9 @@ fn older(s: &State, k: &Kit, key: &str, there_are: bool) -> Option<El> {
         .and_then(Load::error)
         .filter(|e| **e != LoadError::Offline);
     let Some(error) = failed else {
-        return Some(moe_kit::beside::waits(k, s.i18n.t("rune-older")).key("conversation-older"));
+        return Some(
+            moe_kit::feedback::loading_line(k, s.i18n.t("rune-older")).key("conversation-older"),
+        );
     };
     let base = s.model.conversation()?.1.load.shown()?.base;
     let read = Read::Older(key.to_string(), base);
