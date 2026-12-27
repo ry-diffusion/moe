@@ -32,7 +32,7 @@ pub(crate) fn away(s: &State, n: usize) -> bool {
 }
 
 /// The mark of what a computer runs on, by the code it said ([`moe_proto::Peer::kind`]).
-fn mark_of(kind: &str) -> Option<&'static Icon> {
+pub(crate) fn mark_of(kind: &str) -> Option<&'static Icon> {
     Some(match kind {
         "mac" => &icons::APPLE_LOGO,
         "windows" => &icons::WINDOWS_LOGO,
@@ -42,12 +42,19 @@ fn mark_of(kind: &str) -> Option<&'static Icon> {
     })
 }
 
+/// The same by the list of the machines, of a Host that did not say it with the mesh.
+fn runs_on(s: &State) -> Option<&'static str> {
+    let all = &s.model.set.workers.shown()?.machines;
+    let here = all.iter().find(|m| m.machine == crate::machines::HERE)?;
+    (here.system.as_deref() == Some("macos")).then_some("mac")
+}
+
 /// The mark of a computer this window opens. One that did not say what it is has the one of any computer, here or far.
 pub(crate) fn mark(s: &State, n: usize) -> &'static Icon {
     let peers = s.model.peers.shown();
     let peer = n.checked_sub(1).and_then(|n| peers?.get(n));
     let kind = match n {
-        0 => s.model.runs_on.as_deref(),
+        0 => s.model.runs_on.as_deref().or_else(|| runs_on(s)),
         _ => peer.and_then(|p| p.kind.as_deref()),
     };
     let any = match s.connections[n].open_host {

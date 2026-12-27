@@ -247,7 +247,7 @@ fn computers(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             if n < many {
                 s.send(tx.clock(), Event::Connect(n));
             } else {
-                crate::settings::form::open(s, tx.clock(), Some(crate::settings::Page::Machines));
+                crate::settings::form::open(s, tx.clock(), Some(crate::settings::Page::Devices));
             }
         },
         |s: &mut State| {

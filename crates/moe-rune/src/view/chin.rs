@@ -180,7 +180,7 @@ fn menu(
                     true
                 }
                 Act::Machines => {
-                    form::open(s, tx.clock(), Some(Page::Machines));
+                    form::open(s, tx.clock(), Some(Page::Devices));
                     true
                 }
                 Act::Nothing => false,

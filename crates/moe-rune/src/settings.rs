@@ -35,9 +35,9 @@ pub enum Page {
     Bots,
     Rules,
     Plugins,
-    Remote,
+    /// Every computer and phone, with who opens whom.
+    Devices,
     Connections,
-    Machines,
     Permissions,
     Advanced,
 }
@@ -52,12 +52,7 @@ impl Page {
         ),
         (
             "set-sec-access",
-            &[
-                Page::Remote,
-                Page::Connections,
-                Page::Machines,
-                Page::Permissions,
-            ],
+            &[Page::Devices, Page::Connections, Page::Permissions],
         ),
         ("set-sec-advanced", &[Page::Advanced]),
     ];
@@ -75,9 +70,8 @@ impl Page {
             Page::Bots => "set-bots-page",
             Page::Rules => "set-rules",
             Page::Plugins => "set-plugins",
-            Page::Remote => "set-remote-page",
+            Page::Devices => "set-devices-page",
             Page::Connections => "set-connections",
-            Page::Machines => "set-machines-page",
             Page::Permissions => "set-permissions-page",
             Page::Advanced => "set-advanced",
         }
@@ -92,9 +86,8 @@ impl Page {
             Page::Bots => "set-page-bots",
             Page::Rules => "set-page-rules",
             Page::Plugins => "set-page-plugins",
-            Page::Remote => "set-page-remote",
+            Page::Devices => "set-page-devices",
             Page::Connections => "set-page-connections",
-            Page::Machines => "set-page-machines",
             Page::Permissions => "set-page-permissions",
             Page::Advanced => "set-page-advanced",
         }
@@ -130,22 +123,23 @@ impl Page {
             Page::Bots => &["set-bots-title", "set-bot-instructions"],
             Page::Rules => &["set-rules-hint"],
             Page::Plugins => &["set-plugins-hint", "set-open-plugins", "set-plugin-new"],
-            Page::Remote => &[
-                "set-remote-pair",
-                "set-remote-accept",
-                "set-remote-devices",
-                "set-remote-origins",
-                "set-history",
-            ],
-            Page::Connections => &["set-push", "gh-set-title", "set-connect"],
-            Page::Machines => &[
-                "set-machines",
-                "set-machines-add",
+            Page::Devices => &[
+                "set-machines-page",
+                "set-remote-page",
+                "mesh-add-phone",
+                "mesh-add-computer",
+                "set-connect",
                 "set-workers",
                 "set-heavy-slots",
                 "set-gate-slots",
                 "set-build-cores",
+                "set-remote-pair",
+                "set-remote-accept",
+                "mesh-title",
+                "set-remote-origins",
+                "set-history",
             ],
+            Page::Connections => &["set-push", "gh-set-title"],
             Page::Permissions => &["set-permissions-hint"],
             Page::Advanced => &[
                 "set-blast-radius",
@@ -164,11 +158,22 @@ impl Page {
             Page::Engines | Page::Bots => &[Ask::Preferences, Ask::Accounts],
             Page::Rules => &[Ask::Rules],
             Page::Plugins => &[Ask::Plugins],
-            Page::Remote if OTHER_MOES => &[Ask::Remote, Ask::Devices, Ask::History, Ask::Machines],
-            Page::Remote => &[Ask::Remote, Ask::Devices, Ask::History],
-            Page::Connections if OTHER_MOES => &[Ask::Preferences, Ask::Connections],
+            Page::Devices if OTHER_MOES => &[
+                Ask::Remote,
+                Ask::Devices,
+                Ask::Machines,
+                Ask::Workers,
+                Ask::History,
+                Ask::Connections,
+            ],
+            Page::Devices => &[
+                Ask::Remote,
+                Ask::Devices,
+                Ask::Machines,
+                Ask::Workers,
+                Ask::History,
+            ],
             Page::Connections => &[Ask::Preferences],
-            Page::Machines => &[Ask::Machines, Ask::Workers],
         }
     }
 }

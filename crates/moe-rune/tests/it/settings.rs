@@ -66,6 +66,10 @@ fn go(rt: &mut Runtime<State>, page: Page) {
         click(rt, "more-settings");
     }
     click(rt, page.key());
+    if page == Page::Devices {
+        rt.update(|s, _| moe_rune::fixture::settings::unfolds(s));
+        run(rt, 0.3);
+    }
 }
 
 /// Types this in a field, and lets it be drawn.
@@ -292,10 +296,10 @@ fn all(page: Page) -> Vec<One> {
             ),
             (&[], &["set-open-plugins"], Command::OpenPluginsFolder),
         ],
-        Page::Remote => vec![
+        Page::Devices => vec![
             (
                 &[],
-                &["set-pair-read"],
+                &["set-pair-as-read", "set-pair"],
                 Command::PairDevice {
                     scope: "read".into(),
                 },
@@ -303,7 +307,7 @@ fn all(page: Page) -> Vec<One> {
             (&[], &["set-pair-cancel"], Command::StopPairing),
             (
                 &[],
-                &["set-scope-d1"],
+                &["set-scope-d1-read"],
                 Command::GrantScope {
                     device_id: "d1".into(),
                     scope: "read".into(),
@@ -362,51 +366,6 @@ fn all(page: Page) -> Vec<One> {
                     device_id: "d1".into(),
                 },
             ),
-        ],
-        Page::Connections => vec![
-            (
-                &[(PUSH, "https://example.com/topico")],
-                &["set-push-save"],
-                set(Preference::PushAddress(Some(SecretText(
-                    "https://example.com/topico".into(),
-                )))),
-            ),
-            (
-                &[],
-                &["set-push-forget"],
-                set(Preference::PushAddress(None)),
-            ),
-            (
-                &[
-                    ("connection/address", "sala.example.com:7777"),
-                    (TOKEN, "sigilo-1"),
-                ],
-                &["set-connect-save"],
-                Command::EditConnections {
-                    edit: ConnectionEdit::Save {
-                        address: "sala.example.com:7777".into(),
-                        token: SecretText("sigilo-1".into()),
-                    },
-                },
-            ),
-            (
-                &[],
-                &["set-test-moe-sala.example.com:7777"],
-                Command::TestConnection {
-                    address: "sala.example.com:7777".into(),
-                },
-            ),
-            (
-                &[],
-                &["set-drop-moe-sala.example.com:7777", "set-sure-yes"],
-                Command::EditConnections {
-                    edit: ConnectionEdit::Remove {
-                        address: "sala.example.com:7777".into(),
-                    },
-                },
-            ),
-        ],
-        Page::Machines => vec![
             (
                 &[("heavy-slots", "2")],
                 &["set-save-heavy-slots"],
@@ -479,6 +438,49 @@ fn all(page: Page) -> Vec<One> {
                         },
                     },
                 },
+            ),
+            (
+                &[
+                    ("connection/address", "sala.example.com:7777"),
+                    (TOKEN, "sigilo-1"),
+                ],
+                &["set-connect-save"],
+                Command::EditConnections {
+                    edit: ConnectionEdit::Save {
+                        address: "sala.example.com:7777".into(),
+                        token: SecretText("sigilo-1".into()),
+                    },
+                },
+            ),
+            (
+                &[],
+                &["set-test-moe-sala.example.com:7777"],
+                Command::TestConnection {
+                    address: "sala.example.com:7777".into(),
+                },
+            ),
+            (
+                &[],
+                &["set-drop-moe-sala.example.com:7777", "set-sure-yes"],
+                Command::EditConnections {
+                    edit: ConnectionEdit::Remove {
+                        address: "sala.example.com:7777".into(),
+                    },
+                },
+            ),
+        ],
+        Page::Connections => vec![
+            (
+                &[(PUSH, "https://example.com/topico")],
+                &["set-push-save"],
+                set(Preference::PushAddress(Some(SecretText(
+                    "https://example.com/topico".into(),
+                )))),
+            ),
+            (
+                &[],
+                &["set-push-forget"],
+                set(Preference::PushAddress(None)),
             ),
         ],
         Page::Permissions => {
@@ -609,7 +611,7 @@ fn bare(host: &TestHost, page: Page) -> Bare {
 #[test]
 fn a_refusal_puts_the_setting_back_and_keeps_what_was_typed() {
     let host = TestHost::new(Scenario::Ready);
-    let mut w = bare(&host, Page::Machines);
+    let mut w = bare(&host, Page::Devices);
     host.set(Scenario::Refuses);
     w.settings(|s, now| {
         s.settings.put("machine-/name", "sala");
@@ -653,7 +655,7 @@ fn the_window_follows_its_own_settings() {
 #[test]
 fn a_gesture_is_never_repeated_by_the_connection() {
     let host = TestHost::new(Scenario::HoldsWrites);
-    let mut w = bare(&host, Page::Machines);
+    let mut w = bare(&host, Page::Devices);
     let machine = || "oficina".to_string();
     w.settings(|s, now| {
         form::write(s, now, Command::TestMachine { machine: machine() });
@@ -722,7 +724,7 @@ fn pairs(w: &mut Bare) {
 #[test]
 fn a_code_is_shown_only_while_it_is_worth_something() {
     let host = TestHost::new(Scenario::Ready);
-    let mut w = bare(&host, Page::Remote);
+    let mut w = bare(&host, Page::Devices);
     pairs(&mut w);
     assert!(!format!("{:?}", w.model.set).contains(CODE));
     w.wait(200.0);
@@ -742,7 +744,7 @@ fn a_code_is_shown_only_while_it_is_worth_something() {
     assert_eq!(host.wrote().last(), Some(&Command::StopPairing));
 
     // Used.
-    w.settings(|s, now| form::open(s, now, Some(Page::Remote)));
+    w.settings(|s, now| form::open(s, now, Some(Page::Devices)));
     pairs(&mut w);
     host.pairs();
     w.wait(2.5);
@@ -755,7 +757,7 @@ fn a_code_is_shown_only_while_it_is_worth_something() {
 fn a_code_left_behind_with_no_connection_is_given_up_once() {
     for page in [Some(Page::General), None] {
         let host = TestHost::new(Scenario::Ready);
-        let mut w = bare(&host, Page::Remote);
+        let mut w = bare(&host, Page::Devices);
         pairs(&mut w);
         host.link(Link::Reconnecting {
             attempt: 1,
@@ -792,7 +794,7 @@ fn a_new_app_takes_the_place_of_the_settings() {
 #[test]
 fn a_question_sends_nothing_until_the_person_is_sure() {
     let host = TestHost::new(Scenario::Ready);
-    let mut w = bare(&host, Page::Remote);
+    let mut w = bare(&host, Page::Devices);
     w.settings(|s, _| form::doubt(s, Command::RevokeAllDevices));
     assert_eq!(w.surface, Some(Surface::Sure));
     w.surface = None;
@@ -833,7 +835,7 @@ fn what_somebody_else_wrote_in_a_file_is_not_lost() {
 fn each_machine_says_what_runs_there_and_what_waits() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open_in(host.named("a"));
-    go(&mut rt, Page::Machines);
+    go(&mut rt, Page::Devices);
     assert!(says(&rt, "Compilações e testes: 1 rodando, 1 na fila"));
     assert!(!says(&rt, "EXA-12"), "the list is closed");
     click(&mut rt, "set-tasks-oficina");
@@ -856,7 +858,7 @@ fn each_machine_says_what_runs_there_and_what_waits() {
 fn preparing_a_machine_only_shows_the_commands() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open_in(host.named("a"));
-    go(&mut rt, Page::Machines);
+    go(&mut rt, Page::Devices);
     click(&mut rt, "set-setup-machine-oficina");
     assert!(says(&rt, "loginctl enable-linger"));
     click(&mut rt, "set-copy-oficina-2");
@@ -871,7 +873,7 @@ fn the_search_finds_a_page_by_what_is_in_it() {
     let words = rt.state.i18n.t("set-heavy-slots");
     rt.update(|s, _| s.settings.find.replace_text(&words));
     run(&mut rt, 0.3);
-    assert!(get(&rt, Page::Machines.key()).is_some());
+    assert!(get(&rt, Page::Devices.key()).is_some());
     assert!(get(&rt, Page::Plugins.key()).is_none());
     rt.update(|s, _| s.settings.find.replace_text("zzzz"));
     run(&mut rt, 0.3);
@@ -893,7 +895,7 @@ fn the_machine_menu_of_the_box_leads_to_the_settings() {
         click(rt, key);
     };
     pick(&mut rt, "machine-add");
-    assert_eq!(rt.state.settings.page, Some(Page::Machines));
+    assert_eq!(rt.state.settings.page, Some(Page::Devices));
     click(&mut rt, "set-back");
     assert_eq!(rt.state.settings.page, None);
     pick(&mut rt, "machine-1");
@@ -910,11 +912,11 @@ fn another_connection_forgets_what_was_typed_for_the_last_one() {
         TestHost::new(Scenario::Ready),
     );
     let mut w = Bare::new(window(vec![a.named("a"), b.named("b")]));
-    w.settings(|s, now| form::open(s, now, Some(Page::Machines)));
+    w.settings(|s, now| form::open(s, now, Some(Page::Devices)));
     w.settings(|s, _| s.settings.put("machine-/name", "sala"));
     w.send(moe_rune::model::Event::Connect(1));
     assert_eq!(w.settings.now("machine-/name", ""), "");
-    assert_eq!(w.settings.page, Some(Page::Machines));
+    assert_eq!(w.settings.page, Some(Page::Devices));
     assert!(w.model.set.machines.shown().is_some());
 }
 
@@ -959,7 +961,7 @@ fn every_word_of_the_settings_is_written_in_both_languages() {
 #[test]
 fn what_is_typed_while_a_save_is_on_its_way_stays_in_its_field() {
     let host = TestHost::new(Scenario::Ready);
-    let mut w = bare(&host, Page::Machines);
+    let mut w = bare(&host, Page::Devices);
     host.set(Scenario::HoldsWrites);
     w.settings(|s, now| {
         s.settings.put("machine-/name", "sala");
@@ -1140,7 +1142,7 @@ fn the_other_moes_on_the_line_of_the_first_are_opened_through_it() {
 fn this_computer_is_opened_through_one_machine_at_a_time_and_only_from_here() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open_in(host.named("a"));
-    go(&mut rt, Page::Remote);
+    go(&mut rt, Page::Devices);
     let keys = |rt: &Runtime<State>| -> Vec<String> {
         let all = rt.elements().into_iter().filter_map(|e| e.key);
         let mut all: Vec<_> = all.filter(|k| k.starts_with("set-through-")).collect();
@@ -1155,13 +1157,13 @@ fn this_computer_is_opened_through_one_machine_at_a_time_and_only_from_here() {
         machine: Some(name),
     };
     assert_eq!(host.wrote().last(), Some(&on));
-    assert!(says(&rt, "abrem este computador"));
+    assert!(says(&rt, "Na malha: abre em qualquer aparelho"));
     click(&mut rt, &one);
     let off = Command::OfferThrough { machine: None };
     assert_eq!(host.wrote().last(), Some(&off));
     // Whoever is at another computer only looks.
     let mut far = open_in(remote(&TestHost::new(Scenario::Ready)));
-    go(&mut far, Page::Remote);
+    go(&mut far, Page::Devices);
     assert!(get(&far, &one).is_some_and(|e| e.disabled));
 }
 

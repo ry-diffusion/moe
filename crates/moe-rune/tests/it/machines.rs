@@ -28,7 +28,9 @@ fn on_page(scenario: Scenario) -> (TestHost, Runtime<State>) {
     let (host, mut rt) = opened(scenario);
     click(&mut rt, "more");
     click(&mut rt, "more-settings");
-    click(&mut rt, Page::Machines.key());
+    click(&mut rt, Page::Devices.key());
+    rt.update(|s, _| moe_rune::fixture::settings::unfolds(s));
+    run(&mut rt, 0.3);
     (host, rt)
 }
 
@@ -111,7 +113,9 @@ fn a_project_changes_machine_on_its_own_settings_and_asks_when_workers_are_at_wo
     click(&mut rt, "project-back");
     click(&mut rt, "more");
     click(&mut rt, "more-settings");
-    click(&mut rt, Page::Machines.key());
+    click(&mut rt, Page::Devices.key());
+    rt.update(|s, _| moe_rune::fixture::settings::unfolds(s));
+    run(&mut rt, 0.3);
     assert!(get(&rt, "set-project-local-/exemplo/proj-a").is_some());
     assert!(says(&rt, "Com vaga: 3 agentes, o limite é 6."));
 

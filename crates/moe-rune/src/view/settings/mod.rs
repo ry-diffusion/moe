@@ -29,6 +29,7 @@ use crate::tree::folder;
 mod advanced;
 mod bots;
 mod connections;
+mod devices;
 mod engines;
 pub(in crate::view) mod general;
 mod machines;
@@ -59,9 +60,8 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> E
         Page::Bots => bots::page(s, k),
         Page::Rules => rules::page(s, k, layer),
         Page::Plugins => plugins::page(s, k),
-        Page::Remote => remote::page(s, k),
+        Page::Devices => devices::page(s, k),
         Page::Connections => connections::page(s, k),
-        Page::Machines => machines::page(s, k),
         Page::Permissions => permissions::page(s, k),
         Page::Advanced => advanced::page(s, k),
     };
@@ -167,11 +167,11 @@ fn drawn(page: Page) -> &'static Icon {
     match page {
         Page::General => &icons::GEAR_SIX,
         Page::Work => &icons::LIST_CHECKS,
-        Page::Engines | Page::Machines => &icons::TERMINAL_WINDOW,
+        Page::Engines => &icons::TERMINAL_WINDOW,
         Page::Bots => &icons::CHAT_CIRCLE,
         Page::Rules => &icons::FILE_TEXT,
         Page::Plugins => &icons::WRENCH,
-        Page::Remote => &icons::LAPTOP,
+        Page::Devices => &icons::LAPTOP,
         Page::Connections => &icons::GLOBE_SIMPLE,
         Page::Permissions => &icons::SHIELD,
         Page::Advanced => &icons::CODE,
@@ -193,7 +193,7 @@ pub(super) fn sheet(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32))
     // Its menus go over it.
     let mut over = Vec::new();
     let sheet = match s.settings.page {
-        Some(Page::Machines) => machines::sheet(s, k),
+        Some(Page::Devices) => machines::sheet(s, k),
         Some(Page::Bots) => bots::sheet(s, k, &mut over),
         Some(Page::Permissions) => permissions::sheet(s, k, &mut over),
         Some(Page::Plugins) => plugins::sheet(s, k),

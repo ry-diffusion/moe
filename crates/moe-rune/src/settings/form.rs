@@ -45,6 +45,8 @@ pub struct Form {
     /// What the question that is open is about to send.
     pub(crate) doubt: Option<Command>,
     pub machines: crate::machines::Lists,
+    /// The next device that is paired only follows.
+    pub pairs_to_read: bool,
 }
 
 /// A save on its way: the write, the start of the names of its fields, and what they had then.
@@ -175,8 +177,8 @@ pub(crate) fn is_about(surface: Surface) -> bool {
 /// Before each frame: what became of what was sent, and what must not outlive its page.
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     let mut changed = false;
-    s.model.set.watches = s.settings.page == Some(Page::Machines);
-    s.model.set.watches_line = s.settings.page == Some(Page::Remote);
+    s.model.set.watches = s.settings.page == Some(Page::Devices);
+    s.model.set.watches_line = s.settings.page == Some(Page::Devices);
     let ended = |id: u64, s: &State| !s.model.pending.iter().any(|p| p.id == id);
     let (over, sent) = std::mem::take(&mut s.settings.sent)
         .into_iter()
@@ -244,7 +246,7 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
         changed = true;
     }
     // A code is worth something only while the person looks at it.
-    let looked_at = s.settings.page == Some(Page::Remote);
+    let looked_at = s.settings.page == Some(Page::Devices);
     // It goes from here before the write, which leaves nothing changed with no connection: this runs on every frame.
     if !looked_at && s.model.set.code.take().is_some() {
         write(s, now, Command::StopPairing);
@@ -304,6 +306,9 @@ pub fn save_machine(s: &mut State, now: f64, from: Option<MachineAddress>) {
         name: field("name", had(|m| &m.name)),
         address: field("address", had(|m| &m.address)),
     };
+    // What comes next is there: whether it answers, and what it lacks.
+    let part = format!("set-limits-{}", to.name);
+    s.settings.machines.open.insert(part);
     let edit = match from {
         Some(from) => MachineEdit::Edit { from, to },
         None => MachineEdit::Add { machine: to },

@@ -383,7 +383,7 @@ fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
     p.starts("settings");
     p.until("the settings", |w| w.model.preferences().is_some());
     p.starts("devices");
-    assert_eq!(p.w.settings.page, Some(moe_rune::settings::Page::Remote));
+    assert_eq!(p.w.settings.page, Some(moe_rune::settings::Page::Devices));
     p.w.settings(|s, _| moe_rune::settings::form::close(s));
     p.starts("sidebar");
     assert!(p.w.sidebar_hidden);

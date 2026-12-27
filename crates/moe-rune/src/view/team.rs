@@ -127,7 +127,7 @@ fn goes(line: El, card: Option<i64>) -> El {
         s.surface = None;
         match card {
             Some(id) if s.model.card_of(id).is_some() => s.surface = Some(Surface::Card(id)),
-            _ => form::open(s, tx.clock(), Some(Page::Machines)),
+            _ => form::open(s, tx.clock(), Some(Page::Devices)),
         }
     })
 }

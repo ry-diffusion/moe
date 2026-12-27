@@ -453,9 +453,16 @@ pub(crate) fn opens(s: &mut State, now: f64, page: Page) {
     form::open(s, now, Some(page));
 }
 
+/// What is closed on the page of the devices, open.
+pub fn unfolds(s: &mut State) {
+    let all = ["set-limits-local", "set-limits-oficina", "set-ways"];
+    s.settings.machines.open.extend(all.map(String::from));
+}
+
 /// The page of the machines with everything in it open.
 pub(crate) fn machines_open(s: &mut State, now: f64) {
-    opens(s, now, Page::Machines);
+    opens(s, now, Page::Devices);
+    unfolds(s);
     let all = [
         "set-tasks-oficina",
         "set-others-oficina",
@@ -466,7 +473,7 @@ pub(crate) fn machines_open(s: &mut State, now: f64) {
 
 /// The project in this folder is about to go to this computer, with its workers at work.
 pub(crate) fn moves_home(s: &mut State, now: f64, project: usize) {
-    opens(s, now, Page::Machines);
+    opens(s, now, Page::Devices);
     let project = super::PROJECTS[project].to_string();
     let machine = None;
     form::doubt(s, Command::SetTaskPlace { project, machine });

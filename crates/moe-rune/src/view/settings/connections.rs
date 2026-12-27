@@ -1,4 +1,4 @@
-//! Where the board and the notices go outside this Moe: a phone, GitHub, and other Moes.
+//! Where the board and the notices go outside this Moe: a phone and GitHub. The other Moes are drawn on the page of the devices.
 
 use moe_kit::settings::{ends, group, line};
 use moe_kit::{SP_2, SP_3};
@@ -7,7 +7,7 @@ use rune::{El, col};
 use rune_kit::Kit;
 
 use super::{Ask, State, doubts, faint, form, input, press, projects, sends, shown, stale, warns};
-use crate::settings::{OTHER_MOES, push_address};
+use crate::settings::push_address;
 
 const ADDRESS: &str = "connection/address";
 
@@ -22,9 +22,6 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
         .collect();
     out.push(phone(s, k, push));
     out.extend(github(s, k));
-    if OTHER_MOES {
-        out.extend(moes(s, k));
-    }
     out
 }
 
@@ -78,7 +75,8 @@ fn github(s: &State, k: &Kit) -> Option<El> {
     (!lines.is_empty()).then(|| group(k, "set-github", i.t("gh-set-title"), hint, lines))
 }
 
-fn moes(s: &State, k: &Kit) -> Vec<El> {
+/// Another Moe by its address and token.
+pub(super) fn moes(s: &State, k: &Kit) -> Vec<El> {
     let i = &s.i18n;
     let set = &s.model.set;
     let all = match shown(s, k, &set.connections, Ask::Connections) {

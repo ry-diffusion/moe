@@ -2116,7 +2116,7 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["more", "more-devices"],
         &[],
-        |s, tx| form::open(s, tx.clock(), Some(Page::Remote)),
+        |s, tx| form::open(s, tx.clock(), Some(Page::Devices)),
     ),
     act(
         "help",

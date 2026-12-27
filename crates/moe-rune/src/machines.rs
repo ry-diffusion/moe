@@ -93,18 +93,23 @@ pub(crate) fn of_project(project: &str) -> String {
 
 /// Goes to the limit the card waits for, where it is changed.
 pub(crate) fn go_to_limit(s: &mut State, tx: &mut Tx) {
-    let Some((field, project)) = board::card(s).and_then(|c| {
+    let Some((field, project, machine)) = board::card(s).and_then(|c| {
         let (machine, hold) = holds(s, c)?;
         Some(match hold {
-            Hold::Project { project, .. } => (of_project(&project), Some(project)),
-            Hold::Machine { .. } => (of_machine(&machine.machine), None),
+            Hold::Project { project, .. } => (of_project(&project), Some(project), String::new()),
+            Hold::Machine { .. } => (of_machine(&machine.machine), None, machine.machine.clone()),
         })
     }) else {
         return;
     };
     match project {
         Some(project) => board::set_up(s, tx.clock(), &project),
-        None => form::open(s, tx.clock(), Some(Page::Machines)),
+        None => {
+            form::open(s, tx.clock(), Some(Page::Devices));
+            // The limit is in a part that is closed.
+            let all = &mut s.settings.machines.open;
+            all.insert(format!("set-limits-{machine}"));
+        }
     }
     s.settings.machines.goes = Some(field);
 }
@@ -113,7 +118,7 @@ pub(crate) fn go_to_limit(s: &mut State, tx: &mut Tx) {
 pub(crate) fn follow(s: &mut State, tx: &mut Tx) -> bool {
     let project =
         s.settings.page.is_none() && s.model.board.is_some() && s.board.settings.is_some();
-    if s.settings.page != Some(Page::Machines) && !project {
+    if s.settings.page != Some(Page::Devices) && !project {
         s.settings.machines.goes = None;
         return false;
     }

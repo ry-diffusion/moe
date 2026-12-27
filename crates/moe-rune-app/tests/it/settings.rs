@@ -116,7 +116,7 @@ fn scenario() {
     });
     assert!(!format!("{:?}", w.model.set).contains("segredo"));
 
-    goes(w, Page::Machines);
+    goes(w, Page::Devices);
     let types = |s: &mut State, name: &str| {
         s.settings.put("machine-/name", name);
         s.settings.put("machine-/address", "ana@example.com");
@@ -172,7 +172,7 @@ fn scenario() {
     }
 
     // A Moe with no window has nobody to ask, and nothing is opened.
-    goes(w, Page::Remote);
+    goes(w, Page::Devices);
     let on = does(w, |s, now| {
         form::write(s, now, Command::SetRemoteAccess { on: true });
     });

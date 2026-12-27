@@ -3,7 +3,7 @@
 use moe_core::machines::{ProjectLoad, Usage, tasks_effect, tasks_line, wait_words};
 use moe_i18n::Value;
 use moe_kit::button::quiet;
-use moe_kit::settings::{command, ends, group, line, said};
+use moe_kit::settings::{command, ends, line};
 use moe_kit::{IC_CARET, SP_1, SP_2, SP_3, SP_4, icons};
 use moe_proto::{
     Command, MachineAddress, MachineEdit, MachineInfo, MachineSetup, MachineTask, MachineTest,
@@ -14,7 +14,7 @@ use rune_kit::{Button, Kit};
 
 use super::{
     Ask, Sheet, State, To, copies, doubts, faint, form, input, number, press, projects, sends,
-    shown, stale, warns,
+    shown, warns,
 };
 use super::{main_press, picks};
 use crate::machines::{self, HERE};
@@ -24,50 +24,8 @@ use crate::sheets::PROJECT_MAX;
 const WORKERS: u32 = 64;
 const GIB: u64 = 1 << 30;
 
-pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
-    let set = &s.model.set;
-    let of = match shown(s, k, &set.machines, Ask::Machines) {
-        Ok(of) => of,
-        Err(until) => return until,
-    };
-    // The limits are beside the list, and it is there without them.
-    let workers = set.workers.shown();
-    let stale = stale(s, k, &set.machines, Ask::Machines);
-    let lost = set.workers.load.error().is_some() && workers.is_none();
-    let lost = lost.then(|| {
-        let failed = shown(s, k, &set.workers, Ask::Workers);
-        failed.err().unwrap_or_default()
-    });
-    let mut out: Vec<El> = stale
-        .into_iter()
-        .chain(lost.into_iter().flatten())
-        .collect();
-    out.extend(workers.and_then(|w| holding(s, k, w)));
-    out.push(here(s, k, of, workers));
-    for m in &of.machines {
-        out.push(machine(s, k, m, workers));
-    }
-    out.push(others(s, k, of));
-    out
-}
-
-/// What holds somebody back now, before everything else: a person who changes a limit starts by the one that matters.
-fn holding(s: &State, k: &Kit, of: &MachineWorkersList) -> Option<El> {
-    let asks = of.machines.iter().filter(|m| m.load().asks());
-    let lines = asks.map(|m| {
-        let is = m.load().states().into_iter().next();
-        let why = is.map(|is| machines::state(s, &m.machine, &is));
-        let title = line(k, title_of(s, &m.machine), None, None);
-        let why = why.map(|w| said(k, w, k.c.warning.fg));
-        col().w_full().gap(SP_1).child(title).children(why)
-    });
-    let lines: Vec<El> = lines.collect();
-    let title = s.i18n.t("set-machines-holding");
-    (!lines.is_empty()).then(|| group(k, "set-holding", title, None, lines))
-}
-
 /// The name of a machine as a title.
-fn title_of(s: &State, name: &str) -> String {
+pub(super) fn title_of(s: &State, name: &str) -> String {
     let name = machines::called(s, name);
     let mut all = name.chars();
     let first = all.next().map(char::to_uppercase);
@@ -78,27 +36,34 @@ fn title_of(s: &State, name: &str) -> String {
     }
 }
 
+/// The same of the machine with this name, once its load came. The limits are beside the list, and it is there without them.
+pub(super) fn load_of(s: &State, k: &Kit, name: &str) -> Option<El> {
+    let of = &s.model.set.workers;
+    if name == HERE && of.shown().is_none() && of.load.error().is_some() {
+        let failed = shown(s, k, of, Ask::Workers).err().unwrap_or_default();
+        return Some(col().w_full().children(failed));
+    }
+    on(of.shown(), name).map(|m| state(s, k, m))
+}
+
 /// How the machine is, in words: whether there is room, and how busy it is.
 fn state(s: &State, k: &Kit, m: &MachineWorkers) -> El {
     let load = m.load();
     let asks = load.asks();
-    let says = load.states().into_iter().enumerate().map(|(n, is)| {
+    let says = load.states().into_iter().map(|is| {
         let ink = if asks { k.c.warning.fg } else { k.c.text_base };
-        let font = if n == 0 { k.ty.ui_medium } else { k.ty.ui };
         let words = machines::state(s, &m.machine, &is);
-        text(words).font(font).color(ink).wrap().w_full()
+        text(words).font(k.ty.ui).color(ink).wrap().w_full()
     });
-    let busy = match m.usage {
-        Some(u) => usage(s, &u),
-        None => s.i18n.t("set-machines-unmeasured"),
-    };
+    // Only the computer Moe runs on is measured.
+    let busy = m.usage.map(|u| faint(k, usage(s, &u)));
     col()
         .key(format!("set-state-{}", m.machine))
         .role("status")
         .w_full()
         .gap(SP_1)
         .children(says)
-        .child(faint(k, busy))
+        .children(busy)
 }
 
 fn usage(s: &State, u: &Usage) -> String {
@@ -154,14 +119,19 @@ fn on<'a>(of: Option<&'a MachineWorkersList>, name: &str) -> Option<&'a MachineW
     of?.machines.iter().find(|m| m.machine == name)
 }
 
-fn here(s: &State, k: &Kit, of: &Machines, workers: Option<&MachineWorkersList>) -> El {
+/// The projects at work on this computer, and its limits.
+pub(super) fn of_here(
+    s: &State,
+    k: &Kit,
+    of: &Machines,
+    workers: Option<&MachineWorkersList>,
+) -> Vec<El> {
     let i = &s.i18n;
     let this = &of.this_computer;
     let both = |id: &str| (i.t(id), i.t(&format!("{id}-hint")));
     let set = |preference| Command::SetPreference { preference };
     let it = on(workers, HERE);
-    let mut lines: Vec<El> = it.map(|m| state(s, k, m)).into_iter().collect();
-    lines.extend(it.into_iter().flat_map(|m| busy(s, k, m)));
+    let mut lines: Vec<El> = it.into_iter().flat_map(|m| busy(s, k, m)).collect();
     lines.extend(agents(s, k, workers, HERE));
     let waits = |why: &str| it.map_or(0, |m| waiting(m, |t| t.wait.as_deref() == Some(why)));
     let (heavy, gates) = (waits("tasks"), waits("checks"));
@@ -186,19 +156,19 @@ fn here(s: &State, k: &Kit, of: &Machines, workers: Option<&MachineWorkersList>)
         |n| tasks_effect(i, gates, this.gate_slots, n),
         move |n| set(Preference::GateSlots(n)),
     ));
+    let cores = i.ta("set-cores", &[("n", this.cores.into())]);
+    let about = format!("{} {cores}.", i.t("set-build-cores-hint"));
     lines.push(number(
         s,
         k,
         "build-cores",
-        (i.t("set-build-cores"), Some(i.t("set-build-cores-hint"))),
+        (i.t("set-build-cores"), Some(about)),
         this.build_cores,
         (0, this.cores),
         move |n| set(Preference::BuildCores(n)),
     ));
     lines.extend(it.and_then(|m| rest(s, k, m)));
-    let cores = i.ta("set-cores", &[("n", this.cores.into())]);
-    let title = title_of(s, HERE);
-    group(k, "set-this-computer", title, Some(cores), lines)
+    lines
 }
 
 /// The projects at work on it, or that want to be.
@@ -248,7 +218,7 @@ fn rest(s: &State, k: &Kit, m: &MachineWorkers) -> Option<El> {
 }
 
 /// A line that opens and closes what is under it.
-fn folds(s: &State, k: &Kit, key: &str, words: String) -> (bool, El) {
+pub(super) fn folds(s: &State, k: &Kit, key: &str, words: String) -> (bool, El) {
     let open = s.settings.machines.open.contains(key);
     let caret = if open {
         &icons::CARET_DOWN
@@ -436,29 +406,24 @@ pub(super) fn moves(s: &State, command: Option<&Command>) -> Vec<(&'static str, 
     vec![("machine", to.into()), ("n", n.into())]
 }
 
-fn others(s: &State, k: &Kit, of: &Machines) -> El {
+/// What is wrong with the list of machines, and the button that adds one.
+pub(super) fn adds(s: &State, k: &Kit, of: &Machines) -> (Option<El>, El) {
     let i = &s.i18n;
     let start = form::machine(None);
-    let mut lines = Vec::new();
-    if let Some(path) = &of.problem {
-        // What cannot be read is not written over.
+    // What cannot be read is not written over.
+    let problem = of.problem.as_ref().map(|path| {
         let words = i.ta("set-machines-broken", &[("path", path.as_str().into())]);
-        lines.push(warns(k, words).key("set-machines-broken"));
-    } else if of.machines.is_empty() {
-        lines.push(faint(k, i.t("set-machines-none")).key("set-machines-none"));
-    }
-    let off = of.problem.is_some();
+        warns(k, words).key("set-machines-broken")
+    });
     let add = press(
         s,
         k,
         "set-machines-add",
-        i.t("set-machines-add"),
-        off,
+        i.t("mesh-add-do"),
+        of.problem.is_some(),
         move |s, _| s.settings.open = Some(start.clone()),
     );
-    lines.push(ends([add]));
-    let hint = Some(i.t("set-machines-hint"));
-    group(k, "set-machines", i.t("set-machines"), hint, lines)
+    (problem, add)
 }
 
 /// The form that is open: a new machine, or one of the list.
@@ -527,7 +492,13 @@ fn fields(s: &State, k: &Kit, from: Option<&MachineAddress>) -> Sheet {
     }
 }
 
-fn machine(s: &State, k: &Kit, m: &MachineInfo, workers: Option<&MachineWorkersList>) -> El {
+/// The projects at work on another machine, its limits, and what is done to it.
+pub(super) fn of_machine(
+    s: &State,
+    k: &Kit,
+    m: &MachineInfo,
+    workers: Option<&MachineWorkersList>,
+) -> Vec<El> {
     let i = &s.i18n;
     let set = &s.model.set;
     let address = MachineAddress {
@@ -535,8 +506,7 @@ fn machine(s: &State, k: &Kit, m: &MachineInfo, workers: Option<&MachineWorkersL
         address: m.address.clone(),
     };
     let it = on(workers, &m.name);
-    let mut lines: Vec<El> = it.map(|m| state(s, k, m)).into_iter().collect();
-    lines.extend(it.into_iter().flat_map(|m| busy(s, k, m)));
+    let mut lines: Vec<El> = it.into_iter().flat_map(|m| busy(s, k, m)).collect();
     lines.extend(agents(s, k, workers, &m.name));
     lines.extend(it.and_then(|m| tasks(s, k, m)));
     lines.extend(it.and_then(|m| rest(s, k, m)));
@@ -552,9 +522,7 @@ fn machine(s: &State, k: &Kit, m: &MachineInfo, workers: Option<&MachineWorkersL
     if let Some(found) = set.setups.get(&m.name) {
         lines.push(prepare(s, k, &m.name, found));
     }
-    let key = format!("set-machine-{}", m.name);
-    let at = Some(m.address.clone());
-    group(k, &key, m.name.clone(), at, lines)
+    lines
 }
 
 /// The builds and tests there, in one line that opens into the list: over every project, what runs and then what waits.

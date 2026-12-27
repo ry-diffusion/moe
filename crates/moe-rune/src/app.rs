@@ -1684,9 +1684,11 @@ pub fn app(state: State) -> App<State> {
                     fixture::settings::opens(s, now, Page::Plugins);
                 });
             }),
-            ("settings-remote", |s| {
+            ("settings-devices", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
-                    fixture::settings::opens(s, now, Page::Remote);
+                    fixture::settings::opens(s, now, Page::Devices);
+                    let machine = Some("oficina".into());
+                    settings::form::write(s, now, Command::OfferThrough { machine });
                 });
             }),
             ("settings-connections", |s| {
@@ -1694,9 +1696,10 @@ pub fn app(state: State) -> App<State> {
                     fixture::settings::opens(s, now, Page::Connections);
                 });
             }),
-            ("settings-machines", |s| {
+            ("settings-devices-open", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
+                    fixture::settings::unfolds(s);
                 });
             }),
             ("settings-permissions", |s| {
@@ -1719,14 +1722,9 @@ pub fn app(state: State) -> App<State> {
                     fixture::settings::opens(s, now, Page::Plugins);
                 });
             }),
-            ("settings-empty-remote", |s| {
+            ("settings-empty-devices", |s| {
                 fixture::talk(s, Scenario::SettingsEmpty, |s, now| {
-                    fixture::settings::opens(s, now, Page::Remote);
-                });
-            }),
-            ("settings-empty-machines", |s| {
-                fixture::talk(s, Scenario::SettingsEmpty, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
                 });
             }),
             ("settings-empty-permissions", |s| {
@@ -1741,7 +1739,7 @@ pub fn app(state: State) -> App<State> {
             }),
             ("settings-failed", |s| {
                 fixture::talk(s, Scenario::SettingsFail, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
                 });
             }),
             ("settings-refused", |s| {
@@ -1754,21 +1752,22 @@ pub fn app(state: State) -> App<State> {
             }),
             ("settings-pairing", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
-                    fixture::settings::opens(s, now, Page::Remote);
+                    fixture::settings::opens(s, now, Page::Devices);
                     let scope = "control".into();
                     settings::form::write(s, now, Command::PairDevice { scope });
                 });
             }),
             ("settings-revoke", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
-                    fixture::settings::opens(s, now, Page::Remote);
+                    fixture::settings::opens(s, now, Page::Devices);
                     let device_id = "d1".into();
                     settings::form::doubt(s, Command::RevokeDevice { device_id });
                 });
             }),
             ("settings-machine-ready", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
+                    fixture::settings::unfolds(s);
                     let machine = || "oficina".to_string();
                     let test = Command::TestMachine { machine: machine() };
                     settings::form::write(s, now, test);
@@ -1778,7 +1777,7 @@ pub fn app(state: State) -> App<State> {
             }),
             ("settings-machine-new", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
                     s.settings.open = Some(settings::form::machine(None));
                 });
             }),
@@ -1790,17 +1789,19 @@ pub fn app(state: State) -> App<State> {
             }),
             ("settings-remote-host", |s| {
                 fixture::act(s, false, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
                 });
             }),
             ("machines-free", |s| {
                 fixture::talk(s, Scenario::MachinesFree, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
+                    fixture::settings::unfolds(s);
                 });
             }),
             ("machines-full", |s| {
                 fixture::talk(s, Scenario::MachinesFull, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
+                    fixture::settings::unfolds(s);
                 });
             }),
             ("machines-full-open", |s| {
@@ -1808,13 +1809,15 @@ pub fn app(state: State) -> App<State> {
             }),
             ("machines-unused-limit", |s| {
                 fixture::talk(s, Scenario::MachinesFull, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
+                    fixture::settings::unfolds(s);
                     s.settings.put(&machines::of_machine(machines::HERE), "8");
                 });
             }),
             ("machines-project-full", |s| {
                 fixture::talk(s, Scenario::MachinesProjectFull, |s, now| {
-                    fixture::settings::opens(s, now, Page::Machines);
+                    fixture::settings::opens(s, now, Page::Devices);
+                    fixture::settings::unfolds(s);
                 });
             }),
             ("machines-move", |s| {
@@ -1824,7 +1827,7 @@ pub fn app(state: State) -> App<State> {
             }),
             ("machines-offline", |s| {
                 fixture::settings::offline(s);
-                s.settings.page = Some(Page::Machines);
+                s.settings.page = Some(Page::Devices);
             }),
             ("board-held", |s| {
                 fixture::talk(s, Scenario::MachinesFull, fixture::board::opens);

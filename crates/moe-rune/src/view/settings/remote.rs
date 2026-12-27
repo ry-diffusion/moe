@@ -1,8 +1,8 @@
 //! Whether other devices reach this Moe, the devices that may, what they did, and pairing a new one.
 
 use moe_kit::controls::{Tone, switch, tag};
-use moe_kit::settings::{code, command, ends, group, line, marked, qr};
-use moe_kit::{IC_MD, SP_2, SP_3};
+use moe_kit::settings::{code, command, ends, group, line, marked, qr, segments};
+use moe_kit::{IC_MD, SP_2, SP_3, icons};
 use moe_proto::{Command, DeviceAction, DeviceInfo, RemoteAccess, WebAccess};
 use rune::{El, Tx, col, icon, row};
 use rune_kit::{Kit, Switch};
@@ -11,7 +11,7 @@ use super::{
     Ask, State, To, copies, doubts, faint, flag, form, input, press, save, sends, shown, stale,
     warns, write,
 };
-use crate::settings::{Code, OTHER_MOES, Paired};
+use crate::settings::{Code, Paired};
 use crate::tree::unix_now;
 
 const CONTROL: &str = "control";
@@ -27,27 +27,9 @@ const TUNNEL: &str = "tailscale serve --bg --http=47420 47421 && tailscale serve
 /// The port of the address that command makes.
 const AT: &str = ":47420";
 
-pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
-    let set = &s.model.set;
-    let of = match shown(s, k, &set.remote, Ask::Remote) {
-        Ok(of) => of,
-        Err(until) => return until,
-    };
-    let devices = match shown(s, k, &set.devices, Ask::Devices) {
-        Ok(all) => all,
-        Err(until) => return until,
-    };
-    let stale =
-        stale(s, k, &set.remote, Ask::Remote).or_else(|| stale(s, k, &set.devices, Ask::Devices));
-    let mut out: Vec<El> = stale.into_iter().collect();
-    out.push(access(s, k, of));
-    out.push(pairing(s, k, of));
-    out.push(paired(s, k, of, devices));
-    out.extend(OTHER_MOES.then(|| through(s, k, of)));
-    out.push(phone(s, k, of));
-    out.push(web(s, k, of));
-    out.extend(history(s, k));
-    out
+/// The ways to reach this Moe that are not the mesh.
+pub(super) fn ways(s: &State, k: &Kit, of: &RemoteAccess) -> Vec<El> {
+    vec![access(s, k, of), phone(s, k, of), web(s, k, of)]
 }
 
 fn access(s: &State, k: &Kit, of: &RemoteAccess) -> El {
@@ -85,56 +67,6 @@ fn access(s: &State, k: &Kit, of: &RemoteAccess) -> El {
     ];
     let hint = Some(i.t("set-remote-hint"));
     group(k, "set-remote", i.t("set-remote-conn"), hint, lines)
-}
-
-/// The machine whose Moe opens this one for its own devices (ADR 0192). One at a time: another takes its place.
-fn through(s: &State, k: &Kit, of: &RemoteAccess) -> El {
-    let i = &s.i18n;
-    let now = of.through.as_ref();
-    let leaves = |command: &Command| s.model.any_leaves(|c| c == command);
-    let all = s.model.set.machines.shown().map(|m| &m.machines[..]);
-    let all = all.unwrap_or_default();
-    let mut lines: Vec<El> = Vec::new();
-    for m in all {
-        let on = now.is_some_and(|t| t.machine == m.name);
-        let command = Command::OfferThrough {
-            machine: (!on).then(|| m.name.clone()),
-        };
-        let state = match now.filter(|_| on) {
-            None if leaves(&command) => i.t("set-remote-asking"),
-            None => i.t("set-through-off"),
-            Some(t) if t.linked => i.t("set-through-on"),
-            Some(t) => match &t.problem {
-                None => i.t("set-through-trying"),
-                Some(why) => {
-                    let id = if t.stopped {
-                        "set-through-stopped"
-                    } else {
-                        "set-through-problem"
-                    };
-                    let machine = m.name.as_str().into();
-                    i.ta(id, &[("why", why.as_str().into()), ("machine", machine)])
-                }
-            },
-        };
-        let off = !s.model.local || !of.available || leaves(&command);
-        let look = Switch::new(on)
-            .label(m.name.clone())
-            .hide_label()
-            .disabled(off)
-            .on_toggle_tx(move |s: &mut State, tx: &mut Tx| {
-                write(s, tx.clock(), command.clone());
-            });
-        let control = switch(k, &format!("set-through-{}", m.name), look);
-        lines.push(line(k, m.name.clone(), Some(state), Some(control)));
-    }
-    lines.push(if all.is_empty() {
-        faint(k, i.t("set-through-none"))
-    } else {
-        warns(k, i.t("set-through-warning"))
-    });
-    let hint = Some(i.t("set-through-hint"));
-    group(k, "set-through", i.t("set-through"), hint, lines)
 }
 
 /// The address a phone opens, once the person said it.
@@ -217,35 +149,56 @@ fn phone(s: &State, k: &Kit, of: &RemoteAccess) -> El {
 }
 
 /// The start: one click pairs a device, with what it may do. The other scope makes another code.
-fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> El {
+pub(super) fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> Vec<El> {
     let i = &s.i18n;
     let set = &s.model.set;
     let busy = s
         .model
         .any_leaves(|c| matches!(c, Command::PairDevice { .. }));
     let now = set.code.as_ref().map(|c| c.it.scope.as_str());
-    let scopes = [CONTROL, READ].map(|scope| {
-        let title = i.t(&format!("set-pair-{scope}"));
-        let about = i.t(&format!("set-pair-{scope}-d"));
-        let words = i.t(if now == Some(scope) {
-            "set-pair-again"
-        } else {
-            "set-remote-pair"
-        });
-        let command = Command::PairDevice {
-            scope: scope.into(),
-        };
-        let pair = press(
-            s,
-            k,
-            &format!("set-pair-{scope}"),
-            words,
-            busy,
-            move |s, tx| write(s, tx.clock(), command.clone()),
-        );
-        line(k, title, Some(about), Some(pair))
+    // What the device may do is chosen first, and there is one button. Another choice with a code on screen makes the code of that one.
+    let read = s.settings.pairs_to_read;
+    let ask = |read: bool| Command::PairDevice {
+        scope: if read { READ } else { CONTROL }.into(),
+    };
+    let labels = [CONTROL, READ].map(|s| i.t(&format!("mesh-pair-{s}")));
+    let keys = [CONTROL, READ].map(|s| format!("set-pair-as-{s}"));
+    let shows = now.is_some();
+    let pick = move |s: &mut State, n: usize, tx: &mut Tx| {
+        s.settings.pairs_to_read = n == 1;
+        if shows {
+            write(s, tx.clock(), ask(n == 1));
+        }
+    };
+    let title = i.t("mesh-pair-as");
+    let choice = segments(
+        k,
+        "set-pair-as",
+        &title,
+        (&labels, &keys),
+        usize::from(read),
+        busy,
+        pick,
+    );
+    let words = i.t(if shows { "set-pair-again" } else { "mesh-pair" });
+    let pair = press(s, k, "set-pair", words, busy, move |s, tx| {
+        write(s, tx.clock(), ask(read));
     });
-    let mut lines: Vec<El> = scopes.into();
+    let mark = icon(&icons::DEVICE_MOBILE, IC_MD).color(k.c.icon_muted);
+    let mark = Some(mark.a11y_hidden());
+    let about = i.t(if read {
+        "mesh-pair-read-about"
+    } else {
+        "mesh-pair-control-about"
+    });
+    let title = i.t("mesh-add-phone");
+    let mut lines = vec![marked(
+        k,
+        mark,
+        title,
+        Some(about),
+        Some(ends([choice, pair])),
+    )];
     if let Some(code) = &set.code {
         lines.push(waits(s, k, code, at(of)));
     }
@@ -259,8 +212,7 @@ fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> El {
         Paired::Expired => warns(k, i.t("set-pair-expired")),
     });
     lines.extend(end.map(|e| e.key("set-pair-end").role("status")));
-    let hint = Some(i.t("set-pair-hint"));
-    group(k, "set-pair", i.t("set-pair-title"), hint, lines)
+    lines
 }
 
 /// The code, while it is worth something.
@@ -303,7 +255,7 @@ fn waits(s: &State, k: &Kit, of: &Code, at: Option<&str>) -> El {
         .child(ends([copy, stop]))
 }
 
-fn called(d: &DeviceInfo) -> String {
+pub(super) fn called(d: &DeviceInfo) -> String {
     d.name.clone().unwrap_or_else(|| d.device_id.clone())
 }
 
@@ -331,28 +283,15 @@ fn ago(s: &State, at: i64) -> String {
     }
 }
 
-fn paired(s: &State, k: &Kit, of: &RemoteAccess, devices: &[DeviceInfo]) -> El {
-    let i = &s.i18n;
-    let mut lines: Vec<El> = devices.iter().map(|d| device(s, k, d)).collect();
-    if lines.is_empty() {
-        lines.push(faint(k, i.t("set-remote-devices-none")).key("set-devices-none"));
-    }
-    if devices.len() > 1 {
-        let words = i.t("set-revoke-all");
-        let all = doubts(s, k, "set-revoke-all", words, Command::RevokeAllDevices);
-        lines.push(ends([all]));
-    }
-    let idle = i.ta("set-remote-idle", &[("days", of.idle_days.into())]);
-    group(
-        k,
-        "set-devices",
-        i.t("set-remote-devices"),
-        Some(idle),
-        lines,
-    )
+/// The way to take all of them off, when there is more than one.
+pub(super) fn revoke_all(s: &State, k: &Kit, devices: &[DeviceInfo]) -> Option<El> {
+    let words = s.i18n.t("set-revoke-all");
+    let all = || doubts(s, k, "set-revoke-all", words, Command::RevokeAllDevices);
+    (devices.len() > 1).then(|| ends([all()]))
 }
 
-fn device(s: &State, k: &Kit, d: &DeviceInfo) -> El {
+/// When a device was here for the last time and from where, and what is done to it.
+pub(super) fn about(s: &State, k: &Kit, d: &DeviceInfo) -> (String, El) {
     let i = &s.i18n;
     let seen = match d.last_seen {
         Some(at) => i.ta("set-remote-seen", &[("when", ago(s, at).into())]),
@@ -360,36 +299,28 @@ fn device(s: &State, k: &Kit, d: &DeviceInfo) -> El {
     };
     let address = d.last_address.iter().cloned();
     let about: Vec<String> = [seen].into_iter().chain(address).collect();
-    let controls = d.scope == CONTROL;
-    let tone = if controls {
-        Tone::Accent
-    } else {
-        Tone::Neutral
+    // What it may do is one choice, as when it was paired.
+    let labels = [CONTROL, READ].map(|s| i.t(&format!("mesh-pair-{s}")));
+    let keys = [CONTROL, READ].map(|s| format!("set-scope-{}-{s}", d.device_id));
+    let id = d.device_id.clone();
+    let grant = move |s: &mut State, n: usize, tx: &mut Tx| {
+        let scope = if n == 1 { READ } else { CONTROL };
+        let (device_id, scope) = (id.clone(), scope.into());
+        write(s, tx.clock(), Command::GrantScope { device_id, scope });
     };
-    let badge = tag(k, &scope(s, &d.scope), tone);
-    let other = if controls { READ } else { CONTROL };
-    let grant = Command::GrantScope {
-        device_id: d.device_id.clone(),
-        scope: other.into(),
-    };
-    let words = i.t(&format!("set-remote-make-{other}"));
-    let change = sends(
-        s,
-        k,
-        &format!("set-scope-{}", d.device_id),
-        i.t(&format!("set-scope-{other}")),
-        grant,
+    let key = format!("set-scope-{}", d.device_id);
+    let title = i.t("mesh-pair-as");
+    let on = usize::from(d.scope != CONTROL);
+    let off = s.model.any_leaves(
+        |c| matches!(c, Command::GrantScope { device_id, .. } if *device_id == d.device_id),
     );
+    let change = segments(k, &key, &title, (&labels, &keys), on, off, grant);
     let revoke = Command::RevokeDevice {
         device_id: d.device_id.clone(),
     };
     let key = format!("set-revoke-{}", d.device_id);
     let revoke = doubts(s, k, &key, i.t("set-remote-revoke"), revoke);
-    let all = ends([badge, change.help(words), revoke]);
-    let name = called(d);
-    let mark = icon(crate::connection::mark_of_device(&name), IC_MD).color(k.c.icon_muted);
-    let mark = Some(mark.a11y_hidden());
-    marked(k, mark, name, Some(about.join(" · ")), Some(all))
+    (about.join(" · "), ends([change, revoke]))
 }
 
 /// The addresses in a field: one after the other, with commas or spaces.
@@ -467,7 +398,7 @@ fn web(s: &State, k: &Kit, of: &RemoteAccess) -> El {
     )
 }
 
-fn history(s: &State, k: &Kit) -> Vec<El> {
+pub(super) fn history(s: &State, k: &Kit) -> Vec<El> {
     let i = &s.i18n;
     let of = &s.model.set.history;
     let all = match shown(s, k, of, Ask::History) {
