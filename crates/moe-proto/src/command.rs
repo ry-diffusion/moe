@@ -848,7 +848,7 @@ impl Command {
         "list_devices", "revoke_device", "grant_scope", "ping",
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "list_design_files", "install_design_editor", "open_design_file", "save_design_file", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
-        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "list_project_files", "get_project_file", "find_symbols", "list_worktrees", "list_saved_views", "get_saved_view", "set_base_branch", "migrate_sessions",
+        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "list_project_files", "get_project_file", "find_symbols", "list_worktrees", "list_saved_views", "get_saved_view", "remove_saved_view", "set_base_branch", "migrate_sessions",
         "list_machine_workers", "set_machine_worker_limit", "list_engines",
         "get_composer", "find_in_session", "find_mentions", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
         "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "wake_session", "migrate_session",
