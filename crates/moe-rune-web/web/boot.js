@@ -2,6 +2,11 @@
 // socket is the daemon's own /v1, and the device is known by the HttpOnly cookie of the pairing page (ADR 0101): there is no token here.
 // A device that is not paired has none of the two cookies, and the socket could only be refused: it is paired first. An app on the home screen of
 // an iPhone starts like this, since it does not share the cookies of Safari.
+// What a keyboard takes is more than this, and what an iPhone leaves out of an installed page is less. These are here, before anything runs: a
+// name of this file is not there until its line was reached, and the app did not open (2026-12-27).
+const KEYBOARD = 120;
+let probe, settled;
+
 if (!document.cookie.includes("moe_csrf=")) await pair();
 else await open();
 
@@ -16,10 +21,6 @@ async function pair() {
   }
   location.replace("/pair");
 }
-
-// What a keyboard takes is more than this, and what an iPhone leaves out of an installed page is less.
-const KEYBOARD = 120;
-let probe, settled;
 
 // An installed page on an iPhone starts behind the clock and is told it is as tall as the screen without it: a strip is left at the foot. The
 // height is then the one of the screen, but with a keyboard up, which Rune sees to.
@@ -67,7 +68,8 @@ async function renews() {
 }
 
 async function open() {
-  measures();
+  // The size of the page is worth less than the page.
+  try { measures(); } catch (e) { console.error(e); }
   document.addEventListener("visibilitychange", renews);
   const { default: init, start } = await import("/assets/__GLUE__");
   // The entries of a page that was loaded before are not of this one.
