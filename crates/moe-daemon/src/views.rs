@@ -20,7 +20,7 @@ use crate::streams::{Backend, Read};
 /// More than these and the oldest that nobody holds or looks at goes.
 const VIEWS: usize = 8;
 /// A page's size until somebody who drives it says another.
-const SIZE: Size = Size { width: 1280, height: 800, scale: 2.0 };
+pub const SIZE: Size = Size { width: 1280, height: 800, scale: 2.0 };
 /// Of a picture, each way, in pixels.
 const CAST_SIDE: u32 = 1600;
 const QUALITY: u8 = 60;

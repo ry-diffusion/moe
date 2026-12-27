@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use moe_daemon::views::SIZE;
 use moe_engine::host::{Engine, Person, Sinks};
 use moe_engine::wire::{Nav, Size};
 use moe_rune::browser::{
@@ -23,12 +24,6 @@ const HEARS: &str = "globalThis.__moePicks = []; window.ipc = { postMessage(m) {
 /// Comes back when something was picked, or after a while.
 const WAITS: &str = "if (!globalThis.__moePicks?.length) await new Promise(done => { globalThis.__moeWake = done; \
                      setTimeout(done, 5000); }); return JSON.stringify((globalThis.__moePicks || []).splice(0));";
-/// A page's size until its place is measured.
-const SIZE: Size = Size {
-    width: 800,
-    height: 600,
-    scale: 2.0,
-};
 
 #[derive(Default)]
 enum Running {
