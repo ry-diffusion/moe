@@ -15,9 +15,10 @@ use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Tx, Waker};
 
 use crate::app::State;
 use crate::browser::{self, EngineHas, OWN};
+use crate::files::Shelf;
 use crate::model::{Event as Act, Read};
 use crate::talk::Picture as Shown;
-use crate::tree::{ViewId, project_of};
+use crate::tree::{self, ViewId};
 
 /// Credit for a few pictures, so that one never waits for the answer of each piece of it.
 const WINDOW: u32 = 1 << 20;
@@ -47,6 +48,8 @@ pub struct Views {
     pub saved: Option<SavedView>,
     /// A new tab waits for its address.
     pub fresh: bool,
+    /// Where the person was when one of them came over it. `None`: it was chosen in the list of them, which is what is under it.
+    under: Option<Under>,
     /// It opens as a phone: what was chosen last.
     pub phone: bool,
     /// The answer that opens it, and the tabs there were before.
@@ -84,6 +87,15 @@ pub struct Views {
     pub(crate) focused: bool,
     /// The finger on the picture went far enough to be scrolling.
     pub(crate) scrolling: bool,
+}
+
+/// What was on screen, to go back to.
+struct Under {
+    focus: Option<String>,
+    inbox: bool,
+    home: bool,
+    list: bool,
+    shelf: Option<Shelf>,
 }
 
 /// A packet of the stream, when it is whole. `Err`: it is not one.
@@ -392,6 +404,7 @@ pub(crate) fn get_engine(s: &State) {
 /// Shows the tabs that are open.
 pub(crate) fn list(s: &mut State) {
     let v = &mut s.views;
+    v.under = None;
     (v.page, v.results, v.open, v.saved, v.fresh) = (true, false, None, None, false);
 }
 
@@ -441,7 +454,7 @@ pub fn go_new(s: &mut State, now: f64) {
     let of = s.model.focused().map(String::from);
     let session_id = of.and_then(|of| {
         let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
-        let open = open.filter(|i| project_of(i, s.model.grouped()) == of);
+        let open = open.filter(|i| tree::project_of(i, s.model.grouped()) == of);
         let one = open.or_else(|| crate::project::orchestrator(s, &of));
         one.map(|i| i.session_id.clone())
     });
@@ -479,14 +492,35 @@ fn pictures(s: &mut State, now: f64) -> bool {
         .fold(false, |changed, p| changed | s.send(now, Act::Show(p)))
 }
 
-/// Shows one, over whatever is on screen.
+/// The project a view is of: its own, or the one of the conversation that opened it.
+pub(crate) fn project_of(s: &State, view: &ViewInfo) -> Option<String> {
+    let m = &s.model;
+    let talk = || view.session_id.as_ref().and_then(|id| m.session(id));
+    let theirs = || talk().map(|t| tree::project_of(t, m.grouped()));
+    view.project.clone().or_else(theirs)
+}
+
+/// Shows one, over whatever is on screen, in the project it is of. Leaving it goes back to what was there.
 pub fn show(s: &mut State, now: f64, id: ViewId) {
     let saved = s.model.saved_views().iter();
     let (open, saved) = match id {
         ViewId::Live(no) => (Some(no), None),
         ViewId::Saved(id) => (None, saved.cloned().find(|v| v.id == id)),
     };
+    let under = (!s.views.page).then(|| Under {
+        focus: s.model.focus.clone(),
+        inbox: s.inbox,
+        home: s.home,
+        list: s.list,
+        shelf: s.files.shelf,
+    });
+    let view = s.model.live_views.iter().find(|v| Some(v.view) == open);
+    let of = view.and_then(|v| project_of(s, v));
+    s.model.follow(of);
     self::open(s, now, open, saved);
+    if under.is_some() {
+        s.views.under = under;
+    }
 }
 
 pub(crate) fn open(s: &mut State, now: f64, open: Option<u16>, saved: Option<SavedView>) {
@@ -499,6 +533,9 @@ pub(crate) fn open(s: &mut State, now: f64, open: Option<u16>, saved: Option<Sav
         (s.inbox, s.home, s.list, s.files.shelf) = (false, false, false, None);
     }
     let v = &mut s.views;
+    if !v.page {
+        v.under = None;
+    }
     v.results = saved.is_some();
     (v.page, v.open, v.saved, v.fresh) = (true, open, saved, false);
     if let Some(read) = read {
@@ -506,12 +543,20 @@ pub(crate) fn open(s: &mut State, now: f64, open: Option<u16>, saved: Option<Sav
     }
 }
 
-/// From one back to the list of them, and from the list away. Whether there was anything to leave.
+/// From one back to what it came over, or to the list of them when it was chosen there; and from the list away. Whether there was anything to
+/// leave.
 pub(crate) fn leave(s: &mut State) -> bool {
     let v = &mut s.views;
     let fresh = std::mem::take(&mut v.fresh);
     let one = v.page && (v.open.take().is_some() | v.saved.take().is_some() | fresh);
-    one || std::mem::take(&mut v.page)
+    let Some(under) = v.under.take().filter(|_| one) else {
+        return one || std::mem::take(&mut v.page);
+    };
+    v.page = false;
+    s.model.focus = under.focus;
+    (s.inbox, s.home, s.list) = (under.inbox, under.home, under.list);
+    s.files.shelf = under.shelf;
+    true
 }
 
 /// Words an input method finished, for the page that has the keyboard: accents and the like.

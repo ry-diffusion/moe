@@ -43,7 +43,7 @@ pub const PLACE_AFTER: f64 = 0.05;
 /// How often a page on its way is looked at.
 pub const LOOK_AFTER: f64 = 0.15;
 
-/// A skeleton shows only when the answer takes longer than this, so a fast one does not flash (plan: a first value, to tune in use).
+/// A loader shows only when the answer takes longer than this, so a fast one does not flash (plan: a first value, to tune in use).
 pub const SKELETON_AFTER: f64 = 0.12;
 /// After this long without an answer the screen says what it waits for and offers to try again.
 pub const SLOW_AFTER: f64 = 10.0;
@@ -1040,7 +1040,7 @@ impl Model {
     }
 
     /// A list of one project goes after what is on screen, which may be of another.
-    fn follow(&mut self, project: Option<String>) {
+    pub(crate) fn follow(&mut self, project: Option<String>) {
         if self.focus.is_none() && !self.narrow {
             return;
         }
@@ -1236,7 +1236,7 @@ impl Model {
     pub(crate) fn ask(&mut self, now: f64, read: Read) -> Effects<Effect> {
         let attempt = self.seq.next();
         match &read {
-            // The list is the window's own structure: its skeleton is there from the first frame.
+            // The list is the window's own structure: its loader is there from the first frame.
             Read::Sessions => self.sessions.begin(attempt, now, Patience::Waiting),
             Read::Group(key) => self.begin_group(key, attempt, now),
             Read::Bots => self.chat.bots.begin(attempt, now, Patience::Quiet),

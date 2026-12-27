@@ -824,7 +824,7 @@ fn a_site_is_a_view_of_this_window_alone() {
     rt.click("view-close");
     run(&mut rt, 0.5);
     assert_eq!(rt.state.browser.tabs.len(), 1);
-    assert!(!has(&rt, &format!("view-live-{two}")) && has(&rt, "views-list"));
+    assert!(!has(&rt, &format!("view-live-{two}")) && !rt.state.views.page);
 
     // From another device there is none: a site is refused, as it was.
     rt.update(|s, _| s.model.local = false);

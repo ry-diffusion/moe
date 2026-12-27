@@ -1,5 +1,6 @@
 //! Coming back to a page as it was left (MOE-1274), and the code in the search (MOE-1277).
 
+use moe_proto::{Event as HostEvent, ViewInfo};
 use moe_rune::app::{State, app};
 use moe_rune::board::Only;
 use moe_rune::files::Shelf;
@@ -136,6 +137,44 @@ fn a_tab_and_a_result_open_from_the_list_of_their_project() {
     click(&mut rt, "view-talk");
     assert_eq!(rt.state.model.open.as_deref(), Some("s0"));
     assert!(!rt.state.views.page, "the conversation it was saved in");
+}
+
+/// Card MOE-1373: the page a program of another project serves opens over the Hub in its own project, without the members of the Hub, and closing
+/// it or going back is the Hub again.
+#[test]
+fn a_page_opened_over_the_hub_is_of_its_project_and_goes_back_to_the_hub() {
+    let host = TestHost::new(Scenario::Hub);
+    let state = window(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1400.0, 800.0), Env::new(true, 1.0));
+    run(&mut rt, 0.5);
+    click(&mut rt, &format!("rail-{A}"));
+    for ends in ["view-close", "back"] {
+        click(&mut rt, "rail-hub");
+        assert!(there(&rt, "members"), "{ends}: the Hub has its members");
+        let page = |no, title: &str| ViewInfo {
+            view: no,
+            url: "http://localhost:5181/".into(),
+            title: title.into(),
+            project: Some(B.into()),
+            served: true,
+            ..ViewInfo::default()
+        };
+        let views = vec![page(if ends == "back" { 7 } else { 6 }, "loja")];
+        host.emit(HostEvent::ViewsChanged { views: Vec::new() });
+        run(&mut rt, 0.2);
+        host.emit(HostEvent::ViewsChanged { views });
+        run(&mut rt, 0.5);
+        let open = key_of(&rt, "open-view-");
+        click(&mut rt, &open);
+        assert!(rt.state.views.page && !there(&rt, "members"), "{ends}");
+        assert_eq!(rt.state.model.focused(), Some(B), "{ends}: in its project");
+        click(&mut rt, ends);
+        assert!(
+            !rt.state.views.page && there(&rt, "members"),
+            "{ends}: back"
+        );
+        assert_eq!(rt.state.model.focused(), Some(A), "{ends}");
+    }
 }
 
 /// Card MOE-1312: a design of the project opens from the page of a new tab as a view, which is in the list of the project and has the way to

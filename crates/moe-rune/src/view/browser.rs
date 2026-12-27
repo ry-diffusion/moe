@@ -30,13 +30,14 @@ pub(super) fn tool(
 
 pub(super) fn list(s: &State, k: &Kit) -> El {
     let what = ("view-list", &icons::COLUMNS, "view-all");
-    tool(s, k, what, false, |s, _| s.views.open = None)
+    tool(s, k, what, false, |s, _| crate::views::list(s))
 }
 
 fn shut(s: &State, k: &Kit) -> El {
     let what = ("view-close", &icons::X, "web-close-page");
     tool(s, k, what, false, |s, _| {
         if let Some(no) = s.views.open {
+            crate::views::leave(s);
             act::close(s, no);
         }
     })
