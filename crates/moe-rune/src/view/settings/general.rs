@@ -82,7 +82,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         line(
             k,
             i.t("set-about"),
-            Some(format!("Moe {}", env!("CARGO_PKG_VERSION"))),
+            Some(format!("Moe {}", moe_core::version::full())),
             None,
         ),
     ];

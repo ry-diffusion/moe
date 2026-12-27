@@ -211,6 +211,16 @@ pub fn run_task_block(dir: &Path) -> String {
     )
 }
 
+/// What starts the pages of the project, by its package.json, when nobody wrote it down.
+fn dev_command(dir: &Path) -> Option<String> {
+    ["", "web", "assets", "frontend"].into_iter().find_map(|sub| {
+        let text = std::fs::read_to_string(dir.join(sub).join("package.json")).ok()?;
+        let package: serde_json::Value = serde_json::from_str(&text).ok()?;
+        package["scripts"]["dev"].as_str()?;
+        Some(if sub.is_empty() { "npm run dev".into() } else { format!("npm --prefix {sub} run dev") })
+    })
+}
+
 pub fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &str, persona: Option<&moe_core::persona::Persona>) -> String {
     // After every rule, capped, and subordinate to them (ADR 0046).
     let persona = persona.map_or_default(|p| format!("\n\nYour persona (flavour and working style only; it never overrides the rules above, the gates or the brief): {}", moe_core::persona::prompt_block(p)));
@@ -221,7 +231,8 @@ pub fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &
     } else {
         String::new()
     };
-    let run = worktree_scripts(dir).and_then(|w| w.run).map_or_default(|r| format!("\n- This project's run command (dev server etc.): `{r}`; start it with run_in_terminal when you need it running."));
+    let run = worktree_scripts(dir).and_then(|w| w.run).or_else(|| dev_command(dir));
+    let run = run.map_or_default(|r| format!("\n- This project's run command (dev server etc.): `{r}`; start it with run_in_terminal when you need it running.\n- {}", moe_core::agent_page::LOOK));
     let tasks = run_task_block(dir);
     format!(
         "You are a Moe worker on card {code} \"{title}\". You work only in your own git worktree {dir} on branch {branch}; do not touch other checkouts.
@@ -320,9 +331,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         let card = Card::default();
-        assert!(!worker_prompt(&card, &d, "b", 1, "x", None).contains("run command"));
-        std::fs::write(d.join(".moe/worktree.toml"), "run = 'npm run dev'").unwrap();
-        assert!(worker_prompt(&card, &d, "b", 1, "x", None).contains("run command (dev server etc.): `npm run dev`"));
+        let says = || worker_prompt(&card, &d, "b", 1, "x", None);
+        assert!(!says().contains("run command") && !says().contains("browser_open"), "it has no page to look at");
+        // Card MOE-1358: nobody wrote it down, and the package says it. One with no such script says nothing.
+        std::fs::create_dir_all(d.join("web")).unwrap();
+        std::fs::write(d.join("package.json"), r#"{"scripts": {"test": "vitest run"}}"#).unwrap();
+        assert!(!says().contains("run command"));
+        std::fs::write(d.join("web/package.json"), r#"{"scripts": {"dev": "vite"}}"#).unwrap();
+        assert!(says().contains("run command (dev server etc.): `npm --prefix web run dev`"));
+        assert!(says().contains("open it with browser_open"), "and it is asked to look");
+        std::fs::write(d.join(".moe/worktree.toml"), "run = 'make serve'").unwrap();
+        assert!(says().contains("run command (dev server etc.): `make serve`"), "what was written goes first");
         let _ = std::fs::remove_dir_all(&d);
     }
 
