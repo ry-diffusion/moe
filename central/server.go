@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -24,7 +25,10 @@ var page embed.FS
 type Config struct {
 	// Address is https://host, as the browser says it.
 	Address string
-	File    string
+	// Front is the address of the pages, when something else has them and asks this server for the rest (`site/worker.js`). It proves that it is
+	// that one with FrontKey.
+	Front, FrontKey string
+	File            string
 	// Setup opens the first account, which is the owner's, and nothing after it.
 	Setup          string
 	GitHub, Google Keys
@@ -35,6 +39,8 @@ type Config struct {
 type Server struct {
 	http.Handler
 	address  string
+	front    string
+	frontKey string
 	setup    string
 	db       *sql.DB
 	offered  []*way
@@ -54,6 +60,14 @@ func New(c Config) (*Server, error) {
 	if err != nil || at.Host == "" || at.Scheme+"://"+at.Host != c.Address {
 		return nil, errors.New("MOE_ADDRESS is only https:// and the host people open, with nothing after it")
 	}
+	origins := []string{c.Address}
+	if c.Front != "" {
+		pages, err := url.Parse(c.Front)
+		if err != nil || pages.Host == "" || pages.Scheme+"://"+pages.Host != c.Front || len(c.FrontKey) < 32 {
+			return nil, errors.New("MOE_FRONT is only https:// and a host, and needs a MOE_FRONT_KEY of 32 letters or more")
+		}
+		origins = append(origins, c.Front)
+	}
 	if len(c.Setup) > 40 {
 		return nil, errors.New("MOE_SETUP is longer than the field it is typed in: 40 letters at most")
 	}
@@ -61,12 +75,12 @@ func New(c Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the store: %w", err)
 	}
-	passkeys, err := webauthn.New(&webauthn.Config{RPID: at.Hostname(), RPDisplayName: "Moe", RPOrigins: []string{c.Address}})
+	passkeys, err := webauthn.New(&webauthn.Config{RPID: at.Hostname(), RPDisplayName: "Moe", RPOrigins: origins})
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{
-		address: c.Address, setup: letters(c.Setup), db: db, passkeys: passkeys, offered: offered(c),
+		address: c.Address, front: c.Front, frontKey: c.FrontKey, setup: letters(c.Setup), db: db, passkeys: passkeys, offered: offered(c),
 		now: time.Now, web: &http.Client{Timeout: 10 * time.Second}, wrong: map[string]tries{}, mesh: newMesh(),
 		from: func(r *http.Request) string {
 			host, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -75,6 +89,11 @@ func New(c Config) (*Server, error) {
 	}
 	s.Handler = s.door(at.Host, c.Web)
 	return s, nil
+}
+
+// fronted is whether it came by the server of the pages, which is who may say whom it is for.
+func (s *Server) fronted(r *http.Request) bool {
+	return s.front != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Moe-Front")), []byte(s.frontKey)) == 1
 }
 
 // no is what is refused, with the word that the page translates.
@@ -132,6 +151,17 @@ func (s *Server) door(host, web string) http.Handler {
 	mux := http.NewServeMux()
 	files, _ := fs.Sub(page, "page")
 	mux.Handle("GET /", http.FileServerFS(files))
+	mux.HandleFunc("GET /account", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "account.html") })
+	if s.front != "" {
+		// The links of a machine and of an invite lead here, and what they carry is after the `#`, which goes along.
+		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, s.front+"/account?"+r.URL.RawQuery, http.StatusFound)
+		})
+		// The passkeys are of this address, and the pages of the other may ask for them.
+		mux.HandleFunc("GET /.well-known/webauthn", func(w http.ResponseWriter, _ *http.Request) {
+			_ = say(w, http.StatusOK, map[string][]string{"origins": {s.front}})
+		})
+	}
 
 	on := func(pattern string, h handler) { mux.Handle(pattern, h) }
 	for _, pattern := range []string{"GET /app", "GET /app.json", "GET /assets/", "GET /sw.js"} {
@@ -211,6 +241,9 @@ func (s *Server) door(host, web string) http.Handler {
 
 	// A page of somebody else's may send a form here with the person's cookie, and the browser says where it is.
 	ours := http.NewCrossOriginProtection()
+	if s.front != "" {
+		_ = ours.AddTrustedOrigin(s.front)
+	}
 	ours.SetDenyHandler(handler(func(http.ResponseWriter, *http.Request) error { return no{http.StatusForbidden, "origin"} }))
 	inside := ours.Handler(mux)
 

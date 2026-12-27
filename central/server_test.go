@@ -160,7 +160,7 @@ func (b *browser) comes(way, who string, q url.Values) string {
 	b.out.people[code], b.out.verifier[code] = who, q.Get("code_challenge")
 	b.out.mu.Unlock()
 	got := b.send("GET", "/back/"+way+"?"+url.Values{"state": {q.Get("state")}, "code": {code}}.Encode(), nil)
-	return strings.TrimPrefix(got.Header().Get("Location"), "/")
+	return strings.TrimPrefix(got.Header().Get("Location"), "/account")
 }
 
 func hub(id int, login string) string {
@@ -529,7 +529,7 @@ func TestAnotherSiteOrHostDoesNothing(t *testing.T) {
 	if owner.name() != "owner" {
 		t.Fatal(owner.name())
 	}
-	page := w.browser().send("GET", "/", nil)
+	page := w.browser().send("GET", "/account", nil)
 	if page.Code != 200 || !strings.Contains(page.Header().Get("Content-Security-Policy"), "default-src 'none'") || !strings.Contains(page.Body.String(), "app.js") {
 		t.Fatal(page.Code, page.Header())
 	}
@@ -609,7 +609,7 @@ func TestThePageOfMoeIsServedWithItsOwnRulesAndNothingBesideIt(t *testing.T) {
 	if old := b.send("GET", "/web", nil); old.Code != 308 || old.Header().Get("Location") != "/app" {
 		t.Fatal(old.Code, old.Header())
 	}
-	if home := b.send("GET", "/", nil); !strings.Contains(home.Body.String(), `rel="manifest" href="/app.json"`) || !strings.Contains(home.Header().Get("Content-Security-Policy"), "manifest-src 'self'") {
+	if home := b.send("GET", "/account", nil); !strings.Contains(home.Body.String(), `rel="manifest" href="/app.json"`) || !strings.Contains(home.Header().Get("Content-Security-Policy"), "manifest-src 'self'") {
 		t.Fatal(home.Header())
 	}
 	for _, path := range []string{"/assets/../../secret.txt", "/assets/%2e%2e/%2e%2e/secret.txt", "/assets/../.env", "/assets/", "/assets", "/app/x", "/assets/none.js"} {
@@ -635,6 +635,51 @@ func TestTheFieldOfTheCodeTakesTheLongestCode(t *testing.T) {
 		}
 		if s != nil {
 			s.db.Close()
+		}
+	}
+}
+
+// The pages are at another address, whose server asks this one for the rest and says for whom.
+func TestThePagesMayBeSomewhereElse(t *testing.T) {
+	const front, key = "https://pages.test", "0123456789abcdef0123456789abcdef"
+	w := start(t)
+	w.s.front, w.s.frontKey = front, key
+	w.s.Handler = w.s.door("moe.test", "")
+	w.s.from = func(r *http.Request) string { return "" }
+	by := []string{"X-Moe-Front", key, "Origin", front}
+
+	// Whoever opens this address goes to that one, with what they brought.
+	if got := w.browser().send("GET", "/?app", nil); got.Code != 302 || got.Header().Get("Location") != front+"/account?app" {
+		t.Fatal(got.Code, got.Header())
+	}
+	if got := w.browser().send("GET", "/.well-known/webauthn", nil); strings.TrimSpace(got.Body.String()) != `{"origins":["`+front+`"]}` {
+		t.Fatal(got.Body)
+	}
+	// GitHub sends everybody here; who began there goes on there, where their cookie is.
+	b := w.browser()
+	went := b.send("GET", "/go/github", nil, by...)
+	to, err := url.Parse(went.Header().Get("Location"))
+	if err != nil || to.Query().Get("redirect_uri") != at+"/back/github" {
+		t.Fatal(to, err)
+	}
+	back := "/back/github?code=c&state=" + url.QueryEscape(to.Query().Get("state"))
+	if got := w.browser().send("GET", back, nil); got.Code != 302 || got.Header().Get("Location") != front+back {
+		t.Fatal(got.Code, got.Header())
+	}
+	if got := b.send("GET", back, nil, by...); got.Code != 302 || !strings.HasPrefix(got.Header().Get("Location"), "/account") {
+		t.Fatal(got.Code, got.Header())
+	}
+	// Another who says the same and does not know the key is nobody.
+	r := httptest.NewRequest("GET", "/", nil)
+	for said, is := range map[string]bool{key: true, "": false, key[1:]: false, strings.ToUpper(key): false} {
+		if r.Header.Set("X-Moe-Front", said); w.s.fronted(r) != is {
+			t.Error(said)
+		}
+	}
+	for _, c := range []Config{{Address: at, Front: "pages.test", FrontKey: key}, {Address: at, Front: front, FrontKey: "short"}, {Address: at, Front: front + "/", FrontKey: key}} {
+		c.File = filepath.Join(t.TempDir(), "c.db")
+		if _, err := New(c); err == nil {
+			t.Error("it started with ", c.Front, c.FrontKey)
 		}
 	}
 }

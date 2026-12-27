@@ -103,6 +103,7 @@ function told(said) {
   if (said.who) {
     others = said.who;
     size = said.size;
+    fit();
     draw();
   }
 }
@@ -116,6 +117,13 @@ function draw() {
     return li;
   }));
   place();
+}
+
+/** As large as the stage lets a page of this shape be. Not as its picture is: while it scrolls they come smaller, to come faster. */
+function fit() {
+  if (!size[0]) return;
+  const by = Math.min(stage.clientWidth / size[0], stage.clientHeight / size[1]);
+  [screen.style.width, screen.style.height] = size.map((n) => `${n * by}px`);
 }
 
 /** The pointers are kept from one time to the next, so that each goes to its new place and does not jump there. */
@@ -151,6 +159,7 @@ async function picture(data) {
     pen.drawImage(image, 0, 0);
     image.close();
     wait.hidden = true;
+    fit();
     place();
   }
   // Nobody looks at a page that is hidden: it asks for no more until it is back.
@@ -159,7 +168,7 @@ async function picture(data) {
 }
 
 const room = () => say({ Room: { width: Math.round(stage.clientWidth), height: Math.round(stage.clientHeight), scale: devicePixelRatio } });
-new ResizeObserver(() => { room(); place(); }).observe(stage);
+new ResizeObserver(() => { room(); fit(); place(); }).observe(stage);
 setInterval(() => say("Here"), 20000);
 
 // ---- the hand -------------------------------------------------------------------------------------------------------------------

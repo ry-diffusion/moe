@@ -102,7 +102,7 @@ type newcomer struct {
 }
 
 func (s *Server) ask(w http.ResponseWriter, r *http.Request) error {
-	c, err := accept(w, r)
+	c, err := s.accept(w, r)
 	if err != nil {
 		return nil
 	}
@@ -298,9 +298,13 @@ func (l *line) tell(what any) bool {
 
 // ---- the lines ----
 
-func accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+func (s *Server) accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
 	// A browser says where the page is, and only a page of this server may open one: a socket is a GET, which the guard of the forms lets by.
-	c, err := websocket.Accept(w, r, nil)
+	var pages websocket.AcceptOptions
+	if s.front != "" {
+		pages.OriginPatterns = []string{s.front}
+	}
+	c, err := websocket.Accept(w, r, &pages)
 	if err == nil {
 		c.SetReadLimit(messageMost)
 	}
@@ -326,7 +330,7 @@ func (s *Server) link(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	c, err := accept(w, r)
+	c, err := s.accept(w, r)
 	if err != nil {
 		return nil
 	}
@@ -417,7 +421,7 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) error {
 	if !there {
 		return no{http.StatusNotFound, "gone"}
 	}
-	c, err := accept(w, r)
+	c, err := s.accept(w, r)
 	if err != nil {
 		return nil
 	}
@@ -453,7 +457,7 @@ func (s *Server) to(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer c.close()
-	here, err := accept(w, r)
+	here, err := s.accept(w, r)
 	if err != nil {
 		c.there.CloseNow()
 		return nil
@@ -465,7 +469,7 @@ func (s *Server) to(w http.ResponseWriter, r *http.Request) error {
 // view opens a view for who has its link. This server does not know which links are good, and does not read the key: that is the first thing the
 // guest says to the Moe, which rules it. What is known here is that the machine is there, and that few come at once.
 func (s *Server) view(w http.ResponseWriter, r *http.Request) error {
-	here, err := accept(w, r)
+	here, err := s.accept(w, r)
 	if err != nil {
 		return nil
 	}

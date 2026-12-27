@@ -30,18 +30,25 @@ func main() {
 	}
 	s, err := New(Config{
 		Address: env("MOE_ADDRESS"),
-		File:    filepath.Join(data, "central.db"),
-		Setup:   env("MOE_SETUP"),
-		GitHub:  Keys{env("GITHUB_ID"), env("GITHUB_SECRET")},
-		Google:  Keys{env("GOOGLE_ID"), env("GOOGLE_SECRET")},
-		Web:     first(env("MOE_WEB"), "web"),
+		Front:   env("MOE_FRONT"), FrontKey: env("MOE_FRONT_KEY"),
+		File:   filepath.Join(data, "central.db"),
+		Setup:  env("MOE_SETUP"),
+		GitHub: Keys{env("GITHUB_ID"), env("GITHUB_SECRET")},
+		Google: Keys{env("GOOGLE_ID"), env("GOOGLE_SECRET")},
+		Web:    first(env("MOE_WEB"), "web"),
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	if railway {
 		// Railway writes it itself; anywhere else a client could.
-		s.from = func(r *http.Request) string { return r.Header.Get("X-Real-Ip") }
+		s.from = func(r *http.Request) string {
+			// Everybody who comes by the pages comes from the same place, which says who each one is.
+			if s.fronted(r) {
+				return r.Header.Get("X-Moe-Client")
+			}
+			return r.Header.Get("X-Real-Ip")
+		}
 	}
 
 	door := &http.Server{

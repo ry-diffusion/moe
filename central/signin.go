@@ -95,7 +95,11 @@ func (s *Server) way(r *http.Request) (*way, error) {
 }
 
 // asked is what waits while the person is at GitHub or Google. Account is there when who is in adds one more way to their own.
-type asked struct{ Way, Verifier, Account string }
+type asked struct {
+	Way, Verifier, Account string
+	// Front: it began at the server of the pages, which has the cookie of it.
+	Front bool
+}
 
 func (s *Server) goTo(w http.ResponseWriter, r *http.Request) error {
 	way, err := s.way(r)
@@ -106,7 +110,7 @@ func (s *Server) goTo(w http.ResponseWriter, r *http.Request) error {
 	if err != nil && !errors.Is(err, errOut) {
 		return err
 	}
-	is := asked{way.name, oauth2.GenerateVerifier(), mine.account}
+	is := asked{way.name, oauth2.GenerateVerifier(), mine.account, s.fronted(r)}
 	// One token for both: the state proves that the way back is of this ask, and the cookie that it is of this browser.
 	state, err := s.hold("go", is)
 	if err != nil {
@@ -119,6 +123,11 @@ func (s *Server) goTo(w http.ResponseWriter, r *http.Request) error {
 
 // back always ends at the page, which says what happened: the person is looking at a browser, not at an API.
 func (s *Server) back(w http.ResponseWriter, r *http.Request) error {
+	// GitHub knows one address, which is this one.
+	if is, err := look[asked](s, "go", r.URL.Query().Get("state")); err == nil && is.Front && !s.fronted(r) {
+		http.Redirect(w, r, s.front+r.URL.RequestURI(), http.StatusFound)
+		return nil
+	}
 	word, err := s.cameBack(w, r)
 	var is no
 	if errors.As(err, &is) {
@@ -126,9 +135,9 @@ func (s *Server) back(w http.ResponseWriter, r *http.Request) error {
 	} else if err != nil {
 		return err
 	}
-	to := "/"
+	to := "/account"
 	if word != "" {
-		to = "/?said=" + word
+		to += "?said=" + word
 	}
 	setCookie(w, "go", "", 0)
 	http.Redirect(w, r, to, http.StatusFound)

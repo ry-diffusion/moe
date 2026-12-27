@@ -170,7 +170,7 @@ function codePage(is, words) {
     wrong.textContent = "";
     try {
       const said = await ask("POST", "/api/join", { code: code.value });
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", "/account");
       if (said.choose) return choosePage(is, code.value);
       sessionStorage.removeItem("code");
       await load();
@@ -225,7 +225,7 @@ const small = (words, onclick, bad) => h("button", { class: bad ? "small bad" : 
 let given;
 
 const givenCard = () => given && h("div", { class: "given", role: "status" }, h("p", {}, given.title), h("output", {}, `${given.code.slice(0, 5)}-${given.code.slice(5)}`), h("p", {}, `${T.once} ${T.until} ${day(given.until)}. ${given.many ? T.manyTimes : T.oneTime}`),
-  h("div", { class: "row" }, small(T.copyLink, press(async () => { await navigator.clipboard.writeText(`${location.origin}/#code=${given.code}`); tell(T.copied); })), small(T.close, () => { given = undefined; load(); })));
+  h("div", { class: "row" }, small(T.copyLink, press(async () => { await navigator.clipboard.writeText(`${location.origin}/account#code=${given.code}`); tell(T.copied); })), small(T.close, () => { given = undefined; load(); })));
 
 async function inside(is) {
   const { account, ways, passkeys: keys, devices } = is;
@@ -293,7 +293,7 @@ function person(a, show) {
 /** A Moe asked to be of this account. Who came by a link reads what it is before they say yes. */
 async function machinePage(code) {
   const is = await ask("GET", `/api/machines/asked/${code}`);
-  const leave = () => { sessionStorage.removeItem("machine"); history.replaceState(null, "", "/"); };
+  const leave = () => { sessionStorage.removeItem("machine"); history.replaceState(null, "", "/account"); };
   draw(true, hero(T.addIt(is.name), T.addWhy), h("div", { class: "stack" },
     h("button", { class: "first", onclick: press(async () => { await ask("POST", `/api/machines/asked/${code}`); leave(); await load(); tell(T.added); setTimeout(load, 4000); }) }, T.addYes),
     h("button", { class: "plain", onclick: press(async () => { leave(); await load(); }) }, T.addNo)));
@@ -313,7 +313,7 @@ async function load() {
         return await machinePage(sessionStorage.machine);
       } catch (e) {
         sessionStorage.removeItem("machine");
-        history.replaceState(null, "", "/");
+        history.replaceState(null, "", "/account");
         tell(wordsOf(e));
       }
     }
@@ -337,7 +337,7 @@ const came = query.get("said");
 // over this page, so it is said to that one too, and looked at again when this one is back.
 const toApp = query.has("app");
 if (toApp) localStorage.toApp = Date.now();
-if (came || toApp) history.replaceState(null, "", "/");
+if (came || toApp) history.replaceState(null, "", "/account");
 document.addEventListener("visibilitychange", () => { if (toApp && document.visibilityState === "visible") load(); });
 await load();
 if (came && came !== "code") tell(T.said[came] ?? T.no[came] ?? T.no.broken);
