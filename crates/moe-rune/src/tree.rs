@@ -428,7 +428,11 @@ fn views(look: &Look, path: &str) -> Vec<Row> {
     let saved = failed.into_iter().chain(passed).map(|v| Row::View {
         id: ViewId::Saved(v.id),
         project: path.into(),
-        title: v.title.clone(),
+        // The file of a test is the same for all that are in it, and there is no room for it: the page has the whole name.
+        title: match v.title.rsplit_once(" › ") {
+            Some((_, test)) if v.ran => test.into(),
+            _ => v.title.clone(),
+        },
         works: false,
         failed: v.failed > 0,
     });
