@@ -126,7 +126,8 @@ pub fn of_host(handle: &moe_host::actor::HostHandle) -> Roots {
     Arc::new(move |table| {
         let known = h.read("port_roots", |host| {
             let sessions: HashMap<u64, String> = host.sessions.iter().map(|s| (s.id, s.key.clone())).collect();
-            let talks: HashMap<String, String> = host.sessions.iter().filter_map(|s| Some((s.acp_id.clone()?, s.key.clone()))).collect();
+            // The agent's own id of the conversation is the one it is resumed by: `acp_id` is a number of the adapter's.
+            let talks: HashMap<String, String> = host.sessions.iter().filter_map(|s| Some((s.t.resume.clone()?, s.key.clone()))).collect();
             (sessions, talks, host.terminals.lock().shells())
         });
         let Some((sessions, talks, tabs)) = known else { return Vec::new() };

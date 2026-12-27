@@ -45,6 +45,7 @@ Envelope {
                         stopped: false,
                     },
                 ),
+                paired_there: None,
             },
         ),
     },

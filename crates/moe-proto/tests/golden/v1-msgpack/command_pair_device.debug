@@ -7,5 +7,6 @@ CommandFrame {
     ),
     command: PairDevice {
         scope: "read",
+        machine: None,
     },
 }
