@@ -264,16 +264,9 @@ pub fn projects() -> ProjectsReply {
     }
 }
 
-/// The computer is in the account of somebody, whose photo is the drawing this Host has.
+/// The computer is in the account of somebody.
 pub(crate) fn in_account(s: &mut State) {
-    let host = TestHost::new(Scenario::Ready);
-    host.with(|h| {
-        h.projects.account = Some(moe_proto::AccountOf {
-            name: "Ana Clara Moreira".into(),
-            at: "https://moe.example.com".into(),
-            photo: h.projects.icons.values().next().cloned(),
-        });
-    });
+    let host = TestHost::new(Scenario::Ready).in_account();
     scene_on(s, &host, true);
 }
 
@@ -960,6 +953,18 @@ impl TestHost {
             connected: 0,
             opened: 0,
         })))
+    }
+
+    /// Its computer is in the account of somebody, whose photo is the drawing this Host has.
+    pub fn in_account(self) -> Self {
+        self.with(|h| {
+            h.projects.account = Some(moe_proto::AccountOf {
+                name: "Ana Clara Moreira".into(),
+                at: "https://moe.example.com".into(),
+                photo: h.projects.icons.values().next().cloned(),
+            });
+        });
+        self
     }
 
     /// The same Host with nothing at work, so that no dot breathes.

@@ -158,6 +158,11 @@ fn ready_for(id: &str) -> Runtime<State> {
         Some("board" | "card") => Scenario::Board,
         _ => Scenario::Ready,
     });
+    let host = if ["account-page", "account-leave"].contains(&id) {
+        host.in_account()
+    } else {
+        host
+    };
     match id {
         "connection-retry" => host.link(Link::Refused(Refusal::Token)),
         "host-open" => host.link(Link::Absent),
