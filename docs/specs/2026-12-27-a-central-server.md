@@ -19,7 +19,7 @@ In the person's words, 2026-12-27: "consegue fazer um Servidor central [...] com
 
 **The owner's panel.** The owner sees every account, makes invites, and makes users who are ready, with a name and a photo, to show Moe to somebody. The code of a ready user opens it as many times as it is typed, for seven days or until the owner ends it.
 
-**The page of Moe.** It is served at `/web`, so there is one address for everything, and it is in the language of the browser: Portuguese or English.
+**The page of Moe.** It is served at `/app`, so there is one address for everything. Put on the first screen of a phone, from here or from the page of the account, it is one app that opens there, and it is in the language of the browser: Portuguese or English.
 
 **The machines.** Each Moe is added to the account once, at its own screen, with the system's confirmation (Touch ID or the password). From then on it keeps a line to the central over HTTPS, as it does to a hub today: no port opens on it, and it needs no `ssh` and no private network. A device that is signed in sees every machine that is on and opens it with a tap. No code is typed.
 
@@ -76,3 +76,4 @@ The address and the keys are given to it when it is published. None is in the re
 2. Who may make an account: "um codigo de convite".
 3. A guest: only the link, and they may touch, "e aí é igual o Figma, mostra os cursorzinhos mexendo".
 4. A panel "pq tipo, criar usuarios pre-definidos para mostrar"; hosted on Railway, written in Go ("usa GO po"); the page of Moe in two languages, at `/web` of the same address.
+5. Later that day: "melhor deixa [...]/app e ajusta o PWA para ficar certo". `/web` leads there.

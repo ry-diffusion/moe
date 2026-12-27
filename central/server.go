@@ -134,9 +134,11 @@ func (s *Server) door(host, web string) http.Handler {
 	mux.Handle("GET /", http.FileServerFS(files))
 
 	on := func(pattern string, h handler) { mux.Handle(pattern, h) }
-	for _, pattern := range []string{"GET /web", "GET /assets/", "GET /sw.js"} {
+	for _, pattern := range []string{"GET /app", "GET /app.json", "GET /assets/", "GET /sw.js"} {
 		on(pattern, s.webFrom(web))
 	}
+	// Its address before: a phone may have it on its first screen. What is after the `#` goes along by itself.
+	mux.Handle("GET /web", http.RedirectHandler("/app", http.StatusPermanentRedirect))
 	on("GET /go/{way}", s.goTo)
 	on("GET /back/{way}", s.back)
 	on("POST /api/join", s.join)
@@ -222,7 +224,7 @@ func (s *Server) door(host, web string) http.Handler {
 			return
 		}
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")

@@ -589,7 +589,7 @@ func TestThePageOfMoeIsServedWithItsOwnRulesAndNothingBesideIt(t *testing.T) {
 	}
 	w.s.Handler = w.s.door("moe.test", dir)
 	b := w.browser()
-	page := b.send("GET", "/web", nil)
+	page := b.send("GET", "/app", nil)
 	if page.Code != 200 || page.Body.String() != "<html>" || !strings.Contains(page.Header().Get("Content-Security-Policy"), "wasm-unsafe-eval") || page.Header().Get("Cache-Control") != "no-cache" || page.Header().Get("Cross-Origin-Embedder-Policy") != "require-corp" {
 		t.Fatal(page.Code, page.Header())
 	}
@@ -600,10 +600,19 @@ func TestThePageOfMoeIsServedWithItsOwnRulesAndNothingBesideIt(t *testing.T) {
 	if whole := b.send("GET", "/assets/a-1.wasm", nil); whole.Body.String() != "wasm" || whole.Header().Get("Content-Encoding") != "" {
 		t.Fatal(whole.Body, whole.Header())
 	}
-	if app := b.send("GET", "/assets/app-1.json", nil).Body.String(); app != `{ "id": "/web", "start_url": "/web", "scope": "/" }` {
-		t.Fatal(app)
+	for path, kept := range map[string]string{"/assets/app-1.json": "public, max-age=31536000, immutable", "/app.json": "no-cache"} {
+		app := b.send("GET", path, nil)
+		if app.Body.String() != `{ "id": "/app", "start_url": "/app", "scope": "/" }` || app.Result().Header.Get("Content-Type") != "application/json" || app.Result().Header.Get("Cache-Control") != kept {
+			t.Fatal(path, app.Body, app.Header())
+		}
 	}
-	for _, path := range []string{"/assets/../../secret.txt", "/assets/%2e%2e/%2e%2e/secret.txt", "/assets/../.env", "/assets/", "/assets", "/web/x", "/assets/none.js"} {
+	if old := b.send("GET", "/web", nil); old.Code != 308 || old.Header().Get("Location") != "/app" {
+		t.Fatal(old.Code, old.Header())
+	}
+	if home := b.send("GET", "/", nil); !strings.Contains(home.Body.String(), `rel="manifest" href="/app.json"`) || !strings.Contains(home.Header().Get("Content-Security-Policy"), "manifest-src 'self'") {
+		t.Fatal(home.Header())
+	}
+	for _, path := range []string{"/assets/../../secret.txt", "/assets/%2e%2e/%2e%2e/secret.txt", "/assets/../.env", "/assets/", "/assets", "/app/x", "/assets/none.js"} {
 		if got := b.send("GET", path, nil); got.Code == 200 || strings.Contains(got.Body.String(), "of nobody") {
 			t.Fatal(path, got.Code, got.Body)
 		}

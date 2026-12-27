@@ -2,9 +2,9 @@
 // socket is the daemon's own /v1, and the device is known by the HttpOnly cookie of the pairing page (ADR 0101): there is no token here.
 // A device that is not paired has none of the two cookies, and the socket could only be refused: it is paired first. An app on the home screen of
 // an iPhone starts like this, since it does not share the cookies of Safari.
-// At /web it is the central server that has this page (MOE-1378): who is in is known by their account, and nothing is paired.
+// At /app it is the central server that has this page (MOE-1378): who is in is known by their account, and nothing is paired.
 document.documentElement.lang = /^pt/i.test(navigator.language ?? "") ? "pt-BR" : "en";
-if (location.pathname === "/web") await choose();
+if (location.pathname === "/app") await choose();
 else if (!document.cookie.includes("moe_csrf=")) await pair();
 else await open("/v1");
 
@@ -13,7 +13,7 @@ async function choose() {
   const me = await fetch("/api/me", { cache: "no-store" }).then((r) => (r.ok ? r.json() : undefined), () => undefined);
   // No network yet, as when a phone wakes up: this page stays, and tries again.
   if (!me) return void setTimeout(choose, 3000);
-  if (!me.account) return location.replace("/?web");
+  if (!me.account) return location.replace("/?app");
   const on = me.machines.filter((m) => m.on);
   const wanted = [location.hash.slice(1), localStorage.machine].map((id) => on.find((m) => m.id === id)).find(Boolean) ?? on[0];
   if (!wanted) return location.replace("/?said=off");

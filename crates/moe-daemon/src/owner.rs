@@ -130,6 +130,8 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
         match local_auth {
             Some(ask) => {
                 let remote = Remote::new(auth, hub.clone(), roots, crate::service::DEFAULT_LISTEN_PORT, ask, true);
+                // Before it dials: the first thing the account says is where the links of a view lead.
+                remote.set_views(views.clone());
                 if crate::admin::may_connect().is_ok() {
                     crate::links::resume(&remote);
                 }
@@ -137,15 +139,13 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
             }
             None => {
                 let remote = Remote::headless(auth, hub.clone(), roots);
+                remote.set_views(views.clone());
                 // Only an account, which who has a shell here put it in (`moe-daemon account`).
                 crate::links::resume(&remote);
                 remote
             }
         }
     });
-    if let Ok(remote) = &remote {
-        remote.set_views(views.clone());
-    }
     crate::served::watch(&views, ports::Ports::announced(ports::of_host(&handle)), crate::served::written(&handle));
     #[cfg(unix)]
     let local = remote

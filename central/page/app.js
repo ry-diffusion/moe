@@ -263,7 +263,7 @@ async function inside(is) {
       missing.map((w) => h("li", {}, h("span", { class: "grow" }, h("b", {}, WAYS[w])), h("a", { class: "button small", href: `/go/${w}` }, T.add))),
       passkeys && line(T.passkeyName, null, small(T.add, press(async () => (await finger("new", "keep"), await load())))))),
     part(T.machines, null, !is.machines.length && h("p", {}, T.noMachines), is.machines.length > 0 && h("ul", {}, is.machines.map((m) => line(m.label, m.on ? T.isOn : `${T.isOff}. ${T.seen} ${day(m.at)}`,
-      m.on && h("a", { class: "button small first", href: `/web#${m.id}` }, T.openIt), small(T.remove, change("DELETE", `/api/machines/${m.id}`)))))),
+      m.on && h("a", { class: "button small first", href: `/app#${m.id}` }, T.openIt), small(T.remove, change("DELETE", `/api/machines/${m.id}`)))))),
     part(T.devices, null, h("ul", {}, devices.map((d) => line(d.label, d.here ? T.here : `${T.used} ${day(d.at)}`, small(d.here ? T.out : T.remove, change("DELETE", `/api/devices/${d.id}`)))))),
     owns && panel(owns));
 }
@@ -317,10 +317,11 @@ async function load() {
         tell(wordsOf(e));
       }
     }
-    if (is.account && sessionStorage.web) {
-      sessionStorage.removeItem("web");
-      return location.replace("/web");
+    if (is.account && (toApp || Date.now() - (localStorage.toApp ?? 0) < 15 * 60000)) {
+      localStorage.removeItem("toApp");
+      return location.replace("/app");
     }
+    localStorage.removeItem("toApp");
     if (is.account) return await inside(is);
     if (asked.get("code") || (is.who && sessionStorage.code)) return codePage(is, is.who && T.codeFor(is.who.label));
     outside(is);
@@ -332,8 +333,11 @@ async function load() {
 
 const query = new URLSearchParams(location.search);
 const came = query.get("said");
-// The page of Moe sent somebody who is out: they go back to it once they are in.
-if (query.has("web")) sessionStorage.web = "1";
-if (came || query.has("web")) history.replaceState(null, "", "/");
+// Moe sent somebody who is out: they go back to it once they are in. An app of the first screen of a phone opens GitHub in a window of its own,
+// over this page, so it is said to that one too, and looked at again when this one is back.
+const toApp = query.has("app");
+if (toApp) localStorage.toApp = Date.now();
+if (came || toApp) history.replaceState(null, "", "/");
+document.addEventListener("visibilitychange", () => { if (toApp && document.visibilityState === "visible") load(); });
 await load();
 if (came && came !== "code") tell(T.said[came] ?? T.no[came] ?? T.no.broken);

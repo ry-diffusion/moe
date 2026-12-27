@@ -16,7 +16,7 @@ MOE_ADDRESS=http://localhost:8787 MOE_SETUP=ANYTHINGYOULIKE go run .
 | `GITHUB_ID`, `GITHUB_SECRET` | An OAuth app of GitHub whose callback is `<address>/back/github`. Without both, the button is not there. |
 | `GOOGLE_ID`, `GOOGLE_SECRET` | The same at Google, with `<address>/back/google`. |
 | `MOE_DATA` | The folder of the store. On Railway it is the volume, and it does not start without one. |
-| `MOE_WEB` | The folder with the page of Moe, served at `/web`. `web` when it is not said. |
+| `MOE_WEB` | The folder with the page of Moe, served at `/app`. `web` when it is not said. |
 | `PORT` | 8787 when it is not said. |
 
 `scripts/central-deploy.sh` puts the page of Moe in it and sends it to the Railway service that this folder is linked to (`railway link`).

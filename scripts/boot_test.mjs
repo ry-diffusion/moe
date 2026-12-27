@@ -38,7 +38,7 @@ test("the app opens, and an iPhone tries each way to the whole screen until one 
 test("a page of a browser is left as it is", async () => assert.deepEqual((await starts({ navigator: {} })).said, []));
 
 test("a phone where it cannot be tried opens it too", async () => {
-  const { opened, errors } = await starts({ document: { cookie: "moe_csrf=1", getElementById: () => ({ remove() {} }), addEventListener() {} } });
+  const { opened, errors } = await starts({ document: { cookie: "moe_csrf=1", documentElement: {}, getElementById: () => ({ remove() {} }), addEventListener() {} } });
   assert.deepEqual(opened, OPEN);
   assert.equal(errors.length, 1);
 });
@@ -61,4 +61,24 @@ test("only an iPhone with the bar of glass keeps the page whole under the keyboa
     assert.match(content, /interactive-widget=resizes-content/);
     assert.equal(heard.length, 0);
   }
+});
+
+// At /app who is in is known by their account, and which computer by what was opened last.
+test("the app of an account opens a computer that is on, and who is out goes to sign in and is sent back", async () => {
+  const start = async (me, { hash = "", machine } = {}) => {
+    const went = [], localStorage = { machine };
+    const location = { protocol: "https:", host: "moe.example", pathname: "/app", hash, replace: (to) => went.push(to), reload() {} };
+    const fetch = async (url) => (url === "/api/me" ? { ok: true, json: async () => me } : { ok: false });
+    const { opened, errors } = await starts({ location, localStorage, fetch, navigator: {} });
+    assert.deepEqual(errors, []);
+    return { went, opened, kept: localStorage.machine };
+  };
+  const machines = [{ id: "a", on: false, label: "A" }, { id: "b", on: true, label: "B" }, { id: "c", on: true, label: "C" }];
+  const opens = (id) => ({ went: [], opened: ["loaded", `wss://moe.example/v1/to/${id}`], kept: id });
+  assert.deepEqual(await start({ account: {}, machines }), opens("b"));
+  assert.deepEqual(await start({ account: {}, machines }, { machine: "c" }), opens("c"));
+  assert.deepEqual(await start({ account: {}, machines }, { machine: "a" }), opens("b"), "the last one is off");
+  assert.deepEqual(await start({ account: {}, machines }, { hash: "#c", machine: "b" }), opens("c"));
+  assert.deepEqual((await start({ account: {}, machines: machines.slice(0, 1) })).went, ["/?said=off"]);
+  assert.deepEqual(await start({ offered: [] }), { went: ["/?app"], opened: [], kept: undefined });
 });
