@@ -17,16 +17,23 @@ async function pair() {
   location.replace("/pair");
 }
 
-// An icon that was installed when the status bar was see-through keeps it, and then an iPhone gives the page the height of the screen without that
-// bar, while the page starts at the very top: a strip is left at the foot. The height is then the one of the screen.
+// On an installed iPhone page, WebKit can leave one or both safe areas out of the viewport height
+// even when the page starts behind the clock. Check both the canvas viewport and Rune's 100lvh probe.
 function whole() {
   const root = document.documentElement;
+  if (navigator.standalone !== true || innerHeight <= innerWidth) {
+    root.classList.remove("short");
+    return;
+  }
   const probe = document.body.appendChild(document.createElement("div"));
   probe.className = "inset";
-  const inset = probe.offsetHeight;
+  const style = getComputedStyle(probe);
+  const top = parseFloat(style.paddingTop);
+  const bottom = parseFloat(style.paddingBottom);
+  const lacks = screen.height - Math.min(innerHeight, probe.offsetHeight || innerHeight);
   probe.remove();
-  const lacks = screen.height - innerHeight;
-  const short = navigator.standalone === true && innerHeight > innerWidth && inset > 0 && Math.abs(lacks - inset) < 4;
+  // A taller gap can be the keyboard. Leave that to Rune's visual viewport handling.
+  const short = top > 0 && [top, bottom, top + bottom].some((inset) => inset > 0 && Math.abs(lacks - inset) < 4);
   root.style.setProperty("--full", `${screen.height}px`);
   root.classList.toggle("short", short);
 }

@@ -1,5 +1,5 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; overscroll-behavior: none; }
-.inset { position: fixed; top: 0; height: env(safe-area-inset-top); visibility: hidden; }
+.inset { position: fixed; top: 0; width: 0; height: 100lvh; box-sizing: border-box; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); visibility: hidden; pointer-events: none; }
 /* See `whole` in boot.js. The last are what Rune draws on, and what it measures the height with. */
 html.short { height: var(--full); overflow: visible; }
 html.short body { height: var(--full); }
