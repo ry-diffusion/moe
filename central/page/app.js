@@ -323,7 +323,7 @@ async function load() {
     }
     localStorage.removeItem("toApp");
     if (is.account) return await inside(is);
-    if (asked.get("code") || (is.who && sessionStorage.code)) return codePage(is, is.who && T.codeFor(is.who.label));
+    if (asked.has("code") || (is.who && sessionStorage.code)) return codePage(is, is.who && T.codeFor(is.who.label));
     outside(is);
   } catch (e) {
     if (!(e instanceof No)) console.error(e);

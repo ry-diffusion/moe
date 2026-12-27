@@ -1,5 +1,106 @@
 <!doctype html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><title>Moe</title><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/icon.png"><script src="/go.js"></script></head>
-<body><a href="/account">Moe</a></body>
+<head>
+  <meta charset="utf-8">
+  <title>Moe: você pede, os agentes fazem</title>
+  <script src="/go.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="O Moe divide o seu pedido em tarefas, entrega cada uma a um agente de código e só junta o resultado quando os testes passam.">
+  <meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Moe: você pede, os agentes fazem">
+  <meta property="og:description" content="Agentes de código que trabalham juntos no seu projeto, e que você acompanha do celular.">
+  <meta property="og:image" content="/shots/og.jpg">
+  <link rel="manifest" href="/app.json">
+  <link rel="icon" href="/icon.png">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="preload" href="/fonts/Bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<!-- Each thing is said in both languages; site.css shows the one of the browser (go.js). -->
+<header class="top">
+  <a class="brand" href="/"><img src="/icon.png" width="36" height="36" alt="">Moe</a>
+  <nav>
+    <a href="https://github.com/ry-diffusion/moe">GitHub</a>
+    <a class="button small" href="/account"><span lang="pt-BR">Minha conta</span><span lang="en">My account</span></a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="says">
+      <h1><span lang="pt-BR">Você pede.<br>Os agentes fazem.</span><span lang="en">You ask.<br>The agents build.</span></h1>
+      <p class="lead"><span lang="pt-BR">O Moe divide o seu pedido em tarefas, entrega cada uma a um agente de código, como o Claude Code ou o Codex, e só junta o resultado quando os testes passam.</span><span lang="en">Moe splits what you ask into tasks, hands each one to a coding agent such as Claude Code or Codex, and puts the work together only when the tests pass.</span></p>
+      <p class="acts">
+        <a class="button first" href="/app"><span lang="pt-BR">Abrir o Moe</span><span lang="en">Open Moe</span></a>
+        <a class="button" href="#start"><span lang="pt-BR">Como começar</span><span lang="en">How to start</span></a>
+      </p>
+    </div>
+    <div class="stand">
+      <svg class="moe" viewBox="0 0 220 190" aria-hidden="true"><defs><linearGradient id="skin" x2="0" y2="1"><stop stop-color="#f59a78"/><stop offset="1" stop-color="#d8745a"/></linearGradient></defs><path d="M8 190V108a102 102 0 0 1 204 0v82z" fill="url(#skin)"/><g id="eyes" fill="#2a0d05"><rect x="72" y="84" width="19" height="42" rx="9.5"/><rect x="126" y="84" width="19" height="42" rx="9.5"/></g></svg>
+      <picture class="window"><source srcset="/shots/board-dark.webp" media="(prefers-color-scheme: dark)"><img src="/shots/board-light.webp" width="2560" height="1600" fetchpriority="high" alt="O quadro do Moe: tarefas na entrada, sendo feitas, em verificação e uma que precisa de você" data-en="The board of Moe: tasks waiting, being done, being checked, and one that needs you"></picture>
+    </div>
+  </section>
+
+  <section class="share">
+    <div class="says">
+      <h2><span lang="pt-BR">Mande o link e deixe mexer</span><span lang="en">Send the link and let them try it</span></h2>
+      <p><span lang="pt-BR">Quem abre o link de uma View vê a página ao vivo, toca, digita e enxerga o cursor de todo mundo. Não precisa instalar nada nem ter conta.</span><span lang="en">Whoever opens the link of a view sees the page live, touches it, types in it, and sees everybody's cursor. Nothing to install, and no account.</span></p>
+      <p class="small"><span lang="pt-BR">O link vale por 24 horas, mostra só aquela página, e você encerra quando quiser.</span><span lang="en">The link is good for 24 hours, shows that page alone, and you end it whenever you want.</span></p>
+    </div>
+    <div class="demo" id="demo">
+      <div class="shop">
+        <svg class="shirt" viewBox="0 0 200 180" aria-hidden="true"><path d="M62 18 18 44l16 38 22-10v94h88V72l22 10 16-38-44-26a38 28 0 0 1-76 0z" fill="currentColor"/></svg>
+        <div class="buy">
+          <strong><span lang="pt-BR">Camiseta básica</span><span lang="en">Plain T-shirt</span></strong>
+          <fieldset><legend><span lang="pt-BR">Cor</span><span lang="en">Colour</span></legend>
+            <label><input type="radio" name="colour" value="#ff7b52" checked><i></i><b lang="pt-BR">Coral</b><b lang="en">Coral</b></label>
+            <label><input type="radio" name="colour" value="#08bdba"><i></i><b lang="pt-BR">Turquesa</b><b lang="en">Teal</b></label>
+            <label><input type="radio" name="colour" value="#a56eff"><i></i><b lang="pt-BR">Lilás</b><b lang="en">Lilac</b></label>
+          </fieldset>
+          <button type="button" class="button" id="heart" aria-pressed="false"><span lang="pt-BR">Gostei</span><span lang="en">I like it</span> <output id="likes">2</output></button>
+        </div>
+      </div>
+      <div class="point" id="bia" aria-hidden="true"><svg viewBox="0 0 256 256"><path d="M220.49,207.8,207.8,220.49a12,12,0,0,1-17,0l-56.57-56.57L115,214.08l-.13.33A15.84,15.84,0,0,1,100.26,224l-.78,0a15.82,15.82,0,0,1-14.41-11L32.8,52.92A15.95,15.95,0,0,1,52.92,32.8L213,85.07a16,16,0,0,1,1.41,29.8l-.33.13-50.16,19.27,56.57,56.56A12,12,0,0,1,220.49,207.8Z"/></svg><b>Bia</b></div>
+      <div class="point" id="caio" aria-hidden="true"><svg viewBox="0 0 256 256"><path d="M220.49,207.8,207.8,220.49a12,12,0,0,1-17,0l-56.57-56.57L115,214.08l-.13.33A15.84,15.84,0,0,1,100.26,224l-.78,0a15.82,15.82,0,0,1-14.41-11L32.8,52.92A15.95,15.95,0,0,1,52.92,32.8L213,85.07a16,16,0,0,1,1.41,29.8l-.33.13-50.16,19.27,56.57,56.56A12,12,0,0,1,220.49,207.8Z"/></svg><b>Caio</b></div>
+      <p class="tag"><span lang="pt-BR">Demonstração. Pode mexer.</span><span lang="en">A demonstration. Go on, touch it.</span></p>
+    </div>
+  </section>
+
+  <section class="hub">
+    <div class="says">
+      <h2><span lang="pt-BR">Uma conversa com todos os projetos</span><span lang="en">One conversation with every project</span></h2>
+      <p><span lang="pt-BR">No Hub, cada projeto conta o que ficou pronto e pergunta o que só você decide. Você responde com um toque e o trabalho segue.</span><span lang="en">In the Hub, each project says what is ready and asks what only you decide. You answer with a press, and the work goes on.</span></p>
+    </div>
+    <picture class="window"><source srcset="/shots/hub-dark.webp" media="(prefers-color-scheme: dark)"><img src="/shots/hub-light.webp" width="2560" height="1600" loading="lazy" alt="O Hub: projetos avisam o que terminaram e perguntam se podem seguir" data-en="The Hub: projects say what they finished and ask whether to go on"></picture>
+  </section>
+
+  <section class="phone">
+    <div class="says">
+      <h2><span lang="pt-BR">O computador trabalha. O celular manda.</span><span lang="en">The computer works. The phone is in charge.</span></h2>
+      <p><span lang="pt-BR">Entre na sua conta no celular e abra os seus computadores que estão ligados. Os agentes continuam neles, com os seus arquivos; no celular você lê, responde e pede mais.</span><span lang="en">Sign in on your phone and open your computers that are on. The agents stay there, with your files; on the phone you read, answer and ask for more.</span></p>
+    </div>
+    <div class="pair">
+      <picture><source srcset="/shots/phone-home-dark.webp" media="(prefers-color-scheme: dark)"><img src="/shots/phone-home-light.webp" width="780" height="1688" loading="lazy" alt="O Moe no celular: o que espera por você e os projetos" data-en="Moe on a phone: what waits for you, and the projects"></picture>
+      <picture><source srcset="/shots/phone-ask-dark.webp" media="(prefers-color-scheme: dark)"><img src="/shots/phone-ask-light.webp" width="780" height="1688" loading="lazy" alt="Um agente pergunta qual cor a loja usa, com três respostas" data-en="An agent asks which colour the shop uses, with three answers"></picture>
+    </div>
+  </section>
+
+  <section class="start" id="start">
+    <h2><span lang="pt-BR">Como começar</span><span lang="en">How to start</span></h2>
+    <ol>
+      <li><h3><span lang="pt-BR">Monte o Moe no seu computador</span><span lang="en">Build Moe on your computer</span></h3><p><span lang="pt-BR">Ele roda em Mac com Apple Silicon e em Windows. Por enquanto não há instalador: o <a href="https://github.com/ry-diffusion/moe#build-and-run">passo a passo está no GitHub</a>.</span><span lang="en">It runs on Macs with Apple Silicon and on Windows. There is no installer yet: the <a href="https://github.com/ry-diffusion/moe#build-and-run">steps are on GitHub</a>.</span></p></li>
+      <li><h3><span lang="pt-BR">Entre na sua conta</span><span lang="en">Sign in to your account</span></h3><p><span lang="pt-BR">Com o GitHub, Face ID ou Touch ID. Uma conta nova precisa de um convite de quem já cuida deste endereço.</span><span lang="en">With GitHub, Face ID or Touch ID. A new account needs an invite from whoever runs this address.</span></p></li>
+      <li><h3><span lang="pt-BR">Abra de onde estiver</span><span lang="en">Open it from anywhere</span></h3><p><span lang="pt-BR">No celular, adicione esta página à Tela de Início: ela vira o app.</span><span lang="en">On a phone, add this page to the Home Screen: it becomes the app.</span></p></li>
+    </ol>
+    <p class="acts"><a class="button first" href="/app"><span lang="pt-BR">Abrir o Moe</span><span lang="en">Open Moe</span></a> <a class="button" href="/account#code="><span lang="pt-BR">Tenho um convite</span><span lang="en">I have an invite</span></a></p>
+  </section>
+</main>
+
+<footer>
+  <p><span lang="pt-BR">O Moe é um projeto pessoal, no começo: pode mudar sem aviso. O código é aberto, com a licença <a href="https://github.com/ry-diffusion/moe/blob/main/LICENSE">AGPL-3.0</a>.</span><span lang="en">Moe is a personal project in its early days: it may change without notice. The code is open, under the <a href="https://github.com/ry-diffusion/moe/blob/main/LICENSE">AGPL-3.0</a>.</span></p>
+</footer>
+<script type="module" src="/site.js"></script>
+</body>
 </html>
