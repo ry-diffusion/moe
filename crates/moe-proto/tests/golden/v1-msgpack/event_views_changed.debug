@@ -15,6 +15,7 @@ Envelope {
                 ),
                 from: None,
                 driver: Agent,
+                kind: Page,
                 shape: Computer,
                 blocked: false,
             },
