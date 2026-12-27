@@ -8,7 +8,7 @@ use rune::{El, Icon, Tx, col, icon, row};
 use rune_kit::{Kit, Switch};
 
 use super::{
-    Ask, State, faint, form, input, machines, main_press, press, remote, shown, stale, warns, write,
+    Ask, State, faint, form, machines, main_press, press, remote, shown, stale, warns, write,
 };
 use crate::connection;
 use crate::machines::HERE;
@@ -76,7 +76,6 @@ fn account(s: &State, k: &Kit, of: &RemoteAccess) -> El {
     let Some(now) = of.through.as_ref().filter(|t| is_account(t)) else {
         let asks = |c: &Command| matches!(c, Command::OfferThrough { machine: Some(m) } if m.contains("://"));
         let asking = s.model.any_leaves(asks);
-        let empty = s.settings.now(form::ACCOUNT, "").trim().is_empty();
         let join = main_press(
             s,
             k,
@@ -86,13 +85,10 @@ fn account(s: &State, k: &Kit, of: &RemoteAccess) -> El {
             } else {
                 "account-join"
             }),
-            far || asking || empty || !of.available,
+            far || asking || !of.available,
             |s, tx| form::join_account(s, tx.clock()),
         );
-        let at = input(s, k, form::ACCOUNT, &i.t("account-at"), "", |t| {
-            t.placeholder("moe.example.com")
-        });
-        let lines = vec![at, ends([join])];
+        let lines = vec![ends([join])];
         return group(k, "set-account", title, Some(i.t("account-about")), lines);
     };
     let host = now.machine.split("://").nth(1).unwrap_or(&now.machine);

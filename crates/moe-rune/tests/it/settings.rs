@@ -1213,15 +1213,13 @@ fn this_computer_is_opened_through_one_machine_at_a_time_and_only_from_here() {
 
 /// Card MOE-1378.
 #[test]
-fn this_computer_goes_into_the_account_that_the_person_types_and_waits_for_their_yes() {
+fn this_computer_goes_into_the_account_of_the_person_and_waits_for_their_yes() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open_in(host.named("a"));
     go(&mut rt, Page::Devices);
-    assert!(get(&rt, "set-account-join").is_some_and(|e| e.disabled));
-    types(&mut rt, "account/address", " https://moe.example.com/ ");
     click(&mut rt, "set-account-join");
     let on = Command::OfferThrough {
-        machine: Some("https://moe.example.com".into()),
+        machine: Some(moe_proto::ACCOUNT_SERVER.into()),
     };
     assert_eq!(host.wrote().last(), Some(&on));
     assert!(says(&rt, "Confirme no navegador"));

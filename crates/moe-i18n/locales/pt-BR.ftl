@@ -3114,7 +3114,6 @@ set-devices-page = Aparelhos
 set-devices-page-about = Seus computadores e celulares, e quem abre quem.
 account-title = Conta
 account-about = Com a conta, este computador abre em qualquer aparelho seu, sem código e sem rede privada. Quem controla a conta controla este computador também.
-account-at = Endereço do servidor da conta
 account-join = Entrar na conta
 account-confirm = Confirme no navegador. Se ele não abriu, use o botão.
 account-open = Abrir o navegador

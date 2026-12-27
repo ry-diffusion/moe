@@ -2167,7 +2167,11 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["more", "more-account-join"],
         &[NO_ACCOUNT, AT_IT],
-        |s, tx| form::open(s, tx.clock(), Some(Page::Devices)),
+        // The page says what to do meanwhile, and what went wrong.
+        |s, tx| {
+            form::open(s, tx.clock(), Some(Page::Devices));
+            form::join_account(s, tx.clock());
+        },
     ),
     act(
         "account-leave",

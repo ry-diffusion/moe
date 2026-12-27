@@ -42,6 +42,9 @@ pub struct RemoteAccess {
     pub paired_there: Option<String>,
 }
 
+/// Where the accounts of Moe are (`central/`). `moe-daemon account <address>` puts a computer in one of another server.
+pub const ACCOUNT_SERVER: &str = "https://usemoe.zesmoi.com.br";
+
 /// This Moe on the line of the one at `machine`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Through {

@@ -205,6 +205,7 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
                     |s, tx| {
                         s.surface = None;
                         form::open(s, tx.clock(), Some(Page::Devices));
+                        form::join_account(s, tx.clock());
                     },
                 );
                 let join = s.model.local.then_some(join);

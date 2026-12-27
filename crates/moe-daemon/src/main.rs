@@ -4,7 +4,7 @@ use color_eyre::eyre::{Result, eyre};
 
 const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--listen [<port>]] [--web-bundle <dir>]
        moe-daemon pair [--read] [--port <port>]      print a one-time pairing code (text and QR) and pair one device
-       moe-daemon account <https://host>|off         put this computer in your account at a central server, or take it out
+       moe-daemon account [https://host|off]         put this computer in your account (of Moe, or of a central server of your own), or take it out
        moe-daemon devices                            list paired devices
        moe-daemon revoke <device>|all                revoke a device (by id, id prefix or name), or every device
        moe-daemon grant <device> read|control        change a device's scope
@@ -130,7 +130,7 @@ fn main() -> Result<()> {
             moe_daemon::cli::pair(&auth, &opts, &mut std::io::stdout()).map_err(|e| eyre!(e))?;
             Ok(())
         }
-        Some("account") => moe_daemon::cli::account(args.get(1).ok_or_else(|| eyre!(USAGE))?, &mut std::io::stdout()).map_err(|e| eyre!(e)),
+        Some("account") => moe_daemon::cli::account(args.get(1).map_or(moe_proto::ACCOUNT_SERVER, String::as_str), &mut std::io::stdout()).map_err(|e| eyre!(e)),
         Some("devices") => {
             let auth = moe_daemon::cli::open_auth().map_err(|e| eyre!(e))?;
             Ok(moe_daemon::cli::devices(&auth, &mut std::io::stdout())?)

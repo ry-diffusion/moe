@@ -3108,7 +3108,6 @@ set-devices-page = Devices
 set-devices-page-about = Your computers and phones, and which opens which.
 account-title = Account
 account-about = With the account, this computer opens on any device of yours, with no code and no private network. Whoever controls the account controls this computer too.
-account-at = Address of the account's server
 account-join = Sign in to the account
 account-confirm = Say yes in the browser. If it did not open, use the button.
 account-open = Open the browser
