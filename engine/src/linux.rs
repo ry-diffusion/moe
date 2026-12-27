@@ -50,6 +50,8 @@ pub fn switches(line: &mut CommandLine, person: bool) {
     }
 }
 
+pub fn from_the_web(_: &std::path::Path) {}
+
 pub fn popup_at(_: &mut Ring, _: Option<(usize, usize)>) {}
 
 pub fn painted(_: impl FnOnce(&mut dyn FnMut(&mut Ring, u64)), _: &AcceleratedPaintInfo, _: bool) {}

@@ -13,6 +13,7 @@ use moe_engine::wire::{Edit, FromEngine, Hand, Held, Shape};
 use serde_json::json;
 
 use crate::pages::{cdp, tell};
+use crate::platform;
 
 pub struct Kept {
     pub profile: String,
@@ -316,6 +317,9 @@ wrap_download_handler! {
             // The empty file that held the name.
             if !done && std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
                 let _ = std::fs::remove_file(&path);
+            }
+            if done {
+                platform::from_the_web(&path);
             }
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             tell(&FromEngine::Downloaded { page, name, done });

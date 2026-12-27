@@ -7,7 +7,7 @@ use std::io::Write as _;
 use std::os::raw::c_int;
 
 use cef::{args::Args, *};
-use moe_engine::person::{goes_to, loads};
+use moe_engine::person::{goes_to, loads, opens};
 use moe_engine::wire::{self, Cast, FromEngine, Input, Size, ToEngine, VERSION};
 use serde_json::{Value, json};
 
@@ -310,6 +310,10 @@ fn asked(said: ToEngine) {
             let state = if frozen { "frozen" } else { "active" };
             if let Some(host) = with(page, |p| p.browser.clone()).and_then(|b| b.host()) {
                 host.was_hidden(frozen.into());
+            }
+            // A person's page only stops being drawn: what it plays or sends goes on.
+            if person::is() {
+                return;
             }
             cdp(
                 page,
@@ -1062,7 +1066,7 @@ wrap_life_span_handler! {
             let url = text(_target);
             if person::is() {
                 // In the same pane, and only for what the person pressed.
-                if _gesture != 0 && goes_to(&url) {
+                if _gesture != 0 && opens(&url) {
                     let go = ToEngine::Go { page: self.id, load: with(self.id, |p| p.load).unwrap_or_default(), url };
                     post_task(ThreadId::UI, Some(&mut Asked::new(RefCell::new(Some(go)))));
                 }

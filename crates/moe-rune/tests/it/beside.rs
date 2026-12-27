@@ -639,6 +639,7 @@ struct Made {
     picked: RefCell<Option<Picked>>,
     opening: Cell<Option<Opening>>,
     refuses: Cell<bool>,
+    hidden: Cell<bool>,
 }
 
 struct OnScreen(Rc<Made>);
@@ -665,6 +666,9 @@ impl Page for OnScreen {
     }
     fn picked(&self) -> Option<Picked> {
         self.0.picked.borrow_mut().take()
+    }
+    fn hidden(&self, hidden: bool) {
+        self.0.hidden.set(hidden);
     }
 }
 
@@ -746,6 +750,9 @@ fn a_picked_element_goes_to_the_message_and_giving_up_does_not() {
     w.with(|s, _| browser::pick(s));
     w.act("panel-browser");
     assert!(!made.picking.get(), "out of sight nothing is picked");
+    assert!(made.hidden.get(), "nor drawn");
+    w.act("panel-browser");
+    assert!(!made.hidden.get());
 }
 
 #[test]

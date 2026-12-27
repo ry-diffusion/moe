@@ -2,7 +2,7 @@
 //! leave as surfaces through Mach ports.
 #![allow(unsafe_code)]
 
-use std::ffi::c_void;
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -76,6 +76,32 @@ pub fn settings(_: &mut Settings) {}
 pub fn switches(line: &mut CommandLine, _person: bool) {
     // No Keychain item.
     line.append_switch(Some(&CefString::from("use-mock-keychain")));
+}
+
+/// Marks a downloaded file as one of the web, unless it is marked: without it macOS opens a program with no question.
+pub fn from_the_web(path: &std::path::Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+    unsafe extern "C" {
+        fn setxattr(
+            path: *const c_char,
+            name: *const c_char,
+            value: *const c_void,
+            size: usize,
+            position: u32,
+            options: c_int,
+        ) -> c_int;
+    }
+    const XATTR_CREATE: c_int = 2;
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return;
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let mark = format!("0081;{:08x};Moe;", now.map_or(0, |t| t.as_secs()));
+    // SAFETY: both names end in a zero, and `mark` is alive and this long.
+    unsafe {
+        let name = c"com.apple.quarantine".as_ptr();
+        setxattr(path.as_ptr(), name, mark.as_ptr().cast(), mark.len(), 0, XATTR_CREATE);
+    }
 }
 
 pub fn popup_at(ring: &mut Ring, at: Option<(usize, usize)>) {

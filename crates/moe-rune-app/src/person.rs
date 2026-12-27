@@ -242,6 +242,10 @@ impl Page for Drawn {
         self.engine.chose(self.id, ask, paths.collect());
     }
 
+    fn hidden(&self, hidden: bool) {
+        self.engine.freeze(self.id, hidden);
+    }
+
     fn gone(&self) -> bool {
         self.engine.gone() || self.engine.crashed(self.id)
     }

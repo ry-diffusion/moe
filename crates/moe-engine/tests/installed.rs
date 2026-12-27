@@ -978,8 +978,18 @@ fn downloads_files_new_windows_and_what_is_refused() {
             .arg(downloads.join(&names[0]))
             .output()
             .unwrap();
-        println!("marks: {}", String::from_utf8_lossy(&marks.stdout));
+        let marks = String::from_utf8_lossy(&marks.stdout).into_owned();
+        assert!(marks.contains("com.apple.quarantine"), "{marks:?}");
     }
+
+    // Out of sight it is not drawn, and goes on.
+    let sight = "return document.visibilityState;";
+    page.engine.freeze(page.id, true);
+    until("out of sight", || page.run(sight) == "hidden");
+    let later = "await new Promise(done => setTimeout(done, 50)); return 'goes on';";
+    assert_eq!(page.run(later), "goes on");
+    page.engine.freeze(page.id, false);
+    until("in sight", || page.run(sight) == "visible");
 
     // A file field asks, and only the answer to what it asked is taken.
     let chosen = folder.path().join("escolhido.txt");

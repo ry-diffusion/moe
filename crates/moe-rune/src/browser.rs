@@ -89,6 +89,8 @@ pub trait Page {
     }
     /// The answer of [`News::Files`]; no file is the person giving up.
     fn chose(&self, _ask: u64, _files: Vec<PathBuf>) {}
+    /// Whether it is out of sight: it need not be drawn then.
+    fn hidden(&self, _hidden: bool) {}
     /// What drew it ended.
     fn gone(&self) -> bool {
         false
@@ -155,6 +157,8 @@ pub struct Browser {
     pub(crate) denied: bool,
     pub(crate) gone: bool,
     pub(crate) cursor: Shape,
+    /// The pane is out of sight, and the page was told.
+    hidden: bool,
     /// How many pages were made: one is told apart from the one before it.
     pub(crate) made: u64,
     slot: Option<NativeView>,
@@ -413,6 +417,9 @@ fn paged(s: &mut State, tx: &mut Tx) -> bool {
     let shown = is_visible(s, Pane::Browser);
     let waker = s.waker.clone();
     let b = &mut s.browser;
+    if std::mem::replace(&mut b.hidden, !shown) == shown {
+        b.with_page(|p| p.hidden(!shown));
+    }
     if !shown {
         b.stop();
         b.focused = false;

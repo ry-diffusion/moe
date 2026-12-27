@@ -15,7 +15,12 @@ fn scheme(address: &str) -> String {
 
 /// Where the page itself may go.
 pub fn goes_to(address: &str) -> bool {
-    matches!(scheme(address).as_str(), "http" | "https") || address == "about:blank"
+    opens(address) || address == "about:blank"
+}
+
+/// What a new window of the page may open in its place. Not an empty one: it would take the page away for nothing.
+pub fn opens(address: &str) -> bool {
+    matches!(scheme(address).as_str(), "http" | "https")
 }
 
 /// What a page may load into itself.
@@ -96,6 +101,7 @@ mod tests {
         ] {
             assert!(!goes_to(no), "{no}");
         }
+        assert!(opens("https://example.com") && !opens("about:blank") && !opens(""));
         assert!(loads("data:image/png,a") && loads("wss://example.com"));
         assert!(!loads("file:///etc/hosts") && !loads("chrome://gpu"));
     }
