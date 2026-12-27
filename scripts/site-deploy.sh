@@ -29,6 +29,11 @@ for f in json.loads((src / "manifest.json").read_text())["files"]:
         # The app opens at /app, from whichever page it was put on a first screen (`central/web.go`).
         body = re.sub(rb'"(id|start_url)": *"/"', rb'"\1": "/app"', body)
         (pages / "app.json").write_bytes(body)
+    if len(body) > 20 << 20:
+        # The Worker unpacks nothing: every browser that runs it takes it like this.
+        small = pathlib.Path(f"{src / name}.br").read_bytes()
+        assert hashlib.sha256(small).hexdigest() == f["br_sha256"], f"{name}.br is not the file of the manifest"
+        at, body = pathlib.Path(f"{at}.br"), small
     at.write_bytes(body)
 assert (pages / "app.json").exists() and (pages / "index.html").exists()
 common = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -54,7 +59,7 @@ host = os.environ["MOE_FRONT"].removeprefix("https://")
 assert re.fullmatch(r"[a-z0-9.-]+", host), "MOE_FRONT is https:// and a host"
 (to / "wrangler.json").write_text(json.dumps({
     "name": "moe", "main": "worker.js", "compatibility_date": "2026-12-01", "workers_dev": False, "preview_urls": False,
-    "assets": {"directory": "pages", "html_handling": "auto-trailing-slash", "not_found_handling": "none"},
+    "assets": {"directory": "pages", "binding": "ASSETS", "html_handling": "auto-trailing-slash", "not_found_handling": "none"},
     "routes": [{"pattern": host, "custom_domain": True}],
     "vars": {"CENTRAL": os.environ["MOE_CENTRAL"]}, "observability": {"enabled": True},
 }))
