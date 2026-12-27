@@ -131,6 +131,7 @@ pub fn need(c: &Command) -> Need {
         | Command::OpenView { .. }
         | Command::CloseView { .. }
         | Command::ActOnView { .. }
+        | Command::ShareView { .. }
         | Command::UnforwardPort { .. }
         | Command::RevokeDevice { .. }
         | Command::GrantScope { .. }
@@ -373,7 +374,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
         Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
-        Command::CloseView { view } | Command::ActOnView { view, .. } => Some(format!("view:{view}")),
+        Command::CloseView { view } | Command::ActOnView { view, .. } | Command::ShareView { view, .. } => Some(format!("view:{view}")),
         Command::TermInput { tab, .. } | Command::TermResize { tab, .. } | Command::TermClose { tab } | Command::ReadTerm { tab, .. } => Some(format!("tab:{tab}")),
         Command::RevokeDevice { device_id } | Command::GrantScope { device_id, .. } => Some(format!("device:{device_id}")),
         Command::NewSession { cwd, .. } => Some(format!("cwd:{cwd}")),

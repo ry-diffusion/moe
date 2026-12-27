@@ -498,6 +498,11 @@ pub(in crate::view) fn doubt(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f
             i.ta("view-remove-body", &[("title", title.as_str().into())]),
             "view-remove",
         ),
+        Some(Doubt::Leave) => (
+            "account-leave-title",
+            i.t("account-leave-body"),
+            "account-leave",
+        ),
         None => ("res-kill-title", String::new(), "res-kill"),
     };
     let ask = session::Ask {

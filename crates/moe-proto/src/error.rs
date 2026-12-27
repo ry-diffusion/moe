@@ -72,6 +72,8 @@ pub enum Reason {
     EditorMissing,
     /// The design editor's socket does not go through another computer yet.
     NotThroughAnother,
+    /// Nobody gets here by a link: this computer is in no account.
+    NoAccount,
     /// Only a running window can do it, and there is none.
     NeedsWindow,
     CardNotFound,

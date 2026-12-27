@@ -9,14 +9,16 @@ use rune_kit::{Kit, State};
 use crate::button::pressable;
 use crate::check::CUT;
 use crate::composer;
+use crate::icons;
 use crate::motion::moves;
 use crate::talk::{code as talk_code, ink_icon, opened, scroll_box};
 use crate::tree::{caret, off_hover, on_hover};
 use crate::values::{
-    ADDRESS_W, BAR, BAR_MIN, COMMENT_W, DOT, GLYPH_LG, GLYPH_MD, HOT_FILL, IC_CARET, IC_SM, INDENT,
-    LEAD_HEAD, LEAD_TITLE, LINE, NOTICE_H, PIN_LINE, RAD_LG, RAD_MD, RAD_ROW, RAD_SM, ROW_LIST,
-    ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, STAGE_REST, STAGE_ROOM, STAT_W, THUMB_H, THUMB_SHAPE,
-    THUMB_W, TXT_HEAD, TXT_TITLE, USE_CPU_W, USE_DISK_W, USE_MEM_W, WHOLE_H, roles,
+    ADDRESS_W, BAR, BAR_MIN, COMMENT_W, DOT, GLYPH_LG, GLYPH_MD, GUEST_INK, HOT_FILL, IC_CARET,
+    IC_SM, INDENT, LEAD_HEAD, LEAD_TITLE, LINE, NOTICE_H, PIN_LINE, POINTER, RAD_LG, RAD_MD,
+    RAD_ROW, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, STAGE_REST, STAGE_ROOM,
+    STAT_W, THUMB_H, THUMB_SHAPE, THUMB_W, TXT_HEAD, TXT_TITLE, USE_CPU_W, USE_DISK_W, USE_MEM_W,
+    WHOLE_H, guest, roles,
 };
 
 /// What is inside a pane, which scrolls on its own.
@@ -405,6 +407,67 @@ pub fn fitted(room: (u32, u32), page: (u16, u16), at: (f32, f32)) -> (f32, f32) 
         (at.0 - (wide - w * by) / 2.0) / by,
         (at.1 - (high - h * by) / 2.0) / by,
     )
+}
+
+/// The other way: where a point of the page is in the room.
+pub fn placed(room: (u32, u32), page: (u16, u16), at: (f32, f32)) -> (f32, f32) {
+    let zero = fitted(room, page, (0.0, 0.0));
+    let one = fitted(room, page, (1.0, 1.0));
+    let by = 1.0 / (one.0 - zero.0);
+    ((at.0 - zero.0) * by, (at.1 - zero.1) * by)
+}
+
+/// Where somebody else points in a view, with their name. `at` is in the room of the page.
+pub fn pointer(k: &Kit, n: u8, name: String, at: (f32, f32)) -> El {
+    let colour = guest(n);
+    let name = text(name)
+        .font(k.ty.small)
+        .color(Color::srgb(GUEST_INK))
+        .nowrap();
+    let name = row()
+        .absolute(POINTER * 0.7, POINTER * 0.8)
+        .px(SP_2)
+        .radius(RAD_MD)
+        .fill(colour)
+        .child(name);
+    el().absolute(at.0, at.1)
+        .size(POINTER, POINTER)
+        .child(icon(&icons::CURSOR_FILL, POINTER).color(colour))
+        .child(name)
+        .key(format!("view-point-{n}"))
+        .inert()
+        .a11y_hidden()
+}
+
+/// A line for each who is in a view, in their colour.
+pub fn guests(k: &Kit, all: impl IntoIterator<Item = (u8, String)>) -> El {
+    let one = |(n, name): (u8, String)| {
+        let dot = el().size(DOT, DOT).radius(DOT / 2.0).fill(guest(n));
+        let name = text(name).font(k.ty.ui).color(k.c.text_base).truncate();
+        row()
+            .w_full()
+            .items_center()
+            .gap(SP_2)
+            .child(dot)
+            .child(name)
+    };
+    col().w_full().gap(SP_1).children(all.into_iter().map(one))
+}
+
+/// A link to be read and given to somebody, on lines of its own.
+pub fn address(k: &Kit, link: String) -> El {
+    let said = text(link)
+        .font(k.ty.mono)
+        .color(k.c.text_base)
+        .wrap()
+        .w_full();
+    row()
+        .w_full()
+        .px(SP_3)
+        .py(SP_3)
+        .radius(RAD_MD)
+        .fill(k.c.layer_03)
+        .child(said)
 }
 
 // ---- a design ----

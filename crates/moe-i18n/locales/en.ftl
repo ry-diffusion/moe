@@ -3116,6 +3116,38 @@ account-on = This computer opens on any device of your account.
 account-stopped = The account took this computer off. Sign out and sign in again.
 account-problem = No link to the account. Moe tries again by itself. Detail: { $why }.
 account-leave = Sign out of the account
+share-view = Share
+share-on = { $n ->
+    [0] Shared
+    [one] Shared · 1 person
+   *[other] Shared · { $n } people
+    }
+share-on-short = { $n ->
+    [0] Shared
+   *[other] { $n } here
+    }
+share-title = Share this view
+share-why = Whoever has the link sees this view live and can touch it and type in it, with no account. They see nothing else of your computer. The link is good for 24 hours.
+share-yes = Create link
+share-until = Whoever has the link sees and uses this view. It is good until { $at }.
+share-nobody = Nobody came in yet.
+share-copy = Copy link
+share-end = Stop sharing
+share-no-account = To share, this computer has to be in your account: that is how the link gets here.
+account-guest = Guest
+account-guest-why = Sign in to open this computer on any of your devices.
+account-hello = Hi, { $name }!
+account-leave-title = Sign this computer out of the account?
+account-leave-body = Your other devices no longer open this computer until you sign in again. Nothing is deleted.
+act-account-page = Manage account
+act-account-page-help = Open the page of the account: name, photo, devices and computers
+act-account-join = Sign in
+act-account-join-help = Put this computer in your account
+act-account-leave = Sign out
+act-account-leave-help = Take this computer out of the account
+act-no-account = This computer is in no account
+act-has-account = This computer is in an account already
+act-account-not-here = This can only be changed at the computer itself
 mesh-account = Opens on any device of your account.
 mesh-title = Your devices
 mesh-switch = This computer in the mesh

@@ -9,7 +9,7 @@ use moe_core::tiles::Pane;
 use moe_kit::check::broken;
 use moe_kit::{WINDOW, WINDOW_MIN};
 use moe_proto::client::Link;
-use moe_proto::{Command, Event as HostEvent, ViewInfo};
+use moe_proto::{Command, Event as HostEvent, ViewGuest, ViewInfo, ViewShare};
 use moe_rune::agent_browser::{self, AgentPage, PageInput};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::artifacts;
@@ -934,6 +934,77 @@ fn a_page_a_program_makes_is_said_once_and_asks_for_the_browser_there() {
         rt.click(&press);
         run(&mut rt, 0.5);
         assert_eq!((files.installs.get(), rt.state.views.open), (1, Some(7)));
+    }
+}
+
+/// Card MOE-1379: nothing is shared before the person said yes to what it means, and it is always on screen that it is.
+#[test]
+fn a_view_is_shared_by_a_link_and_says_who_is_in() {
+    for (size, dark) in EVERY_WAY {
+        let host = TestHost::new(Scenario::Beside).at_rest();
+        let mut rt = app(window(vec![host.named("a")])).headless_runtime(size, Env::new(dark, 1.0));
+        run(&mut rt, 0.5);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let mut page = page_of(6, "Loja", false);
+        page.served = false;
+        let tells = |rt: &mut Runtime<State>, shared: Option<ViewShare>| {
+            let views = vec![ViewInfo {
+                shared,
+                ..page.clone()
+            }];
+            host.emit(HostEvent::ViewsChanged { views });
+            run(rt, 0.5);
+            let found = broken(rt, part);
+            assert!(found.is_empty(), "{size:?}: {found:#?}");
+        };
+        let press = |rt: &mut Runtime<State>, key: &str| {
+            rt.click(key);
+            run(rt, 0.5);
+        };
+        tells(&mut rt, None);
+        rt.update(|s, tx| moe_rune::views::show(s, tx.clock(), moe_rune::tree::ViewId::Live(6)));
+        run(&mut rt, 0.5);
+        press(&mut rt, "view-share");
+        assert!(host.wrote().is_empty(), "it only says what it is");
+        press(&mut rt, "share-yes");
+        assert_eq!(host.wrote(), [Command::ShareView { view: 6, on: true }]);
+        let guest = |n, name: &str| ViewGuest {
+            n,
+            name: name.into(),
+        };
+        let link = "https://moe.example.com/v/#m.chave";
+        let mut share = ViewShare {
+            link: link.into(),
+            until: 1_800_000_000,
+            guests: vec![],
+        };
+        tells(&mut rt, Some(share.clone()));
+        press(&mut rt, "share-copy");
+        assert_eq!(
+            clipboard.text().map(|t| t.to_string()).as_deref(),
+            Some(link)
+        );
+        share.guests = vec![guest(1, "Bia"), guest(2, "Caio")];
+        tells(&mut rt, Some(share.clone()));
+        let says = |rt: &Runtime<State>, words: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)))
+        };
+        assert!(says(&rt, "Bia") && (says(&rt, "2 pessoas") || says(&rt, "2 vendo")));
+        // A device that may only look is not told the link.
+        share.link.clear();
+        tells(&mut rt, Some(share));
+        let copies = |e: &rune::ElementInfo| e.key.as_deref() == Some("share-copy");
+        assert!(!rt.elements().iter().any(copies));
+        press(&mut rt, "share-end");
+        assert_eq!(
+            host.wrote()[1..],
+            [Command::ShareView { view: 6, on: false }]
+        );
+        tells(&mut rt, None);
+        assert!(!says(&rt, "2 pessoas") && !says(&rt, "2 vendo"));
     }
 }
 

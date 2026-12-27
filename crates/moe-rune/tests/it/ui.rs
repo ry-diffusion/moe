@@ -1,8 +1,8 @@
 //! The screen without a window, over the fixture.
 
 use moe_kit::{
-    AVATAR, BAR_H, BAR_LEFT, FOOTER_ROW_H, GCOL_W, GLYPH, GLYPH_LG, GLYPH_MD, PAD_SESSION,
-    ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SIDEBAR_W, SP_2, TOAST_BOTTOM, TOAST_W,
+    BAR_H, BAR_LEFT, FACE, FOOTER_ROW_H, GCOL_W, GLYPH, GLYPH_LG, GLYPH_MD, PAD_SESSION, ROW_AGENT,
+    ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SIDEBAR_W, SP_2, TOAST_BOTTOM, TOAST_W,
 };
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, state};
@@ -379,7 +379,7 @@ fn the_frame_and_the_sidebar_have_the_places_of_the_current_interface() {
         more[1] + more[3] / 2.0,
         800.0 - BAR_H / 2.0,
     );
-    near("avatar, left", drawn(more, AVATAR)[0], more[0] + SP_2);
+    near("face, left", drawn(more, FACE)[0], more[0] + SP_2);
     // A refused move, for the notice.
     rt.state.at_row = Some("session-s0".into());
     let alt = Mods {

@@ -14,6 +14,12 @@ use moe_proto::client::Client as _;
 use moe_proto::{Command, Event, Peer, Reply};
 use sha2::Digest as _;
 
+use moe_daemon::views::{Engine, Source, Views};
+use moe_engine::wire::{Cast, Input, Size};
+use moe_host::central::Whose;
+use moe_proto::ViewKind;
+use tungstenite::Message;
+
 use crate::links_1293::{Moe, until};
 
 const TOKEN: &str = "the-session-of-the-person";
@@ -129,6 +135,7 @@ fn central_1378_two_computers_of_an_account_open_each_other() {
     let (laptop, desk) = (Moe::new_in(server.dir.path().join("a"), "/laptop"), Moe::new_in(server.dir.path().join("b"), "/desk"));
     server.takes(&laptop);
     assert_eq!(others(&laptop), [], "it is alone, and is not told of itself");
+    until("it knows whose it is", || Whose::now().is_some_and(|w| w.name == "Ana" && w.at == server.address() && w.photo.is_none()));
     server.takes(&desk);
     until("each hears of the other", || others(&laptop).len() == 1 && others(&desk).len() == 1);
     until("the desk opens the laptop", || projects(&desk).is_some_and(|p| p == ["/laptop"]));
@@ -149,4 +156,124 @@ fn central_1378_two_computers_of_an_account_open_each_other() {
     until("the laptop knows", || laptop.remote.through().unwrap().stopped);
     until("and the desk does", || others(&desk).is_empty());
     assert!(laptop.remote.way_to(&id).is_none());
+}
+
+/// An app that draws itself, as far as the views see it.
+#[derive(Default)]
+struct App(std::sync::Mutex<Vec<String>>);
+
+impl Engine for App {
+    fn gone(&self) -> bool {
+        false
+    }
+    fn size(&self, _: u64, _: Size) {}
+    fn input(&self, _: u64, input: Input) {
+        self.0.lock().unwrap().push(format!("{input:?}"));
+    }
+    fn watch(&self, _: u64, _: Option<Cast>) {}
+    fn shot(&self, _: u64, seen: u64) -> Option<(u64, std::sync::Arc<str>)> {
+        (seen < 1).then(|| (1, base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 9]).into()))
+    }
+}
+
+struct NoEngine;
+impl Source for NoEngine {
+    fn ready(&self) -> bool {
+        false
+    }
+    fn start(&self) -> Result<std::sync::Arc<dyn Engine>, String> {
+        Err("no engine".into())
+    }
+}
+
+/// The page of somebody with a link and nothing else.
+struct Guest(tungstenite::WebSocket<TcpStream>);
+
+impl Guest {
+    fn comes(server: &Server, link: &str, name: &str) -> Self {
+        let (machine, key) = link.strip_prefix(&format!("{}/v/#", server.address())).unwrap().split_once('.').unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let (ws, _) = tungstenite::client(format!("ws://localhost:{}/v1/view/{machine}", server.port), tcp).unwrap();
+        let mut guest = Self(ws);
+        guest.says(&serde_json::json!({ "key": key, "name": name }).to_string());
+        guest
+    }
+
+    fn says(&mut self, what: &str) {
+        self.0.send(Message::text(what)).unwrap();
+    }
+
+    /// The next thing that `f` takes; why it ended, if it does.
+    fn hears<T>(&mut self, f: impl Fn(&Message) -> Option<T>) -> Result<T, String> {
+        loop {
+            match self.0.read().map_err(|e| e.to_string())? {
+                Message::Close(why) => return Err(why.map_or_else(String::new, |c| c.reason.to_string())),
+                m => {
+                    if let Some(is) = f(&m) {
+                        return Ok(is);
+                    }
+                }
+            }
+        }
+    }
+
+    fn told(&mut self, name: &str) -> Result<serde_json::Value, String> {
+        self.hears(|m| {
+            let said: serde_json::Value = serde_json::from_str(m.to_text().ok()?).ok()?;
+            said.get(name).cloned()
+        })
+    }
+}
+
+/// Card MOE-1379: the link of a view opens that view to who has no account, and nothing else of the computer.
+#[test]
+#[ignore = "needs the central server, which is built with go"]
+fn central_1379_a_guest_sees_and_touches_the_view_of_their_link() {
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut server = Server { port, dir: moe_tmp::TempPath::dir("central-1379"), runs: None };
+    server.start();
+    server.person();
+    let desk = Moe::new_in(server.dir.path().join("a"), "/desk");
+    let views = Views::new(Box::new(NoEngine));
+    desk.remote.set_views(views.clone());
+    let app = std::sync::Arc::new(App::default());
+    let no = views.show(ViewKind::App, app.clone(), "Loja".into(), Size { width: 390, height: 844, scale: 1.0 }, None);
+    server.takes(&desk);
+    let share = |on: bool| views.command(&Command::ShareView { view: no, on }, moe_daemon::policy::Scope::Control).unwrap();
+    until("there is a way to it", || share(true).is_ok());
+    let link = views.list()[0].shared.clone().unwrap().link;
+
+    let mut ana = Guest::comes(&server, &link, "Ana");
+    assert_eq!(ana.told("title").unwrap(), "Loja");
+    ana.says(r#"{"Room":{"width":390,"height":700,"scale":2.0}}"#);
+    let picture = ana.hears(|m| matches!(m, Message::Binary(_)).then(|| m.clone().into_data())).unwrap();
+    assert_eq!(picture[..], [3, 0, 0, 0, 134, 1, 76, 3, 0xff, 0xd8, 9]);
+    ana.says(r#"{"Input":{"Down":{"x":5.0,"y":6.0}}}"#);
+    until("the app is touched", || *app.0.lock().unwrap() == ["Down { x: 5.0, y: 6.0 }"]);
+    let mut bia = Guest::comes(&server, &link, "Bia");
+    let points = |g: &mut Guest| loop {
+        let who = g.told("who").unwrap();
+        if let Some(at) = who.as_array().unwrap().iter().find(|w| w["name"] == "Ana").map(|w| w["at"].clone()) {
+            break at;
+        }
+    };
+    assert_eq!(points(&mut bia), serde_json::json!([5.0, 6.0]));
+    assert_eq!(views.list()[0].shared.as_ref().unwrap().guests.len(), 2);
+
+    // Not a word of the protocol of Moe is one of theirs: each command there is ends the guest who says it.
+    for kind in Command::KINDS {
+        let mut eve = Guest::comes(&server, &link, "Eve");
+        eve.told("you").unwrap();
+        eve.says(&serde_json::json!({ "id": 1, "type": kind, "data": {} }).to_string());
+        assert_eq!(eve.told("result").unwrap_err(), "what", "{kind}");
+    }
+    let wrong = format!("{}x", &link[..link.len() - 1]);
+    assert_eq!(Guest::comes(&server, &wrong, "Eve").told("you").unwrap_err(), "ended");
+
+    share(false).unwrap();
+    assert_eq!(ana.hears(|_| None::<()>).unwrap_err(), "ended");
+    assert_eq!(bia.hears(|_| None::<()>).unwrap_err(), "ended");
+    assert_eq!(Guest::comes(&server, &link, "Ana").told("you").unwrap_err(), "ended");
+    until("none is left", || desk.remote.auth().audit_lines(1000).iter().filter(|r| r.kind == "view_guest").count() >= 4);
 }

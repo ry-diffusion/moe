@@ -29,7 +29,12 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let bar = width(k) != Width::Compact;
     let bar = bar.then(|| bar_of(s, k, layer, Vec::new(), Vec::new()));
     let all = waits(s, None);
-    let person = s.model.grouped().and_then(|p| p.person.clone());
+    // As they call themselves in their account, or else at the computer.
+    let person = s.model.grouped().and_then(|p| {
+        let account = p.account.as_ref();
+        let first = account.map(|a| crate::commands::first_of(&a.name).into());
+        first.or(p.person.clone())
+    });
     let hello = match person {
         Some(name) => i.ta(hour(), &[("name", name.into())]),
         None => i.t("home-hello"),

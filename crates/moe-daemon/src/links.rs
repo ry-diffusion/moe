@@ -17,7 +17,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use moe_host::central::Central;
+use moe_host::central::{Central, Whose};
 use moe_host::local::Stream;
 use moe_host::ws_client::{Secret, WsConfig};
 use moe_proto::{LinkAsk, Peer, Through};
@@ -25,14 +25,14 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::protocol::{Role, WebSocketConfig};
 use tungstenite::{Message, WebSocket};
 
-use crate::audit::AuditResult;
+use crate::audit::{AuditEntry, AuditResult};
 use crate::auth::Session;
 use crate::devbox::{self, Tunnel};
 use crate::net::{self, MAX_FRAME};
 use crate::policy::Scope;
 use crate::remote::Remote;
 
-type Ws = WebSocket<Stream>;
+pub(crate) type Ws = WebSocket<Stream>;
 
 const PING: Duration = Duration::from_secs(15);
 /// A line that said nothing for this long is gone.
@@ -167,7 +167,7 @@ impl Links {
 }
 
 /// One read of a line: `Ok(false)` when nothing came in the socket's own time.
-fn heard(ws: &mut Ws) -> Result<Option<Message>, ()> {
+pub(crate) fn heard(ws: &mut Ws) -> Result<Option<Message>, ()> {
     match ws.read() {
         Ok(m) => Ok(Some(m)),
         Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => Ok(None),
@@ -663,10 +663,29 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
             Ok(Some(Message::Text(text))) => {
                 last = Instant::now();
                 if let Ok(Computers { machines }) = serde_json::from_str(&text) {
+                    // Who gets a link of a view comes by here, to this computer.
+                    let me = machines.iter().find(|m| m.here).map(|m| m.id.clone());
+                    if let (Place::Central(central), Some(me), Some(views)) = (&at, me, remote.upgrade().and_then(|r| r.views())) {
+                        views.set_door(Some(format!("{}/v/#{me}.", central.address())));
+                    }
                     hold(state).others = machines.into_iter().filter(|m| !m.here).map(Into::into).collect();
                     continue;
                 }
-                let Ok(ask) = serde_json::from_str::<LinkAsk>(&text) else { continue };
+                if let (Place::Central(central), Ok(Belongs { account })) = (&at, serde_json::from_str(&text)) {
+                    if let Some(remote) = remote.upgrade() {
+                        remote.is_of(Some(Whose { name: account.name, at: central.address(), photo: account.photo }));
+                    }
+                    continue;
+                }
+                let ask = match serde_json::from_str::<LinkAsk>(&text) {
+                    Ok(ask) => Caller::Device(ask),
+                    // Only the central server has guests: a hub knows its devices, and a view is not shared through one.
+                    Err(_) if matches!(at, Place::Central(_)) => match serde_json::from_str::<GuestAsk>(&text) {
+                        Ok(GuestAsk { open, guest: true }) => Caller::Guest(open),
+                        _ => continue,
+                    },
+                    Err(_) => continue,
+                };
                 let (remote, machine, at, token, over) = (remote.clone(), machine.to_string(), at.clone(), token.clone(), up.0.clone());
                 let work = move || answer(&remote, &machine, &at, &token, &ask, &over);
                 if let Err(e) = std::thread::Builder::new().name("moe-link-conn".into()).spawn(work) {
@@ -686,6 +705,18 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
 #[derive(serde::Deserialize)]
 struct Computers {
     machines: Vec<Computer>,
+}
+
+/// Whose the account is, as it says when the line opens and when they change their name or photo.
+#[derive(serde::Deserialize)]
+struct Belongs {
+    account: Person,
+}
+
+#[derive(serde::Deserialize)]
+struct Person {
+    name: String,
+    photo: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -710,13 +741,40 @@ fn config() -> WebSocketConfig {
     WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME))
 }
 
-/// Dials back for one device and serves it, with this Moe's own rules, for as long as the line is up.
-fn answer(remote: &Weak<Remote>, machine: &str, at: &Place, token: &Secret, ask: &LinkAsk, over: &AtomicBool) {
-    let Some(scope) = Scope::parse(&ask.scope) else { return };
-    let ws = match dial(at, &format!("{}{}", net::BACK_PATH, ask.open), Some(token)) {
-        Ok((ws, _)) => ws,
-        Err(Fell::Lost(why) | Fell::Refused(why)) => return tracing::info!(%machine, %why, "could not dial back for a device"),
+/// Who the other side asks this Moe to dial back for.
+enum Caller {
+    Device(LinkAsk),
+    /// Someone with a link of a view, as they say: the key is in the first thing they send, and the central server does not read it.
+    Guest(u64),
+}
+
+#[derive(serde::Deserialize)]
+struct GuestAsk {
+    open: u64,
+    guest: bool,
+}
+
+/// Dials back for one device, or for a guest of a view, and serves it with this Moe's own rules, for as long as the line is up.
+fn answer(remote: &Weak<Remote>, machine: &str, at: &Place, token: &Secret, caller: &Caller, over: &AtomicBool) {
+    let back = |open: u64| match dial(at, &format!("{}{open}", net::BACK_PATH), Some(token)) {
+        Ok((ws, _)) => Some(ws),
+        Err(Fell::Lost(why) | Fell::Refused(why)) => {
+            tracing::info!(%machine, %why, "could not dial back for a device");
+            None
+        }
     };
+    let ask = match caller {
+        Caller::Device(ask) => ask,
+        Caller::Guest(open) => {
+            let Some(ws) = back(*open) else { return };
+            let Some((views, auth)) = remote.upgrade().and_then(|r| Some((r.views()?, r.auth().clone()))) else { return };
+            return crate::views::serve_guest(ws, &views, over, &|what| {
+                auth.audit(AuditEntry { target: Some(what.into()), ..AuditEntry::new("view_guest", AuditResult::Ok) });
+            });
+        }
+    };
+    let Some(scope) = Scope::parse(&ask.scope) else { return };
+    let Some(ws) = back(ask.open) else { return };
     // A Moe carries the bytes, so the device is at the other end of this very socket. The central server passes messages on.
     let ws = match at {
         Place::Central(_) => ws,

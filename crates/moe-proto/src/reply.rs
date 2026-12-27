@@ -503,6 +503,20 @@ pub struct ProjectsReply {
     /// The logo of each project that has one, by project: the SHA-256 that `GetBlob` answers for (card MOE-1179). Additive in v1.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub icons: std::collections::BTreeMap<String, String>,
+    /// Whose account the Host's computer is in (card MOE-1381). Left out: in none. Additive in v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<AccountOf>,
+}
+
+/// The person of an account of the central server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountOf {
+    pub name: String,
+    /// The server, `https://host`: the page of the account is there.
+    pub at: String,
+    /// The SHA-256 that `GetBlob` answers for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<String>,
 }
 
 /// `ListSessions`.
@@ -770,6 +784,30 @@ pub struct ViewInfo {
     /// Why it did not open the last time somebody looked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<String>,
+    /// Others are let in by a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<ViewShare>,
+}
+
+/// A view that others see and touch by a link.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewShare {
+    /// Whoever has it is let in, so a device that may only look is told of the share and not of its link.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub link: String,
+    /// When it stops being good, in seconds since 1970.
+    pub until: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<ViewGuest>,
+}
+
+/// Someone who came in by the link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewGuest {
+    /// Their number in the view, which is also their colour.
+    pub n: u8,
+    /// As they wrote it.
+    pub name: String,
 }
 
 /// `OpenStream`.

@@ -1,6 +1,6 @@
 //! The page the app starts on: a greeting, and a card for each project (`Card.kt` and the type scale of Material 3 Expressive).
 
-use rune::{El, Image, col, el, row, text};
+use rune::{Align, El, Image, col, el, row, text};
 use rune_kit::{Kit, State};
 
 use crate::button::pressable;
@@ -8,8 +8,8 @@ use crate::check::LINE_OF_LIST;
 use crate::motion::moves;
 use crate::tree::{project_mark, working_dot};
 use crate::values::{
-    GLYPH_LG, HOME_CARD_H, HOME_CARD_W, HOME_W, LEAD_HELLO, RAD_LG, RAD_MD, SP_1, SP_2, SP_3, SP_4,
-    SP_5, SP_6, TXT_HELLO, roles,
+    GLYPH_LG, HOME_CARD_H, HOME_CARD_W, HOME_W, LEAD_HEAD, LEAD_HELLO, MENU_SESSION_W, RAD_LG,
+    RAD_MD, SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, TXT_HEAD, TXT_HELLO, roles,
 };
 
 pub fn column() -> El {
@@ -29,6 +29,33 @@ pub fn hello(k: &Kit, hello: String, said: String, calls: bool) -> El {
         .gap(SP_1)
         .child(text(hello).font(font).color(k.c.text_base).wrap().w_full())
         .child(text(said).font(k.ty.ui).color(ink).wrap().w_full())
+}
+
+/// Whose the menu under it is: their face, a word to them, and what they can do there.
+pub fn account(k: &Kit, face: El, hello: String, under: String, act: Option<El>) -> El {
+    let big = rune::TextStyle::new(TXT_HEAD, 600.0).lh(LEAD_HEAD);
+    let words = |said: String, font, ink| {
+        text(said)
+            .font(font)
+            .color(ink)
+            .align(Align::Center)
+            .wrap()
+            .w_full()
+    };
+    let card = col()
+        .w_full()
+        .max_w(MENU_SESSION_W)
+        .items_center()
+        .gap(SP_2)
+        .px(SP_4)
+        .pt(SP_4)
+        .pb(SP_3)
+        .child(face)
+        .child(words(hello, big, k.c.text_base))
+        .child(words(under, k.ty.small, k.c.text_muted))
+        .children(act);
+    // The menu is as wide as its longest line, and a sentence is not one of those.
+    row().w_full().center().child(card)
 }
 
 pub struct Project<'a> {

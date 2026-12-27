@@ -260,7 +260,21 @@ pub fn projects() -> ProjectsReply {
             crate::talk::drawing(LOGO).sha256().to_string(),
         )]
         .into(),
+        account: None,
     }
+}
+
+/// The computer is in the account of somebody, whose photo is the drawing this Host has.
+pub(crate) fn in_account(s: &mut State) {
+    let host = TestHost::new(Scenario::Ready);
+    host.with(|h| {
+        h.projects.account = Some(moe_proto::AccountOf {
+            name: "Ana Clara Moreira".into(),
+            at: "https://moe.example.com".into(),
+            photo: h.projects.icons.values().next().cloned(),
+        });
+    });
+    scene_on(s, &host, true);
 }
 
 /// The logo of the first project.
@@ -706,7 +720,11 @@ pub(crate) fn computers(s: &mut State) {
 pub(crate) fn long_names(s: &mut State) {
     let host = TestHost::new(Scenario::Ready);
     host.with(|h| {
-        h.projects.person = Some("Maria Eduarda Albuquerque de Vasconcelos Figueiredo".into());
+        h.projects.account = Some(moe_proto::AccountOf {
+            name: "Maria Eduarda Albuquerque de Vasconcelos Figueiredo".into(),
+            at: "https://moe.example.com".into(),
+            photo: None,
+        });
         let long = "Plataforma de atendimento e cobrança recorrente".to_string();
         h.projects.names.insert(PROJECTS[0].to_string(), long);
     });

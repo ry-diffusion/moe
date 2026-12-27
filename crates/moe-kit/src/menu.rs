@@ -57,6 +57,23 @@ pub fn pick_one<S: 'static>(
     pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
     close: impl Fn(&mut S) + 'static,
 ) -> El {
+    pick_under(k, layer, key, from, wide, open, None, choices, pick, close)
+}
+
+/// The same with a card over the items: whose they are.
+#[expect(clippy::too_many_arguments, reason = "the one above, and its card")]
+pub fn pick_under<S: 'static>(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    from: Anchor,
+    wide: f32,
+    open: bool,
+    card: Option<El>,
+    choices: Vec<Choice>,
+    pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
+    close: impl Fn(&mut S) + 'static,
+) -> El {
     let before = layer.len();
     // Why an item is off is faint too, and the whole item is dimmed on top of that; the name of a part and what an item does are not dimmed.
     let explains = choices
@@ -85,6 +102,10 @@ pub fn pick_one<S: 'static>(
         Anchor::Trigger(trigger) => (menu.trigger(trigger), true),
         Anchor::Point((x, y), part) => (menu.at(x, y).focus_return(part), false),
         Anchor::Part(part) => (menu.focus_return(part), false),
+    };
+    let menu = match card {
+        Some(card) => menu.custom(card).separator_keyed("card"),
+        None => menu,
     };
     let mut part = choices.first().map_or(0, |c| c.part);
     let menu = choices

@@ -13,8 +13,8 @@ use moe_kit::motion::Feel;
 use moe_kit::talk::outgrows;
 use moe_kit::tree::Drop as DropAt;
 use moe_kit::{
-    AMBIENT_RATE, CHROME, PICTURE_MOST, PICTURE_SHARP, PROJECT_ICON, UNFOCUSED_RATE, WINDOW,
-    WINDOW_MIN, icons,
+    AMBIENT_RATE, CHROME, FACE_LG, PICTURE_MOST, PICTURE_SHARP, PROJECT_ICON, UNFOCUSED_RATE,
+    WINDOW, WINDOW_MIN, icons,
 };
 use moe_proto::Event as Wire;
 use moe_proto::client::Client;
@@ -171,6 +171,8 @@ pub enum Surface {
     Plugins,
     /// A frame of a design, large.
     Frame,
+    /// The link of the view that is looked at, for others.
+    Share,
     /// The menu of a field of the settings, and the question before one of them is sent.
     Choose,
     Sure,
@@ -599,7 +601,11 @@ impl State {
         let logo = matches!(picture, Picture::Content(sha) if self.model.logos.contains_key(sha));
         // The logo of a project may also be a picture of the conversation.
         if logo && !self.model.pictures.contains_key(picture) {
-            return Some(fit(decoder, img, [PROJECT_ICON; 2]));
+            let account = self.model.grouped().and_then(|p| p.account.as_ref());
+            let photo = account.and_then(|a| a.photo.as_deref());
+            let face = matches!(picture, Picture::Content(sha) if Some(sha.as_str()) == photo);
+            let side = if face { FACE_LG } else { PROJECT_ICON };
+            return Some(fit(decoder, img, [side; 2]));
         }
         // The Host drew a frame of a design at the size it was asked for. A drawing would be made as large as the room it is given, so its own
         // size is needed first (`fitted`).
@@ -941,6 +947,11 @@ pub fn app(state: State) -> App<State> {
             ("antigravity-asks", fixture::antigravity_asks),
             ("more", |s| {
                 fixture::scene(s, Scenario::Ready, true);
+                s.surface = Some(Surface::More);
+            }),
+            ("more-account", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                fixture::in_account(s);
                 s.surface = Some(Surface::More);
             }),
             ("new-menu", |s| {
@@ -1633,6 +1644,30 @@ pub fn app(state: State) -> App<State> {
             ("view-live", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| {
                     fixture::beside::looks(s, Some(2))
+                });
+            }),
+            ("view-share", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    fixture::beside::looks(s, Some(2));
+                    s.surface = Some(Surface::Share);
+                });
+            }),
+            ("view-share-out", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    fixture::beside::looks(s, Some(2));
+                    s.surface = Some(Surface::Share);
+                    let reason = moe_proto::Reason::NoAccount;
+                    let code = moe_proto::ErrorCode::NotAvailable;
+                    s.views.no_link = Some(moe_proto::ProtoError::because(code, reason, ""));
+                });
+            }),
+            ("view-shared", |s| {
+                fixture::beside::shares(s, |s, _| fixture::beside::points(s));
+            }),
+            ("view-shared-link", |s| {
+                fixture::beside::shares(s, |s, _| {
+                    fixture::beside::points(s);
+                    s.surface = Some(Surface::Share);
                 });
             }),
             ("view-needs", |s| {

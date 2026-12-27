@@ -2,26 +2,28 @@
 
 use moe_engine::wire::{Input, Size};
 use moe_kit::beside as look;
-use moe_kit::button::{quiet_icon, small};
+use moe_kit::button::{button, danger, quiet_icon, small};
 use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::controls::tabs;
+use moe_kit::dialog::dialog;
 use moe_kit::icons;
 use moe_kit::nav::tight;
-use moe_kit::{BAR_PROJECT_W, TOUCH_SLOP, Width, bar_h, width};
-use moe_proto::{Command, SavedView, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewShape};
-use rune::{El, Key, Phase, PointerKind, SurfaceFit, Tx, col, el, text};
-use rune_kit::{IconButton, Kit, TextInput};
+use moe_kit::{BAR_PROJECT_W, SP_2, SP_3, TOUCH_SLOP, Width, bar_h, width};
+use moe_proto::{Command, Reason, SavedView, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewShape};
+use rune::{El, Key, Phase, PointerKind, SurfaceFit, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use super::browser::{list as list_of_all, tool};
 use super::conversation::{bar_of, framed};
 use super::panel::design;
 use super::settings::general::engine_files;
-use crate::app::State;
+use crate::app::{State, Surface};
 use crate::beside::{Answer, Ask};
 use crate::browser::{EngineHas, OWN, may_open};
 use crate::inside::Doubt;
 use crate::model::Event;
 use crate::project;
+use crate::settings::{Page, form};
 use crate::talk::Picture;
 use crate::tree::{ViewId, live_in};
 use crate::views as act;
@@ -128,6 +130,127 @@ fn give(s: &State, k: &Kit, view: &ViewInfo) -> Option<El> {
     })
 }
 
+/// The way to let others see it. While they are let in it says so, and how many are there.
+fn share(s: &State, k: &Kit, view: &ViewInfo) -> El {
+    let i = &s.i18n;
+    let press = |s: &mut State| act::ask_to_share(s);
+    match &view.shared {
+        Some(on) => small(
+            k,
+            "view-share",
+            i.ta(
+                if narrow(k) {
+                    "share-on-short"
+                } else {
+                    "share-on"
+                },
+                &[("n", on.guests.len().into())],
+            ),
+            |b| b.on_press(press),
+        ),
+        None => {
+            let look = IconButton::new(&icons::SHARE_NETWORK).label(i.t("share-view"));
+            quiet_icon(k, "view-share", look.on_press(press)).help(i.t("share-view"))
+        }
+    }
+}
+
+/// What it is to share the view that is looked at, then its link and who is in.
+pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let i = &s.i18n;
+    let view = act::looked_at(s).filter(|v| v.view < OWN);
+    let open = s.surface == Some(Surface::Share) && view.is_some();
+    let on = view.and_then(|v| v.shared.as_ref());
+    let title = i.t("share-title");
+    let shut = |s: &mut State| crate::board::shut(s);
+    let busy = s.views.shares.is_some();
+    let no_account = s.views.no_link.as_ref().map(|e| e.reason) == Some(Some(Reason::NoAccount));
+    let ends = |key: &str, name: &str, look: ButtonVariant, press: fn(&mut State, &mut Tx)| {
+        let b = Button::new(i.t(name)).variant(look).disabled(busy);
+        button(k, key, b.on_press(press)).press_on_return()
+    };
+    dialog(k, layer, window, "share", &title, open, |d| {
+        let no = button(k, "share-no", Button::new(i.t("ask-cancel")).on_press(shut));
+        let (said, inside, foot): (String, Vec<El>, Vec<El>) = match (on, &s.views.no_link) {
+            (Some(on), _) => {
+                let at = moe_core::sleep::clock(on.until, None);
+                let who = on.guests.iter().map(|g| (g.n, g.name.clone()));
+                let link = Some(on.link.clone()).filter(|l| !l.is_empty());
+                let here = if on.guests.is_empty() {
+                    look::hint(k, i.t("share-nobody"))
+                } else {
+                    look::guests(k, who)
+                };
+                let shown = link.clone().map(|l| look::address(k, l));
+                let end = Button::new(i.t("share-end")).disabled(busy);
+                let end = end.on_press(|s: &mut State, _: &mut Tx| act::share(s, false));
+                let copy = link.map(|link| {
+                    let copy = Button::new(i.t("share-copy")).variant(ButtonVariant::Submit);
+                    let copy =
+                        copy.on_press(move |_: &mut State, tx: &mut Tx| tx.copy(link.clone()));
+                    button(k, "share-copy", copy).press_on_return()
+                });
+                let foot = vec![danger(k, "share-end", end)];
+                (
+                    i.ta("share-until", &[("at", at.into())]),
+                    shown.into_iter().chain([here]).collect(),
+                    foot.into_iter().chain(copy).collect(),
+                )
+            }
+            (None, Some(_)) if no_account => {
+                let join = ends(
+                    "share-join",
+                    "act-account-join",
+                    ButtonVariant::Submit,
+                    |s, tx| {
+                        s.surface = None;
+                        form::open(s, tx.clock(), Some(Page::Devices));
+                    },
+                );
+                let join = s.model.local.then_some(join);
+                let foot = std::iter::once(no).chain(join).collect();
+                (i.t("share-no-account"), Vec::new(), foot)
+            }
+            (None, why) => {
+                let yes = ends("share-yes", "share-yes", ButtonVariant::Submit, |s, _| {
+                    act::share(s, true);
+                });
+                let why = why.as_ref().map(|e| look::hint(k, e.message.clone()));
+                (i.t("share-why"), why.into_iter().collect(), vec![no, yes])
+            }
+        };
+        let foot = row().gap(SP_2).children(foot);
+        let d = if inside.is_empty() {
+            d
+        } else {
+            d.body_padded(true)
+                .child(col().w_full().gap(SP_3).children(inside))
+        };
+        d.description(said)
+            .footer(foot)
+            .focus_return("view-share")
+            .close_label(i.t("act-close"))
+            .on_close(shut)
+    });
+}
+
+/// Where the others point, over the page.
+fn others(s: &State, k: &Kit, no: u16) -> Vec<El> {
+    let v = &s.views;
+    // Over the page itself: not where it is still waited for.
+    let shown = v.surface.as_ref().is_some_and(|(of, _)| *of == no)
+        || v.shown.as_ref().is_some_and(|p| p.view == no);
+    let Some(room) = v.room.filter(|_| shown) else {
+        return Vec::new();
+    };
+    let all = v.others.iter().filter_map(|w| w.at.map(|at| (w, at)));
+    all.map(|(w, at)| {
+        let at = look::placed((room.width, room.height), v.others_in, at);
+        look::pointer(k, w.n, w.name.clone(), at)
+    })
+    .collect()
+}
+
 /// The window's bar has room for the name alone.
 fn narrow(k: &Kit) -> bool {
     width(k) == Width::Compact || tight(k)
@@ -140,7 +263,8 @@ fn app_tools(s: &State, k: &Kit, view: &ViewInfo) -> Vec<El> {
     let design = view.project.as_deref().zip(view.design.as_deref());
     let saves = design.map(|(of, path)| design::saves(s, k, of, path));
     let saves = saves.into_iter().flatten();
-    let ends = give(s, k, view).into_iter().chain(saves).chain(all);
+    let ends = give(s, k, view).into_iter().chain(saves);
+    let ends = ends.chain([share(s, k, view)]).chain(all);
     ends.chain([close(s, k)]).collect()
 }
 
@@ -387,6 +511,7 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
         // Its own room is the one of a phone already.
         moves.push(look::space());
         moves.extend(give);
+        moves.push(share(s, k, view));
         vec![
             look::bar("view-bar", vec![list, address, close]),
             look::bar("view-moves", moves),
@@ -397,6 +522,7 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
         all.push(address);
         all.push(shapes);
         all.extend(give);
+        all.push(share(s, k, view));
         all.push(close);
         vec![look::bar("view-bar", all)]
     };
@@ -425,7 +551,11 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
     let types = width(k) == Width::Compact && needs.is_none();
     let page = match needs {
         Some(needs) => needs,
-        None => look::framed_page(touched(picture.label(name(s, view)))),
+        None => {
+            let page = touched(picture.label(name(s, view)));
+            let page = el().w_full().h_full().child(page);
+            look::framed_page(page.children(others(s, k, no)))
+        }
     };
     let whole = col().w_full().h_full().min_h(0.0);
     let refused = s.views.refused.then(|| look::hint(k, i.t("view-refused")));

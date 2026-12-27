@@ -3122,6 +3122,38 @@ account-on = Este computador abre em qualquer aparelho da sua conta.
 account-stopped = A conta tirou este computador. Saia e entre de novo.
 account-problem = Sem ligação com a conta. O Moe tenta de novo sozinho. Detalhe: { $why }.
 account-leave = Sair da conta
+share-view = Compartilhar
+share-on = { $n ->
+    [0] Compartilhada
+    [one] Compartilhada · 1 pessoa
+   *[other] Compartilhada · { $n } pessoas
+    }
+share-on-short = { $n ->
+    [0] Compartilhada
+   *[other] { $n } vendo
+    }
+share-title = Compartilhar esta View
+share-why = Quem tiver o link vê esta View ao vivo e pode tocar e digitar nela, sem precisar de conta. Não vê mais nada do seu computador. O link vale por 24 horas.
+share-yes = Criar link
+share-until = Quem tem o link vê e mexe nesta View. Vale até as { $at }.
+share-nobody = Ninguém entrou ainda.
+share-copy = Copiar link
+share-end = Parar de compartilhar
+share-no-account = Para compartilhar, este computador precisa estar na sua conta: é por ela que o link chega até aqui.
+account-guest = Convidado
+account-guest-why = Entre na conta para abrir este computador em qualquer aparelho seu.
+account-hello = Olá, { $name }!
+account-leave-title = Sair da conta neste computador?
+account-leave-body = Seus outros aparelhos deixam de abrir este computador até você entrar de novo. Nada é apagado.
+act-account-page = Gerenciar conta
+act-account-page-help = Abrir a página da conta: nome, foto, aparelhos e computadores
+act-account-join = Entrar na conta
+act-account-join-help = Pôr este computador na sua conta
+act-account-leave = Sair da conta
+act-account-leave-help = Tirar este computador da conta
+act-no-account = Este computador não está em nenhuma conta
+act-has-account = Este computador já está em uma conta
+act-account-not-here = Só dá para mudar isso no próprio computador
 mesh-account = Abre em qualquer aparelho da sua conta.
 mesh-title = Seus aparelhos
 mesh-switch = Este computador na malha

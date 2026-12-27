@@ -74,6 +74,54 @@ impl Central {
     }
 }
 
+/// Whose account this computer is in, as its server said the last time: what every client shows at the foot of the list (card MOE-1381).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Whose {
+    pub name: String,
+    /// The server of the account, as [`Central::address`] says it.
+    pub at: String,
+    /// The bytes of the photo, in base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<String>,
+}
+
+const WHOSE: &str = "account_whose";
+/// Of the photo, in base64: the server takes 512 KB.
+const PHOTO_MOST: usize = 700 * 1024;
+
+impl Whose {
+    pub fn now() -> Option<Self> {
+        serde_json::from_str(&crate::store::setting(WHOSE)?).ok()
+    }
+
+    /// Whether it is another one than before. A photo that is no picture is left out: a client names it and asks for its bytes.
+    pub fn keep(whose: Option<Self>) -> bool {
+        let whose = whose.map(|mut w| {
+            w.name = w.name.chars().filter(|c| !c.is_control()).take(60).collect();
+            w.photo.take_if(|p| p.len() > PHOTO_MOST || Self::bytes(p).is_none());
+            w
+        });
+        if whose == Self::now() {
+            return false;
+        }
+        let kept = whose.and_then(|w| serde_json::to_string(&w).ok()).unwrap_or_default();
+        crate::store::set_setting("keep whose account this computer is in", WHOSE, &kept);
+        true
+    }
+
+    fn bytes(photo: &str) -> Option<Vec<u8>> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.decode(photo).ok().filter(|b| moe_core::icon::is_image_bytes(b))
+    }
+
+    /// The photo and its SHA-256, which is what a client asks for it by.
+    pub(crate) fn picture(&self) -> Option<(String, Vec<u8>)> {
+        use sha2::{Digest as _, Sha256};
+        let bytes = Self::bytes(self.photo.as_deref()?)?;
+        Some((Sha256::digest(&bytes).iter().fold(String::new(), |s, b| s + &format!("{b:02x}")), bytes))
+    }
+}
+
 static TRUST: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     // Said to be old for having no post-quantum keys yet. The other one is built with CMake, which the machine that makes the Mac's app has not.

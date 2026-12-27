@@ -122,7 +122,7 @@ impl Client for WindowClient {
         if let Some(answer) = port_command(&self.ports, "window", &cmd) {
             return self.answer(kind, target, answer.map(|(reply, _)| reply));
         }
-        if let Some(answer) = self.views.command(&cmd) {
+        if let Some(answer) = self.views.command(&cmd, Scope::Control) {
             return self.answer(kind, target, answer);
         }
         match &cmd {

@@ -27,6 +27,7 @@ Envelope {
                         served: false,
                         blocked: false,
                         trouble: None,
+                        shared: None,
                     },
                 ],
             },

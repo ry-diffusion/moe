@@ -1,0 +1,20 @@
+{
+  "data": {
+    "data": {
+      "account": {
+        "at": "https://moe.example",
+        "name": "Ada",
+        "photo": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "projects": [
+        "/work/demo"
+      ]
+    },
+    "id": "c-1",
+    "kind": "projects"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

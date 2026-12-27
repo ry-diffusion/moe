@@ -42,6 +42,7 @@ Envelope {
                 codes: {},
                 person: None,
                 icons: {},
+                account: None,
             },
         ),
     },

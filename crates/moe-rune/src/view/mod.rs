@@ -221,6 +221,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);
     panel::design::over(s, &k, &mut layer, cx.window_size());
     panel::manager::doubt(s, &k, &mut layer, cx.window_size());
+    views::sharing(s, &k, &mut layer, cx.window_size());
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     panel::over(s, &k, &mut layer, cx.window_size());

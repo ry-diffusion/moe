@@ -12,10 +12,14 @@ use base64::Engine as _;
 use moe_core::agent_page as words;
 use moe_core::web::agent_address;
 use moe_engine::wire::{Cast, Input, Nav, PICTURE_HEADER, PICTURE_MOST, Size, Viewer};
-use moe_proto::{Command, ErrorCode, ProtoError, Reply, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewShape, ViewsReply};
+use moe_proto::{Command, ErrorCode, ProtoError, Reason, Reply, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewShape, ViewsReply};
 use serde_json::{Value, json};
 
+use crate::policy::Scope;
 use crate::streams::{Backend, Read};
+
+mod shares;
+pub(crate) use shares::serve as serve_guest;
 
 /// More than these and the oldest that nobody holds or looks at goes.
 const VIEWS: usize = 8;
@@ -147,6 +151,7 @@ struct View {
     design: Option<Arc<Design>>,
     /// Why it did not open for the last who looked.
     trouble: Option<String>,
+    share: Option<shares::Share>,
 }
 
 impl View {
@@ -174,6 +179,7 @@ impl View {
             own: None,
             design: None,
             trouble: None,
+            share: None,
         }
     }
 
@@ -206,6 +212,7 @@ impl View {
             served: self.served.is_some(),
             blocked: false,
             trouble: self.trouble.clone(),
+            shared: self.share.as_ref().and_then(shares::Share::info),
         }
     }
 }
@@ -227,6 +234,8 @@ pub struct Views {
     version: AtomicU64,
     wakers: Mutex<Vec<Waker>>,
     ids: AtomicU64,
+    /// Where a link of this computer begins, while it is in an account.
+    door: Mutex<Option<String>>,
     me: Weak<Views>,
 }
 
@@ -243,6 +252,7 @@ impl Views {
             version: AtomicU64::new(0),
             wakers: Mutex::default(),
             ids: AtomicU64::new(1),
+            door: Mutex::default(),
             me: me.clone(),
         })
     }
@@ -278,6 +288,15 @@ impl Views {
         let blocked = !self.ready();
         let info = |v: &View| ViewInfo { blocked: blocked && v.page.is_none() && v.own.is_none(), ..v.info() };
         lock(&self.state).views.iter().map(info).collect()
+    }
+
+    /// The same, for a device of this `scope`: whoever has the link of a share may touch, so one that only looks is not given it.
+    pub fn list_for(&self, scope: Scope) -> Vec<ViewInfo> {
+        let mut all = self.list();
+        if scope != Scope::Control {
+            all.iter_mut().filter_map(|v| v.shared.as_mut()).for_each(|s| s.link.clear());
+        }
+        all
     }
 
     fn engine(&self) -> Result<Arc<dyn Engine>, String> {
@@ -415,7 +434,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
             mine.1 = me.room.filter(|_| me.pictures).map(pixels);
         }
         let Some(page) = v.page else { return };
-        let drives = v.hand == Some(me.id) || (v.hand.is_none() && !v.agent && !v.taken);
+        let drives = !me.guest && (v.hand == Some(me.id) || (v.hand.is_none() && !v.agent && !v.taken));
         if let Some(room) = me.room.filter(|_| drives && engine.takes() && v.shape == ViewShape::Computer)
             && room != v.size
         {
@@ -506,6 +525,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
             ViewAct::Go(url) => {
                 let url = agent_address(url)?;
                 self.with(no, |engine, page, view| {
+                    view.leaves_for(&url);
                     (view.taken, view.url) = (true, url.clone());
                     engine.go(page, &url);
                 })?;
@@ -525,6 +545,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
                 };
                 self.with(no, |engine, page, view| {
                     view.taken = true;
+                    view.share.iter_mut().for_each(shares::Share::is_the_persons);
                     engine.nav(page, nav);
                 })?;
             }
@@ -533,8 +554,8 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         Ok(())
     }
 
-    /// The commands about views, answered here (the Host knows nothing of them): `None` for every other command.
-    pub fn command(&self, cmd: &Command) -> Option<Result<Reply, ProtoError>> {
+    /// The commands about views, answered here (the Host knows nothing of them) as `scope` may hear it: `None` for every other command.
+    pub fn command(&self, cmd: &Command, scope: Scope) -> Option<Result<Reply, ProtoError>> {
         let done = match cmd {
             Command::ListViews => Ok(()),
             Command::OpenView { url, session_id, shape } if self.ready() => self.open_as(url, session_id.clone(), None, *shape).map(drop),
@@ -543,10 +564,14 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
                 self.close(*view).then_some(()).ok_or_else(|| "there is no such view".into())
             }
             Command::ActOnView { view, act } => self.act(*view, act),
+            Command::ShareView { on: true, .. } if lock(&self.door).is_none() => {
+                return Some(Err(ProtoError::because(ErrorCode::NotAvailable, Reason::NoAccount, "this computer is in no account")));
+            }
+            Command::ShareView { view, on } => self.share(*view, *on),
             _ => return None,
         };
         Some(
-            done.map(|()| Reply::Views(ViewsReply { views: self.list() }))
+            done.map(|()| Reply::Views(ViewsReply { views: self.list_for(scope) }))
                 .map_err(|why| ProtoError::new(ErrorCode::NotAvailable, why)),
         )
     }
@@ -559,7 +584,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         let view = state.views.iter_mut().find(|v| v.no == no)?;
         view.looking.push((id, None));
         view.used = Instant::now();
-        Some(Looking { views, no, id, room: None, pictures: false, seen: 0 })
+        Some(Looking { views, no, id, room: None, pictures: false, seen: 0, guest: None, others: None })
     }
 
     /// Whether the engine's own frames are what it is drawn with: not one that draws itself, which gives pictures.
@@ -596,7 +621,16 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
                     (v.title, changed) = (title, true);
                 }
             }
-            popups.extend(engine.popups(page).into_iter().map(|url| (url, v.session.clone(), v.no)));
+            let asked = engine.popups(page);
+            if v.share.as_ref().is_some_and(shares::Share::is_a_guests) {
+                // A guest sees one view: what they open is in it, or nowhere.
+                if let Some(url) = asked.iter().find(|url| v.share.as_ref().is_some_and(|s| s.has(url))) {
+                    engine.go(page, url);
+                }
+            } else {
+                popups.extend(asked.into_iter().map(|url| (url, v.session.clone(), v.no)));
+            }
+            changed |= shares::follow(v, engine.as_ref(), page);
             let idle = v.looking.is_empty().then(|| v.used.elapsed()).unwrap_or_default();
             if idle >= SLEEP_AFTER && !v.taken {
                 engine.close(page);
@@ -685,12 +719,17 @@ pub struct Looking {
     /// Whether it wants pictures: not one that draws the engine's surface.
     pictures: bool,
     seen: u64,
+    /// Their number, for one who came by the link.
+    guest: Option<u8>,
+    /// It draws where the others point, and the last of it that it was told.
+    others: Option<u64>,
 }
 
 /// What a viewer said of itself.
 #[derive(Clone, Copy)]
 struct Mine {
     id: u64,
+    guest: bool,
     room: Option<Size>,
     pictures: bool,
 }
@@ -702,7 +741,7 @@ fn bounded(room: Size) -> Size {
 
 impl Looking {
     fn mine(&self) -> Mine {
-        Mine { id: self.id, room: self.room, pictures: self.pictures }
+        Mine { id: self.id, guest: self.guest.is_some(), room: self.room, pictures: self.pictures }
     }
 
     /// `may`: whether the device may touch, as its scope is now.
@@ -712,6 +751,7 @@ impl Looking {
             Viewer::Surface(room) => (self.room, self.pictures) = (Some(bounded(room)), false),
             Viewer::Input(input) if may => return self.touch(input),
             Viewer::Input(_) => return,
+            Viewer::Others => return self.others = Some(0),
         }
         let (no, mine, views) = (self.no, self.mine(), self.views.clone());
         let work = move || {
@@ -732,7 +772,8 @@ impl Looking {
         // Moving a pointer over a page takes nothing.
         let takes = !matches!(input, Input::Move { .. });
         let done = self.views.with(self.no, |engine, page, view| {
-            if !engine.takes() {
+            let size = view.size;
+            if view.share.as_mut().is_some_and(|s| !s.lets(self.id, self.guest, &input, size)) || !engine.takes() {
                 return (false, false);
             }
             engine.input(page, input);
@@ -740,7 +781,8 @@ impl Looking {
             if takes {
                 view.taken = true;
             }
-            let hand = takes && view.hand.replace(self.id) != Some(self.id);
+            // The page stays as it is drawn for the person when it is a guest who touches it.
+            let hand = takes && self.guest.is_none() && view.hand.replace(self.id) != Some(self.id);
             (news, hand)
         });
         let Ok((news, hand)) = done else { return };
@@ -757,12 +799,18 @@ impl Looking {
     pub fn picture(&mut self) -> Result<Option<Vec<u8>>, ()> {
         let state = lock(&self.views.state);
         let v = state.views.iter().find(|v| v.no == self.no).ok_or(())?;
+        if self.guest.is_some() && !v.share.as_ref().is_some_and(|s| s.has_in(self.id)) {
+            return Err(());
+        }
         let (Some(engine), Some(page), true) = (v.drawn_by(state.engine.as_ref()), v.page, self.pictures) else {
             return Ok(None);
         };
         let size = v.size;
+        let taken = engine.shot(page, self.seen);
+        // Asked after the picture, which the engine makes after it says where the page is: one of another site never goes out.
+        let away = self.guest.is_some() && !shares::is_home(v, engine.as_ref(), page);
         drop(state);
-        let Some((n, jpeg)) = engine.shot(page, self.seen) else { return Ok(None) };
+        let Some((n, jpeg)) = taken.filter(|_| !away) else { return Ok(None) };
         self.seen = n;
         let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(jpeg.as_bytes()) else {
             return Ok(None);
@@ -797,11 +845,16 @@ impl Drop for Looking {
         let Some(v) = state.views.iter_mut().find(|v| v.no == self.no) else { return };
         v.looking.retain(|(id, _)| *id != self.id);
         v.used = Instant::now();
+        let left = v.share.as_mut().is_some_and(|s| s.leaves(self.id, self.guest));
         if v.hand == Some(self.id) {
             v.hand = None;
         }
         if let (Some(engine), Some(page)) = (v.drawn_by(engine.as_ref()), v.page) {
             recast(engine.as_ref(), page, v);
+        }
+        drop(state);
+        if left {
+            self.views.changed();
         }
     }
 }
@@ -850,6 +903,10 @@ impl Backend for Viewing {
         }
         // A picture goes whole, then the newest there is: what came meanwhile is never sent.
         if self.at == self.out.len() {
+            if let Some(who) = self.looking.who() {
+                (self.out, self.at) = (who, 0);
+                return self.read(max);
+            }
             match self.looking.picture() {
                 Ok(Some(next)) => (self.out, self.at) = (next, 0),
                 Ok(None) => return Read::Idle,
@@ -954,6 +1011,7 @@ impl Views {
         let no = match at {
             Some(no) => {
                 self.with(no, |engine, page, view| {
+                    view.leaves_for(&url);
                     (view.agent, view.url) = (true, url.clone());
                     engine.go(page, &url);
                 })?;

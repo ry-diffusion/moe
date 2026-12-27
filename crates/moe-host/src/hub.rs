@@ -410,6 +410,12 @@ impl Hub {
         s.emit(ts, Event::Resync { head_seq }, Audience::Sessions);
     }
 
+    /// This computer came to an account, left it, or its person changed their name or photo.
+    pub fn account_changed(&self, ts: u64) {
+        self.lock().emit(ts, Event::AccountChanged, Audience::Sessions);
+        self.wake();
+    }
+
     /// True while a client follows sessions: only then does the host diff them.
     pub fn sessions_watched(&self) -> bool {
         self.lock().watching_sessions()

@@ -198,6 +198,7 @@ impl Remote {
         }
         self.confirmed("Let the devices of another computer's Moe open this one", "offer_through")?;
         self.hang_up();
+        self.is_of(None);
         self.go_through(machine, reach, machine.into())?;
         moe_host::store::set_setting("keep the machine this Moe opens through", THROUGH, machine);
         Ok(())
@@ -232,8 +233,21 @@ impl Remote {
         }
     }
 
+    /// Whose account this computer is in, for every client to show. In none, no link of a view leads here either.
+    pub(crate) fn is_of(&self, whose: Option<moe_host::central::Whose>) {
+        if whose.is_none()
+            && let Some(views) = self.views()
+        {
+            views.set_door(None);
+        }
+        if moe_host::central::Whose::keep(whose) {
+            self.hub.account_changed(self.now_ms());
+        }
+    }
+
     /// The next start does not go through `machine` by itself.
     pub(crate) fn forget_through(&self, machine: &str) {
+        self.is_of(None);
         if moe_host::store::setting(THROUGH).as_deref() == Some(machine) {
             moe_host::store::set_setting("forget the machine this Moe opens through", THROUGH, "");
         }
@@ -243,6 +257,7 @@ impl Remote {
     pub fn withdraw(&self) {
         moe_host::store::set_setting("forget the machine this Moe opens through", THROUGH, "");
         self.hang_up();
+        self.is_of(None);
     }
 
     /// Hangs up, and closes what came through.

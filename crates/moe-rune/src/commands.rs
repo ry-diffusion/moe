@@ -1,24 +1,26 @@
 //! What draws the registry of [`actions`](crate::actions): its buttons, its menus, the search and the help.
 
-use moe_kit::button::{quiet, quiet_icon};
+use moe_kit::button::{quiet, quiet_icon, small};
 use moe_kit::check::CUT;
 use moe_kit::commands::{Command, Line, command_list, described, section};
 use moe_kit::dialog::{dialog, from_the_middle};
-use moe_kit::menu::{Anchor, Choice, lead, pick_one};
-use moe_kit::tree::avatar;
+use moe_kit::home as look;
+use moe_kit::menu::{Anchor, Choice, lead, pick_one, pick_under};
+use moe_kit::tree::face;
 use moe_kit::{
-    FOOTER_ROW_H, GLYPH_MD, IC_SM, MENU_NEW_W, MENU_SESSION_W, PALETTE_H, PALETTE_W, SP_2, SP_3,
-    icons,
+    FACE, FACE_LG, FOOTER_ROW_H, GLYPH_MD, IC_SM, MENU_NEW_W, MENU_SESSION_W, PALETTE_H, PALETTE_W,
+    SP_2, SP_3, icons,
 };
-use moe_proto::SessionInfo;
+use moe_proto::{AccountOf, SessionInfo};
 use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, col, el, icon, row, text};
-use rune_kit::{Button, IconButton, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use crate::actions::{self, ACTIONS, Action, Group};
 use crate::app::{State, Surface};
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::session;
+use crate::talk::Picture;
 use crate::tree::{
     Mark, archived, hidden, mark, project_key, project_name, project_of, session_key,
 };
@@ -50,7 +52,7 @@ pub(crate) fn action_menu(
     button: El,
 ) -> El {
     let wide = match surface {
-        Surface::Talk => MENU_SESSION_W,
+        Surface::Talk | Surface::More => MENU_SESSION_W,
         Surface::New => MENU_NEW_W,
         _ => 0.0,
     };
@@ -109,6 +111,11 @@ fn menu_of(
     if surface == Surface::Talk && crate::hub::is_open(s) {
         entries.retain(|a| a.group != Group::Session);
     }
+    // The person's card has the way to the page of the account, or into one.
+    let card = (surface == Surface::More).then(|| card_of(s, k));
+    if card.is_some() {
+        entries.retain(|a| !IN_CARD.contains(&a.id));
+    }
     let many = session::ids(s).len();
     let choices = entries
         .iter()
@@ -126,13 +133,14 @@ fn menu_of(
             ..Choice::default()
         })
         .collect();
-    pick_one(
+    pick_under(
         k,
         layer,
         key,
         from,
         wide,
         s.surface == Some(surface),
+        card,
         choices,
         move |s: &mut State, i, tx: &mut Tx| {
             s.from_keys = false;
@@ -167,19 +175,71 @@ pub(crate) fn menu_button(
     any.then(|| action_menu(s, k, layer, surface, trigger, button))
 }
 
-/// The menu at the foot of the sidebar, opened by the person's name and the project on screen, as the account of the current interface.
+/// The actions that are a button of the person's card, and no line of the menu under it.
+const IN_CARD: [&str; 2] = ["account-page", "account-join"];
+
+/// Whose account the Host's computer is in. `Err`: nobody knows yet.
+fn whose(s: &State) -> Result<Option<&AccountOf>, ()> {
+    s.model.grouped().map(|p| p.account.as_ref()).ok_or(())
+}
+
+/// The name a person is called by.
+pub(crate) fn first_of(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or(name)
+}
+
+/// Their photo, or what is there without one.
+fn face_of(s: &State, k: &Kit, of: Option<&AccountOf>, size: f32) -> El {
+    let photo = of.and_then(|a| a.photo.clone()).map(Picture::Content);
+    let photo = photo.and_then(|p| s.images.get(&p));
+    face(k, of.map(|a| a.name.as_str()), photo, size)
+}
+
+/// The account, over the menu of its person: who they are, where, and the way to its page. With none, the way into one.
+fn card_of(s: &State, k: &Kit) -> El {
+    let i = &s.i18n;
+    let of = whose(s).ok().flatten();
+    let (hello, under) = match of {
+        Some(a) => (
+            i.ta("account-hello", &[("name", first_of(&a.name).into())]),
+            a.at.split("://").nth(1).unwrap_or(&a.at).to_string(),
+        ),
+        None => (i.t("account-guest"), i.t("account-guest-why")),
+    };
+    let act = actions::find(IN_CARD[usize::from(of.is_none())]);
+    let act = act.filter(|a| a.is_listed(s)).map(|a| {
+        small(k, a.path[1], a.name(i), |b| {
+            let look = if of.is_some() {
+                ButtonVariant::Outline
+            } else {
+                ButtonVariant::Submit
+            };
+            b.variant(look).on_press(|s: &mut State, tx: &mut Tx| {
+                s.surface = None;
+                a.press(s, tx);
+            })
+        })
+    });
+    look::account(k, face_of(s, k, of, FACE_LG), hello, under, act)
+}
+
+/// The menu at the foot of the sidebar, opened by the person's face and name: their account, or a guest when the computer is in none.
 pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let i = &s.i18n;
-    let person = s.model.grouped().and_then(|p| p.person.clone());
-    let name = person.unwrap_or_else(|| i.t("sb-account-fallback"));
+    let name = match whose(s) {
+        Ok(Some(a)) => a.name.clone(),
+        Ok(None) => i.t("account-guest"),
+        Err(()) => String::new(),
+    };
+    let who = whose(s).ok().map(|of| face_of(s, k, of, FACE));
     let kit = k.clone();
     // The name can be longer than the sidebar: it ends in an ellipsis, and the tip says it whole.
     let tip = format!("{}: {name}", i.t("act-more"));
     let look = Button::new(i.t("act-more"))
         .label_with(move |font, _| {
-            let who = text(name.clone()).font(font).color(kit.c.text_base);
-            let who = who.truncate().grow(1.0).shrink().min_w(0.0);
-            let who = row().grow(1.0).min_w(0.0).trace_name(CUT).child(who);
+            let name = text(name.clone()).font(font).color(kit.c.text_base);
+            let name = name.truncate().grow(1.0).shrink().min_w(0.0);
+            let name = row().grow(1.0).min_w(0.0).trace_name(CUT).child(name);
             let up = icon(&icons::CARET_UP, IC_SM).color(kit.c.text_faint);
             // The button of the computers lies over this.
             let place = el().size(GLYPH_MD, GLYPH_MD);
@@ -188,8 +248,8 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .min_w(0.0)
                 .gap(SP_2)
                 .items_center()
-                .child(avatar(&kit, &name))
-                .child(who)
+                .children(who.clone())
+                .child(name)
                 .child(place)
                 .child(up.a11y_hidden())
         })

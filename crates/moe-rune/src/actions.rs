@@ -100,6 +100,22 @@ const HUB_THERE: Need = Need {
     why: "act-no-session",
     shown: false,
 };
+const IN_ACCOUNT: Need = Need {
+    met: |s| account(s).is_some(),
+    why: "act-no-account",
+    shown: false,
+};
+const NO_ACCOUNT: Need = Need {
+    met: |s| account(s).is_none(),
+    why: "act-has-account",
+    shown: false,
+};
+/// Only who is at the computer puts it in an account and takes it out.
+const AT_IT: Need = Need {
+    met: |s| s.model.local,
+    why: "act-account-not-here",
+    shown: false,
+};
 const HUB: Need = Need {
     met: crate::hub::is_open,
     why: "act-no-group-chat",
@@ -549,6 +565,11 @@ fn go(s: &mut State, tx: &mut Tx, down: bool) {
     }
 }
 
+/// Whose account the Host's computer is in.
+fn account(s: &State) -> Option<&moe_proto::AccountOf> {
+    s.model.grouped()?.account.as_ref()
+}
+
 fn look_for(s: &mut State, tx: &mut Tx, only_sessions: bool) {
     s.query.replace_text("");
     s.send(tx.clock(), Event::Find(String::new()));
@@ -632,6 +653,8 @@ impl Action {
             "settings" => &icons::GEAR_SIX,
             "devices" => &icons::DEVICE_MOBILE,
             "help" => &icons::QUESTION,
+            "account-page" | "account-join" => &icons::USER,
+            "account-leave" => &icons::SIGN_OUT,
             _ => return None,
         })
     }
@@ -2125,6 +2148,34 @@ pub static ACTIONS: &[Action] = &[
         &["more", "more-help"],
         &[],
         |s, _| s.surface = Some(Surface::Help),
+    ),
+    act(
+        "account-page",
+        Group::Window,
+        "",
+        &["more", "more-account-page"],
+        &[IN_ACCOUNT],
+        |s, tx| {
+            if let Some(at) = account(s).map(|a| a.at.clone()) {
+                form::browse(tx, &at);
+            }
+        },
+    ),
+    act(
+        "account-join",
+        Group::Window,
+        "",
+        &["more", "more-account-join"],
+        &[NO_ACCOUNT, AT_IT],
+        |s, tx| form::open(s, tx.clock(), Some(Page::Devices)),
+    ),
+    act(
+        "account-leave",
+        Group::Window,
+        "",
+        &["more", "more-account-leave"],
+        &[IN_ACCOUNT, AT_IT],
+        |s, _| crate::inside::ask(s, crate::inside::Doubt::Leave),
     ),
 ];
 

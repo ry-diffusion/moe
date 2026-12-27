@@ -101,7 +101,7 @@ impl Host {
     pub fn read_command(&self, cmd: &Command, caller: Option<u64>, board_version: u64) -> Result<Reply, Failure> {
         match cmd {
             Command::Ping => Ok(Reply::Pong),
-            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()), names: self.project_names.clone(), codes: self.project_codes(), person: person(), icons: self.project_logos() }.into()),
+            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()), names: self.project_names.clone(), codes: self.project_codes(), person: person(), icons: self.project_logos(), account: account() }.into()),
             Command::ListSessions { all, status, project, session_id } => {
                 let status = match status {
                     Some(s) => Some(status_code(*s).ok_or_else(|| ProtoError::new(ErrorCode::BadRequest, "unknown status"))?),
@@ -197,6 +197,13 @@ impl Host {
         let id = self.resolve_session(key, None).ok()?;
         self.sessions.iter().find(|s| s.id == id && !s.transcript_loaded).map(|s| s.id)
     }
+}
+
+/// Whose account this computer is in, and the name of the photo that `GetBlob` answers for.
+fn account() -> Option<moe_proto::AccountOf> {
+    let whose = crate::central::Whose::now()?;
+    let photo = whose.picture().map(|(sha, _)| sha);
+    Some(moe_proto::AccountOf { name: whose.name, at: whose.at, photo })
 }
 
 /// The tests never ask the system who runs them.

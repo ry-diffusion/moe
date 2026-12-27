@@ -91,6 +91,8 @@ pub enum Doubt {
         id: i64,
         title: String,
     },
+    /// This computer leaves the account.
+    Leave,
 }
 
 impl Doubt {
@@ -105,6 +107,7 @@ impl Doubt {
             },
             Doubt::Remove { card, .. } => Command::RemoveWorktree { card },
             Doubt::Forget { project, id, .. } => Command::RemoveSavedView { project, id },
+            Doubt::Leave => Command::OfferThrough { machine: None },
         }
     }
 }

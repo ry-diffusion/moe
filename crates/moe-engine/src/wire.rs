@@ -294,7 +294,22 @@ pub enum Viewer {
     /// The same, for a viewer that draws the engine's own surface: no picture comes.
     Surface(Size),
     Input(Input),
+    /// It draws where the others who are in the view point: [`WHO`] packets come among the pictures.
+    Others,
 }
+
+/// Someone else in a view (card MOE-1379): 0 is the person whose it is, and the rest came by its link.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Who {
+    pub n: u8,
+    /// Empty: nobody said it.
+    pub name: String,
+    /// In the page's points. `None`: they did not point at anything yet.
+    pub at: Option<(f32, f32)>,
+}
+
+/// In the length of a packet of a view's stream: it is no picture, but the list of [`Who`] is in the view, in JSON.
+pub const WHO: u32 = 1 << 31;
 
 /// Before each picture on a view's stream: the length of the JPEG and the page's size in points, little endian.
 pub const PICTURE_HEADER: usize = 8;

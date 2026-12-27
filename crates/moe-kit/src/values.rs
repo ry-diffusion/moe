@@ -136,9 +136,11 @@ pub const SEG_H: f32 = z(28.0);
 pub const SEG_ICON_W: f32 = z(36.0);
 pub const SEG_RADIUS: f32 = SEG_H / 2.0;
 pub const FOOTER_ROW_H: f32 = z(36.0);
-pub const AVATAR: f32 = z(18.0);
-pub const AVATAR_RADIUS: f32 = z(4.5);
-pub const AVATAR_TEXT: f32 = z(8.5);
+/// The person at the foot of the list, and on the card of their account.
+pub const FACE: f32 = z(24.0);
+pub const FACE_LG: f32 = z(72.0);
+/// The pointer of somebody else in a view.
+pub const POINTER: f32 = z(18.0);
 
 // The sidebar's rows: `sidebar_measures.rs` and `sidebar.rs`.
 pub const SECTION_H: f32 = z(24.0);
@@ -581,6 +583,17 @@ pub fn colours(dark: bool) -> Colours {
 
 /// `sidebar_list.rs`: the hues a project's initial may be on.
 const HUES: [f32; 8] = [0.02, 0.08, 0.13, 0.33, 0.52, 0.6, 0.75, 0.9];
+
+/// The colours of who is in a shared view, by their number: the same as on the page of a guest (`central/page/v/view.js`).
+const GUESTS: [u32; 9] = [
+    0xFF7B52, 0x3DDBD9, 0xBE95FF, 0x42BE65, 0xFF7EB6, 0xF1C21B, 0x78A9FF, 0xD4BBFF, 0x08BDBA,
+];
+/// The words on them, in both themes.
+pub(crate) const GUEST_INK: u32 = 0x161616;
+
+pub(crate) fn guest(n: u8) -> Color {
+    Color::srgb(GUESTS[usize::from(n) % GUESTS.len()])
+}
 
 /// The square behind a project's initial, always the same for the same folder name (`kit.rs`, `hash`).
 pub(crate) fn initial_fill(dark: bool, folder: &str) -> Color {

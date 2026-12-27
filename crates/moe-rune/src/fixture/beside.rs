@@ -7,10 +7,12 @@ use moe_proto::{
     PluginBadge, PluginBand, PluginBlock, PluginButton, PluginButtonStyle, PluginChip, PluginColor,
     PluginEffect, PluginFact, PluginNotice, PluginRow, PluginSection, PluginStat, PluginUi,
     PluginView, PluginViewInfo, ProcessEnded, ProcessUse, ProtoError, Reason, Reply, SideChat,
-    ViewDriver, ViewInfo, ViewKind, ViewsReply, WorktreeInfo, WorktreeSize,
+    ViewDriver, ViewGuest, ViewInfo, ViewKind, ViewShare, ViewsReply, WorktreeInfo, WorktreeSize,
 };
 
 use super::{PROJECTS, ago};
+use moe_engine::wire::Who;
+
 use crate::app::State;
 use crate::browser::{Engine, EngineHas};
 use crate::inside::Doubt;
@@ -335,7 +337,7 @@ pub fn serves(s: &mut State, then: fn(&mut State, f64)) {
 pub fn looks(s: &mut State, open: Option<u16>) {
     (s.views.page, s.views.open) = (true, open);
     let Some(images) = &s.decoder else { return };
-    for (no, top) in [(1_u16, "#2a753e"), (2, "#b83a0b")] {
+    for (no, top) in [(1_u16, "#2a753e"), (2, "#b83a0b"), (7, "#b83a0b")] {
         let cards = (0..9).map(|n| {
             let (x, y) = (40 + n % 3 * 420, 180 + n / 3 * 210);
             format!(r##"<rect x="{x}" y="{y}" width="380" height="170" rx="12" fill="#ffffff"/>"##)
@@ -352,6 +354,49 @@ pub fn looks(s: &mut State, open: Option<u16>) {
             s.views.thumbs.insert(no, images.load(bytes));
         }
     }
+}
+
+/// A view that has a link, and two who came by it.
+fn shared() -> ViewInfo {
+    let guest = |n, name: &str| ViewGuest {
+        n,
+        name: name.into(),
+    };
+    ViewInfo {
+        view: 7,
+        url: "http://localhost:4000/".into(),
+        title: "Pedidos do dia".into(),
+        session_id: Some("s2".into()),
+        shared: Some(ViewShare {
+            link: "https://moe.example.com/v/#m4c.exemplo-de-chave-que-nao-abre-nada".into(),
+            until: 1_800_000_000,
+            guests: vec![guest(1, "Bia"), guest(2, "Caio")],
+        }),
+        ..ViewInfo::default()
+    }
+}
+
+/// The Host has it, for a scene that [`points`].
+pub fn shares(s: &mut State, then: fn(&mut State, f64)) {
+    let host = super::TestHost::new(super::Scenario::Beside);
+    host.with(|h| h.beside.more.push(shared()));
+    super::scene_on(s, &host, true);
+    s.once_listed = Some(then);
+}
+
+/// It is on screen, and they point at something.
+pub fn points(s: &mut State) {
+    looks(s, Some(7));
+    let who = |n, name: &str, at| Who {
+        n,
+        name: name.into(),
+        at: Some(at),
+    };
+    s.views.others = vec![
+        who(1, "Bia", (520.0, 260.0)),
+        who(2, "Caio", (900.0, 610.0)),
+    ];
+    s.views.others_in = (1280, 800);
 }
 
 fn shot(frame: i64) -> DesignImage {
@@ -589,6 +634,7 @@ pub(super) fn is_write(cmd: &Command) -> bool {
             | Command::RunPluginAction { .. }
             | Command::PressAgentBand { .. }
             | Command::SendSideChat { .. }
+            | Command::ShareView { .. }
     )
 }
 

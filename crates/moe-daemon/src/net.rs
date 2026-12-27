@@ -882,7 +882,7 @@ mod server {
             }
             if let Some(views) = views.as_deref().filter(|v| v.version() != seen_views) {
                 seen_views = views.version();
-                hub.tell(client.client_id(), Event::ViewsChanged { views: views.list() }, now_ms());
+                hub.tell(client.client_id(), Event::ViewsChanged { views: views.list_for(if can_forward { Scope::Control } else { Scope::Read }) }, now_ms());
             }
             // The streams' turn: what their backends have, within the clients' credit; then what they consumed, granted back.
             let pumped = mux.pump();
@@ -1012,7 +1012,7 @@ mod server {
                                         Ok((reply, _)) => Event::Reply { id: frame.id, reply },
                                         Err(error) => Event::Error { id: Some(frame.id), error },
                                     });
-                                } else if let Some(answer) = views.as_deref().and_then(|v| v.command(&frame.command)) {
+                                } else if let Some(answer) = views.as_deref().and_then(|v| v.command(&frame.command, scope)) {
                                     let result = if answer.is_ok() { AuditResult::Ok } else { AuditResult::Error };
                                     auth.audit_for(&session, kind, result, target, Some(digest));
                                     tell(&client, match answer {

@@ -5,15 +5,15 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use moe_engine::wire::{Input, PICTURE_HEADER, PICTURE_MOST, Size, VIEW_KIND, Viewer};
+use moe_engine::wire::{Input, PICTURE_HEADER, PICTURE_MOST, Size, VIEW_KIND, Viewer, WHO, Who};
 use moe_proto::client::{Client, Link};
 use moe_proto::mux::{ClientMux, Out};
 use moe_proto::{
-    Command, Envelope, Event, Reply, RequestId, SavedView, ViewAct, ViewInfo, ViewShape,
+    Command, Envelope, Event, ProtoError, Reply, RequestId, SavedView, ViewAct, ViewInfo, ViewShape,
 };
 use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Tx, Waker};
 
-use crate::app::State;
+use crate::app::{State, Surface};
 use crate::browser::{self, EngineHas, OWN};
 use crate::files::Shelf;
 use crate::model::{Event as Act, Read};
@@ -80,6 +80,14 @@ pub struct Views {
     /// Being decoded, and the newest that came meanwhile: no more wait than these.
     coming: Option<Picture>,
     next: Option<(Vec<u8>, (u16, u16))>,
+    /// The others who are in it and where they point, in a page of this size.
+    pub others: Vec<Who>,
+    pub others_in: (u16, u16),
+    /// The Host was asked to say it. One from before does not know the word, and has no view that is shared.
+    asked_who: bool,
+    /// The link is on its way, and why there is none.
+    pub(crate) shares: Option<RequestId>,
+    pub(crate) no_link: Option<ProtoError>,
     /// The room the picture has, and what was said of it.
     pub(crate) room: Option<Size>,
     said: Option<Size>,
@@ -98,12 +106,19 @@ struct Under {
     shelf: Option<Shelf>,
 }
 
-/// A packet of the stream, when it is whole. `Err`: it is not one.
-fn packet(got: &mut Vec<u8>) -> Result<Option<(Vec<u8>, (u16, u16))>, ()> {
+#[derive(Debug, PartialEq)]
+enum Packet {
+    Picture(Vec<u8>),
+    Who(Vec<Who>),
+}
+
+/// A packet of the stream, when it is whole, and the size of the page. `Err`: it is not one.
+fn packet(got: &mut Vec<u8>) -> Result<Option<(Packet, (u16, u16))>, ()> {
     let Some(head) = got.get(..PICTURE_HEADER) else {
         return Ok(None);
     };
-    let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
+    let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+    let (who, len) = (len & WHO != 0, (len & !WHO) as usize);
     let page = (
         u16::from_le_bytes([head[4], head[5]]),
         u16::from_le_bytes([head[6], head[7]]),
@@ -114,9 +129,14 @@ fn packet(got: &mut Vec<u8>) -> Result<Option<(Vec<u8>, (u16, u16))>, ()> {
     if got.len() < PICTURE_HEADER + len {
         return Ok(None);
     }
-    let jpeg = got[PICTURE_HEADER..PICTURE_HEADER + len].to_vec();
+    let body = got[PICTURE_HEADER..PICTURE_HEADER + len].to_vec();
     got.drain(..PICTURE_HEADER + len);
-    Ok(Some((jpeg, page)))
+    let is = if who {
+        Packet::Who(serde_json::from_slice(&body).map_err(|_| ())?)
+    } else {
+        Packet::Picture(body)
+    };
+    Ok(Some((is, page)))
 }
 
 impl Views {
@@ -135,6 +155,9 @@ impl Views {
 
     /// What of the connection is about the views.
     pub fn heard(&mut self, env: &Envelope) {
+        if let Event::Reply { id, .. } = &env.event {
+            self.shares.take_if(|asked| asked == id);
+        }
         match &env.event {
             Event::ViewsChanged { views } => self.lists(views.clone()),
             Event::Reply { id, reply } => match reply {
@@ -160,6 +183,12 @@ impl Views {
                 error,
             } if self.opens.as_ref().is_some_and(|o| o.0 == *id) => {
                 (self.opens, self.trouble) = (None, Some(error.message.clone()));
+            }
+            Event::Error {
+                id: Some(id),
+                error,
+            } if self.shares == Some(*id) => {
+                (self.shares, self.no_link) = (None, Some(error.clone()));
             }
             // Refused: it is not asked again until another view is looked at.
             Event::Error { id: Some(id), .. } if Some(*id) == self.asked => self.asked = None,
@@ -226,12 +255,22 @@ impl Views {
                 tracing::debug!(error = %e, "a frame of a view was not taken");
             }
         }
+        let mut moved = false;
         if let Some(stream) = self.stream {
+            let shared = |v: &ViewInfo| Some(v.view) == self.of && v.shared.is_some();
+            if !self.asked_who && self.list.iter().any(shared) {
+                self.asked_who = true;
+                self.say(&Viewer::Others);
+            }
             let all = self.mux().read(stream, usize::MAX);
             self.got.extend(all);
             loop {
                 match packet(&mut self.got) {
-                    Ok(Some(picture)) => self.next = Some(picture),
+                    Ok(Some((Packet::Picture(jpeg), page))) => self.next = Some((jpeg, page)),
+                    Ok(Some((Packet::Who(who), page))) => {
+                        (self.others, self.others_in) = (who, page);
+                        moved = true;
+                    }
                     Ok(None) => break,
                     Err(()) => {
                         tracing::warn!("a view sent what is not a picture");
@@ -253,7 +292,7 @@ impl Views {
             }
         }
         self.send_out(client);
-        self.decode(decoder)
+        self.decode(decoder) | moved
     }
 
     fn look_at(&mut self, client: &mut dyn Client, waker: Option<Waker>, wanted: Option<u16>) {
@@ -268,6 +307,7 @@ impl Views {
             drop(old);
         }
         (self.coming, self.next, self.got, self.said) = (None, None, Vec::new(), None);
+        (self.others, self.asked_who) = (Vec::new(), false);
         self.of = wanted;
         self.surface = None;
         self.asked = None;
@@ -378,6 +418,21 @@ pub(crate) fn shape(s: &mut State, phone: bool) {
         act(s, ViewAct::Shape(shape_of(phone)));
         // The page of a computer is drawn for this room, which has to be said again.
         s.views.said = None;
+    }
+}
+
+/// Opens what there is to know of sharing the view that is looked at. Nothing is shared by it.
+pub(crate) fn ask_to_share(s: &mut State) {
+    s.views.no_link = None;
+    s.surface = Some(Surface::Share);
+}
+
+/// The person said yes to a link, or ends the one there is.
+pub(crate) fn share(s: &mut State, on: bool) {
+    let Some(view) = s.views.open else { return };
+    s.views.no_link = None;
+    if let Some(client) = s.client.0.as_mut() {
+        s.views.shares = Some(client.send(Command::ShareView { view, on }));
     }
 }
 
@@ -679,7 +734,45 @@ mod tests {
             views.next.as_ref().map(|(j, p)| (j.len(), *p)),
             Some((3, (200, 100)))
         );
+
+        // The Host says where the others point only when it is asked, which is once the view is shared.
+        let asked = |c: &Fake| {
+            let said = c
+                .out
+                .iter()
+                .map(|f| String::from_utf8_lossy(&f.data).into_owned());
+            said.filter(|s| s.contains("Others")).count()
+        };
+        assert_eq!(asked(&client), 0);
+        views.list = vec![ViewInfo {
+            view: 3,
+            shared: Some(moe_proto::ViewShare::default()),
+            ..ViewInfo::default()
+        }];
+        let who = vec![Who {
+            n: 1,
+            name: "Ana".into(),
+            at: Some((5.0, 6.0)),
+        }];
+        let body = serde_json::to_vec(&who).unwrap();
+        let mut data = (body.len() as u32 | WHO).to_le_bytes().to_vec();
+        data.extend([200, 0, 100, 0]);
+        data.extend(body);
+        client.frames.push_back(StreamFrame {
+            stream: 9,
+            seq: 2,
+            data,
+        });
+        assert!(
+            views.follow(&mut client, None, None, Some(3)),
+            "it is drawn"
+        );
+        views.follow(&mut client, None, None, Some(3));
+        assert_eq!(asked(&client), 1);
+        assert_eq!((&views.others, views.others_in), (&who, (200, 100)));
         views.follow(&mut client, None, None, None);
-        assert!(client.sent.contains(&Command::CloseStream { stream: 9 }));
+        assert!(
+            views.others.is_empty() && client.sent.contains(&Command::CloseStream { stream: 9 })
+        );
     }
 }

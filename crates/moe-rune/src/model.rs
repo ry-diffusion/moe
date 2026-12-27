@@ -368,6 +368,7 @@ static NOTHING: ProjectsReply = ProjectsReply {
     codes: std::collections::BTreeMap::new(),
     person: None,
     icons: std::collections::BTreeMap::new(),
+    account: None,
 };
 
 /// A [`Load`] and how long its current attempt has been out.
@@ -2207,9 +2208,11 @@ impl Model {
         let Some(projects) = self.projects.load.shown() else {
             return effects;
         };
+        let photo = projects.account.as_ref().and_then(|a| a.photo.as_ref());
         let new: HashSet<&String> = projects
             .icons
             .values()
+            .chain(photo)
             .filter(|sha| !self.logos.contains_key(*sha))
             .collect();
         for sha in new.into_iter().cloned().collect::<Vec<_>>() {
@@ -3068,6 +3071,7 @@ impl Model {
                 }
                 effects
             }
+            Wire::AccountChanged => self.ask(now, Read::Projects),
             // The board's version, terminals and streams have no screen here yet; an unknown event comes from a newer Host.
             _ => Effects::none(),
         }

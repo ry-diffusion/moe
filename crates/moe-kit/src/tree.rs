@@ -11,11 +11,11 @@ use crate::controls::{Tone, ink};
 use crate::icons;
 use crate::motion::{fade, grow_last, moves};
 use crate::values::{
-    AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GCOL_DOT, GCOL_GLYPH,
-    GCOL_LOGO, GCOL_RING, GCOL_TILE, GLYPH, GLYPH_MD, Hue, IC_CARET, IC_XS, LINE, PAD_AGENT,
-    PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD, PULSE_STEPS, RAD_MD,
-    RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST, ROW_PLACE, SECTION_H, SP_1,
-    SP_2, SP_3, SP_4, SP_5, SUMMARY_W, hue, initial_fill, roles,
+    CHAT_ICON, DOT_ROW, DROP_LINE, GCOL_DOT, GCOL_GLYPH, GCOL_LOGO, GCOL_RING, GCOL_TILE, GLYPH,
+    GLYPH_MD, Hue, IC_CARET, IC_XS, LINE, PAD_AGENT, PAD_MORE, PAD_SESSION, PICK_CHECK,
+    PROJECT_ICON, PULSE, PULSE_PERIOD, PULSE_STEPS, RAD_MD, RAD_ROW, RAD_SM, RESET_ICON, REST,
+    REST_AWAY, ROW_AGENT, ROW_LIST, ROW_PLACE, SECTION_H, SP_1, SP_2, SP_3, SP_4, SP_5, SUMMARY_W,
+    hue, initial_fill, roles,
 };
 
 /// What a row says at a glance. Only the dot of what is at work moves, so a still window asks for no frame.
@@ -179,24 +179,32 @@ pub fn project_mark(k: &Kit, folder: &str, image: Option<&Image>, size: f32) -> 
         .map_or_else(|| initial(k, folder, size), |i| logo(i, size))
 }
 
-/// The person's plain avatar: the first letters of the name (`sidebar_footer.rs`, `initials`).
-pub fn avatar(k: &Kit, name: &str) -> El {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    let letters_of: String = match words.as_slice() {
-        [one] => one.chars().take(2).collect(),
-        all => all
-            .iter()
-            .take(2)
-            .filter_map(|w| w.chars().next())
-            .collect(),
+/// The person of the account, round: their photo, or the first letter of their name until it is here. With no name it is a guest.
+pub fn face(k: &Kit, name: Option<&str>, photo: Option<&Image>, size: f32) -> El {
+    if let Some(photo) = photo.filter(|i| i.is_ready()) {
+        return el()
+            .size(size, size)
+            .radius(size / 2.0)
+            .pixels_fit(photo.pixels(), SurfaceFit::Fill)
+            .a11y_hidden();
+    }
+    let Some(name) = name else {
+        return row()
+            .size(size, size)
+            .center()
+            .radius(size / 2.0)
+            .fill(k.c.layer_03)
+            .child(icon(&icons::USER, size * 0.55).color(k.c.icon_base))
+            .a11y_hidden();
     };
+    let first = name.chars().next().map(|c| c.to_uppercase().to_string());
     letters(
-        AVATAR,
-        AVATAR_RADIUS,
-        letters_of.to_uppercase(),
-        TextStyle::new(AVATAR_TEXT, 600.0).lh(AVATAR),
-        k.c.text_base,
-        k.c.layer_03,
+        size,
+        size / 2.0,
+        first.unwrap_or_default(),
+        TextStyle::new(size * 0.45, 600.0).lh(size),
+        k.c.submit_fg,
+        k.c.bg_accent,
     )
 }
 

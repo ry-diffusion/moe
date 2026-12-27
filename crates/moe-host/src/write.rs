@@ -512,7 +512,7 @@ impl Host {
         let live = || self.sessions.iter().find_map(|s| s.t.picture(sha256)).map(|i| i.bytes.to_vec());
         // One of a message that waits is in no conversation yet.
         let waits = || self.sessions.iter().flat_map(|s| &s.queued).flat_map(|m| &m.images).find(|i| i.sha256() == sha256).map(|i| i.bytes.to_vec());
-        let bytes = bytes.or_else(live).or_else(waits).or_else(|| self.logo(sha256)).ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "no such blob"))?;
+        let bytes = bytes.or_else(live).or_else(waits).or_else(|| self.logo(sha256)).or_else(|| crate::central::Whose::now()?.picture().filter(|(sha, _)| sha == sha256).map(|(_, bytes)| bytes)).ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "no such blob"))?;
         if bytes.len() > BLOB_MAX_BYTES {
             return Err(bad(format!("blob is larger than {BLOB_MAX_BYTES} bytes")));
         }

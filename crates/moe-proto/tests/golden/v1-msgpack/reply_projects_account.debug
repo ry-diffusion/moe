@@ -1,0 +1,33 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Projects(
+            ProjectsReply {
+                projects: [
+                    "/work/demo",
+                ],
+                layout: None,
+                names: {},
+                codes: {},
+                person: None,
+                icons: {},
+                account: Some(
+                    AccountOf {
+                        name: "Ada",
+                        at: "https://moe.example",
+                        photo: Some(
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        ),
+                    },
+                ),
+            },
+        ),
+    },
+}

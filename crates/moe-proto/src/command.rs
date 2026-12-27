@@ -369,6 +369,8 @@ pub enum Command {
     },
     CloseView { view: u16 },
     ActOnView { view: u16, act: ViewAct },
+    /// Others see this view and touch it, by a link that is good for a day (card MOE-1379), or no longer do.
+    ShareView { view: u16, on: bool },
 
     // Devices.
     ListDevices,
@@ -856,7 +858,7 @@ impl Command {
         "move_card", "decide_card", "acknowledge_consequences",
         "set_autopilot", "set_gate", "set_fsd", "set_council_pick", "council_overturn",
         "term_open", "term_input", "term_resize", "term_close",
-        "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port", "list_views", "open_view", "close_view", "act_on_view",
+        "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port", "list_views", "open_view", "close_view", "act_on_view", "share_view",
         "list_devices", "revoke_device", "grant_scope", "ping",
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "list_design_files", "install_design_editor", "open_design_file", "save_design_file", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
@@ -942,6 +944,7 @@ impl Command {
             Command::OpenView { .. } => "open_view",
             Command::CloseView { .. } => "close_view",
             Command::ActOnView { .. } => "act_on_view",
+            Command::ShareView { .. } => "share_view",
             Command::ListDevices => "list_devices",
             Command::RevokeDevice { .. } => "revoke_device",
             Command::GrantScope { .. } => "grant_scope",
