@@ -721,7 +721,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "settings-devices",
             "3",
-            "Na malha: abre em qualquer aparelho que entra em oficina + Tablet da sala + set-revoke-all + mesh-pair-copy",
+            "Na malha: abre em qualquer aparelho que entra em oficina + Tablet da sala + set-revoke-all + Entra por oficina + set-pair-as-control",
         ),
         (
             "settings-connections",
@@ -740,7 +740,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "settings-empty-devices",
             "3",
-            "Só abre aqui + set-pair-as-control + Parear + set-machines-add",
+            "Só abre aqui + set-pair-here-as-control + Parear + set-machines-add",
         ),
         ("settings-empty-permissions", "3", "set-permissions-empty"),
         ("settings-no-answer", "1", "set-skeleton"),

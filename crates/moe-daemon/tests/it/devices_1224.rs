@@ -95,7 +95,7 @@ impl Rig {
     }
 
     fn code(&mut self, scope: &str) -> PairingCode {
-        match self.ask(Command::PairDevice { scope: scope.into() }) {
+        match self.ask(Command::PairDevice { scope: scope.into(), machine: None }) {
             Ok(Reply::PairingCode(p)) => p,
             other => panic!("{other:?}"),
         }
@@ -162,7 +162,7 @@ fn a_moe_with_no_window_is_only_opened_from_its_command_line() {
 #[test]
 fn a_pairing_code_is_in_its_own_answer_and_nowhere_else() {
     let mut r = rig("1224-pair", false);
-    r.refused(Command::PairDevice { scope: "owner".into() }, ErrorCode::BadRequest, Reason::ValueInvalid);
+    r.refused(Command::PairDevice { scope: "owner".into(), machine: None }, ErrorCode::BadRequest, Reason::ValueInvalid);
     let first = r.code("read");
     assert!(first.uri.contains(&first.code) && first.uri.contains(&first.address) && !format!("{first:?}").contains(&first.code), "{first:?}");
     let open = r.access().pairing.unwrap();

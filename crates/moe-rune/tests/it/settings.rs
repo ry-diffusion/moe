@@ -299,9 +299,10 @@ fn all(page: Page) -> Vec<One> {
         Page::Devices => vec![
             (
                 &[],
-                &["set-pair-as-read", "set-pair"],
+                &["set-pair-here-as-read", "set-pair-here"],
                 Command::PairDevice {
                     scope: "read".into(),
+                    machine: None,
                 },
             ),
             (&[], &["set-pair-cancel"], Command::StopPairing),
@@ -718,7 +719,16 @@ fn a_token_is_not_drawn_while_it_is_typed() {
 
 fn pairs(w: &mut Bare) {
     let scope = "control".to_string();
-    w.settings(|s, now| form::write(s, now, Command::PairDevice { scope }));
+    w.settings(|s, now| {
+        form::write(
+            s,
+            now,
+            Command::PairDevice {
+                scope,
+                machine: None,
+            },
+        )
+    });
     assert_eq!(w.model.set.code.as_ref().unwrap().it.code, CODE);
 }
 
@@ -752,6 +762,39 @@ fn a_code_is_shown_only_while_it_is_worth_something() {
     w.wait(0.1);
     assert!(w.model.set.code.is_none());
     assert!(matches!(&w.model.set.paired, Some(Paired::Done(d)) if d.device_id == "d3"));
+}
+
+/// Card MOE-1370: in the mesh a phone enters by the server, so the button asks for the code of the server.
+#[test]
+fn in_the_mesh_the_code_is_of_the_machine_the_phone_enters_by() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::Devices);
+    let machine = || Some("oficina".to_string());
+    click(&mut rt, "set-through-oficina");
+    run(&mut rt, 0.5);
+    click(&mut rt, "set-pair");
+    let scope = || "control".to_string();
+    let asked = Command::PairDevice {
+        scope: scope(),
+        machine: machine(),
+    };
+    assert_eq!(host.wrote().last(), Some(&asked));
+    assert!(says(&rt, "abra o Moe de oficina e digite este código"));
+    assert!(get(&rt, "set-pair-text").is_some());
+    // It is in the list of the other machine: the Host says who it was.
+    host.pairs_there("Celular da Ana");
+    run(&mut rt, 6.0);
+    assert!(get(&rt, "set-pair-text").is_none());
+    assert!(says(&rt, "Celular da Ana pareado"));
+    // The one of this computer alone is another, and is not mixed with it.
+    click(&mut rt, "set-pair-here");
+    let here = Command::PairDevice {
+        scope: scope(),
+        machine: None,
+    };
+    assert_eq!(host.wrote().last(), Some(&here));
+    assert!(!says(&rt, "abra o Moe de oficina"));
 }
 
 #[test]

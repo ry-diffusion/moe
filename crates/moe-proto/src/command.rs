@@ -769,7 +769,12 @@ pub enum Command {
     /// On asks the person at the host's computer to confirm. Off closes every connection.
     SetRemoteAccess { on: bool },
     /// Opens a pairing for one device, in place of the one that was open. `scope` is `read` or `control`.
-    PairDevice { scope: String },
+    PairDevice {
+        scope: String,
+        /// The code is of the Moe of this machine, which opens this one for its devices (ADR 0192). Absent: of this Moe.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+    },
     StopPairing,
     /// Takes every device off and closes their connections.
     RevokeAllDevices,

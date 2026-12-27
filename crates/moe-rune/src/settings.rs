@@ -259,6 +259,8 @@ impl std::fmt::Debug for Code {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Paired {
     Done(DeviceInfo),
+    /// One with this name, in another machine.
+    There(String),
     Expired,
 }
 
@@ -282,6 +284,8 @@ pub struct Known {
     pub tests: HashMap<String, MachineTest>,
     pub setups: HashMap<String, MachineSetup>,
     pub code: Option<Code>,
+    /// The machine the last code was asked of, when it is not of this Moe.
+    pub at_machine: Option<String>,
     pub paired: Option<Paired>,
     devices_at: Option<f64>,
     /// The page of the machines is open: what runs on them changes with no event that tells.
@@ -354,6 +358,9 @@ impl Known {
                 let taken = self.remote.load.finish(attempt, answer.and_then(decode));
                 let line = self.remote.shown().and_then(|r| r.through.as_ref());
                 self.line_at = line.filter(|l| !l.stopped).map(|_| now + DEVICES_AFTER);
+                if taken {
+                    self.look_there();
+                }
                 taken
             }
             Ask::History => self.history.load.finish(attempt, answer.and_then(decode)),
@@ -374,6 +381,15 @@ impl Known {
                 }
                 taken
             }
+        }
+    }
+
+    /// The device used a code of another machine, so the list here does not have it: the Host says its name.
+    fn look_there(&mut self) {
+        let name = self.remote.shown().and_then(|r| r.paired_there.clone());
+        if let (Some(_), Some(_), Some(name)) = (&self.at_machine, &self.code, name) {
+            self.paired = Some(Paired::There(name));
+            self.code = None;
         }
     }
 
@@ -480,6 +496,7 @@ impl Known {
     pub(crate) fn leaves(&mut self, command: &Command) {
         match command {
             Command::PairDevice { .. } | Command::StopPairing => {
+                self.at_machine = None;
                 self.code = None;
                 self.paired = None;
             }
@@ -493,7 +510,8 @@ impl Known {
     /// The Host did it: what the answer brings stays, and what the command changes is changed. Returns what to read again.
     pub(crate) fn done(&mut self, now: f64, command: &Command, reply: &Reply) -> Vec<Ask> {
         match (command, reply) {
-            (Command::PairDevice { .. }, Reply::PairingCode(it)) => {
+            (Command::PairDevice { machine, .. }, Reply::PairingCode(it)) => {
+                self.at_machine.clone_from(machine);
                 let left = u32::try_from(it.expires_at - unix_now()).unwrap_or(0);
                 self.code = (left > 0).then(|| Code {
                     it: it.clone(),

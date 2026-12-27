@@ -15,8 +15,6 @@ use crate::settings::{OTHER_MOES, Page};
 
 /// The id of the hub among the peers (`moe_daemon::links::HUB`).
 const HUB: &str = "hub";
-/// The program there that shows a code, as `moe-daemon devbox` leaves it.
-const PAIR: &str = "~/.local/share/moe/bin/moe-daemon pair";
 
 pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
     let set = &s.model.set;
@@ -199,7 +197,7 @@ fn computer(s: &State, k: &Kit, of: Option<&RemoteAccess>, m: &MachineInfo) -> E
     let at = at.filter(|(p, _)| p.id == HUB && !p.away).last();
     let opens = at.filter(|_| linked && s.model.local).map(|(_, n)| {
         let words = s.i18n.t("mesh-open");
-        let open = press(s, k, "mesh-open-hub", words, false, move |s, tx| {
+        let open = press(s, k, "set-mesh-open", words, false, move |s, tx| {
             s.send(tx.clock(), Event::Connect(n));
             form::open(s, tx.clock(), Some(Page::Devices));
         });
@@ -245,26 +243,9 @@ fn add(s: &State, k: &Kit, of: Option<&RemoteAccess>, all: Option<&Machines>) ->
     let by = of.and_then(|of| of.through.as_ref()).map(|t| &t.machine);
     let known = all.into_iter().flat_map(|all| &all.machines);
     let by = by.and_then(|by| known.clone().find(|m| m.name == *by));
-    let mut lines = match by {
-        // Phones enter by the hub, so the code is of the hub.
-        Some(m) => {
-            let does = format!("ssh {} '{PAIR}'", m.address);
-            let args = [("machine", m.name.as_str().into())];
-            let copy = copies(k, "mesh-pair-copy", i.t("set-copy-cmd"), does.clone());
-            let both = row().w_full().gap(SP_2).items_center();
-            let both = both.child(command(k, does)).child(copy);
-            let about = i.ta("mesh-add-phone-hub", &args);
-            let head = marked(
-                k,
-                mark(k, &icons::DEVICE_MOBILE),
-                i.t("mesh-add-phone"),
-                Some(about),
-                None,
-            );
-            vec![col().w_full().gap(SP_2).child(head).child(both)]
-        }
-        None => of.map(|of| remote::pairing(s, k, of)).unwrap_or_default(),
-    };
+    // In the mesh phones enter by the hub, so the code is of the hub.
+    let by = by.map(|m| m.name.as_str());
+    let mut lines = of.map_or_else(Vec::new, |of| remote::pairing(s, k, of, by));
     if let Some(all) = all {
         let about = i.t("mesh-add-computer-about");
         let (problem, add) = machines::adds(s, k, all);
@@ -289,7 +270,13 @@ fn ways(s: &State, k: &Kit, of: &RemoteAccess) -> Vec<El> {
         // In the mesh the code at the top is of the hub: the one of this computer alone is here.
         if of.through.is_some() {
             let title = s.i18n.t("mesh-pair-here");
-            out.push(group(k, "set-pair", title, None, remote::pairing(s, k, of)));
+            out.push(group(
+                k,
+                "set-pair",
+                title,
+                None,
+                remote::pairing(s, k, of, None),
+            ));
         }
         out.extend(remote::ways(s, k, of));
         if OTHER_MOES {

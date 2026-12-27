@@ -112,6 +112,8 @@ pub struct Remote {
     server: Mutex<Option<Server>>,
     /// The pairing a client opened (`PairDevice`), with the devices there were before it. The screen of the current app holds its own.
     pairing: Mutex<Option<(PairingWindow, Vec<String>)>>,
+    /// The code of another machine that is on screen.
+    there: std::sync::Mutex<Option<crate::devbox::CodeThere>>,
     data_dir: PathBuf,
     /// The program that reaches the machines that run tasks.
     ssh: Mutex<String>,
@@ -132,7 +134,7 @@ impl Remote {
         // A test reaches no machine: it gives a script of its own.
         let ssh = if moe_host::IN_MEMORY_STORE { "/nonexistent/ssh" } else { "ssh" };
         let designs = crate::design::Designs::new(&data_dir);
-        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None), pairing: Mutex::new(None), data_dir, ssh: Mutex::new(ssh.into()), links: Links::default(), offer: Mutex::new(None), designs, views: std::sync::OnceLock::new() })
+        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None), pairing: Mutex::new(None), there: std::sync::Mutex::default(), data_dir, ssh: Mutex::new(ssh.into()), links: Links::default(), offer: Mutex::new(None), designs, views: std::sync::OnceLock::new() })
     }
 
     /// Before a connection is served: what its view commands and streams reach.
@@ -470,9 +472,30 @@ impl Remote {
         slot.as_ref().map(|(w, _)| moe_proto::PairingState { address: w.addr().to_string(), scope: w.scope().as_str().into(), expires_at: i64::try_from(w.expires_at_ms() / 1000).unwrap_or(i64::MAX) })
     }
 
+    /// The same with a code of `host`, the Moe that opens this one for its devices.
+    pub(crate) fn pair_there(&self, host: &str, scope: Scope) -> Result<moe_proto::PairingCode, String> {
+        self.stop_pairing();
+        let setup = crate::devbox::Setup::to_reach(&self.ssh(), host, Arc::new(self.tokens()), self.data_dir().to_path_buf()).map_err(|e| e.to_string())?;
+        let of = crate::devbox::code_there(&setup, scope == Scope::Read).map_err(|e| e.to_string())?;
+        let until = self.now_ms() + self.auth.config().code_ttl_ms;
+        let view = moe_proto::PairingCode { code: of.code().into(), uri: String::new(), address: String::new(), scope: scope.as_str().into(), expires_at: i64::try_from(until / 1000).unwrap_or(i64::MAX) };
+        *self.there() = Some(of);
+        Ok(view)
+    }
+
+    fn there(&self) -> std::sync::MutexGuard<'_, Option<crate::devbox::CodeThere>> {
+        self.there.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn paired_there(&self) -> Option<String> {
+        self.there().as_ref()?.paired()
+    }
+
     pub(crate) fn stop_pairing(&self) {
         let old = self.pairing_slot().take();
         drop(old);
+        let there = self.there().take();
+        drop(there);
     }
 
     /// The [`Auth`] clock, in ms: what a pairing window's expiry is measured against.

@@ -37,6 +37,9 @@ pub struct RemoteAccess {
     /// The Moe this one is opened through, while that is on (`OfferThrough`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<Through>,
+    /// The device that used the last code asked of another machine: it is in the list of that one, and not in the list here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_there: Option<String>,
 }
 
 /// This Moe on the line of the one at `machine`.

@@ -176,6 +176,10 @@ impl Kept {
         }
     }
 
+    pub(super) fn pair_there(&mut self, name: &str) {
+        self.remote.paired_there = Some(name.into());
+    }
+
     /// The same Host with nothing in its lists.
     pub(super) fn bare() -> Self {
         let mut it = Self::new();
@@ -326,7 +330,8 @@ impl Kept {
                     stopped: false,
                 });
             }
-            Command::PairDevice { scope } => {
+            Command::PairDevice { scope, .. } => {
+                self.remote.paired_there = None;
                 return Some(Ok(PairingCode {
                     code: CODE.into(),
                     uri: format!("moe://pair?addr=127.0.0.1:7778&code={CODE}"),

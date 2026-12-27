@@ -399,8 +399,7 @@ fn pair_over(child: &mut Child, local_port: u16, name: &str) -> Result<(String, 
     let mut code = None;
     for line in BufReader::new(out).lines() {
         let line = line.map_err(io)?;
-        // The code is the one indented bare word of the `pair` output.
-        if let Some(c) = line.strip_prefix("    ").map(str::trim).filter(|c| !c.is_empty() && !c.contains(' ') && c.is_ascii()) {
+        if let Some(c) = code_in(&line) {
             code = Some(c.to_string());
         }
         if line.contains("ws://") {
@@ -436,6 +435,88 @@ fn connect_retry(port: u16, within: Duration) -> Result<TcpStream, Error> {
             Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
     }
+}
+
+/// Where the page of a Moe finds its pairing: the port after the one its service listens on.
+const PAIR_PORT: u16 = 47_422;
+/// How long a machine may take to answer with a code.
+const CODE_WITHIN: Duration = Duration::from_secs(25);
+
+/// A code of the Moe of another machine. It is worth something while this lives: the pairing there ends with the `ssh` that holds it.
+pub struct CodeThere {
+    child: Child,
+    code: String,
+    paired: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl CodeThere {
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    /// The name of the device that used it.
+    pub fn paired(&self) -> Option<String> {
+        self.paired.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+}
+
+impl Drop for CodeThere {
+    fn drop(&mut self) {
+        // The end of its input is what tells the other side to stop.
+        drop(self.child.stdin.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Asks the Moe at the other end for a code, for a device that enters there. The code is not logged and not kept.
+pub fn code_there(setup: &Setup, read: bool) -> Result<CodeThere, Error> {
+    let scope = if read { " --read" } else { "" };
+    let there = format!("{REMOTE_BIN} pair --port {PAIR_PORT}{scope} 2>&1 & p=$!; cat >/dev/null; kill $p 2>/dev/null");
+    let mut args = setup.base();
+    args.extend(["-o", "ConnectTimeout=10", "--", &setup.host, &there].map(String::from));
+    let mut child = Command::new(&setup.ssh)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Error::Ssh { step: "pair", detail: e.to_string() })?;
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let paired = Arc::new(std::sync::Mutex::new(None));
+    let mut of = CodeThere { child, code: String::new(), paired: paired.clone() };
+    let (tell, told) = std::sync::mpsc::channel();
+    let reads = move || {
+        let mut last = String::new();
+        for line in out.into_iter().flat_map(|o| BufReader::new(o).lines()).map_while(Result::ok) {
+            if let Some(code) = code_in(&line) {
+                let _ = tell.send(Ok(code.to_string()));
+            } else if let Some(name) = line.strip_prefix("Paired: ").and_then(|l| l.rsplit_once(" (")) {
+                *paired.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name.0.to_string());
+            } else if !line.trim().is_empty() {
+                last = line;
+            }
+        }
+        // It ended: with no code before this, these are the words of why.
+        let mut why = String::new();
+        let _ = err.map(|mut e| std::io::Read::read_to_string(&mut e, &mut why));
+        let why = why.lines().last().map(str::to_string).filter(|l| !l.trim().is_empty()).unwrap_or(last);
+        let _ = tell.send(Err(why.trim().to_string()));
+    };
+    std::thread::Builder::new().name("moe-pair-there".into()).spawn(reads).map_err(io)?;
+    match told.recv_timeout(CODE_WITHIN) {
+        Ok(Ok(code)) => {
+            of.code = code;
+            Ok(of)
+        }
+        Ok(Err(detail)) => Err(Error::Ssh { step: "pair", detail }),
+        Err(_) => Err(Error::Ssh { step: "pair", detail: "it did not answer in time".into() }),
+    }
+}
+
+/// The code is the one indented bare word of the `pair` output.
+fn code_in(line: &str) -> Option<&str> {
+    line.strip_prefix("    ").map(str::trim).filter(|c| !c.is_empty() && !c.contains(' ') && c.is_ascii())
 }
 
 /// The store `moe-daemon devbox` uses: the OS keychain, then a `0600` file under `<state_dir>/secrets`.
@@ -512,6 +593,37 @@ On this Mac run `moe-daemon devbox forget <host>` (it deletes the token from the
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Card MOE-1370, with a program in the place of `ssh` that says what `moe-daemon pair` says there.
+    #[cfg(unix)]
+    #[test]
+    fn a_code_of_another_machine_is_good_while_it_is_held_and_says_who_used_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = moe_tmp::TempPath::new("moe-pair-there", "");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ssh = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let tokens = Arc::new(TokenStore::file_only(dir.join("secrets")));
+            Setup::to_reach(&path.to_string_lossy(), "ana@example.com", tokens, dir.join("state")).unwrap()
+        };
+        let over = dir.join("over");
+        let body = format!("echo \"$@\" > '{0}.asked'\nprintf 'Pairing code (valid 120 s, works once):\\n\\n    ABCDEF\\n\\n'\necho 'Paired: Phone of Ana (d-1), scope read.'\ncat >/dev/null\ntouch '{0}'\n", over.display());
+        let of = code_there(&ssh("good", &body), true).unwrap();
+        assert_eq!(of.code(), "ABCDEF");
+        let end = Instant::now() + Duration::from_secs(10);
+        while of.paired().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(of.paired().as_deref(), Some("Phone of Ana"));
+        assert!(!over.exists(), "it is held");
+        let asked = std::fs::read_to_string(dir.join("over.asked")).unwrap();
+        assert!(asked.contains("-- ana@example.com") && asked.contains("pair --port 47422 --read"), "{asked}");
+        drop(of);
+        let no = code_there(&ssh("bad", "echo 'ssh: connect to host: timed out' >&2\nexit 255\n"), false);
+        assert!(matches!(no, Err(Error::Ssh { detail, .. }) if detail.contains("timed out")));
+    }
 
     #[test]
     fn hosts_that_could_be_options_or_several_words_are_refused() {

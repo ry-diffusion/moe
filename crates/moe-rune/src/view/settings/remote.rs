@@ -148,32 +148,38 @@ fn phone(s: &State, k: &Kit, of: &RemoteAccess) -> El {
     group(k, "set-phone", i.t("set-phone-title"), hint, steps)
 }
 
-/// The start: one click pairs a device, with what it may do. The other scope makes another code.
-pub(super) fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> Vec<El> {
+/// The start: one click pairs a device, with what it may do. `by`: the machine it enters by, whose code it is; with none it is of this Moe.
+pub(super) fn pairing(s: &State, k: &Kit, of: &RemoteAccess, by: Option<&str>) -> Vec<El> {
     let i = &s.i18n;
     let set = &s.model.set;
     let busy = s
         .model
         .any_leaves(|c| matches!(c, Command::PairDevice { .. }));
-    let now = set.code.as_ref().map(|c| c.it.scope.as_str());
+    // The code of one is not shown under the other.
+    let ours = set.at_machine.as_deref() == by;
+    let code = set.code.as_ref().filter(|_| ours);
+    let key = |what: &str| format!("set-pair{}{what}", if by.is_some() { "" } else { "-here" });
     // What the device may do is chosen first, and there is one button. Another choice with a code on screen makes the code of that one.
     let read = s.settings.pairs_to_read;
-    let ask = |read: bool| Command::PairDevice {
+    let machine = by.map(String::from);
+    let ask = move |read: bool| Command::PairDevice {
         scope: if read { READ } else { CONTROL }.into(),
+        machine: machine.clone(),
     };
     let labels = [CONTROL, READ].map(|s| i.t(&format!("mesh-pair-{s}")));
-    let keys = [CONTROL, READ].map(|s| format!("set-pair-as-{s}"));
-    let shows = now.is_some();
+    let keys = [CONTROL, READ].map(|s| key(&format!("-as-{s}")));
+    let shows = code.is_some();
+    let again = ask.clone();
     let pick = move |s: &mut State, n: usize, tx: &mut Tx| {
         s.settings.pairs_to_read = n == 1;
         if shows {
-            write(s, tx.clock(), ask(n == 1));
+            write(s, tx.clock(), again(n == 1));
         }
     };
     let title = i.t("mesh-pair-as");
     let choice = segments(
         k,
-        "set-pair-as",
+        &key("-as"),
         &title,
         (&labels, &keys),
         usize::from(read),
@@ -181,7 +187,7 @@ pub(super) fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> Vec<El> {
         pick,
     );
     let words = i.t(if shows { "set-pair-again" } else { "mesh-pair" });
-    let pair = press(s, k, "set-pair", words, busy, move |s, tx| {
+    let pair = press(s, k, &key(""), words, busy, move |s, tx| {
         write(s, tx.clock(), ask(read));
     });
     let mark = icon(&icons::DEVICE_MOBILE, IC_MD).color(k.c.icon_muted);
@@ -191,6 +197,13 @@ pub(super) fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> Vec<El> {
     } else {
         "mesh-pair-control-about"
     });
+    let about = match by {
+        Some(by) => {
+            let enters = i.ta("mesh-pair-by", &[("machine", by.into())]);
+            format!("{enters} {about}")
+        }
+        None => about,
+    };
     let title = i.t("mesh-add-phone");
     let mut lines = vec![marked(
         k,
@@ -199,10 +212,17 @@ pub(super) fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> Vec<El> {
         Some(about),
         Some(ends([choice, pair])),
     )];
-    if let Some(code) = &set.code {
-        lines.push(waits(s, k, code, at(of)));
+    if let Some(code) = code {
+        lines.push(waits(s, k, code, at(of), by));
     }
-    let end = set.paired.as_ref().map(|end| match end {
+    let end = set.paired.as_ref().filter(|_| ours).map(|end| match end {
+        Paired::There(name) => {
+            let args = [
+                ("name", name.as_str().into()),
+                ("machine", by.unwrap_or_default().into()),
+            ];
+            faint(k, i.ta("mesh-pair-done", &args))
+        }
         Paired::Done(d) => {
             let (name, scope) = (called(d), scope(s, &d.scope));
             let args = [("name", name.into()), ("scope", scope.into())];
@@ -216,7 +236,7 @@ pub(super) fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> Vec<El> {
 }
 
 /// The code, while it is worth something.
-fn waits(s: &State, k: &Kit, of: &Code, at: Option<&str>) -> El {
+fn waits(s: &State, k: &Kit, of: &Code, at: Option<&str>, by: Option<&str>) -> El {
     let i = &s.i18n;
     // The camera of a phone opens a page; what has no page has an address of ours, for a program.
     let page = at.map(|at| format!("{at}/pair"));
@@ -235,22 +255,30 @@ fn waits(s: &State, k: &Kit, of: &Code, at: Option<&str>) -> El {
         Command::StopPairing,
     );
     let waiting = format!("{} · {left}", i.t("set-pair-waiting"));
+    // The page of another machine asks for the code by itself, and its address is known to who made it.
+    let (first, picture, address) = match by {
+        Some(by) => {
+            let args = [("machine", by.into())];
+            (i.ta("mesh-pair-open", &args), None, None)
+        }
+        None => {
+            let id = if at.is_some() {
+                "set-pair-open"
+            } else {
+                "set-pair-point"
+            };
+            (i.t(id), qr(i.t("set-pair-qr"), uri), Some(address.clone()))
+        }
+    };
     col()
         .key("set-pair-code")
         .w_full()
         .gap(SP_3)
         .items_center()
-        .child(faint(
-            k,
-            i.t(if at.is_some() {
-                "set-pair-open"
-            } else {
-                "set-pair-point"
-            }),
-        ))
-        .children(qr(i.t("set-pair-qr"), uri))
+        .child(faint(k, first))
+        .children(picture)
         .child(code(k, &of.it.code).key("set-pair-text"))
-        .child(faint(k, address.clone()))
+        .children(address.map(|a| faint(k, a)))
         .child(faint(k, waiting).key("set-pair-left"))
         .child(ends([copy, stop]))
 }

@@ -636,7 +636,7 @@ fn devices_local() -> Vec<Command> {
     use moe_proto::{ConnectionEdit, SecretText, WebAccess};
     vec![
         Command::SetRemoteAccess { on: false },
-        Command::PairDevice { scope: "control".into() },
+        Command::PairDevice { scope: "control".into(), machine: None },
         Command::StopPairing,
         Command::RevokeAllDevices,
         Command::SetWebAccess { access: WebAccess { enabled: true, origins: vec!["https://evil.example.com".into()], hosts: vec![] } },

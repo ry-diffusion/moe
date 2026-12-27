@@ -1754,7 +1754,14 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Ready, |s, now| {
                     fixture::settings::opens(s, now, Page::Devices);
                     let scope = "control".into();
-                    settings::form::write(s, now, Command::PairDevice { scope });
+                    settings::form::write(
+                        s,
+                        now,
+                        Command::PairDevice {
+                            scope,
+                            machine: None,
+                        },
+                    );
                 });
             }),
             ("settings-revoke", |s| {

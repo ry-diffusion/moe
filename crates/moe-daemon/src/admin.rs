@@ -79,8 +79,12 @@ pub fn answer(remote: &std::sync::Arc<Remote>, by: &Actor, cmd: &Command) -> Res
             let reach = crate::links::by_ssh(&std::sync::Arc::downgrade(remote), host);
             remote.offer(machine, reach).map(|()| Reply::Ack).map_err(not_enabled)
         }
-        Command::PairDevice { scope } => {
+        Command::PairDevice { scope, machine } => {
             let scope = Scope::parse(scope).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::ValueInvalid, "the scope is read or control"))?;
+            if let Some(machine) = machine {
+                let host = crate::machines::address(machine)?;
+                return remote.pair_there(&host, scope).map(Into::into).map_err(|e| refuse(ErrorCode::NotAvailable, Reason::Unreachable, e));
+            }
             let p = remote.pair(scope).map_err(failed)?;
             Ok(PairingCode { code: p.code, uri: p.uri, address: p.addr.to_string(), scope: scope.as_str().into(), expires_at: secs(p.expires_at_ms) }.into())
         }
@@ -190,6 +194,7 @@ fn access(remote: &Remote) -> RemoteAccess {
         fixed_origins: fixed.origins,
         fixed_hosts: fixed.hosts,
         through: remote.through(),
+        paired_there: remote.paired_there(),
     }
 }
 

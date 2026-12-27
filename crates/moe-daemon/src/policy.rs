@@ -383,7 +383,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::GetRuleFile { path } | Command::SetRuleFile { path, .. } => Some(format!("file:{path}")),
         Command::StartChat { project: Some(project), .. } | Command::GetProjectSetup { project } => Some(format!("project:{project}")),
         Command::CreateProject { parent, name, .. } => Some(format!("project:{parent}/{name}")),
-        Command::PairDevice { scope } => Some(format!("scope:{scope}")),
+        Command::PairDevice { scope, .. } => Some(format!("scope:{scope}")),
         Command::SetRemoteAccess { on } => Some(format!("on:{on}")),
         Command::EditConnections { edit: ConnectionEdit::Save { address, .. } | ConnectionEdit::Remove { address } } | Command::TestConnection { address } => Some(format!("connection:{address}")),
         Command::EditMachines { edit: MachineEdit::Add { machine } | MachineEdit::Edit { to: machine, .. } | MachineEdit::Remove { machine } } => Some(format!("machine:{}", machine.name)),

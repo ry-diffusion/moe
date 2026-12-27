@@ -95,7 +95,7 @@ fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
                 click(&mut rt, "project-back", "the cards again");
                 click(&mut rt, "more", "the menu of the account");
                 click(&mut rt, "more-settings", "the settings");
-                for path in [["set-page-remote", "set-revoke-d1"]] {
+                for path in [["set-page-devices", "set-revoke-d1"]] {
                     let at = format!("{path:?}, dark: {dark}");
                     for key in path {
                         click(&mut rt, key, &at);

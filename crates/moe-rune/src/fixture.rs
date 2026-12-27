@@ -1084,6 +1084,11 @@ impl TestHost {
         self.with(|h| h.kept.pair());
     }
 
+    /// A device uses the code of the other machine, which this one only hears of.
+    pub fn pairs_there(&self, name: &str) {
+        self.with(|h| h.kept.pair_there(name));
+    }
+
     /// These are the tasks on the other machine now: the name of each, and whether it waits.
     pub fn tasks(&self, all: &[(&str, bool)]) {
         self.with(|h| h.sheets.run(all));
