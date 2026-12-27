@@ -565,7 +565,7 @@ fn every_setting_is_two_clicks_from_its_page_and_reaches_the_host() {
 
 /// Everything that can be pressed in a page, without its menu and the way out.
 fn controls(rt: &Runtime<State>) -> Vec<ElementInfo> {
-    let role = |e: &ElementInfo| matches!(e.role, "button" | "switch" | "textbox");
+    let role = |e: &ElementInfo| matches!(e.role, "button" | "switch" | "textbox" | "tab");
     let all = rt.elements().into_iter().filter(role);
     let ours = |e: &ElementInfo| {
         let key = e.key.as_deref().unwrap_or_default();
@@ -595,7 +595,8 @@ fn on_another_computer_everything_is_there_and_off_with_one_reason() {
                 !key.starts_with("set-others-")
                     && !key.starts_with("set-tasks-")
                     && !key.starts_with("set-open-")
-                    && key != "set-phone-copy"
+                    && !key.starts_with("set-limits-")
+                    && !["set-phone-copy", "set-ways"].contains(&key)
             })
             .collect();
         assert!(on.is_empty(), "{page:?}: {on:#?}");

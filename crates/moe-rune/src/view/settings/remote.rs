@@ -177,7 +177,7 @@ pub(super) fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> Vec<El> {
         &title,
         (&labels, &keys),
         usize::from(read),
-        busy,
+        busy || !s.model.local,
         pick,
     );
     let words = i.t(if shows { "set-pair-again" } else { "mesh-pair" });
@@ -311,9 +311,10 @@ pub(super) fn about(s: &State, k: &Kit, d: &DeviceInfo) -> (String, El) {
     let key = format!("set-scope-{}", d.device_id);
     let title = i.t("mesh-pair-as");
     let on = usize::from(d.scope != CONTROL);
-    let off = s.model.any_leaves(
+    let leaves = s.model.any_leaves(
         |c| matches!(c, Command::GrantScope { device_id, .. } if *device_id == d.device_id),
     );
+    let off = leaves || !s.model.local;
     let change = segments(k, &key, &title, (&labels, &keys), on, off, grant);
     let revoke = Command::RevokeDevice {
         device_id: d.device_id.clone(),
