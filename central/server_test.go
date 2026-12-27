@@ -609,3 +609,23 @@ func TestThePageOfMoeIsServedWithItsOwnRulesAndNothingBesideIt(t *testing.T) {
 		}
 	}
 }
+
+// The field of the page takes any code this server has: one was cut at fourteen letters, and the owner could not come in.
+func TestTheFieldOfTheCodeTakesTheLongestCode(t *testing.T) {
+	js, err := page.ReadFile("page/app.js")
+	if err != nil || !bytes.Contains(js, []byte(`class: "code", autocomplete: "one-time-code", autocapitalize: "characters", spellcheck: "false", maxlength: 40`)) {
+		t.Fatal("the field of the code is shorter than 40 letters: ", err)
+	}
+	for _, c := range []struct {
+		setup string
+		good  bool
+	}{{"", true}, {strings.Repeat("A", 40), true}, {strings.Repeat("A", 41), false}} {
+		s, err := New(Config{Address: at, File: filepath.Join(t.TempDir(), "c.db"), Setup: c.setup})
+		if (err == nil) != c.good {
+			t.Fatal(len(c.setup), err)
+		}
+		if s != nil {
+			s.db.Close()
+		}
+	}
+}

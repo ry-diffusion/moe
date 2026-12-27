@@ -164,7 +164,7 @@ function outside(is) {
 
 function codePage(is, words) {
   const given = new URLSearchParams(location.hash.slice(1)).get("code") ?? sessionStorage.code ?? "";
-  const code = h("input", { type: "text", class: "code", autocomplete: "one-time-code", autocapitalize: "characters", spellcheck: "false", maxlength: 14, required: true, value: given });
+  const code = h("input", { type: "text", class: "code", autocomplete: "one-time-code", autocapitalize: "characters", spellcheck: "false", maxlength: 40, required: true, value: given });
   const wrong = h("p", { class: "wrong", role: "alert" });
   const send = press(async () => {
     wrong.textContent = "";

@@ -54,6 +54,9 @@ func New(c Config) (*Server, error) {
 	if err != nil || at.Host == "" || at.Scheme+"://"+at.Host != c.Address {
 		return nil, errors.New("MOE_ADDRESS is only https:// and the host people open, with nothing after it")
 	}
+	if len(c.Setup) > 40 {
+		return nil, errors.New("MOE_SETUP is longer than the field it is typed in: 40 letters at most")
+	}
 	db, err := open(c.File)
 	if err != nil {
 		return nil, fmt.Errorf("the store: %w", err)
