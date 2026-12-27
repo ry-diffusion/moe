@@ -195,7 +195,7 @@ fn commands() -> Vec<Command> {
         Command::ForwardPort { port: 3000 },
         Command::UnforwardPort { port: 3000 },
         Command::ListViews,
-        Command::OpenView { url: s("http://localhost:3000/"), session_id: Some(s("k1")) },
+        Command::OpenView { url: s("http://localhost:3000/"), session_id: Some(s("k1")), shape: ViewShape::Computer },
         Command::CloseView { view: 1 },
         Command::ActOnView { view: 1, act: ViewAct::Give },
         Command::ListDevices,
@@ -433,7 +433,7 @@ fn github_board() -> GithubBoard {
 }
 
 fn view_sample() -> ViewInfo {
-    ViewInfo { view: 1, url: s("http://localhost:3000/"), title: s("Home"), session_id: Some(s("k1")), from: None, driver: ViewDriver::Agent }
+    ViewInfo { view: 1, url: s("http://localhost:3000/"), title: s("Home"), session_id: Some(s("k1")), from: None, driver: ViewDriver::Agent, shape: ViewShape::Computer, blocked: false }
 }
 
 /// One sample per [`Reply`] kind, in `Reply::KINDS` order.
@@ -756,6 +756,16 @@ fn the_project_codes_are_additive() {
 
 /// Card #1124: the short forms of the stage 2 commands, the refusal with its reason and the project names. All of it is additive: a refusal
 /// without a reason keeps its old bytes (`event_error`), and one from before, or with a reason this build does not know, still reads.
+/// Card MOE-1352: a view that is seen as a phone; one that is not says nothing of it, as before.
+#[test]
+fn the_shape_of_a_view_is_additive() {
+    let phone = Command::OpenView { url: s("http://localhost:3000/"), session_id: None, shape: ViewShape::Phone };
+    assert_eq!(serde_json::to_value(&phone).unwrap()["data"]["shape"], "phone");
+    let act = Command::ActOnView { view: 1, act: ViewAct::Shape(ViewShape::Phone) };
+    assert_eq!(serde_json::to_value(&act).unwrap()["data"]["act"], serde_json::json!({ "shape": "phone" }));
+    assert!(serde_json::to_value(view_sample()).unwrap().get("shape").is_none());
+}
+
 #[test]
 fn stage_2_commands_and_reasons_are_additive() {
     golden("command_promote_orchestrator_plain", &cmd(Command::PromoteOrchestrator { session_id: s("a1b2c3"), replace: false }));

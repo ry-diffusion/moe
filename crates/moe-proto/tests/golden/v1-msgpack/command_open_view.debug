@@ -10,5 +10,6 @@ CommandFrame {
         session_id: Some(
             "k1",
         ),
+        shape: Computer,
     },
 }

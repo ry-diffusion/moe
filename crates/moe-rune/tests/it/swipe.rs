@@ -120,8 +120,12 @@ fn a_phone_goes_from_the_projects_to_one_and_from_it_to_all_it_has() {
     // One of the Views is over the list of them, and that one over the project.
     for (press, page) in [
         ("projects-views", "views-list"),
-        ("view-saved-1", "view-saved-page"),
+        ("view-1", "view-screen"),
         ("nav-up", "views-list"),
+        ("nav-up", "project"),
+        ("projects-results", "results-list"),
+        ("view-saved-1", "view-saved-page"),
+        ("nav-up", "results-list"),
         ("nav-up", "project"),
     ] {
         rt.click(press);

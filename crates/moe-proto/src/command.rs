@@ -17,6 +17,25 @@ pub enum ViewAct {
     Go(String),
     /// Gives the hand back to the agent.
     Give,
+    /// Shows the page as another device would.
+    Shape(ViewShape),
+}
+
+/// The device a view is seen as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewShape {
+    /// As large as the room of who looks.
+    #[default]
+    Computer,
+    /// The page of a phone, held upright.
+    Phone,
+}
+
+impl ViewShape {
+    pub(crate) fn is_computer(&self) -> bool {
+        *self == Self::Computer
+    }
 }
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
@@ -345,6 +364,8 @@ pub enum Command {
         url: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "ViewShape::is_computer")]
+        shape: ViewShape,
     },
     CloseView { view: u16 },
     ActOnView { view: u16, act: ViewAct },

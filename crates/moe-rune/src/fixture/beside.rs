@@ -14,7 +14,6 @@ use super::{PROJECTS, ago};
 use crate::app::State;
 use crate::inside::Doubt;
 use crate::talk::drawing;
-use crate::views::Picture as Shown;
 
 /// The session beside every other one, once somebody wrote to it.
 pub const SIDE: &str = "side0";
@@ -269,17 +268,13 @@ pub fn looks(s: &mut State, open: Option<u16>) {
         let page = format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="1280" height="800" fill="#e9e6df"/><rect width="1280" height="112" fill="{top}"/>{cards}</svg>"##
         );
-        let image = images.load(drawing(&page).bytes.to_vec());
+        let bytes = drawing(&page).bytes.to_vec();
         if open == Some(no) {
-            let page = (1280, 800);
-            let image = image.clone();
-            s.views.shown = Some(Shown {
-                view: no,
-                image,
-                page,
-            });
+            // The way a picture of the stream comes.
+            s.views.came(no, bytes, (1280, 800));
+        } else {
+            s.views.thumbs.insert(no, images.load(bytes));
         }
-        s.views.thumbs.insert(no, image);
     }
 }
 
@@ -494,6 +489,7 @@ pub(super) fn is_read(cmd: &Command) -> bool {
             | Command::GetDesign { .. }
             | Command::ListDesignFiles { .. }
             | Command::ListViews
+            | Command::OpenView { .. }
             | Command::RenderDesign { .. }
             | Command::GetDesignLayers { .. }
             | Command::PickDesignLayer { .. }
@@ -581,6 +577,21 @@ pub(super) fn answer(cmd: &Command, held: &mut Held) -> Result<Reply, ProtoError
         }
         .into(),
         Command::ListViews => Reply::Views(ViewsReply { views: views() }),
+        Command::OpenView {
+            url,
+            session_id,
+            shape,
+        } => {
+            let mut views = views();
+            views.push(ViewInfo {
+                view: 4,
+                url: url.clone(),
+                session_id: session_id.clone(),
+                shape: *shape,
+                ..ViewInfo::default()
+            });
+            Reply::Views(ViewsReply { views })
+        }
         Command::RenderDesign { frame, .. } => shot(*frame).into(),
         Command::GetDesignLayers { frame, .. } => layers(*frame).into(),
         Command::PickDesignLayer { .. } => MessageReply {

@@ -60,7 +60,7 @@ pub(crate) fn project(s: &State) -> Option<String> {
             Row::Workers { project, .. }
             | Row::Tool { project, .. }
             | Row::View { project, .. }
-            | Row::AllViews { project, .. } => Some(project.clone()),
+            | Row::AllResults { project, .. } => Some(project.clone()),
             _ => None,
         });
         let open = s.model.open.as_deref().and_then(|id| s.model.session(id));

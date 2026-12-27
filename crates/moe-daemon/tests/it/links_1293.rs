@@ -393,7 +393,7 @@ mod views {
     use moe_engine::wire::{Cast, Input, Nav, PICTURE_HEADER, Size, Viewer};
     use moe_proto::mux::{ClientMux, Out};
     use moe_proto::wire::Frame;
-    use moe_proto::{ViewAct, ViewDriver, ViewInfo};
+    use moe_proto::{ViewAct, ViewDriver, ViewInfo, ViewShape};
 
     use super::*;
 
@@ -613,7 +613,7 @@ mod views {
         let mut read = open(&hub, &path, &reader).unwrap();
         let view = listed(&mut read).remove(0);
         assert_eq!((view.session_id.as_deref(), view.driver), (Some("s1"), ViewDriver::Agent));
-        let open_url = Command::OpenView { url: "http://localhost:1/".into(), session_id: None };
+        let open_url = Command::OpenView { url: "http://localhost:1/".into(), session_id: None, shape: ViewShape::Computer };
         assert_eq!(read.ask(31, open_url), Err(ErrorCode::Forbidden), "reading does not open");
 
         let mut look = Look::open(&mut read, view.view);
@@ -637,6 +637,22 @@ mod views {
         assert_eq!(engine.inputs.lock().unwrap()[0], Input::Text("ação".into()));
         until("the page is drawn for who has the hand", || engine.sizes.lock().unwrap().last().is_some_and(|s| s.width == 390));
         assert_eq!(listed(&mut control)[0].driver, ViewDriver::Person);
+        // Seen as a phone it keeps the size of one whatever the room, and as a computer it is drawn for the room again (card MOE-1352).
+        let as_a = |control: &mut Device, id, shape| match control.ask(id, Command::ActOnView { view: view.view, act: ViewAct::Shape(shape) }) {
+            Ok(Reply::Views(v)) => v.views[0].shape,
+            other => panic!("{other:?}"),
+        };
+        let last = || engine.sizes.lock().unwrap().last().map(|s| (s.width, s.height));
+        assert_eq!(as_a(&mut control, 33, ViewShape::Phone), ViewShape::Phone);
+        assert_eq!(last(), Some((390, 844)));
+        let room = Viewer::Room(Size { width: 900, height: 700, scale: 2.0 });
+        hand.say(&mut control, &room);
+        hand.say(&mut control, &Viewer::Input(Input::Text("b".into())));
+        until("the touch arrived", || engine.inputs.lock().unwrap().contains(&Input::Text("b".into())));
+        assert_eq!(last(), Some((390, 844)), "a larger room does not change a phone");
+        assert_eq!(as_a(&mut control, 34, ViewShape::Computer), ViewShape::Computer);
+        hand.say(&mut control, &room);
+        until("the page has the room again", || last() == Some((900, 700)));
         let refused = views.tool("s1", "browser_press", &serde_json::json!({ "key": "Enter" })).unwrap_err();
         assert!(refused.starts_with("the person took over"), "{refused}");
         views.tool("s1", "browser_snapshot", &serde_json::json!({})).expect("it still reads");
@@ -663,7 +679,7 @@ mod views {
         let views = Views::new(Box::new(Installed::new(&out, true)));
         hub.remote.set_views(views.clone());
         let mut d = open(&hub, "/v1", &phone).unwrap();
-        let opened = |d: &mut Device, path: &str| match d.ask(40, Command::OpenView { url: format!("{url}{path}"), session_id: None }) {
+        let opened = |d: &mut Device, path: &str| match d.ask(40, Command::OpenView { url: format!("{url}{path}"), session_id: None, shape: ViewShape::Computer }) {
             Ok(Reply::Views(v)) => v.views.last().unwrap().view,
             other => panic!("{other:?}"),
         };

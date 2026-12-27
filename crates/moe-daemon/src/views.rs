@@ -12,15 +12,20 @@ use base64::Engine as _;
 use moe_core::agent_page as words;
 use moe_core::web::agent_address;
 use moe_engine::wire::{Cast, Input, Nav, PICTURE_HEADER, PICTURE_MOST, Size, Viewer};
-use moe_proto::{Command, ErrorCode, ProtoError, Reply, ViewAct, ViewDriver, ViewInfo, ViewsReply};
+use moe_proto::{Command, ErrorCode, ProtoError, Reply, ViewAct, ViewDriver, ViewInfo, ViewShape, ViewsReply};
 use serde_json::{Value, json};
 
 use crate::streams::{Backend, Read};
 
 /// More than these and the oldest that nobody holds or looks at goes.
 const VIEWS: usize = 8;
+/// Of the pages that programs serve. They cost nothing until somebody looks.
+const SERVED: usize = 24;
 /// A page's size until somebody who drives it says another.
 pub const SIZE: Size = Size { width: 1280, height: 800, scale: 2.0 };
+/// The page of a phone, whatever the room of who looks: a common one, held upright.
+// shortcut: only the size is a phone's; the page is not told it is touched or on a phone, until the engine has a word for it.
+const PHONE: Size = Size { width: 390, height: 844, scale: 2.0 };
 /// Of a picture, each way, in pixels.
 const CAST_SIDE: u32 = 1600;
 const QUALITY: u8 = 60;
@@ -86,12 +91,15 @@ struct View {
     title: String,
     session: Option<String>,
     from: Option<u16>,
+    /// The page a program serves at this port: it is there while the program is, and takes the place of none.
+    served: Option<u16>,
     /// A person touched it and did not give it back.
     taken: bool,
     agent: bool,
     used: Instant,
     frozen: bool,
     size: Size,
+    shape: ViewShape,
     /// The viewer the page is drawn for.
     hand: Option<u64>,
     /// Who looks, and the pixels each has room for.
@@ -101,6 +109,29 @@ struct View {
 }
 
 impl View {
+    /// One that nobody has opened yet.
+    fn new(no: u16, url: String, session: Option<String>) -> Self {
+        Self {
+            no,
+            page: None,
+            url,
+            title: String::new(),
+            session,
+            from: None,
+            served: None,
+            taken: false,
+            agent: false,
+            used: Instant::now(),
+            frozen: false,
+            size: SIZE,
+            shape: ViewShape::Computer,
+            hand: None,
+            looking: Vec::new(),
+            cast: None,
+            slot: Slot::default(),
+        }
+    }
+
     fn info(&self) -> ViewInfo {
         let driver = match (self.taken, self.agent) {
             (true, _) => ViewDriver::Person,
@@ -114,6 +145,8 @@ impl View {
             session_id: self.session.clone(),
             from: self.from,
             driver,
+            shape: self.shape,
+            blocked: false,
         }
     }
 }
@@ -183,7 +216,9 @@ impl Views {
     }
 
     pub fn list(&self) -> Vec<ViewInfo> {
-        lock(&self.state).views.iter().map(View::info).collect()
+        let blocked = !self.ready();
+        let info = |v: &View| ViewInfo { blocked: blocked && v.page.is_none(), ..v.info() };
+        lock(&self.state).views.iter().map(info).collect()
     }
 
     fn engine(&self) -> Result<Arc<dyn Engine>, String> {
@@ -204,11 +239,15 @@ impl Views {
 
     /// A new view of `url`, an address of this computer.
     pub fn open(&self, url: &str, session: Option<String>, from: Option<u16>) -> Result<u16, String> {
+        self.open_as(url, session, from, ViewShape::Computer)
+    }
+
+    fn open_as(&self, url: &str, session: Option<String>, from: Option<u16>, shape: ViewShape) -> Result<u16, String> {
         let url = agent_address(url)?;
         self.engine()?;
         let mut state = lock(&self.state);
-        if state.views.len() >= VIEWS {
-            let free = |v: &View| !v.taken && v.looking.is_empty();
+        if state.views.iter().filter(|v| v.served.is_none()).count() >= VIEWS {
+            let free = |v: &View| v.served.is_none() && !v.taken && v.looking.is_empty();
             let at = state.views.iter().position(free).ok_or("too many views are open")?;
             let gone = state.views.remove(at);
             if let (Some(engine), Some(page)) = (&state.engine, gone.page) {
@@ -217,27 +256,33 @@ impl Views {
         }
         state.next = state.next.wrapping_add(1).max(1);
         let no = state.next;
-        state.views.push(View {
-            no,
-            page: None,
-            url,
-            title: String::new(),
-            session,
-            from,
-            taken: false,
-            agent: false,
-            used: Instant::now(),
-            frozen: false,
-            size: SIZE,
-            hand: None,
-            looking: Vec::new(),
-            cast: None,
-            slot: Slot::default(),
-        });
+        let size = if shape == ViewShape::Phone { PHONE } else { SIZE };
+        state.views.push(View { from, shape, size, ..View::new(no, url, session) });
         wake(&mut state, no);
         drop(state);
         self.changed();
         Ok(no)
+    }
+
+    /// A program under Moe serves this page: it is a view from now on, and is opened only when somebody looks (card MOE-1352).
+    pub fn serve(&self, port: u16, url: &str, title: String, session: Option<String>) {
+        let mut state = lock(&self.state);
+        if state.views.iter().filter(|v| v.served.is_some()).count() >= SERVED || state.views.iter().any(|v| v.served == Some(port)) {
+            return;
+        }
+        state.next = state.next.wrapping_add(1).max(1);
+        let no = state.next;
+        state.views.push(View { served: Some(port), title, ..View::new(no, url.into(), session) });
+        drop(state);
+        self.changed();
+    }
+
+    /// Its program is gone.
+    pub fn unserve(&self, port: u16) {
+        let no = lock(&self.state).views.iter().find(|v| v.served == Some(port)).map(|v| v.no);
+        if let Some(no) = no {
+            self.close(no);
+        }
     }
 
     pub fn close(&self, no: u16) -> bool {
@@ -281,6 +326,13 @@ impl Views {
                     engine.go(page, &url);
                 })?;
             }
+            // Who looks says its room again after it, which is what the page of a computer is drawn for.
+            ViewAct::Shape(shape) => self.with(no, |engine, page, view| {
+                view.shape = *shape;
+                view.size = if *shape == ViewShape::Phone { PHONE } else { SIZE };
+                engine.size(page, view.size);
+                recast(engine, page, view);
+            })?,
             ViewAct::Back | ViewAct::Forward | ViewAct::Reload => {
                 let nav = match act {
                     ViewAct::Back => Nav::Back,
@@ -301,7 +353,7 @@ impl Views {
     pub fn command(&self, cmd: &Command) -> Option<Result<Reply, ProtoError>> {
         let done = match cmd {
             Command::ListViews => Ok(()),
-            Command::OpenView { url, session_id } if self.ready() => self.open(url, session_id.clone(), None).map(drop),
+            Command::OpenView { url, session_id, shape } if self.ready() => self.open_as(url, session_id.clone(), None, *shape).map(drop),
             Command::OpenView { .. } => Err("this Moe has no browser engine installed".into()),
             Command::CloseView { view } => {
                 self.close(*view).then_some(()).ok_or_else(|| "there is no such view".into())
@@ -487,7 +539,7 @@ impl Looking {
         }
         let Some(page) = v.page else { return };
         let drives = v.hand == Some(self.id) || (v.hand.is_none() && !v.agent && !v.taken);
-        if let Some(room) = self.room.filter(|_| drives)
+        if let Some(room) = self.room.filter(|_| drives && v.shape == ViewShape::Computer)
             && room != v.size
         {
             v.size = room;

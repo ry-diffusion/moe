@@ -5,6 +5,7 @@ use moe_rune::board::Only;
 use moe_rune::files::Shelf;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::kept;
+use moe_rune::model::{Event, step};
 use rune::{Env, Key, KeyEvent, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -106,21 +107,54 @@ fn a_run_that_fell_is_said_once_the_list_is_there_and_until_it_is_closed() {
     assert!(rt.state.model.notices.is_empty() && rt.state.fell.is_none());
 }
 
-/// Card MOE-1351: a View is a press away in the list of its project, and what it shows is over the board and the documents.
+/// Cards MOE-1351 and MOE-1352: a tab and a result are a press away in the list of their project, over the board and the documents, and the
+/// places come back.
 #[test]
-fn a_view_opens_from_the_list_of_its_project_and_the_places_come_back() {
+fn a_tab_and_a_result_open_from_the_list_of_their_project() {
     let mut rt = opened(|_| ());
     click(&mut rt, &format!("rail-{A}"));
+    click(&mut rt, "view-live-1");
+    assert!(there(&rt, "view-screen") && there(&rt, "view-address"));
+    click(&mut rt, "view-list");
+    assert!(there(&rt, "views-list") && there(&rt, "view-1") && !there(&rt, "view-saved-1"));
+    // The part of the code makes room for the ones under it.
+    rt.update(|s, tx| {
+        for part in ["part-code", "part-results"] {
+            step(&mut s.model, tx.clock(), Event::Fold(part.into()));
+        }
+    });
+    run(&mut rt, 0.5);
     click(&mut rt, "view-saved-1");
     assert!(there(&rt, "view-saved-page") && there(&rt, "picture-open-view-step-0"));
-    click(&mut rt, "go-board");
-    assert!(there(&rt, "board") && !there(&rt, "view-saved-page"));
+    click(&mut rt, "go-inbox");
+    assert!(rt.state.inbox && !there(&rt, "view-saved-page"));
     click(&mut rt, "view-saved-2");
-    assert!(!there(&rt, "board") && there(&rt, "view-saved-page"));
+    assert!(!rt.state.inbox && there(&rt, "view-saved-page"));
     click(&mut rt, "view-list");
-    assert!(there(&rt, "views-list") && !there(&rt, "view-saved-page"));
+    assert!(there(&rt, "results-list") && !there(&rt, "view-saved-page"));
     click(&mut rt, "view-saved-2");
     click(&mut rt, "view-talk");
     assert_eq!(rt.state.model.open.as_deref(), Some("s0"));
     assert!(!rt.state.views.page, "the conversation it was saved in");
+}
+
+/// A new tab asks for its address, says what it does not open, and is looked at when it is there.
+#[test]
+fn a_new_tab_opens_at_the_address_that_is_typed() {
+    let mut rt = opened(|_| ());
+    click(&mut rt, &format!("rail-{A}"));
+    click(&mut rt, "view-new-in");
+    assert!(there(&rt, "view-new-page"));
+    let goes = |rt: &mut Runtime<State>, to: &str| {
+        rt.update(|s, _| {
+            s.views.address.replace_text(to);
+            moe_rune::views::go_new(s);
+        });
+        run(rt, 0.5);
+    };
+    goes(&mut rt, "https://example.com");
+    assert!(rt.state.views.refused && there(&rt, "view-new-page"));
+    goes(&mut rt, "localhost:9000");
+    assert!(there(&rt, "view-screen") && !there(&rt, "view-new-page"));
+    assert_eq!(rt.state.views.open, Some(4));
 }

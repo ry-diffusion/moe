@@ -346,59 +346,64 @@ fn one_project_has_its_parts_in_order_and_nothing_of_another() {
     assert_eq!(s.all()[0].folded(), None);
 }
 
-/// Card MOE-1351: the Views have a part beside the documents: the pages open for this project, then what its agents saved.
+/// Card MOE-1352: the Views of a project are the tabs that are open now, and nothing that was kept.
 #[test]
-fn a_project_has_its_views_with_what_an_agent_uses_now_first() {
+fn a_project_has_its_open_tabs_and_what_was_kept_is_apart() {
     let mut s = seen();
     s.focus = Some("/exemplo/proj-a".into());
-    let under = |s: &Seen| -> Vec<Row> {
+    let under = |s: &Seen, part: &str| -> Vec<Row> {
         let all = s.all().into_iter();
-        let all = all.skip_while(|r| r.key() != PART_VIEWS).skip(1);
+        let all = all.skip_while(|r| r.key() != part).skip(1);
         all.take_while(|r| !matches!(r, Row::Part { .. })).collect()
     };
+    let has = |s: &Seen, part: &str| s.all().iter().any(|r| r.key() == part);
+    assert!(has(&s, PART_VIEWS) && under(&s, PART_VIEWS).is_empty());
     assert!(
-        under(&s).is_empty(),
-        "with nothing in it the part is closed"
+        !has(&s, "part-results"),
+        "with nothing kept there is no part for it"
     );
     s.folds.insert(PART_VIEWS.into(), false);
-    assert_eq!(
-        under(&s),
-        [Row::Nothing {
-            of: PART_VIEWS.into()
-        }]
-    );
+    let none = Row::Nothing {
+        of: PART_VIEWS.into(),
+    };
+    assert_eq!(under(&s, PART_VIEWS), [none]);
     s.folds.clear();
-    let live = |view, of: &str, title: &str| ViewInfo {
+    let live = |view, of: Option<&str>, title: &str| ViewInfo {
         view,
         url: "http://localhost:3000/".into(),
         title: title.into(),
-        session_id: Some(of.into()),
+        session_id: of.map(Into::into),
         driver: ViewDriver::Agent,
         ..ViewInfo::default()
     };
-    // The second is of another project, and the third of no conversation there is.
+    // The second is of another project, the third of a conversation that is gone, and the fourth of none: a tab of the person's.
     s.live = vec![
-        live(1, "s0", ""),
-        live(2, "s8", "Outra"),
-        live(3, "x", "Nada"),
+        live(1, Some("s0"), ""),
+        live(2, Some("s8"), "Outra"),
+        live(3, Some("x"), "Nada"),
+        live(4, None, "Minha"),
     ];
     s.saved = fixture::board::saved_views();
-    let all = under(&s);
-    let keys: Vec<String> = all.iter().map(Row::key).collect();
-    assert_eq!(keys, ["view-live-1", "view-saved-1", "view-saved-2"]);
-    let of = |r: &Row| match r {
-        Row::View {
-            title,
-            works,
-            failed,
-            ..
-        } => (title.clone(), *works, *failed),
-        r => panic!("{r:?}"),
+    let keys = |s: &Seen, part| -> Vec<String> { under(s, part).iter().map(Row::key).collect() };
+    assert_eq!(keys(&s, PART_VIEWS), ["view-live-1", "view-live-4"]);
+    let Row::View { title, works, .. } = &under(&s, PART_VIEWS)[0] else {
+        panic!("a tab")
     };
-    let of: Vec<_> = all.iter().map(of).collect();
-    assert_eq!(of[0], ("http://localhost:3000/".into(), true, false));
-    assert_eq!(of[1], ("Compra com cupom".into(), false, true));
-    assert_eq!(of[2], ("Entrar com a senha errada".into(), false, false));
+    assert_eq!((title.as_str(), *works), ("http://localhost:3000/", true));
+    // A tab that closes is gone at once.
+    s.live.clear();
+    assert!(under(&s, PART_VIEWS).is_empty());
+
+    assert!(
+        under(&s, "part-results").is_empty(),
+        "it opens when asked for"
+    );
+    s.folds.insert("part-results".into(), false);
+    assert_eq!(keys(&s, "part-results"), ["view-saved-1", "view-saved-2"]);
+    let Row::View { title, failed, .. } = &under(&s, "part-results")[0] else {
+        panic!("a result")
+    };
+    assert_eq!((title.as_str(), *failed), ("Compra com cupom", true));
     // Many tests: the ones that failed are in sight, and one line goes to all of them.
     let of = |id, failed| SavedView {
         id,
@@ -406,12 +411,12 @@ fn a_project_has_its_views_with_what_an_agent_uses_now_first() {
         ..SavedView::default()
     };
     s.saved = (0..40).map(|id| of(id, u32::from(id == 39))).collect();
-    let all = under(&s);
-    assert_eq!(all.len(), VIEWS_SHOWN + 1);
-    assert_eq!(all[1].key(), "view-saved-39");
-    let more = Row::AllViews {
+    let all = under(&s, "part-results");
+    assert_eq!(all.len(), RESULTS_SHOWN + 1);
+    assert_eq!(all[0].key(), "view-saved-39");
+    let more = Row::AllResults {
         project: "/exemplo/proj-a".into(),
-        count: 41,
+        count: 40,
     };
     assert_eq!(all.last(), Some(&more));
 }

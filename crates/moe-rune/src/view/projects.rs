@@ -110,8 +110,9 @@ fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
         raised(k, list_row(k, "projects-ways", key, row))
     };
     let to = || of.to_string();
-    let (boss_of, issues_of, files_of, views_of, set_of) = (to(), to(), to(), to(), to());
-    vec![
+    let (boss_of, issues_of, files_of, views_of) = (to(), to(), to(), to());
+    let (kept_of, set_of) = (to(), to());
+    let mut all = vec![
         way("projects-boss", &icons::CHAT_CIRCLE, "projects-boss", words)
             .on_press(move |s: &mut State, tx: &mut Tx| project::open(s, tx.clock(), &boss_of)),
         way(
@@ -136,7 +137,7 @@ fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
         }),
         way(
             "projects-views",
-            &icons::LIST_CHECKS,
+            &icons::GLOBE_SIMPLE,
             "view-title",
             i.t("projects-views-about"),
         )
@@ -155,7 +156,22 @@ fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
             board::set_up(s, tx.clock(), &set_of);
             stays(s, &set_of);
         }),
-    ]
+    ];
+    if !s.model.saved_views().is_empty() {
+        let row = way(
+            "projects-results",
+            &icons::LIST_CHECKS,
+            "results-title",
+            i.t("results-about"),
+        );
+        let row = row.on_press(move |s: &mut State, tx: &mut Tx| {
+            crate::views::results(s, tx.clock());
+            stays(s, &kept_of);
+        });
+        // The settings are the last.
+        all.insert(all.len() - 1, row);
+    }
+    all
 }
 
 /// What opened over the page of the project comes back to it.

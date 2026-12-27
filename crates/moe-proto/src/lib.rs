@@ -45,7 +45,7 @@ mod version;
 pub mod wire;
 
 pub use board::*;
-pub use command::{Command, ViewAct};
+pub use command::{Command, ViewAct, ViewShape};
 pub use envelope::{CommandFrame, Envelope};
 pub use error::{ErrorCode, ProtoError, Reason, RequestId};
 pub use devices::*;

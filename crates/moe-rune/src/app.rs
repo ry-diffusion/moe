@@ -1588,6 +1588,19 @@ pub fn app(state: State) -> App<State> {
                     crate::views::list(s);
                 });
             }),
+            ("view-new", |s| {
+                fixture::talk(s, Scenario::Beside, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::views::list(s);
+                    s.views.fresh = true;
+                });
+            }),
+            ("results", |s| {
+                fixture::talk(s, Scenario::Beside, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::views::results(s, now);
+                });
+            }),
             ("view-saved", |s| {
                 fixture::talk(s, Scenario::Beside, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));

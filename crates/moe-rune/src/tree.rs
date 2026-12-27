@@ -44,8 +44,10 @@ pub enum Part {
     Code,
     /// [`Tool::DOCS`].
     Docs,
-    /// The pages its agents have open, and what they saved of what they tried.
+    /// The pages that are open now, each a tab of its browser.
     Views,
+    /// What the tests and the agents left of what they tried. Only when there is some.
+    Results,
     /// Who works for it, and its other conversations.
     Talks,
 }
@@ -121,8 +123,8 @@ pub enum Row {
         works: bool,
         failed: bool,
     },
-    /// Goes to the page of all the Views of the project.
-    AllViews { project: String, count: usize },
+    /// Goes to the page of all the results of the project.
+    AllResults { project: String, count: usize },
     Section {
         /// `None` for the folders that are no project of the list.
         slot: Option<Slot>,
@@ -247,10 +249,11 @@ impl Row {
                 Part::Code => "part-code".into(),
                 Part::Docs => "part-docs".into(),
                 Part::Views => PART_VIEWS.into(),
+                Part::Results => "part-results".into(),
                 Part::Talks => "part-talks".into(),
             },
             Row::Tool { tool, .. } => format!("{TOOL}{}", tool.slug()),
-            Row::AllViews { .. } => "view-all-of".into(),
+            Row::AllResults { .. } => "view-all-of".into(),
             Row::View { id, .. } => match id {
                 ViewId::Live(no) => format!("view-live-{no}"),
                 ViewId::Saved(id) => format!("view-saved-{id}"),
@@ -270,7 +273,7 @@ impl Row {
             | Row::Nothing { .. }
             | Row::Tool { .. }
             | Row::View { .. }
-            | Row::AllViews { .. } => None,
+            | Row::AllResults { .. } => None,
         }
     }
 }
@@ -394,7 +397,7 @@ pub fn activity(look: &Look) -> HashMap<String, (usize, bool)> {
     all
 }
 
-/// The pages that are open for the conversations of this project.
+/// The pages that are open for the conversations of this project, and the ones that are of none.
 pub fn live_in<'a>(
     live: &'a [ViewInfo],
     sessions: &'a [SessionInfo],
@@ -404,14 +407,11 @@ pub fn live_in<'a>(
     live.iter().filter(move |v| {
         let of = v.session_id.as_ref();
         let of = of.and_then(|id| sessions.iter().find(|s| s.session_id == *id));
-        of.is_some_and(|s| project_of(s, projects) == project)
+        v.session_id.is_none() || of.is_some_and(|s| project_of(s, projects) == project)
     })
 }
 
-/// How many Views are under their name; the others are in the page of all of them.
-pub const VIEWS_SHOWN: usize = 8;
-
-/// What an agent is using now comes first, then what failed.
+/// The tabs that are open now.
 fn views(look: &Look, path: &str) -> Vec<Row> {
     let live = live_in(look.live, look.sessions, look.projects, path).map(|v| Row::View {
         id: ViewId::Live(v.view),
@@ -424,6 +424,14 @@ fn views(look: &Look, path: &str) -> Vec<Row> {
         works: v.driver == ViewDriver::Agent,
         failed: false,
     });
+    live.collect()
+}
+
+/// How many results are under their name; the others are in the page of all of them.
+pub const RESULTS_SHOWN: usize = 8;
+
+/// What failed comes first.
+fn results(look: &Look, path: &str) -> Vec<Row> {
     let (failed, passed): (Vec<_>, Vec<_>) = look.saved.iter().partition(|v| v.failed > 0);
     let saved = failed.into_iter().chain(passed).map(|v| Row::View {
         id: ViewId::Saved(v.id),
@@ -436,12 +444,12 @@ fn views(look: &Look, path: &str) -> Vec<Row> {
         works: false,
         failed: v.failed > 0,
     });
-    let mut all: Vec<Row> = live.chain(saved).collect();
-    // One more line for one more View would be the same room.
-    if all.len() > VIEWS_SHOWN + 1 {
+    let mut all: Vec<Row> = saved.collect();
+    // One more line for one more result would be the same room.
+    if all.len() > RESULTS_SHOWN + 1 {
         let count = all.len();
-        all.truncate(VIEWS_SHOWN);
-        all.push(Row::AllViews {
+        all.truncate(RESULTS_SHOWN);
+        all.push(Row::AllResults {
             project: path.into(),
             count,
         });
@@ -575,7 +583,8 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
             folded: false,
         };
         // Read now and then, and long: it opens when asked for. One with nothing in it takes no room.
-        let shut = part == Part::Docs || part == Part::Views && all.is_empty();
+        let shut =
+            matches!(part, Part::Docs | Part::Results) || part == Part::Views && all.is_empty();
         let is = everything && look.folds.get(&row.key()).copied().unwrap_or(shut);
         if let Row::Part { folded, .. } = &mut row {
             *folded = is;
@@ -635,6 +644,10 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
             });
         }
         out.extend(all.iter().cloned());
+    }
+    let results = results(look, path);
+    if everything && !results.is_empty() && part(&mut out, Part::Results) {
+        out.extend(results);
     }
     // The last, because it is the one that grows.
     let some = !sessions.is_empty() || !workers.is_empty();

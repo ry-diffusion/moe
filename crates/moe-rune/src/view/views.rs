@@ -4,9 +4,10 @@ use moe_engine::wire::{Input, Size};
 use moe_kit::beside as look;
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::containers::{ListRow, empty, list_row};
+use moe_kit::controls::tabs;
 use moe_kit::icons;
 use moe_kit::{TOUCH_SLOP, Width, bar_h, width};
-use moe_proto::{Command, SavedView, ViewAct, ViewDriver, ViewInfo};
+use moe_proto::{Command, SavedView, ViewAct, ViewDriver, ViewInfo, ViewShape};
 use rune::{El, Icon, Key, Phase, PointerKind, SurfaceFit, Tx, col, el};
 use rune_kit::{IconButton, Kit, TextInput};
 
@@ -25,6 +26,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let inside = match (s.views.info(), &s.views.saved) {
         (Some(view), _) => one(s, k, view),
         (_, Some(view)) => saved(s, k, view),
+        _ if s.views.fresh => fresh(s, k),
+        _ if s.views.results => results(s, k),
         _ => list(s, k),
     };
     let body = col()
@@ -66,9 +69,9 @@ fn about(s: &State, view: &ViewInfo) -> String {
 fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
     let i = &s.i18n;
     let all = IconButton::new(&icons::COLUMNS)
-        .label(i.t("view-all"))
+        .label(i.t("results-all"))
         .on_press(|s: &mut State| s.views.saved = None);
-    let all = quiet_icon(k, "view-list", all).help(i.t("view-all"));
+    let all = quiet_icon(k, "view-list", all).help(i.t("results-all"));
     let of = view.session_id.clone();
     let talk = small(k, "view-talk", i.t("view-open-talk"), |b| {
         b.on_press(move |s: &mut State, tx: &mut Tx| {
@@ -91,21 +94,75 @@ fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
     look::scrolls("view-saved-page", inside)
 }
 
-/// Of the project of the list, or of all of them when it is of all.
+/// The tabs that are open now: of the project of the list, or of all of them when it is of all.
 fn list(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
-    let title = look::part(k, i.t("view-title"), None);
+    let plus = IconButton::new(&icons::PLUS)
+        .label(i.t("view-new"))
+        .on_press(|s: &mut State, tx: &mut Tx| act::new(s, tx));
+    let plus = quiet_icon(k, "view-new", plus).help(i.t("view-new"));
+    let title = look::part(k, i.t("view-title"), Some(plus));
     let m = &s.model;
     let live: Vec<&ViewInfo> = match m.focused() {
         Some(of) => live_in(&s.views.list, m.listed(), m.grouped(), of).collect(),
         None => s.views.list.iter().collect(),
     };
-    let saved = m.saved_views();
-    if live.is_empty() && saved.is_empty() {
+    if live.is_empty() {
         let none = empty(k, "views-none", &icons::LAPTOP, i.t("view-none"), None);
         return col().w_full().child(title).child(none);
     }
-    let kept = saved.iter().map(|view| {
+    let rows = live.into_iter().map(|view| {
+        let no = view.view;
+        let row_of = ListRow {
+            title: name(s, view),
+            detail: Some(about(s, view)),
+            ..ListRow::default()
+        };
+        let row_of = list_row(k, "views", &format!("view-{no}"), row_of)
+            .on_press(move |s: &mut State| s.views.open = Some(no));
+        look::small_view(k, s.views.thumbs.get(&no), row_of)
+    });
+    let rows = rows.collect();
+    let all = col().w_full().child(title).child(look::lines(rows));
+    look::scrolls("views-list", all)
+}
+
+/// A new tab before it has an address.
+fn fresh(s: &State, k: &Kit) -> El {
+    let i = &s.i18n;
+    let all = IconButton::new(&icons::COLUMNS)
+        .label(i.t("view-all"))
+        .on_press(|s: &mut State| s.views.fresh = false);
+    let all = quiet_icon(k, "view-list", all).help(i.t("view-all"));
+    let address = TextInput::new(&s.views.address)
+        .label(i.t("web-address"))
+        .placeholder("localhost:3000")
+        .width(None)
+        .plain()
+        .on_edit(|s: &mut State| {
+            s.views.refused = false;
+            &mut s.views.address
+        })
+        .on_submit(|s: &mut State, _: &mut Tx| act::go_new(s));
+    let address = address.build(k).key("view-new-address");
+    let address = look::typed(k, "view-new-box".into(), address);
+    let said = match &s.views.trouble {
+        Some(_) => i.t("view-no-engine"),
+        None if s.views.refused => i.t("view-refused"),
+        None => i.t("view-new-hint"),
+    };
+    let shapes = (width(k) != Width::Compact).then(|| shapes(s, k, s.views.phone));
+    let bar = [Some(all), Some(address), shapes].into_iter().flatten();
+    let bar = look::bar("view-new-bar", bar.collect());
+    let inside = col().w_full().child(bar).child(look::hint(k, said));
+    look::scrolls("view-new-page", inside)
+}
+
+/// What the tests and the agents of the project left.
+fn results(s: &State, k: &Kit) -> El {
+    let (i, m) = (&s.i18n, &s.model);
+    let title = look::part(k, i.t("results-title"), None);
+    let rows = m.saved_views().iter().map(|view| {
         let id = ViewId::Saved(view.id);
         let talk = m.session(&view.session_id).map(|t| t.title.clone());
         let ran = view.ran.then(|| i.t("view-ran"));
@@ -124,20 +181,17 @@ fn list(s: &State, k: &Kit) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| act::show(s, tx.clock(), id));
         look::small_view(k, first, row_of)
     });
-    let rows = live.into_iter().map(|view| {
-        let no = view.view;
-        let row_of = ListRow {
-            title: name(s, view),
-            detail: Some(about(s, view)),
-            ..ListRow::default()
-        };
-        let row_of = list_row(k, "views", &format!("view-{no}"), row_of)
-            .on_press(move |s: &mut State| s.views.open = Some(no));
-        look::small_view(k, s.views.thumbs.get(&no), row_of)
-    });
-    let rows = rows.chain(kept).collect();
+    let rows = rows.collect();
     let all = col().w_full().child(title).child(look::lines(rows));
-    look::scrolls("views-list", all)
+    look::scrolls("results-list", all)
+}
+
+/// As what device a tab is seen.
+fn shapes(s: &State, k: &Kit, phone: bool) -> El {
+    let labels = ["view-computer", "view-phone"].map(|key| s.i18n.t(key));
+    tabs(k, "view-shape", &labels, usize::from(phone), |s, n, _| {
+        act::shape(s, n == 1)
+    })
 }
 
 fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
@@ -198,8 +252,10 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
             b.on_press(|s: &mut State, _: &mut Tx| act::act(s, ViewAct::Give))
         })
     });
+    let shapes = shapes(s, k, view.shape == ViewShape::Phone);
     // A phone has no room for all of it in one line.
     let bars = if width(k) == Width::Compact {
+        // Its own room is the one of a phone already.
         moves.push(look::space());
         moves.extend(give);
         vec![
@@ -210,6 +266,7 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
         let mut all = vec![list];
         all.extend(moves);
         all.push(address);
+        all.push(shapes);
         all.extend(give);
         all.push(close);
         vec![look::bar("view-bar", all)]
@@ -224,8 +281,13 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
             // Until the first picture of now comes, the last one there was.
             let now = s.views.shown.as_ref().filter(|p| p.view == no);
             let last = now.map(|p| &p.image).or(s.views.thumbs.get(&no));
+            let said = if view.blocked {
+                "view-no-engine"
+            } else {
+                "view-waiting"
+            };
             let waits = last.is_none();
-            look::live(last).children(waits.then(|| look::hint(k, i.t("view-waiting"))))
+            look::live(last).children(waits.then(|| look::hint(k, i.t(said))))
         }
     };
     let page = look::framed_page(touched(picture.label(name(s, view))));

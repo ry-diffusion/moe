@@ -121,6 +121,8 @@ const EVERY_WAY: &[&str] = &[
     "view-live",
     "project-views",
     "view-saved",
+    "view-new",
+    "results",
     "plugin",
     "plugin-menu",
     "browser",
@@ -397,7 +399,17 @@ fn every_state_is_drawn(of: &str) {
         (
             "project-views",
             "3",
-            "part-views + view-saved-1 + Entrar com a senha errada",
+            "part-views + view-new-in + view-live-1 + view-new + Loja: vitrine",
+        ),
+        (
+            "view-new",
+            "3",
+            "view-new-page + view-new-address + localhost:3000",
+        ),
+        (
+            "results",
+            "3",
+            "results-list + view-saved-1 + Entrar com a senha errada",
         ),
         (
             "view-saved",

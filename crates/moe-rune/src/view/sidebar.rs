@@ -518,7 +518,7 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
         match line {
             Row::Tool { tool, .. } => shows_tool(s, *tool),
             Row::View { id, .. } => shows_view(s, *id),
-            Row::AllViews { .. } => s.views.page && !s.views.inside(),
+            Row::AllResults { .. } => s.views.page && s.views.results && !s.views.inside(),
             _ => false,
         },
     );
@@ -676,10 +676,18 @@ fn draw(
                 Part::Code => "side-code",
                 Part::Docs => "side-docs",
                 Part::Views => "view-title",
+                Part::Results => "results-title",
                 Part::Talks => "side-talks",
             };
             if *part == Part::Talks {
                 end.extend(new_in(s, k, project));
+            }
+            if *part == Part::Views {
+                let plus = IconButton::new(&icons::PLUS)
+                    .label(i.t("view-new"))
+                    .on_press(|s: &mut State, tx: &mut Tx| views::new(s, tx));
+                let plus = quiet_icon(k, "view-new-in", plus).size(GLYPH_MD, GLYPH_MD);
+                end.push(plus.focus_group_item(false).help(i.t("view-new")));
             }
             TreeRow::new(Of::Section, i.t(words))
         }
@@ -712,7 +720,7 @@ fn draw(
                 ..TreeRow::new(Of::Place(icon), title.clone())
             }
         }
-        Row::AllViews { count, .. } => {
+        Row::AllResults { count, .. } => {
             let words = i.ta("view-all-of", &[("n", (*count).into())]);
             TreeRow::new(Of::More, words)
         }
@@ -929,9 +937,9 @@ fn wired(e: El, line: &Row, key: String) -> El {
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
         return e.on_press(move |s: &mut State, tx: &mut Tx| views::show(s, tx.clock(), id));
     }
-    if let Row::AllViews { .. } = line {
+    if let Row::AllResults { .. } = line {
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
-        return e.on_press(|s: &mut State, tx: &mut Tx| views::all(s, tx.clock()));
+        return e.on_press(|s: &mut State, tx: &mut Tx| views::results(s, tx.clock()));
     }
     if let Row::Part { .. } = line {
         let of = key.clone();

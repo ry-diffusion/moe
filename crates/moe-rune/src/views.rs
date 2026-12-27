@@ -8,13 +8,15 @@ use std::sync::Arc;
 use moe_engine::wire::{Input, PICTURE_HEADER, PICTURE_MOST, Size, VIEW_KIND, Viewer};
 use moe_proto::client::{Client, Link};
 use moe_proto::mux::{ClientMux, Out};
-use moe_proto::{Command, Envelope, Event, Reply, RequestId, SavedView, ViewAct, ViewInfo};
-use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Waker};
+use moe_proto::{
+    Command, Envelope, Event, Reply, RequestId, SavedView, ViewAct, ViewInfo, ViewShape,
+};
+use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Tx, Waker};
 
 use crate::app::State;
 use crate::model::{Event as Act, Read};
 use crate::talk::Picture as Shown;
-use crate::tree::ViewId;
+use crate::tree::{ViewId, project_of};
 
 /// Credit for a few pictures, so that one never waits for the answer of each piece of it.
 const WINDOW: u32 = 1 << 20;
@@ -39,8 +41,17 @@ pub struct Views {
     pub page: bool,
     /// The one looked at there.
     pub open: Option<u16>,
-    /// Or one an agent saved.
+    /// The page is of the results that were kept, and not of the tabs; and the one that is looked at.
+    pub results: bool,
     pub saved: Option<SavedView>,
+    /// A new tab waits for its address.
+    pub fresh: bool,
+    /// It opens as a phone: what was chosen last.
+    pub phone: bool,
+    /// The answer that opens it, and the tabs there were before.
+    opens: Option<(RequestId, Vec<u16>)>,
+    /// The Host could not open it, and what it said.
+    pub trouble: Option<String>,
     /// The last picture of each view that was looked at, for the list.
     pub thumbs: HashMap<u16, Image>,
     pub shown: Option<Picture>,
@@ -107,7 +118,16 @@ impl Views {
         match &env.event {
             Event::ViewsChanged { views } => self.lists(views.clone()),
             Event::Reply { id, reply } => match reply {
-                Reply::Views(all) => self.lists(all.views.clone()),
+                Reply::Views(all) => {
+                    self.lists(all.views.clone());
+                    // The tab that was asked for is the one that was not there.
+                    if let Some((_, had)) = self.opens.take_if(|o| o.0 == *id)
+                        && let Some(new) = all.views.iter().find(|v| !had.contains(&v.view))
+                    {
+                        (self.open, self.fresh) = (Some(new.view), false);
+                        self.address.text.clear();
+                    }
+                }
                 Reply::StreamOpened(o) if Some(*id) == self.asked => {
                     self.asked = None;
                     self.stream = Some(o.stream);
@@ -115,6 +135,12 @@ impl Views {
                 }
                 _ => {}
             },
+            Event::Error {
+                id: Some(id),
+                error,
+            } if self.opens.as_ref().is_some_and(|o| o.0 == *id) => {
+                (self.opens, self.trouble) = (None, Some(error.message.clone()));
+            }
             // Refused: it is not asked again until another view is looked at.
             Event::Error { id: Some(id), .. } if Some(*id) == self.asked => self.asked = None,
             Event::StreamClosed { stream, .. } if Some(*stream) == self.stream => {
@@ -237,6 +263,11 @@ impl Views {
     }
 
     /// One picture is decoded at a time, and the one before it is let go of when the next is ready, so that memory does not grow.
+    /// For the made-up Host: this picture of a view is here.
+    pub(crate) fn came(&mut self, view: u16, picture: Vec<u8>, page: (u16, u16)) {
+        (self.of, self.next) = (Some(view), Some((picture, page)));
+    }
+
     fn decode(&mut self, decoder: Option<&ImageCache>) -> bool {
         let Some(decoder) = decoder else { return false };
         let mut changed = false;
@@ -295,7 +326,7 @@ impl Views {
 
     /// One of them is looked at, and not the list.
     pub(crate) fn inside(&self) -> bool {
-        self.open.is_some() || self.saved.is_some()
+        self.open.is_some() || self.saved.is_some() || self.fresh
     }
 
     pub(crate) fn info(&self) -> Option<&ViewInfo> {
@@ -303,19 +334,73 @@ impl Views {
     }
 }
 
-/// Shows the list of them.
-pub(crate) fn list(s: &mut State) {
-    (s.views.page, s.views.open, s.views.saved) = (true, None, None);
+pub(crate) fn shape_of(phone: bool) -> ViewShape {
+    if phone {
+        ViewShape::Phone
+    } else {
+        ViewShape::Computer
+    }
 }
 
-/// The list, from anywhere: over whatever is on screen.
-pub(crate) fn all(s: &mut State, now: f64) {
+/// Shows the tab that is looked at as a phone or as a computer, and the next one opens like it.
+pub(crate) fn shape(s: &mut State, phone: bool) {
+    s.views.phone = phone;
+    if s.views.open.is_some() {
+        act(s, ViewAct::Shape(shape_of(phone)));
+        // The page of a computer is drawn for this room, which has to be said again.
+        s.views.said = None;
+    }
+}
+
+/// Shows the tabs that are open.
+pub(crate) fn list(s: &mut State) {
+    let v = &mut s.views;
+    (v.page, v.results, v.open, v.saved, v.fresh) = (true, false, None, None, false);
+}
+
+/// Shows all the results, from anywhere: over whatever is on screen.
+pub(crate) fn results(s: &mut State, now: f64) {
     open(s, now, None, None);
+    s.views.results = true;
+}
+
+/// A new tab, which waits for its address.
+pub(crate) fn new(s: &mut State, tx: &mut Tx) {
+    open(s, tx.clock(), None, None);
+    let v = &mut s.views;
+    (v.fresh, v.refused, v.trouble) = (true, false, None);
+    v.address.text.clear();
+    tx.focus_when_shown("view-new-address", false);
+}
+
+/// Opens the new tab at this address, for the conversation of the project that is on screen, or for its orchestrator.
+pub fn go_new(s: &mut State) {
+    let Ok(url) = moe_core::web::agent_address(&s.views.address.text) else {
+        s.views.refused = true;
+        return;
+    };
+    let of = s.model.focused().map(String::from);
+    let session_id = of.and_then(|of| {
+        let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
+        let open = open.filter(|i| project_of(i, s.model.grouped()) == of);
+        let one = open.or_else(|| crate::project::orchestrator(s, &of));
+        one.map(|i| i.session_id.clone())
+    });
+    s.views.trouble = None;
+    if let Some(client) = s.client.0.as_mut() {
+        let id = client.send(Command::OpenView {
+            url,
+            session_id,
+            shape: shape_of(s.views.phone),
+        });
+        let had = s.views.list.iter().map(|v| v.view).collect();
+        s.views.opens = Some((id, had));
+    }
 }
 
 /// The pictures of what is on screen: of each step of the one that is open, or one of each at the top of the list.
 fn pictures(s: &mut State, now: f64) -> bool {
-    if !s.views.page || s.views.open.is_some() {
+    if !s.views.page || !s.views.results {
         return false;
     }
     let all: Vec<String> = match &s.views.saved {
@@ -354,7 +439,9 @@ pub(crate) fn open(s: &mut State, now: f64, open: Option<u16>, saved: Option<Sav
     if !s.views.page {
         (s.inbox, s.home, s.list, s.files.shelf) = (false, false, false, None);
     }
-    (s.views.page, s.views.open, s.views.saved) = (true, open, saved);
+    let v = &mut s.views;
+    v.results = saved.is_some();
+    (v.page, v.open, v.saved, v.fresh) = (true, open, saved, false);
     if let Some(read) = read {
         s.send(now, Act::Again(read));
     }
@@ -363,7 +450,8 @@ pub(crate) fn open(s: &mut State, now: f64, open: Option<u16>, saved: Option<Sav
 /// From one back to the list of them, and from the list away. Whether there was anything to leave.
 pub(crate) fn leave(s: &mut State) -> bool {
     let v = &mut s.views;
-    let one = v.page && (v.open.take().is_some() | v.saved.take().is_some());
+    let fresh = std::mem::take(&mut v.fresh);
+    let one = v.page && (v.open.take().is_some() | v.saved.take().is_some() | fresh);
     one || std::mem::take(&mut v.page)
 }
 

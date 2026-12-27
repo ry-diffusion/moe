@@ -86,7 +86,10 @@ pub fn of_host(handle: &moe_host::actor::HostHandle) -> Roots {
             let session = if let moe_host::resources::Owner::Term(sid, _) = owner { sessions.get(&sid).cloned() } else { None };
             Root { pid, session }
         });
-        ours.chain(tabs).chain(streams(table)).collect()
+        // A run of `run_task` is a process of its own, under nobody.
+        let runs = moe_host::run_task::tracked().into_iter().filter(|r| !r.state.ended());
+        let runs = runs.filter_map(|r| Some(Root { pid: r.pid?, session: r.session }));
+        ours.chain(tabs).chain(runs).chain(streams(table)).collect()
     })
 }
 

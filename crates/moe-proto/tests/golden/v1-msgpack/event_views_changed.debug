@@ -15,6 +15,8 @@ Envelope {
                 ),
                 from: None,
                 driver: Agent,
+                shape: Computer,
+                blocked: false,
             },
         ],
     },

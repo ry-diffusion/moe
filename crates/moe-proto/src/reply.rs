@@ -732,6 +732,11 @@ pub struct ViewInfo {
     pub from: Option<u16>,
     #[serde(default)]
     pub driver: ViewDriver,
+    #[serde(default, skip_serializing_if = "crate::ViewShape::is_computer")]
+    pub shape: crate::ViewShape,
+    /// It cannot be opened: the computer has no browser engine.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocked: bool,
 }
 
 /// `OpenStream`.

@@ -141,6 +141,7 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
     if let Ok(remote) = &remote {
         remote.set_views(views.clone());
     }
+    crate::served::watch(&views, ports::Ports::announced(ports::of_host(&handle)));
     #[cfg(unix)]
     let local = remote
         .clone()
