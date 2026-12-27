@@ -7,7 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::edit::{Place, SessionEdit};
 use crate::host::{Change, Host};
+use crate::session::PendingMessage;
 use crate::settings::Settings;
 
 /// What the launch asks the system about each session, off the actor.
@@ -146,8 +148,14 @@ impl Host {
         let commands = std::mem::take(&mut tick.commands);
         for c in commands {
             match c {
-                moe_plugins::Command::Send { session, .. } if !self.plugin_send_ok(session) => {
-                    tracing::warn!(session, "plugin send dropped: no such idle session");
+                moe_plugins::Command::Send { session, .. } if self.session(session).is_none() => {
+                    tracing::warn!(session, "plugin send dropped: no such session");
+                }
+                // The person pressed a button for it: with the agent at work it waits its turn, as what they write does.
+                moe_plugins::Command::Send { session, text } if !self.plugin_send_ok(session) => {
+                    let message = PendingMessage::new(text, vec![], None);
+                    self.edit(session, SessionEdit::Enqueue { message, place: Place::Back });
+                    self.persist_pending();
                 }
                 moe_plugins::Command::Send { session, text } => self.send_prompt(session, text, vec![], vec![], None),
                 other => tick.commands.push(other),

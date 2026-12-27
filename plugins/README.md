@@ -7,6 +7,7 @@ plugins/
 ├── sdk/            @moe/plugin-sdk: typed API, `moe-plugin` CLI, project template
 ├── backboard/      built-in: Backboard sync (MCP, kanban cards <-> tasks, "now" panel); optional ~/Library/Application Support/Moe/backboard.json maps projects to boards
 ├── scm/            built-in: the repo's PRs/MRs and CI runs, GitHub (gh) or GitLab (glab) picked from the remote; for a self-hosted forge add `open:https://your.host/` to its `plugin.json`
+├── guard/          built-in, off: says when a turn turned a test off, removed checks, added a dependency or spread over too many files (idea of gustavofvs)
 └── stats-band/     example: a status band with the session's numbers
 ```
 
@@ -28,6 +29,8 @@ export default definePlugin({
   },
 });
 ```
+
+A band is over every conversation. Name it `session:${session.id}` and it is only over that one.
 
 Every call that leaves the sandbox needs a permission in `plugin.json`:
 

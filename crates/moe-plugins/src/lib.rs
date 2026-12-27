@@ -1196,7 +1196,7 @@ mod tests {
     #[test]
     fn bundled_manifests_declare_a_compatible_api() {
         let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-        for name in ["backboard", "scm", "stats-band", "sdk/templates/basic"] {
+        for name in ["backboard", "guard", "scm", "stats-band", "sdk/templates/basic"] {
             let m = parse_manifest(&std::fs::read_to_string(plugins.join(name).join("plugin.json")).unwrap(), true, None).unwrap();
             api_compatible(m.api.as_deref().unwrap_or_else(|| panic!("{name} has no api")), HOST_API).unwrap();
         }
@@ -1571,6 +1571,56 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the plugin never re-rendered in pt-BR after set_lang");
+    }
+
+    /// The guard in a real repository (card MOE-1371): only what the turn itself did is told, over the conversation it was done in.
+    #[test]
+    #[cfg(unix)]
+    fn the_guard_tells_what_a_turn_did_to_the_tests() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/plugins"));
+        if !dir.join("guard.wasm").is_file() {
+            return;
+        }
+        let repo = moe_tmp::TempPath::new("moe-guard", "");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let set = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            assert!(std::process::Command::new("/usr/bin/git").current_dir(&repo).args(set).args(args).status().unwrap().success(), "{args:?}");
+        };
+        let write = |name: &str, text: &str| std::fs::write(repo.join(name), text).unwrap();
+        git(&["init", "-q"]);
+        write("a.rs", "#[test]\nfn a() {}\n");
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "start"]);
+        write("before.rs", "#[ignore]\n");
+        let on = BTreeMap::from([("guard".to_string(), true), ("backboard".to_string(), false), ("scm".to_string(), false)]);
+        let host = Host::start(dir, Path::new("/nonexistent"), &on, &BTreeMap::new(), "en");
+        assert!(host.wait_ready(Duration::from_secs(600)));
+        let session = || wit::Session { id: 7, title: "t".into(), project: "p".into(), cwd: repo.display().to_string(), agent: "claude".into(), branch: None, acp_id: None, usage: wit::Usage { cost_usd: None, tokens: 0, turns: 1, agent_secs: 1, context: 0. }, last_message: None };
+        let key = ("guard".to_string(), "session:7".to_string());
+        // Each event is asked of it alone, and answered when it ended.
+        let tell = |event| {
+            let (tx, rx) = mpsc::channel();
+            host.tx.send(Msg::Emit { event: Arc::new(event), only: Some("guard".into()), done: Some(tx) }).unwrap();
+            rx.recv_timeout(Duration::from_secs(120)).unwrap()
+        };
+        let says = || host.shared.lock().unwrap().bands.get(&key).and_then(|b| b.notice.as_ref().map(|n| n.text.clone()));
+        let end = || wit::Event::TurnEnd(wit::TurnEnd { session: session(), decision: wit::Decision::Off, detail: None });
+        tell(wit::Event::SessionStart(session()));
+        tell(end());
+        assert_eq!(says(), None, "nothing changed");
+        write("a.rs", "#[test]\n#[ignore]\nfn a() {}\n");
+        git(&["commit", "-q", "-m", "off", "a.rs"]);
+        write("Cargo.toml", "[dependencies]\nregex = \"1\"\n");
+        tell(end());
+        assert_eq!(says().as_deref(), Some("check turned off in a.rs (#[ignore]) and 1 more"), "a commit and a file git does not know yet; not what was there before");
+        let press = |action: &str| wit::Event::Action(wit::ActionEvent { action: action.into(), session: Some(session()) });
+        tell(press("fix"));
+        let text = host.take_commands().into_iter().find_map(|c| if let Command::Send { session: 7, text } = c { Some(text) } else { None }).expect("the agent is asked");
+        assert!(text.contains("a.rs (#[ignore])") && text.contains("new dependency: regex (Cargo.toml)") && !text.contains("before.rs"), "{text}");
+        assert_eq!(says(), None);
+        tell(end());
+        assert_eq!(says(), None, "said once");
     }
 
     #[test]

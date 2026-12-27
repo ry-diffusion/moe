@@ -1,0 +1,17 @@
+{
+  "name": "moe-plugin-guard",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "description": "Says when a turn turned tests off, removed checks, added dependencies or spread too far.",
+  "scripts": {
+    "build": "moe-plugin build",
+    "install-plugin": "moe-plugin install",
+    "check": "tsc -p tsconfig.json",
+    "test": "node logic.test.mjs"
+  },
+  "dependencies": {
+    "@moe/plugin-sdk": "*"
+  }
+}

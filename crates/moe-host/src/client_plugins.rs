@@ -22,12 +22,20 @@ pub(crate) async fn plugin_command(h: &HostHandle, cmd: &Command) -> Answer {
             on(h, move |h| {
                 let sid = session_id.map(|k| h.sid(&k)).transpose()?;
                 let agent_band = sid.and_then(|id| h.session(id)).and_then(|s| s.t.above_prompt.as_deref()).map(Value::to_string);
+                // Only a window on this computer asks (`policy.rs`), so what it asks about is what the person has open.
+                // shortcut: two windows on two conversations tell each in turn; keep one per client when Moe has more than one window.
+                if sid.is_some() && sid != h.plugin_focus {
+                    h.plugin_focus = sid;
+                    if let Some(s) = sid.and_then(|id| h.session(id)) {
+                        h.plugins.emit(moe_plugins::wit::Event::Focus(wit_session(s)));
+                    }
+                }
                 let sh = h.plugins.shared.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut busy: Vec<String> = sh.busy.iter().cloned().collect();
                 busy.sort();
                 Ok(PluginUi {
                     revision: sh.version,
-                    bands: sh.bands.iter().map(|((p, id), b)| band(p, id, b)).collect(),
+                    bands: sh.bands.iter().filter(|((_, id), _)| is_of(id, sid)).map(|((p, id), b)| band(p, id, b)).collect(),
                     panels: sh.panels.iter().map(|((p, id), x)| panel(p, id, x)).collect(),
                     views: sh.views.iter().map(|((p, id), v)| info(p, id, v)).collect(),
                     busy,
@@ -57,7 +65,7 @@ pub(crate) async fn plugin_command(h: &HostHandle, cmd: &Command) -> Answer {
                     if !sh.plugins.iter().any(|m| m.name == plugin && m.enabled && m.error.is_none()) {
                         return Err(stopped());
                     }
-                    if !drawn(&sh, &plugin).contains(&action) {
+                    if !drawn(&sh, &plugin, sid).contains(&action) {
                         return Err(gone());
                     }
                 }
@@ -108,13 +116,18 @@ fn has_press(node: &Value, plugin: &str, handle: u64) -> bool {
     }
 }
 
+/// Whether a band is drawn in this conversation: one named `session:<id>` is of that one only.
+fn is_of(band: &str, sid: Option<u64>) -> bool {
+    band.strip_prefix("session:").is_none_or(|of| sid.is_some_and(|s| of == s.to_string()))
+}
+
 /// Every action `plugin` has on the screen; a disabled button has none.
-fn drawn(sh: &Shared, plugin: &str) -> Vec<String> {
+fn drawn(sh: &Shared, plugin: &str, sid: Option<u64>) -> Vec<String> {
     fn press(out: &mut Vec<String>, v: &[wit::ViewButton]) {
         out.extend(v.iter().filter(|b| !b.disabled).map(|b| b.action.clone()));
     }
     let mut out = vec![];
-    for (_, b) in sh.bands.iter().filter(|((p, _), _)| p == plugin) {
+    for (_, b) in sh.bands.iter().filter(|((p, id), _)| p == plugin && is_of(id, sid)) {
         out.extend(b.chips.iter().map(|c| c.action.clone()));
         out.extend(b.buttons.iter().chain(b.notice.iter().flat_map(|n| &n.buttons)).map(|b| b.action.clone()));
     }

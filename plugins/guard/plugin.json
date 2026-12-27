@@ -1,0 +1,13 @@
+{
+  "name": "guard",
+  "icon": "shield",
+  "version": "0.1.0",
+  "api": "^0.1",
+  "description": "Says when a turn turned a test off, removed checks, added a dependency or spread over too many files, with a button that asks the agent to put it right. Idea by gustavofvs.",
+  "permissions": [
+    "ui",
+    "send",
+    "exec:/usr/bin/git"
+  ],
+  "enabled_by_default": false
+}

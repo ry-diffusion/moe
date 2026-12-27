@@ -230,6 +230,8 @@ pub struct Host {
     // ---- plugins and permissions (card #449, stage 3) ----
     /// The plugin host (wasm components on their own thread, ADR 0005).
     pub plugins: moe_plugins::Host,
+    /// The conversation the plugins were last told is open.
+    pub plugin_focus: Option<u64>,
     /// Plugin name → on/off over the plugin's default, and what the user approved when enabling it (ADR 0015).
     pub plugin_overrides: BTreeMap<String, bool>,
     pub plugin_approved: BTreeMap<String, Vec<String>>,
@@ -410,6 +412,7 @@ impl Host {
             meter: Arc::default(),
             blast_radius: Arc::new(true.into()),
             plugins,
+            plugin_focus: None,
             plugin_overrides: BTreeMap::new(),
             plugin_approved: BTreeMap::new(),
             plugin_version: 0,

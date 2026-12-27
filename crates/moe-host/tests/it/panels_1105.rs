@@ -621,6 +621,10 @@ fn what_plugins_draw_is_read_and_only_that_can_be_pressed() {
         {
             let mut sh = h.plugins.shared.lock().unwrap();
             sh.bands.insert((s("deploys"), s("b")), band);
+            for x in &h.sessions {
+                let only = wit::Band { chips: vec![wit::Chip { label: x.key.clone(), on: true, action: format!("of-{}", x.key) }], buttons: vec![], metrics: vec![], notice: None };
+                sh.bands.insert((s("deploys"), format!("session:{}", x.id)), only);
+            }
             sh.views.insert((s("deploys"), s("v")), view);
             sh.plugins.push(moe_plugins::Manifest { name: s("deploys"), version: s("1.0.0"), description: String::new(), permissions: vec![s("ui")], every: 0, api: None, icon: None, builtin: true, dir: None, enabled: true, error: None });
         }
@@ -630,6 +634,8 @@ fn what_plugins_draw_is_read_and_only_that_can_be_pressed() {
     match r.ask(Command::GetPluginUi { session_id: Some(key.clone()) }) {
         Ok(Reply::PluginUi(u)) => {
             assert_eq!((u.bands[0].chips[0].action.as_str(), u.bands[0].metrics[0].label.as_str(), u.views[0].title.as_str()), ("lite", "cost", "Deploys"));
+            // The one of this conversation is here, and the one of another is not.
+            assert_eq!(u.bands[1..].iter().map(|b| b.chips[0].label.as_str()).collect::<Vec<_>>(), [key.as_str()]);
             let tree: serde_json::Value = serde_json::from_str(&u.agent_band.unwrap()).unwrap();
             assert_eq!(tree["children"][0]["press"]["handle"], 7);
         }
@@ -645,6 +651,9 @@ fn what_plugins_draw_is_read_and_only_that_can_be_pressed() {
     let act = |plugin: &str, action: &str| Command::RunPluginAction { session_id: Some(s("1105-plug-1")), plugin: s(plugin), action: s(action) };
     r.refused(act("deploys", "delete-everything"), ErrorCode::Conflict, Reason::PluginActionGone);
     r.refused(act("deploys", "off"), ErrorCode::Conflict, Reason::PluginActionGone);
+    r.refused(act("deploys", "of-1105-plug-2"), ErrorCode::Conflict, Reason::PluginActionGone);
+    let (id, told) = r.host(|h| (h.sessions.iter().find(|x| x.key == "1105-plug-1").unwrap().id, h.plugin_focus));
+    assert_eq!(told, Some(id), "the plugins were told what is open");
     r.refused(act("nobody", "lite"), ErrorCode::NotAvailable, Reason::PluginStopped);
     // On the screen, but its worker is not there: the press says so instead of nothing.
     r.refused(act("deploys", "lite"), ErrorCode::NotAvailable, Reason::PluginStopped);
