@@ -103,7 +103,7 @@ fn the_rows_say_the_time_the_limit_the_model_the_failure_and_the_name() {
         "2m",
         "18m",
         "Sonnet 5",
-        "Eu",
+        "Convidado",
         &moe_core::sleep::clock(limit, None),
     ] {
         assert!(said(words), "{words} is not on the screen");

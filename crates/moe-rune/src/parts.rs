@@ -110,6 +110,11 @@ const OTHERS: &[Part] = &[
     // The manager.
     Part::new("doubt-no"),
     Part::new("doubt-yes"),
+    Part::new("share-no"),
+    Part::new("share-yes"),
+    Part::new("share-join"),
+    Part::new("share-copy"),
+    Part::new("share-end"),
     Part::new("use-measure"),
     Part::new("dry-run-retry"),
     // An action of the registry in another place.

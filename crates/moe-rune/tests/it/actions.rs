@@ -490,7 +490,7 @@ fn the_shortcut_opens_the_search_at_once_and_the_keyboard_does_the_rest() {
     press(&mut rt, Key::Up);
     press(&mut rt, Key::Up);
     // Around the end, over nothing that is off.
-    assert_eq!(listed(&rt).1.as_deref(), Some("help"));
+    assert_eq!(listed(&rt).1.as_deref(), Some("account-join"));
     typed(&mut rt, "andamento");
     assert_eq!(rt.state.query.text, "andamento");
     let (some, lit) = listed(&rt);
