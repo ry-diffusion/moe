@@ -2,10 +2,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; oversc
 .inset { position: fixed; top: 0; width: 0; height: 100lvh; box-sizing: border-box; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); visibility: hidden; pointer-events: none; }
 /* The caret is drawn by the interface: the phone's own would be a blue mark at the corner, where the field it writes in is. */
 textarea, input { caret-color: transparent; }
-/* See `whole` in boot.js. The last are what Rune draws on, and what it measures the height with. */
-html.short { height: var(--full); overflow: visible; }
-html.short body { height: var(--full); }
-html.short canvas, html.short [style*="100lvh"] { height: var(--full) !important; }
+/* An iPhone starts an installed page shorter than the screen by the strip of the clock, draws nothing under that, and gives it the whole screen
+   only while the page is as tall as the screen (WebKit 301108). So this holds always: a rule that ends when it worked takes the screen back. */
+@media (display-mode: standalone), (display-mode: fullscreen) { html { height: min(100lvh, 100% + env(safe-area-inset-top)); } }
 /* The look of the daemon's page of the code (browser.rs), which comes after this one. */
 #unpaired { box-sizing: border-box; position: fixed; inset: 0; margin: auto; width: calc(100% - 48px); max-width: 400px; height: fit-content; padding: 32px 24px 8px; border-radius: 28px; background: #fff; color: #161616; font: 16px/24px system-ui, sans-serif; }
 #unpaired h1 { margin: 0 0 8px; font-size: 28px; line-height: 36px; font-weight: 500; }

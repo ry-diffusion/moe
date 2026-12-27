@@ -2,11 +2,6 @@
 // socket is the daemon's own /v1, and the device is known by the HttpOnly cookie of the pairing page (ADR 0101): there is no token here.
 // A device that is not paired has none of the two cookies, and the socket could only be refused: it is paired first. An app on the home screen of
 // an iPhone starts like this, since it does not share the cookies of Safari.
-// What a keyboard takes is more than this, and what an iPhone leaves out of an installed page is less. These are here, before anything runs: a
-// name of this file is not there until its line was reached, and the app did not open (2026-12-27).
-const KEYBOARD = 120;
-let probe, settled;
-
 if (!document.cookie.includes("moe_csrf=")) await pair();
 else await open();
 
@@ -22,40 +17,23 @@ async function pair() {
   location.replace("/pair");
 }
 
-// An installed page on an iPhone starts behind the clock and is told it is as tall as the screen without it: a strip is left at the foot. The
-// height is then the one of the screen, but with a keyboard up, which Rune sees to.
-function whole() {
-  const root = document.documentElement;
-  const { paddingTop, paddingBottom } = getComputedStyle(probe);
-  const [top, bottom] = [paddingTop, paddingBottom].map(parseFloat);
-  const seen = window.visualViewport;
-  const typing = seen && seen.scale < 1.01 && innerHeight - seen.height > KEYBOARD;
-  const lacks = screen.height - Math.min(innerHeight, probe.offsetHeight || innerHeight);
-  const short = navigator.standalone === true && innerHeight > innerWidth && top > 0 && lacks > 0 && lacks < KEYBOARD && !typing;
-  root.style.setProperty("--full", `${screen.height}px`);
-  root.classList.toggle("short", short);
-  return `${screen.width}x${screen.height}-in${innerHeight}-lvh${probe.offsetHeight}-vv${Math.round(seen?.height ?? 0)}-t${top}-b${bottom}-app${navigator.standalone}-short${short}`;
-}
-
-// The iPhone says its insets some time after the page starts, and the height some time after the keyboard goes, with no event of its own: so it
-// is measured at each thing that may change it, and once more when that is over.
+// The sizes an installed page has on an iPhone, said to the server's log as the name of a file that is not there: until its foot was seen right on
+// a real one (MOE-1336). The page is measured when what changes them is over.
 function measures() {
-  probe = document.body.appendChild(document.createElement("div"));
+  if (navigator.standalone !== true) return;
+  const probe = document.body.appendChild(document.createElement("div"));
   probe.className = "inset";
-  let told;
-  const again = () => {
-    whole();
-    clearTimeout(settled);
-    settled = setTimeout(() => {
-      const now = `${whole()}-canvas${Math.round(document.querySelector("canvas")?.getBoundingClientRect().height ?? 0)}`;
-      // Said to the server's log, as the name of a file that is not there: until the foot was seen right on a real iPhone (MOE-1336).
-      if (navigator.standalone === true && now !== told) fetch(`/assets/screen/${told = now}`).catch(() => {});
-    }, 500);
+  let told, settled;
+  const says = () => {
+    const { paddingTop, paddingBottom } = getComputedStyle(probe);
+    const root = document.documentElement.getBoundingClientRect().height;
+    const canvas = document.querySelector("canvas")?.getBoundingClientRect().height ?? 0;
+    const now = `${screen.width}x${screen.height}-in${innerHeight}-lvh${probe.offsetHeight}-t${parseFloat(paddingTop)}-b${parseFloat(paddingBottom)}-root${Math.round(root)}-canvas${Math.round(canvas)}`;
+    if (now !== told) fetch(`/assets/screen/${told = now}`).catch(() => {});
   };
-  new ResizeObserver(again).observe(probe);
-  for (const what of ["resize", "pageshow", "orientationchange"]) addEventListener(what, again);
-  for (const what of ["visibilitychange", "focusin", "focusout"]) document.addEventListener(what, again);
-  window.visualViewport?.addEventListener("resize", again);
+  const again = () => { clearTimeout(settled); settled = setTimeout(says, 500); };
+  for (const what of ["resize", "pageshow"]) addEventListener(what, again);
+  document.addEventListener("visibilitychange", again);
   again();
 }
 
