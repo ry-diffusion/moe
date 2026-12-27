@@ -5,10 +5,10 @@
 use moe_core::say::TranscriptView;
 use moe_core::tiles::{Pane, Placement};
 use moe_i18n::I18n;
-use moe_kit::PANE_SHARE;
+use moe_kit::{PANE_SHARE, icons};
 use moe_proto::client::Link;
 use moe_proto::{BoardSettings, Command, Lane, SessionInfo};
-use rune::{KeyPlatform, Keybind, Tx};
+use rune::{Icon, KeyPlatform, Keybind, Tx};
 use rune_kit::search::Fold;
 
 use crate::acts;
@@ -572,6 +572,67 @@ pub struct Action {
     /// The part of its menu it is in. There is a line between two parts.
     pub part: u8,
     run: fn(&mut State, &mut Tx),
+}
+
+impl Action {
+    /// What is before its name in a menu: the same as at the place it goes to, where that has one.
+    pub fn icon(&self) -> Option<&'static Icon> {
+        let pane = crate::panel::icon_of(self.id);
+        pane.or(Some(match self.id {
+            "filter-all" => &icons::COLUMNS,
+            "filter-waiting" | "card-urgent" => &icons::WARNING_CIRCLE,
+            "filter-running" | "host-open" => &icons::PLAY,
+            "filter-idle" => &icons::CLOCK,
+            "filter-archived" | "session-archive" => &icons::ARCHIVE,
+            "hub-open" | "session-new" | "card-session" | "detail-normal" => &icons::CHAT_CIRCLE,
+            "hub-old-chats" => &icons::CLOCK_COUNTER_CLOCKWISE,
+            "row-fold" => &icons::CARET_DOWN,
+            "row-up" | "group-up" | "card-last" => &icons::ARROW_UP,
+            "row-down" | "group-down" | "card-next" | "conversation-latest" => &icons::ARROW_DOWN,
+            "sessions-reload" | "conversation-reload" | "connection-retry" | "card-retry" => {
+                &icons::ARROW_CLOCKWISE
+            }
+            "chat-bot" => &icons::ROBOT,
+            "session-rename" | "project-edit" | "group-rename" | "card-edit" => {
+                &icons::PENCIL_SIMPLE
+            }
+            "session-fork" => &icons::GIT_FORK,
+            "session-copy" => &icons::COPY_SIMPLE,
+            "session-orchestrator" | "project-orchestrator" => &icons::TREE_STRUCTURE,
+            "session-stop" | "project-stop" | "card-stop" => &icons::STOP,
+            "session-select" | "card-pick" => &icons::CHECK_CIRCLE,
+            "session-unarchive" | "undo" => &icons::ARROW_COUNTER_CLOCKWISE,
+            "session-delete" | "group-delete" => &icons::TRASH,
+            "project-new" => &icons::FOLDER_PLUS,
+            "create-app" | "detail-thinking" => &icons::LIGHTBULB,
+            "project-add" | "folder-files" => &icons::FOLDER_SIMPLE,
+            "group-new" | "project-move" => &icons::FOLDERS,
+            "project-branch" => &icons::GIT_BRANCH,
+            "project-migrate" | "card-move" => &icons::ARROWS_LEFT_RIGHT,
+            "project-remove" => &icons::X,
+            "card-decide" => &icons::BOOKMARK_SIMPLE,
+            "card-public" | "views" => &icons::GLOBE_SIMPLE,
+            "card-compare" | "panel-tile" => &icons::COLUMNS,
+            "card-design-seen" => &icons::EYE,
+            "card-bundle" => &icons::PACKAGE,
+            "card-join" => &icons::GIT_MERGE,
+            "card-take-out" | "panel-popup" => &icons::ARROW_SQUARE_OUT,
+            "card-accept" => &icons::CHECK,
+            "conversation-summary" => &icons::FILE_TEXT,
+            "conversation-github" => &icons::GITHUB_LOGO,
+            "panel-hide" => &icons::MINUS,
+            "panel-dock" => &icons::SIDEBAR_RIGHT,
+            "panel-split" => &icons::PLUS,
+            "detail-verbose" => &icons::LIST_CHECKS,
+            "folder-terminal" => &icons::TERMINAL_WINDOW,
+            "folder-zed" | "folder-code" | "folder-cursor" => &icons::CODE,
+            "notices" => &icons::BELL,
+            "settings" => &icons::GEAR_SIX,
+            "devices" => &icons::DEVICE_MOBILE,
+            "help" => &icons::QUESTION,
+            _ => return None,
+        }))
+    }
 }
 
 const fn act(

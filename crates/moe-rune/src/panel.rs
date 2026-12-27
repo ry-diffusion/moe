@@ -69,6 +69,16 @@ pub(crate) fn about_pane(pane: Pane) -> Option<(&'static Action, &'static Icon)>
     Some((actions::find(id)?, icon))
 }
 
+/// The icon of what the action with this id opens, when that is a pane.
+pub(crate) fn icon_of(id: &str) -> Option<&'static Icon> {
+    let id = if id == "card-design" {
+        "panel-design"
+    } else {
+        id
+    };
+    MENU.iter().find(|m| m.1 == id).map(|m| m.2)
+}
+
 /// What the keys of its parts end with.
 pub(crate) fn slug(pane: Pane) -> &'static str {
     entry(pane).map_or("", |m| m.1.trim_start_matches("panel-"))

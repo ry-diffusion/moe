@@ -1,10 +1,10 @@
 //! `rune-kit`'s menu, which opens at once by design, with the plan's entrance: it grows from its trigger on the `mover` spring. With Reduce Motion `rune-motion` turns the same transition into a short fade.
 
-use rune::{El, Tx, Vec2, el};
+use rune::{El, Icon, Tx, Vec2, el, icon};
 use rune_kit::{Keybind, Kit, Menu, MenuItem, Placement};
 
 use crate::motion::grow_last;
-use crate::values::RAD_MD;
+use crate::values::{IC_MD, RAD_MD};
 use crate::{Width, width};
 
 #[derive(Default)]
@@ -25,6 +25,11 @@ pub struct Choice {
     pub off: Option<String>,
     /// The part of the menu it is in. There is a line between two parts.
     pub part: u8,
+}
+
+/// The icon before the name of an item. Every item that does something has one (card MOE-1365).
+pub fn lead(k: &Kit, i: &'static Icon) -> El {
+    icon(i, IC_MD).color(k.c.icon_muted).a11y_hidden()
 }
 
 /// Where a menu opens.

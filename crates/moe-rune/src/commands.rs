@@ -4,7 +4,7 @@ use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::check::CUT;
 use moe_kit::commands::{Command, Line, command_list, described, section};
 use moe_kit::dialog::{dialog, from_the_middle};
-use moe_kit::menu::{Anchor, Choice, pick_one};
+use moe_kit::menu::{Anchor, Choice, lead, pick_one};
 use moe_kit::tree::avatar;
 use moe_kit::{
     FOOTER_ROW_H, GLYPH_MD, IC_SM, MENU_NEW_W, MENU_SESSION_W, PALETTE_H, PALETTE_W, SP_2, SP_3,
@@ -114,6 +114,7 @@ fn menu_of(
         .iter()
         .map(|a| Choice {
             key: a.path[1].into(),
+            lead: a.icon().map(|i| lead(k, i)),
             label: match a.name(&s.i18n) {
                 name if many > 1 && a.group == Group::Session => format!("{name} ({many})"),
                 name => name,
@@ -219,6 +220,13 @@ fn computers(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .map(|(n, label)| Choice {
             key: format!("connection-{n}"),
             label,
+            lead: Some(lead(
+                k,
+                match s.connections[n].open_host {
+                    Some(_) => &icons::LAPTOP,
+                    None => &icons::GLOBE_SIMPLE,
+                },
+            )),
             on: Some(n == on),
             off: crate::connection::away(s, n).then(|| i.t("machine-disconnected")),
             ..Choice::default()
@@ -228,6 +236,7 @@ fn computers(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     all.push(Choice {
         key: "computers-set".into(),
         label: i.t("computers-set"),
+        lead: Some(lead(k, &icons::GEAR_SIX)),
         part: 1,
         ..Choice::default()
     });

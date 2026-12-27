@@ -150,6 +150,10 @@ fn menu(
     let press = move |b: Button| b.on_press(move |s: &mut State| s.toggle(surface));
     let help = name.clone();
     let trigger = picker(k, key, name, None, words, (true, false), press).help(help);
+    let mark = match surface {
+        Surface::ArtifactVersion => &icons::CLOCK_COUNTER_CLOCKWISE,
+        _ => &icons::FILE_TEXT,
+    };
     let (choices, to): (Vec<_>, Vec<_>) = all
         .into_iter()
         .enumerate()
@@ -157,6 +161,7 @@ fn menu(
             let choice = Choice {
                 key: format!("{key}-{n}"),
                 label,
+                lead: Some(moe_kit::menu::lead(k, mark)),
                 on: Some(on),
                 ..Choice::default()
             };

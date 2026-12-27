@@ -108,6 +108,21 @@ fn every_action_has_a_name_an_explanation_and_its_reasons_in_both_languages() {
     }
 }
 
+/// Card MOE-1365.
+#[test]
+fn every_action_of_a_menu_has_an_icon() {
+    // What opens a page or a picture, and no menu.
+    let pages = ["board-queue", "picture-open", "artifact"];
+    let of_menus = ACTIONS
+        .iter()
+        .filter(|a| a.path.len() == 2 && !pages.contains(&a.path[0]));
+    let bare: Vec<_> = of_menus
+        .filter(|a| a.icon().is_none())
+        .map(|a| a.id)
+        .collect();
+    assert!(bare.is_empty(), "with no icon: {bare:?}");
+}
+
 #[test]
 fn no_id_and_no_shortcut_is_taken_twice_on_any_system() {
     for (n, a) in ACTIONS.iter().enumerate() {

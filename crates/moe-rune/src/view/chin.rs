@@ -11,7 +11,7 @@ use moe_core::{say, sleep};
 use moe_kit::button::small;
 use moe_kit::composer as look;
 use moe_kit::floating::on_glass;
-use moe_kit::menu::{Anchor, Choice, pick_one};
+use moe_kit::menu::{Anchor, Choice, lead, pick_one};
 use moe_kit::nav::tight;
 use moe_kit::talk::{Going, going};
 use moe_kit::{
@@ -19,7 +19,7 @@ use moe_kit::{
 };
 use moe_proto::client::Link;
 use moe_proto::{Command, Composer, ContextPart, ContextUse, PlanWindow};
-use rune::{El, Tx, icon};
+use rune::{El, Icon, Tx, icon};
 use rune_kit::{ButtonVariant, Kit};
 
 use crate::actions;
@@ -243,6 +243,7 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
         let choice = Choice {
             key: format!("model-agent-{}", e.agent),
             label: e.name.clone(),
+            lead: engine_mark(&e.agent),
             head: all.is_empty().then_some(head),
             on,
             ..Choice::default()
@@ -260,6 +261,7 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
         let choice = Choice {
             key: format!("model-{}", m.id),
             label: m.name.clone(),
+            lead: engine_mark(&of.agent),
             head: (n == 0).then(|| i.t("pick-model")),
             on: Some(now.is_some_and(|now| now.id == m.id)),
             part: 1,
@@ -274,6 +276,7 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
         let choice = Choice {
             key: format!("effort-{e}"),
             label: effort(s, e),
+            lead: Some(lead(k, &icons::LIGHTNING)),
             head: (n == 0).then(|| i.t("pick-effort")),
             on: Some(of.effort.as_ref() == Some(e)),
             part: 2,
@@ -306,6 +309,23 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
         .shrink()
 }
 
+/// The mark of an engine, in its own colours.
+fn engine_mark(code: &str) -> Option<El> {
+    icons::engine(code).map(|i| icon(i, moe_kit::IC_MD).a11y_hidden())
+}
+
+/// What the agent may do with no question.
+fn mode_icon(mode: &str) -> &'static Icon {
+    match mode {
+        "auto" => &icons::ROBOT,
+        "plan" => &icons::LIST_CHECKS,
+        "acceptEdits" => &icons::PENCIL_SIMPLE,
+        "bypassPermissions" => &icons::LIGHTNING,
+        "dontAsk" => &icons::SLASH_CIRCLE,
+        _ => &icons::SHIELD,
+    }
+}
+
 fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El {
     let i = &s.i18n;
     let name_of = |mode: &str| {
@@ -320,6 +340,7 @@ fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El 
         let choice = Choice {
             key: format!("mode-{m}"),
             label: name_of(m),
+            lead: Some(lead(k, mode_icon(m))),
             about: (name_of(m) != *m).then(|| i.t(&format!("perm-{m}-d"))),
             head: (n == 0).then(|| i.t("mode")),
             on: Some(*m == of.perm_mode),

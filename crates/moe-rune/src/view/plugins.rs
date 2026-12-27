@@ -3,7 +3,7 @@
 
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::floating::{on_glass, toolbar};
-use moe_kit::menu::{Anchor, Choice, pick_one};
+use moe_kit::menu::{Anchor, Choice, lead, pick_one};
 use moe_kit::tree::project_mark;
 use moe_kit::{IC_MD, MENU_MACHINE_W, SP_1, beside as look, icons};
 use moe_proto::{PluginButton, PluginButtonStyle, PluginUi};
@@ -124,6 +124,11 @@ fn tool(s: &State, k: &Kit, layer: &mut Vec<El>, ui: &PluginUi, plugin: &str) ->
     if acts.len() < 2 {
         return trigger;
     }
+    let choices = choices.into_iter().map(|c| Choice {
+        lead: Some(lead(k, own.unwrap_or(&icons::WRENCH))),
+        ..c
+    });
+    let choices = choices.collect();
     let open = s.surface == Some(Surface::Plugins) && s.inside.plugins.which == plugin;
     pick_one(
         &on_glass(k),
