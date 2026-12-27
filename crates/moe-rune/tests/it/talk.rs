@@ -131,7 +131,7 @@ fn everything_else_says_what_it_says_today() {
         &rt,
         &["dados.csv", "Pensou por 1min 5s", "Pensei no caminho."],
     );
-    says(&rt, &["Mudar", "1/3 etapas", "Vendas", "mermaid", "Fim."]);
+    says(&rt, &["Mudar", "1/3 etapas", "Vendas", "Flowchart", "Fim."]);
     says(
         &rt,
         &["Permitir · cargo test", "Azul", "Aguardando a sua resposta"],
