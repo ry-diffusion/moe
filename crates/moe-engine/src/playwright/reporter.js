@@ -77,15 +77,33 @@ function view(test, result) {
     said.push({ label: words(why), picture: shot(Infinity), ok: false });
   }
   if (!said.length) said.push({ label: result.status, ok: passed });
-  let title = test.titlePath().filter(Boolean).join(' › ');
-  if (title.length > TITLE) title = '…' + title.slice(1 - TITLE);
   // The end says how it went: that is what stays of a very long one.
-  return { title, steps: said.slice(-STEPS) };
+  return { title: called(test), steps: said.slice(-STEPS) };
 }
+
+const called = test => {
+  const title = test.titlePath().filter(Boolean).join(' › ');
+  return title.length > TITLE ? '…' + title.slice(1 - TITLE) : title;
+};
+
+// What runs now, for who looks: Moe shows the frames Playwright writes there (`moe-daemon/src/tests_live.rs`, card MOE-1356).
+function now(said) {
+  if (!out) return;
+  try {
+    fs.mkdirSync(out, { recursive: true });
+    fs.appendFileSync(path.join(out, 'live.jsonl'), JSON.stringify(said) + '\n');
+  } catch { /* nobody looks */ }
+}
+const id = (test, result) => `${test.id}-${result.retry}`;
 
 module.exports = class {
   printsToStdio() { return false; }
+  onTestBegin(test, result) {
+    const all = test.parent.project()?.outputDir;
+    if (all) now({ begins: id(test, result), title: called(test), at: Date.now(), frames: path.join(all, `.playwright-artifacts-${result.workerIndex}`, 'traces', 'screencast') });
+  }
   onTestEnd(test, result) {
+    now({ ends: id(test, result) });
     if (!out || result.status === 'skipped') return;
     try {
       fs.mkdirSync(out, { recursive: true });

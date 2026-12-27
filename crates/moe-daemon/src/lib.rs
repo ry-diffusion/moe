@@ -33,6 +33,7 @@ pub mod remote;
 mod restart;
 pub mod secret;
 mod served;
+mod tests_live;
 pub mod service;
 pub mod streams;
 pub mod term_stream;
