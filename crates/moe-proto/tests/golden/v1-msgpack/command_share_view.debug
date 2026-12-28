@@ -8,5 +8,6 @@ CommandFrame {
     command: ShareView {
         view: 1,
         on: true,
+        mode: Turns,
     },
 }
