@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use moe_core::FileRef;
 use moe_core::group_chat::{Quote, split_quote, with_quote};
 use moe_core::slash::{MoeCmd, moe_command};
-use moe_proto::{Command, Delivery, ImageRef, QueuedAction, QueuedMessage};
+use moe_proto::{Command, Delivery, ImageRef, Item, QueuedAction, QueuedMessage};
 use rune::TextEdit;
 use rune::machine::Effects;
 
@@ -14,6 +14,7 @@ use crate::ask::Form;
 use crate::attach::Held;
 use crate::complete::{Names, Pointed};
 use crate::model::{Effect, Fetch, Model, Read};
+use crate::talk::Conversation;
 use crate::view::is_group;
 
 /// What is in the box of one conversation.
@@ -233,9 +234,40 @@ impl Model {
         all.any(|p| matches!(&p.command, Command::Cancel { session_id } if Some(session_id.as_str()) == open))
     }
 
-    /// The messages that left the box of this conversation and the Host did not answer yet, with their pictures and how many files.
+    /// How many times these words of the person are in this conversation: waiting, and as an item from `from` on.
+    fn says(&self, session: &str, words: &str, from: usize) -> usize {
+        let said = self.conversations.get(session).and_then(Fetch::shown);
+        let said = said.into_iter().flat_map(|c| {
+            let from = from.saturating_sub(c.base).min(c.items.len());
+            &c.items[from..]
+        });
+        let said = said.filter(|i| matches!(i, Item::User { text, .. } if text == words));
+        let open = self.open.as_deref() == Some(session);
+        let waits = self.queue.shown().filter(|_| open).into_iter().flatten();
+        said.count() + waits.filter(|m| m.text == words).count()
+    }
+
+    /// `Pending::from` and `Pending::before` of a command that leaves now.
+    pub(crate) fn said_before(&self, command: &Command) -> (usize, usize) {
+        let Command::Send {
+            session_id,
+            message,
+            ..
+        } = command
+        else {
+            return (0, 0);
+        };
+        let shown = self.conversations.get(session_id).and_then(Fetch::shown);
+        let from = shown.map_or(0, Conversation::end);
+        let same = self.leaving(session_id).filter(|l| l.1 == message);
+        let same = same.count();
+        (from, self.says(session_id, message, from) + same)
+    }
+
+    /// The messages that left the box of this conversation and are nowhere else in it yet, with their pictures and how many files.
     pub fn leaving(&self, session: &str) -> impl Iterator<Item = (u64, &str, &[ImageRef], usize)> {
-        self.pending.iter().filter_map(move |p| match &p.command {
+        let all = self.landing.iter().map(|(p, _)| p).chain(&self.pending);
+        all.filter_map(move |p| match &p.command {
             Command::Send {
                 session_id,
                 message,
@@ -243,12 +275,10 @@ impl Model {
                 files,
                 uploads,
                 ..
-            } if session_id == session => Some((
-                p.id,
-                message.as_str(),
-                &images[..],
-                files.len() + uploads.len(),
-            )),
+            } if session_id == session && self.says(session, message, p.from) <= p.before => {
+                let files = files.len() + uploads.len();
+                Some((p.id, message.as_str(), &images[..], files))
+            }
             _ => None,
         })
     }

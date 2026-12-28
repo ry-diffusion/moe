@@ -471,6 +471,9 @@ pub struct Model {
     ahead: Option<(ProjectsReply, Vec<SessionInfo>)>,
     /// The commands on their way, oldest first.
     pub pending: Vec<Pending>,
+    /// The messages of the open conversation that the Host took and that nothing shows yet, each with the reading of the queue that will say
+    /// where it is.
+    pub(crate) landing: Vec<(Pending, Option<Attempt>)>,
     pub notices: Vec<Notice>,
     /// The pointer or the keyboard is on a notice: none leaves meanwhile.
     held: bool,
@@ -631,6 +634,7 @@ impl Default for Model {
             projects: Fetch::default(),
             ahead: None,
             pending: Vec::new(),
+            landing: Vec::new(),
             notices: Vec::new(),
             held: false,
             unsure: false,
@@ -1304,6 +1308,9 @@ impl Model {
             Read::Queue(_) => {
                 self.queue_at = None;
                 self.queue.begin(attempt);
+                for (_, asked) in &mut self.landing {
+                    asked.get_or_insert(attempt);
+                }
                 return Effects::one(Effect::Ask { read, attempt });
             }
             Read::Branches(project) => self.branches.entry(project.clone()).or_default().begin(
@@ -1450,6 +1457,7 @@ impl Model {
         self.tasks_at = None;
         self.queue = Load::default();
         self.queue_at = None;
+        self.landing.clear();
         (self.found, self.seek, self.back_to_item) = (None, None, None);
         (self.output, self.output_at) = (None, None);
         self.about = None;
@@ -1543,6 +1551,9 @@ impl Model {
         if !self.queue.finish(attempt, queue) {
             return false;
         }
+        let waited = self.landing.len();
+        self.landing.retain(|(_, asked)| *asked != Some(attempt));
+        let landed = self.landing.len() != waited;
         let some = self.queue.shown().is_some_and(|q| !q.is_empty());
         // What asked for it while it was on its way still counts.
         if self.queue.error().is_none() && some {
@@ -1550,7 +1561,7 @@ impl Model {
         } else if self.queue.error().is_none() && !self.watches().is_empty() {
             self.queue_at.get_or_insert(now + WATCH_AFTER);
         }
-        self.queue.shown().map_or(&[][..], Vec::as_slice) != before
+        landed || self.queue.shown().map_or(&[][..], Vec::as_slice) != before
     }
 
     /// The person asked for something to be done to this message of the queue, and it was not answered yet.
@@ -2315,6 +2326,7 @@ impl Model {
             }
         }
         self.set.leaves(&command);
+        let (from, before) = self.said_before(&command);
         let uploads = self.uploads(&command, write);
         tracing::info!(
             kind = command.kind(),
@@ -2331,6 +2343,8 @@ impl Model {
             patience: Patience::Quiet,
             waits: uploads.len(),
             left: false,
+            from,
+            before,
         });
         let uploads = uploads.into_iter();
         let mut effects = Effects::none();
@@ -2402,6 +2416,13 @@ impl Model {
             return Effects::none();
         };
         let pending = self.pending.remove(at);
+        // Taken, it is on the screen as it was until the queue or the conversation shows it, which comes a moment later.
+        if let Command::Send { session_id, .. } = &pending.command
+            && answer.is_ok()
+            && self.open.as_ref() == Some(session_id)
+        {
+            self.landing.push((pending.clone(), None));
+        }
         // A mark of what was read is not news, taken or refused (a device that only reads).
         if matches!(pending.command, Command::MarkHubSeen { .. }) {
             return Effects::one(Effect::Redraw);

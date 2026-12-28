@@ -13,7 +13,7 @@ use crate::model::Patience;
 use crate::tree::archived;
 
 /// A command that left and was not answered yet.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Pending {
     pub(crate) id: u64,
     pub command: Command,
@@ -25,6 +25,10 @@ pub struct Pending {
     /// How many uploads have to arrive before it leaves, and whether it did.
     pub(crate) waits: usize,
     pub(crate) left: bool,
+    /// Of a message, where its conversation ended when it was written and how many of the same words waited there: with one more of them there,
+    /// it is on the screen (`Model::leaving`).
+    pub(crate) from: usize,
+    pub(crate) before: usize,
 }
 
 /// Something the person is told about a write.

@@ -89,6 +89,34 @@ fn what_was_not_sent_comes_back_before_what_is_being_written_in_its_own_box() {
     assert_eq!(words(&w), "primeira\n\nsegunda");
 }
 
+/// It blinked with the agent at work: the Host had taken it, and the queue came a moment later (card MOE-823).
+#[test]
+fn a_message_that_was_taken_stays_until_the_queue_shows_it_and_the_same_words_twice_are_two() {
+    let host = TestHost::new(Scenario::HoldsWrites);
+    let mut w = on(&host, "s0");
+    let waits = |w: &Bare| w.model.queue.shown().map_or(0, Vec::len);
+    let before = waits(&w);
+    for _ in 0..2 {
+        w.write("ok");
+        w.send(Event::Submit(false));
+    }
+    let seen = |w: &Bare| (w.model.leaving("s0").count(), waits(w) - before);
+    assert_eq!(seen(&w), (2, 0));
+    host.set(Scenario::Ready);
+    host.release(true);
+    let mut all = Vec::new();
+    for _ in 0..40 {
+        w.runtime().frame(0.02);
+        all.push(seen(&w));
+    }
+    assert!(
+        all.iter().all(|(leaves, waits)| leaves + waits == 2),
+        "{all:?}"
+    );
+    assert_eq!(all.last(), Some(&(0, 2)));
+    assert!(w.model.landing.is_empty());
+}
+
 #[test]
 fn a_connection_that_falls_gives_the_message_back_and_nothing_sends_it_again() {
     let host = TestHost::new(Scenario::HoldsWrites);
