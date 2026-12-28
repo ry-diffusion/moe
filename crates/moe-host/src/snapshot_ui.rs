@@ -198,7 +198,7 @@ mod tests {
         let exe = exe_dir.join("moe");
         // Nothing built: the error names the build and where it looked; nothing runs cargo.
         let err = locate(None, Some(&exe), Some(&wt)).unwrap_err();
-        assert!(err.contains("-p moe-rune --bins") && err.contains("target/debug"), "{err}");
+        assert!(err.contains("-p moe-rune --bins") && err.contains(&Path::new("target").join("debug").display().to_string()), "{err}");
         std::fs::write(&wt_bin, b"").unwrap();
         assert_eq!(locate(None, Some(&exe), Some(&wt)).unwrap(), wt_bin);
         std::fs::write(exe_dir.join(&name), b"").unwrap();

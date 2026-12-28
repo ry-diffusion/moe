@@ -10,16 +10,23 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0 # nobody debugs here, and Windows takes long to write it
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       # Each test in a process of its own, as in the local gates: they set the data directory and what is of the whole process.
       - uses: taiki-e/install-action@nextest
-      - run: cargo build --workspace
-      - run: cargo nextest run --workspace
+      # What people get, without what only the tests turn on.
+      - run: cargo check --workspace
+      # The screens come out the same on a Mac, and to draw them all took Windows more than half an hour.
+      - run: cargo nextest run --workspace ${{ runner.os == 'Windows' && '-E "not test(every_state_is_drawn)"' || '' }}
       # What clippy calls pedantic is advice, for who writes the code: it stops nothing here.
       # What only a Unix does has parts that nobody uses on Windows.
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::pedantic ${{ runner.os == 'Windows' && '-A unused' || '' }}

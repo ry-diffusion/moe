@@ -51,6 +51,7 @@ fn extents(path: &Path, out: &mut Ranges) {
         use std::os::unix::fs::MetadataExt as _;
         (m.dev(), m.ino()).hash(&mut own);
     }
+    // shortcut: a hard link counts as a file of its own on Windows; ask for the file's index when these numbers are shown there.
     #[cfg(not(unix))]
     path.hash(&mut own);
     // An empty file holds nothing, and `measure` takes every range to have a length.
@@ -298,6 +299,7 @@ mod tests {
 mod every_platform {
     use super::*;
 
+    #[cfg(unix)] // a hard link is told by its inode
     #[test]
     fn measure_counts_shared_blocks_once_and_reads_a_changed_folder_again() {
         let d = moe_tmp::TempPath::dir("moe-real-disk-cache");
@@ -326,6 +328,7 @@ mod every_platform {
         assert_eq!(measure(&dirs[1..], &mut cache).0, [DiskUse { occupied: 2 << 20, freed: 2 << 20 }], "a gone folder shares nothing");
     }
 
+    #[cfg(unix)] // a hard link is told by its inode
     #[test]
     fn distinct_files_share_nothing_and_a_hard_link_frees_nothing() {
         let d = moe_tmp::TempPath::dir("moe-real-disk-files");

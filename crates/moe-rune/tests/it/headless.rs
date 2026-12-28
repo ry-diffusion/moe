@@ -27,7 +27,11 @@ fn run(args: &[&str]) -> String {
 fn said(program: &mut Command) -> String {
     let done = program.output().unwrap();
     let said = String::from_utf8_lossy(&done.stderr).into_owned();
-    assert!(done.status.success(), "{program:?}: {said}");
+    assert!(
+        done.status.success(),
+        "{program:?}: {}: {said}",
+        done.status
+    );
     said
 }
 

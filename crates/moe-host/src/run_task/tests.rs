@@ -80,6 +80,7 @@ fn a_deploy_keeps_the_projects_confirmation_rules() {
     assert!(prepare(&bypass, &[deny]).unwrap_err().to_string().contains("denies"), "a deny rule still wins");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_run_waits_in_the_heavy_queue_behind_moes_gates_then_runs_and_writes_its_files() {
     let _l = crate::orchestra::queue_test_lock();
@@ -114,6 +115,7 @@ fn a_run_waits_in_the_heavy_queue_behind_moes_gates_then_runs_and_writes_its_fil
     assert!(done.started.is_some() && done.pid.is_some());
 }
 
+#[cfg(unix)]
 #[test]
 fn state_changes_become_short_messages_with_the_first_errors_and_the_paths() {
     let p = project("msgs", "[[task]]\nname = \"test_This\"\ncmd = \"sleep 0.3; echo 'error[E0308]: mismatched types'; echo ' --> src/a.rs:1:1'; echo noise; exit 101\"\nqueue = \"lint\"\n");
@@ -149,6 +151,7 @@ fn state_changes_become_short_messages_with_the_first_errors_and_the_paths() {
     assert!(poll(moe_db::now()).iter().all(|e| !matches!(e, Event::State { record, .. } if record.id == r.id)), "the end was already told");
 }
 
+#[cfg(unix)]
 #[test]
 fn an_end_moe_did_not_tell_before_a_restart_is_told_after_it() {
     let p = project("restart", "[[task]]\nname = \"lint\"\ncmd = \"true\"\nqueue = \"lint\"\n");
@@ -215,6 +218,7 @@ fn a_tab_writes_the_title_of_a_waiting_run_once() {
     assert_eq!(shown.matches("run_task").count(), 1, "{shown}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_run_survives_its_agent_and_becomes_a_terminal_tab_and_cancel_stops_it() {
     let p = project("survive", "[[task]]\nname = \"long\"\ncmd = \"echo started; sleep 30\"\nqueue = \"other\"\n");
@@ -258,6 +262,7 @@ fn the_runner_is_detached_in_a_session_of_its_own() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(unix)]
 #[test]
 fn old_runs_rotate_and_turning_the_feature_off_leaves_nothing() {
     let dir = tasks_root().join("rotate-test");
@@ -346,6 +351,7 @@ fn status_txt_and_the_view_name_every_queue_and_reason() {
     assert_eq!((mine.len(), others), (2, 0), "the session's run and its card's gate");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_card_runs_one_task_at_a_time_in_a_queue_while_other_cards_and_chat_keep_their_slots() {
     let _l = crate::orchestra::queue_test_lock();

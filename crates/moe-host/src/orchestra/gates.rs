@@ -1842,7 +1842,7 @@ mod tests {
     fn the_gate_command_sees_its_phase() {
         let d = tmp("gates-phase-env");
         for (phase, want) in [(GatePhase::Card, "card"), (GatePhase::Integrate, "integrate")] {
-            let cfg = GateConfig { cmd: Some("echo phase=$MOE_GATE_PHASE".into()), timeout: Duration::from_secs(10), plan: None, phase, extra_env: vec![], host: None };
+            let cfg = GateConfig { cmd: Some(if cfg!(windows) { "echo phase=%MOE_GATE_PHASE%" } else { "echo phase=$MOE_GATE_PHASE" }.into()), timeout: Duration::from_secs(10), plan: None, phase, extra_env: vec![], host: None };
             let (ok, out) = run_gates_with(&d, &cfg, vec![], None);
             assert!(ok && out.contains(&format!("phase={want}")), "{out}");
         }
@@ -1886,7 +1886,7 @@ mod tests {
         let a = cache_env(Path::new("/p/one/moe"), data);
         let b = cache_env(Path::new("/p/two/moe"), data);
         assert_ne!(a[0].1, b[0].1, "two projects with the same folder name get their own directory");
-        assert!(a[0].1.starts_with("/data/Moe/gate-cache/moe-"), "{}", a[0].1);
+        assert!(a[0].1.starts_with(&data.join("gate-cache").join("moe-").display().to_string()), "{}", a[0].1);
         assert_eq!(a.len(), 1, "on by default");
         let root = staged_root("gates-cache-off", "gate_test_cache = false\n");
         assert!(cache_env(&root, data).contains(&("MOE_GATE_NO_CACHE", "1".into())));

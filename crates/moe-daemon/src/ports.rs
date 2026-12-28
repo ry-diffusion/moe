@@ -730,6 +730,7 @@ mod tests {
         assert_eq!(read, HashMap::from([(pids[0], "talk-a".to_string())]));
     }
 
+    #[cfg(unix)] // what listens is not read on Windows (`platform::listeners`)
     #[test]
     fn what_is_only_announced_cannot_be_allowed() {
         let l = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

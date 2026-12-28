@@ -691,7 +691,7 @@ mod tests {
         assert_eq!(c.get_current_dir(), Some(Path::new("/w")));
         let env: std::collections::HashMap<_, _> = c.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.unwrap().to_string_lossy().into_owned())).collect();
         assert_eq!((env["MOE_PROJECT"].as_str(), env["MOE_WORKTREE"].as_str(), env["MOE_BRANCH"].as_str(), env["MOE_CARD"].as_str()), ("/p", "/w", "moe/card-3", "3"));
-        assert_eq!(env["MOE_WARM_TARGET"], "/p/target");
+        assert_eq!(Path::new(&env["MOE_WARM_TARGET"]), Path::new("/p/target"));
     }
 
     #[test]
