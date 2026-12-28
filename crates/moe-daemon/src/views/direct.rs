@@ -204,10 +204,11 @@ fn goes_out() -> (Option<IpAddr>, Option<IpAddr>) {
 }
 
 /// One socket for both worlds, where the system has the two. Whether it is of the second.
+/// shortcut: Windows keeps the second for itself (`IPV6_V6ONLY`, which std cannot turn off), so there it is only of the first; two sockets when somebody has only the second.
 fn socket() -> std::io::Result<(UdpSocket, bool)> {
     match UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)) {
-        Ok(both) => Ok((both, true)),
-        Err(_) => UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map(|four| (four, false)),
+        Ok(both) if !cfg!(windows) => Ok((both, true)),
+        _ => UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map(|four| (four, false)),
     }
 }
 
@@ -277,6 +278,7 @@ fn run(offer: &str, shared: &Shared, tell: &Sender<Said>) -> Result<(), String> 
     let (socket, both) = socket().map_err(|e| said(&e))?;
     let port = socket.local_addr().map_err(|e| said(&e))?.port();
     let (four, six) = goes_out();
+    let six = six.filter(|_| both);
     let mut rtc = RtcConfig::new().clear_codecs().set_sctp_max_buffered_amount(FLIGHT).build(Instant::now());
     for ip in [four, six].into_iter().flatten() {
         rtc.add_local_candidate(Candidate::host((ip, port).into(), "udp").map_err(|e| said(&e))?);
