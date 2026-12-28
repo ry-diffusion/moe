@@ -25,6 +25,8 @@ pub struct Keep {
     pub card: i64,
     pub epoch: i64,
     pub head: String,
+    /// Of the run that asks ([`super::gate_guard::generation`]).
+    pub generation: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,6 +209,8 @@ pub fn run(keep: &Keep, plan: &str, line: &str, marker: &str, command: impl FnOn
             tracing::info!(card = keep.card, pid = r.pid, "taking up the gate already started");
             r
         }
+        // The card may have left between the look that found its gate and this one: the gate was stopped then, and another is not wanted.
+        None if !super::gate_guard::is_current(keep.card, keep.generation) => return Err("gates cancelled: the card left validating".into()),
         None => start(keep, plan, line, marker, command)?,
     };
     follow(keep.card, &record, timeout, on_timeout)

@@ -170,7 +170,7 @@ impl Host {
         let (mut task, taken_up, root_up, dir_up) = (task, taken.clone(), root.clone(), dir.clone());
         task.take_up = Some(Box::new(move || {
             let Some(head) = head_of_guarded(&dir_up) else { return false };
-            let yes = super::gate_guard::is_current(id, generation) && super::gate_holder::take_up(&super::gate_holder::Keep { card: id, epoch, head }, &plan_of(&GateConfig::read(&root_up, &dir_up)));
+            let yes = super::gate_guard::is_current(id, generation) && super::gate_holder::take_up(&super::gate_holder::Keep { card: id, epoch, head, generation }, &plan_of(&GateConfig::read(&root_up, &dir_up)));
             if !yes {
                 // One an earlier Moe left with no record must not run beside the new one in this folder.
                 super::gate_guard::kill_orphan_gates_of(id);
@@ -193,7 +193,7 @@ impl Host {
                 }
                 let head = head_of_guarded(&dir);
                 let start = std::time::SystemTime::now();
-                let keep = head.clone().map(|head| super::gate_holder::Keep { card: id, epoch, head });
+                let keep = head.clone().map(|head| super::gate_holder::Keep { card: id, epoch, head, generation });
                 let (ok, out) = run_gates(&root, &dir, keep.as_ref());
                 // A gate taken up did not start here: its cost cannot be measured.
                 if queued && here && !taken.load(std::sync::atomic::Ordering::SeqCst) && !super::is_no_space(&out) {

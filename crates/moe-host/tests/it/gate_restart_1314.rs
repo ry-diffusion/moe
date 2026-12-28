@@ -205,3 +205,14 @@ fn a_broken_record_is_ignored_and_the_gate_runs_again() {
     until("ready", || c.card().lane == "ready");
     until("the first gate ended", || !alive(first));
 }
+
+/// The card left between the look that found its gate and the one that would follow it: seen once in a full run (2026-12-28).
+#[test]
+fn a_run_of_a_card_that_left_starts_nothing() {
+    use moe_host::orchestra::{gate_guard, gate_holder};
+    let card = 9_131_401;
+    let keep = gate_holder::Keep { card, epoch: 1, head: "a".into(), generation: gate_guard::generation(card) };
+    gate_guard::bump(card);
+    let ran = gate_holder::run(&keep, "", "true", "", |_| panic!("it started"), Duration::from_secs(5), &|_| {});
+    assert!(ran.unwrap_err().contains("left validating"));
+}
