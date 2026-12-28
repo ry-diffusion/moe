@@ -706,3 +706,32 @@ fn a_part_of_the_list_folds_and_a_search_finds_what_is_folded() {
     run(&mut rt, 0.5);
     assert!(there(&rt, "card-at-12") && !there(&rt, "issues-clear"));
 }
+
+/// MOE-1394: what a card is set to stays in the box it is in, whatever its state is called.
+#[test]
+fn the_state_of_a_card_is_in_its_box() {
+    for size in [(1600.0, 790.0), (1280.0, 800.0)] {
+        for id in [14, 12] {
+            let host = TestHost::new(Scenario::Board);
+            let mut rt: Runtime<State> =
+                app(window(vec![host.named("a")])).headless_runtime(size, Env::new(false, 1.0));
+            run(&mut rt, 1.0);
+            rt.click("board-in-/exemplo/proj-a");
+            run(&mut rt, 0.5);
+            rt.update(|s, _| s.surface = Some(Surface::Card(id)));
+            run(&mut rt, 1.0);
+            let all = rt.elements();
+            let ends = |key: &str| {
+                let e = all.iter().find(|e| e.key.as_deref() == Some(key));
+                let e = e.unwrap_or_else(|| panic!("no {key} at {size:?}"));
+                e.rect[0] + e.rect[2]
+            };
+            let room = ends("card-side") - moe_kit::values::SP_4 * 2.0;
+            assert!(
+                ends("card-state") <= room,
+                "card {id} at {size:?}: {} of {room}",
+                ends("card-state")
+            );
+        }
+    }
+}

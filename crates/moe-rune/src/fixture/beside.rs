@@ -402,15 +402,12 @@ fn shares_so(s: &mut State, view: ViewInfo, then: fn(&mut State, f64)) {
 /// It is on screen, and they point at something.
 pub fn points(s: &mut State) {
     looks(s, Some(7));
-    let who = |n, name: &str, at| Who {
+    let who = |n, name: &str, (x, y): (u16, u16)| Who {
         n,
         name: name.into(),
-        at: Some(at),
+        at: Some((x.into(), y.into())),
     };
-    s.views.others = vec![
-        who(1, "Bia", (520.0, 260.0)),
-        who(2, "Caio", (900.0, 610.0)),
-    ];
+    s.views.others = vec![who(1, "Bia", (520, 260)), who(2, "Caio", (900, 610))];
     s.views.others_in = (1280, 800);
 }
 

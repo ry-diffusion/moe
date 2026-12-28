@@ -429,8 +429,10 @@ pub const CARD_H: f32 = z(120.0);
 /// Where work is asked for.
 pub const ASK_H: f32 = z(42.0);
 pub const ISSUE_H: f32 = z(40.0);
-/// What a card is set to, beside its page.
-pub const ISSUE_SIDE: f32 = z(248.0);
+/// What a card is set to, beside its page: the longest of its states fits.
+pub const ISSUE_SIDE: f32 = z(288.0);
+/// The least a field of the account has beside its buttons, which go under it with less.
+pub const ACCOUNT_FIELD_W: f32 = ROW_MAIN * 4.0;
 /// The name of a property, before what it is.
 pub const PROP_W: f32 = z(56.0);
 pub const ISSUE_WORDS: f32 = z(160.0);

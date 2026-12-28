@@ -59,6 +59,8 @@ Together and in turns, the guest's browser draws the page from what it is made o
 | itself | more than 48 MB of files | picture | until another page |
 | any | the mode is each, or nobody is left | none | 15 seconds later the script leaves the page |
 
+What is under the pointer, pressed or has the keyboard on the page is said apart (`hand`, page.js), and its rules (`:hover` and the like) are of classes in the copy, where nothing is under a pointer. The page is made whole again for a sheet that a script fills, at most every 2 seconds, so that the copy of before is on the screen first.
+
 A press says which thing of the page it is on, and how far into it (`Said::On`): the letters of the guest's computer may be wider, so the thing may be elsewhere in the page of the person. No code of the page goes out, nor the value of a hidden field, nor its address; a password goes as its number of letters. What the page has and does not show (a closed menu, a tab) does go.
 
 ## A guest
@@ -68,7 +70,7 @@ A press says which thing of the page it is on, and how far into it (`Said::On`):
 | outside | the first message, with the key and a name | in | the key is of a share, and there are fewer than 8 | the lowest number that is free, which is their colour; written in the log |
 | outside | the same | outside | another key, or it ended | closed with "ended" |
 | outside | the same | outside | 8 are in | closed with "full" |
-| in | moves the pointer | in | | the others see it; the page does only for who touched it last |
+| in | moves the pointer | in | | the others see it; the page does for who touched it or moved in it last, and for another once that one stands still for a second (`STANDS`) |
 | in | presses | in | nobody else holds the page | they hold it until they let go, or for 5 seconds; the page counts as taken by a person, so the agent waits |
 | in | presses | in | somebody else holds it | only their pointer moves |
 | in | scrolls, types | in | inside of the page, a key of the list, 2000 letters at most | goes to the page |

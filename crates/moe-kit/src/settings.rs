@@ -258,7 +258,7 @@ pub fn picker(
             .child(text(now.clone()).font(font).color(color).truncate())
             .child(icon(&icons::CARET_DOWN, IC_CARET).color(ink))
     });
-    button(k, key, b(look))
+    button(k, key, b(look)).min_w(0.0).max_w_full()
 }
 
 /// `text` as a QR, dark on white in both themes: a camera reads no other. `None` when it does not fit one.

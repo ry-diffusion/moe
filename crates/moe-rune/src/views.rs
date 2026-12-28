@@ -775,7 +775,7 @@ mod tests {
         let who = vec![Who {
             n: 1,
             name: "Ana".into(),
-            at: Some((5.0, 6.0)),
+            at: Some((5_u8.into(), 6_u8.into())),
         }];
         let body = serde_json::to_vec(&who).unwrap();
         let mut data = (body.len() as u32 | WHO).to_le_bytes().to_vec();

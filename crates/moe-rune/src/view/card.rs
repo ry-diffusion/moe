@@ -461,7 +461,13 @@ fn prop(k: &Kit, name: String, is: El) -> El {
         .gap(SP_2)
         .items_center()
         .child(name.truncate().w(PROP_W))
-        .child(row().grow(1.0).shrink().min_w(0.0).child(is))
+        .child(
+            row()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(is.shrink().min_w(0.0)),
+        )
 }
 
 /// The box of a decision.

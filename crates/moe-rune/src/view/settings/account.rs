@@ -4,7 +4,7 @@
 use moe_kit::button::{button, danger};
 use moe_kit::controls::field;
 use moe_kit::settings::{self as look, ends, group, line, mark, marked};
-use moe_kit::{FACE_LG, ROW_MAIN, SP_2, SP_4, icons};
+use moe_kit::{ACCOUNT_FIELD_W, FACE_LG, ROW_MAIN, SP_2, SP_4, icons};
 use rune::{El, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 use serde_json::json;
@@ -127,7 +127,7 @@ fn typing(
         .on_edit(move |s: &mut State| s.settings.edit(name, &had))
         .on_submit(move |s: &mut State, _: &mut Tx| send(s));
     let input = field(k, &label, input, None).key(format!("set-in-{name}"));
-    let input = row().grow(1.0).shrink().min_w(ROW_MAIN * 4.0).child(input);
+    let input = row().grow(1.0).shrink().min_w(ACCOUNT_FIELD_W).child(input);
     let line = row().w_full().gap(SP_2).flex_wrap().items_end();
     line.child(input).children(end)
 }
