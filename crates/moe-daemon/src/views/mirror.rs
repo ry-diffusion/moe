@@ -184,7 +184,9 @@ impl Looking {
     pub(super) fn picks(&mut self, on: u32, n: u32) {
         if self.copied.is_some() {
             let body = format!("globalThis.moeMirror?.pick({on}, {n})");
-            self.does(&Input::Key("Enter".into()), |engine, page| drop(engine.run(page, &body)));
+            self.does(&Input::Key("Enter".into()), |engine, page| {
+                engine.run(page, &body);
+            });
         }
     }
 
