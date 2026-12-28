@@ -378,7 +378,7 @@ mod tests {
         #[cfg(target_os = "macos")]
         assert!(matches!(super::checked("http://[".into()), Err(super::Error::Address(_))));
         assert!(super::checked("https://example.com/a?b=c#d".into()).is_ok());
-        assert!(matches!(super::held::<()>(|| None.unwrap()), Err(super::Error::Fell)));
+        assert!(matches!(super::held::<()>(|| panic!()), Err(super::Error::Fell)));
     }
 
     #[test]

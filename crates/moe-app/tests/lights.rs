@@ -3,6 +3,7 @@
 
 const NAME: &str = "the_buttons_stand_in_the_column_and_go_back_to_their_row";
 
+#[cfg_attr(not(target_os = "macos"), allow(clippy::needless_return))] // there is more after it on a Mac
 fn main() {
     let asked: Vec<String> = std::env::args().skip(1).collect();
     if asked.iter().any(|a| a == "--list") {

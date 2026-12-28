@@ -854,7 +854,6 @@ fn look_of(s: &State, k: &Kit, lane: Lane, c: &Card, in_line: bool) -> look::Car
         said,
         acts: acts(s, k, c, in_line),
         more: more(s, k, c.id),
-        ..look::Card::default()
     }
 }
 

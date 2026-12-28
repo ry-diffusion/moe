@@ -540,8 +540,8 @@ pub fn issue(
         );
     }
     // Where the words are short of room, what can be done is in the menu.
-    let acts = Some(c.acts).filter(|_| crate::nav::width(k) == crate::nav::Width::Expanded);
-    let acts = acts.unwrap_or_default();
+    let wide = crate::nav::width(k) == crate::nav::Width::Expanded;
+    let acts = if wide { c.acts } else { Vec::new() };
     // The same words on every line are noise: they come with the pointer or the keyboard.
     let acts = (!acts.is_empty()).then(|| {
         // Over the end of the words: a line with nobody on it has no hole where they would be.

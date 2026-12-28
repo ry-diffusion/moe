@@ -271,7 +271,7 @@ fn posted(t: Talk<'_>, at: usize, post: &Post) -> El {
     }
     // Where the request waits, or where the whole of a cut message is.
     let talk = match &post.wait {
-        Some(Wait::Ask { session, .. }) => Some(session).filter(|_| open),
+        Some(Wait::Ask { session, .. }) => open.then_some(session),
         _ => post.open.as_ref(),
     };
     if let Some(session) = talk {

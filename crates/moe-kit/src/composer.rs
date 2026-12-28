@@ -97,7 +97,6 @@ pub fn words(k: &Kit, area: TextArea) -> El {
     own.metrics.text_area = Some(TextAreaMetrics {
         padding: 0.0,
         style,
-        ..TextAreaMetrics::kit(k)
     });
     let area = area.plain().auto_grow(1, LINES).width(None);
     area.scroll_bar(true).build(&own)
@@ -539,19 +538,13 @@ pub fn picker(
                 let drawn = icon(drawn, size).a11y_hidden();
                 if own { drawn } else { drawn.color(ink) }
             }))
-            .child(if muted {
+            .child(
                 text(words.clone())
                     .font(font)
                     .color(ink)
                     .truncate()
-                    .shrink()
-            } else {
-                text(words.clone())
-                    .font(font)
-                    .color(ink)
-                    .truncate()
-                    .shrink()
-            })
+                    .shrink(),
+            )
             .children(caret)
             .min_w(0.0)
             .shrink()

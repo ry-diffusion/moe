@@ -115,7 +115,7 @@ fn scenario() {
     // The local channel gives control with no pairing; here a device that has it stands for that.
     let (code, _) = auth.issue_code(Scope::Control).unwrap();
     let here = std::net::Ipv4Addr::LOCALHOST.into();
-    let controls = auth.pair(here, &code.expose(), "local").unwrap().token;
+    let controls = auth.pair(here, code.expose(), "local").unwrap().token;
     let controls = Secret::new(controls.expose());
     let server = net::start(hub, 0, Config::new(auth, Role::Main)).unwrap();
 

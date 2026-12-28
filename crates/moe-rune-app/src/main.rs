@@ -49,7 +49,7 @@ fn main() -> Result<()> {
     let lang = Lang::detect();
     let here = I18n::new(lang).t("rune-this-computer");
     let mut connections = vec![this_computer(here, moe_host::local::my_socket())];
-    for host in args.chunks_exact(3) {
+    for host in args.as_chunks::<3>().0 {
         let cfg = WsConfig::new(&host[0], pair_to_read(&host[1], &host[2])?);
         connections.push(connection(cfg));
     }

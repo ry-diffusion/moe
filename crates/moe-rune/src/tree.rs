@@ -865,7 +865,7 @@ pub fn drop_on(
 /// is in it.
 pub fn step_to(rows: &[Row], sessions: &[SessionInfo], key: &str, down: bool) -> Option<Command> {
     let from = at(rows, key)?;
-    let ahead: Box<dyn Iterator<Item = &Row>> = if down {
+    let mut ahead: Box<dyn Iterator<Item = &Row>> = if down {
         Box::new(rows[from + 1..].iter())
     } else {
         Box::new(rows[..from].iter().rev())
@@ -895,7 +895,7 @@ pub fn step_to(rows: &[Row], sessions: &[SessionInfo], key: &str, down: bool) ->
             ..
         } => {
             let stop = |r: &&Row| matches!(r, Row::Section { .. } | Row::Project { .. });
-            let next = ahead.filter(stop).next()?;
+            let next = ahead.find(stop)?;
             // Its own header is above it, so up from there is the end of the section before.
             let Row::Section { slot: there, .. } = next else {
                 return drop_on(rows, sessions, key, &next.key(), down);

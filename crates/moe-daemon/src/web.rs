@@ -305,7 +305,7 @@ pub fn screen_said(path: &str) -> Option<&str> {
     let plain = said.len() <= 160 && said.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b));
     let one = |n: u32| n.checked_sub(1);
     use std::sync::atomic::Ordering::Relaxed;
-    (plain && LEFT.fetch_update(Relaxed, Relaxed, one).is_ok()).then_some(said)
+    (plain && LEFT.try_update(Relaxed, Relaxed, one).is_ok()).then_some(said)
 }
 
 /// The answer to a request that is not a WebSocket upgrade, from `bundle` (none: nothing is served, every path is a 404).

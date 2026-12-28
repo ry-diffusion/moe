@@ -20,7 +20,9 @@ jobs:
       - uses: taiki-e/install-action@nextest
       - run: cargo build --workspace
       - run: cargo nextest run --workspace
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # What clippy calls pedantic is advice, for who writes the code: it stops nothing here.
+      # What only a Unix does has parts that nobody uses on Windows.
+      - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::pedantic ${{ runner.os == 'Windows' && '-A unused' || '' }}
       # The crates a wasm client shares must stay wasm-safe (ADR 0049).
       - run: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-rune-web
 

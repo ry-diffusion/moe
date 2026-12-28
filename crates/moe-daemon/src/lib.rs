@@ -5,6 +5,7 @@
 //! #489) opens only with `--listen`, on loopback, with a paired device, and every route needs a device token. The user's own apps on the same
 //! computer come in by the local channel ([`local`], ADR 0139), which is no network socket. It stops on
 //! SIGTERM or SIGINT with the quit routine of the app (`lifecycle::quit_save`); holders keep running (ADR 0003).
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 
 pub mod admin;
 mod ask;

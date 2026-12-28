@@ -281,7 +281,7 @@ fn computer(s: &State, k: &Kit, of: Option<&RemoteAccess>, m: &MachineInfo) -> E
 /// A device that enters this Moe. Another computer of the mesh is one too, and says whether it is there.
 fn device(s: &State, k: &Kit, d: &DeviceInfo) -> El {
     let peers = s.model.peers.shown().into_iter().flatten();
-    let peer: Option<&Peer> = peers.filter(|p| p.id == d.device_id).next_back();
+    let peer: Option<&Peer> = peers.rev().find(|p| p.id == d.device_id);
     let name = peer.map_or_else(|| remote::called(d), |p| p.name.clone());
     let i = match peer {
         Some(p) => p.kind.as_deref().and_then(connection::mark_of),

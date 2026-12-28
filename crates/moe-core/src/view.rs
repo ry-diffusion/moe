@@ -193,7 +193,7 @@ mod tests {
         let saved = serde_json::to_string(&t).unwrap();
         assert!(saved.contains(&hash), "the GC finds it");
         let mut back: Transcript = serde_json::from_str(&saved).unwrap();
-        assert_eq!(back.unresolved_hashes(), [hash.clone()]);
+        assert_eq!(back.unresolved_hashes(), std::slice::from_ref(&hash));
         back.resolve_images(|_| Some(b"px".to_vec()));
         assert!(back.picture(&hash).is_some());
     }

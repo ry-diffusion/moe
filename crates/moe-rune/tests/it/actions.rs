@@ -453,7 +453,7 @@ fn are_where_they_say(half: usize) {
         assert!(w > 1.0 && h > 1.0, "{} is out of sight", a.id);
         // A list is the place of what is done to its rows, and has a name of its own.
         // So have a picture, a card and the head of a lane, which are their own buttons.
-        let named = ["list", "tree", "tablist"].contains(&&*place.role);
+        let named = ["list", "tree", "tablist"].contains(&place.role);
         let own = ["picture-open", "card-open", "board-paused"].contains(&a.id);
         if !named && !own {
             let i = &rt.state.i18n;

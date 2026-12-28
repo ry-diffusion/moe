@@ -2,6 +2,7 @@
 //! server by a script that answers `files add` and `links create` as it does and by a socket of this test on the server's port. Nothing is
 //! downloaded and no real Moe is opened.
 
+#![allow(clippy::disallowed_methods)] // tests may spawn unnamed threads
 #![allow(clippy::result_large_err)] // tungstenite's own refusal
 
 use std::io::{Read as _, Write as _};

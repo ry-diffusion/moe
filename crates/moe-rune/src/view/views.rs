@@ -358,7 +358,7 @@ fn about(s: &State, view: &ViewInfo) -> String {
         ViewDriver::Person => Some(s.i18n.t("view-person")),
         ViewDriver::Nobody => None,
     };
-    let url = Some(view.url.clone()).filter(|_| view.kind.is_page());
+    let url = view.kind.is_page().then(|| view.url.clone());
     let url = url.or(view.design.clone());
     let all = [session.map(|r| r.title.clone()), driver, url];
     all.into_iter().flatten().collect::<Vec<_>>().join(" · ")

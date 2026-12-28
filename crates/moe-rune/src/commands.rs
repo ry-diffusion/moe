@@ -154,10 +154,6 @@ fn menu_of(
 }
 
 /// The button of the menu keyed `trigger`, called `name`: what has no button of its own. `None` while there is nothing in it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "what a button is, and the menu it opens"
-)]
 pub(crate) fn menu_button(
     s: &State,
     k: &Kit,

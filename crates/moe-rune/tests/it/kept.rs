@@ -245,7 +245,7 @@ fn a_result_opens_where_it_broke_and_is_walked_with_the_arrows() {
     assert!(seen(&rt, "step-29"), "the list is at the step");
     rt.update(|_, tx| tx.focus("step-29", true));
     run(&mut rt, 0.2);
-    let mut to = |rt: &mut Runtime<State>, key| {
+    let to = |rt: &mut Runtime<State>, key| {
         rt.key(KeyEvent::from(key));
         run(rt, 0.5);
         rt.state.views.step

@@ -703,7 +703,7 @@ pub fn show(s: &mut State, now: f64, id: ViewId) {
     let saved = s.model.saved_views().iter();
     let (open, saved) = match id {
         ViewId::Live(no) => (Some(no), None),
-        ViewId::Saved(id) => (None, saved.cloned().find(|v| v.id == id)),
+        ViewId::Saved(id) => (None, saved.into_iter().find(|v| v.id == id).cloned()),
     };
     let under = (!s.views.page).then(|| Under {
         focus: s.model.focus.clone(),

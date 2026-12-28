@@ -403,7 +403,7 @@ pub(crate) fn cards(s: &State) -> Vec<Card> {
 }
 
 /// The members of this bundle, by their numbers.
-pub(crate) fn members<'a>(s: &'a State, pack: i64) -> Vec<&'a Card> {
+pub(crate) fn members(s: &State, pack: i64) -> Vec<&Card> {
     let all = s.model.board_cards().into_iter().flat_map(|c| c.values());
     let mut of: Vec<&Card> = all.filter(|c| c.pack_id == Some(pack)).collect();
     of.sort_unstable_by_key(|c| c.id);
@@ -738,7 +738,7 @@ fn fill(s: &mut State) -> bool {
     s.board.edit = Edit {
         title: TextEdit::new(&c.title),
         spec: TextEdit::new(&c.spec),
-        on: TextEdit::new(&on.join(", ")),
+        on: TextEdit::new(on.join(", ")),
         model: TextEdit::new(c.model.as_deref().unwrap_or_default()),
         agent: c.agent.clone().unwrap_or_default(),
         was: Some(c.clone()),

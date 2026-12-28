@@ -16,12 +16,7 @@ fn seen() -> Seen {
     Seen {
         projects: fixture::projects(),
         sessions: (0..fixture::SESSIONS).map(fixture::session).collect(),
-        cards: Cards::new(
-            fixture::cards()
-                .into_iter()
-                .map(|c| (c.id, c.into()))
-                .collect(),
-        ),
+        cards: Cards::new(fixture::cards().into_iter().map(|c| (c.id, c)).collect()),
         folds: HashMap::new(),
         finished: HashSet::new(),
         focus: None,

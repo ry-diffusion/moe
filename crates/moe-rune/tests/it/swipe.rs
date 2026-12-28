@@ -247,8 +247,8 @@ fn the_settings_of_a_phone_are_of_one_colour_down_to_the_edge() {
                 let [x, top, w, h] = e.rect;
                 !e.exiting && x <= 1.0 && x + w > 1.0 && top <= y && top + h > y
             });
-            let solid = all.filter_map(|e| e.effective_fill.filter(|f| f.a == 1.0));
-            solid.last().expect("a ground")
+            let mut solid = all.filter_map(|e| e.effective_fill.filter(|f| f.a == 1.0));
+            solid.next_back().expect("a ground")
         };
         assert_eq!(ground(500.0), ground(872.0), "dark {dark}: a strip");
     }

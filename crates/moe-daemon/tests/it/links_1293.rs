@@ -1,6 +1,7 @@
 //! Card MOE-1293 (ADR 0192): the mesh, with three Moes that are each a store, a hub and a server of their own: a device paired only with the
 //! hub opens the other two through it. No `ssh` runs here (how the hub is reached is the test's own), and the prompt is a fake.
 
+#![allow(clippy::disallowed_methods)] // tests may spawn unnamed threads
 #![allow(clippy::result_large_err)] // tungstenite's own refusal
 
 use std::net::{SocketAddr, TcpStream};

@@ -647,7 +647,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
                 popups.extend(asked.into_iter().map(|url| (url, v.session.clone(), v.no)));
             }
             changed |= shares::follow(v, engine.as_ref(), page);
-            let idle = v.looking.is_empty().then(|| v.used.elapsed()).unwrap_or_default();
+            let idle = if v.looking.is_empty() { v.used.elapsed() } else { Default::default() };
             if idle >= SLEEP_AFTER && !v.taken {
                 engine.close(page);
                 (v.page, v.cast, v.agent) = (None, None, false);
@@ -829,6 +829,7 @@ impl Looking {
     }
 
     /// The newest picture this viewer has not had, with its header. `Err`: the view is gone.
+    #[allow(clippy::result_unit_err)] // there is one reason
     pub fn picture(&mut self) -> Result<Option<Vec<u8>>, ()> {
         let state = lock(&self.views.state);
         let v = state.views.iter().find(|v| v.no == self.no).ok_or(())?;

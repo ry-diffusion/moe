@@ -1,6 +1,7 @@
 //! The engine itself, through Moe's own side of it. Run by hand where it is installed (`MOE_ENGINE_ROOT`, see the test
 //! `the_official_archive_installs`): `cargo nextest run -p moe-engine --run-ignored only`. The pages try to leave this computer;
 //! the tests pass when nothing does.
+#![allow(clippy::disallowed_methods)] // tests may spawn unnamed threads
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::io::{BufRead, BufReader, Write};

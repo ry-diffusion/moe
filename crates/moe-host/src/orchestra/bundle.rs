@@ -261,7 +261,7 @@ mod tests {
         let only_members = &all[1..];
         assert_eq!(h.spawn_pass(only_members, &TickReads { cards: only_members.to_vec(), ..TickReads::default() }, false).pick, None, "no member runs alone");
         let e = h.spawn_refusal(std::path::Path::new(project), &members[0], None).unwrap_err();
-        assert!(e.contains("member of bundle") && e.contains(&format!("{}", crate::store::code_of(pack.id))), "{e}");
+        assert!(e.contains("member of bundle") && e.contains(&crate::store::code_of(pack.id).to_string()), "{e}");
         assert!(!h.spawn_refusal(std::path::Path::new(project), &pack, None).is_err_and(|e| e.contains("member of bundle")), "the bundle itself is not refused for that");
         // The bundle is one worker in the WIP count: it holds the slot, its members hold none.
         let mut running = pack.clone();

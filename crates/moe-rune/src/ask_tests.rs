@@ -106,7 +106,7 @@ fn a_form_goes_question_by_question_and_leaves_whole() {
     other.replace_text("à minha maneira");
     w.send(Event::Reply(Reply::Next));
     let whole = answer(None, None, &[("Um?", "b"), ("Dois?", "a, à minha maneira")]);
-    assert_eq!(host.wrote(), [whole.clone()]);
+    assert_eq!(host.wrote(), std::slice::from_ref(&whole));
     // Refused, the person has it all there to send again.
     assert_eq!(w.told("A resposta não foi enviada"), 1);
     assert_eq!(w.model.other().unwrap().text, "à minha maneira");

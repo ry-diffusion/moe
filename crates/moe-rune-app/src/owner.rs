@@ -344,24 +344,6 @@ pub fn run(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_was_on_the_screen_is_read_as_it_was_kept() {
-        let (place, mark) = (Place::Session("a".into()), ScrollMark::at(3, 0.0, false));
-        for scroll in [None, Some(&mark)] {
-            for focus in [None, Some("/exemplo/proj-a")] {
-                let kept = saved(&place, scroll, focus);
-                assert_eq!(place_of(&kept), Some(place.clone()));
-                assert_eq!(mark_of(&kept).as_ref(), scroll);
-                assert_eq!(focus_of(&kept).as_deref(), focus);
-            }
-        }
-    }
-}
-
 /// What reaches the Moe this one is on the line of. While there is no way to it, it is as a Moe that does not answer.
 /// The engine's own frames of a view, with no copy: one surface a view, kept, so that a still page is there when it is looked at again.
 #[cfg(target_os = "macos")]
@@ -411,4 +393,22 @@ fn through(remote: Arc<Remote>, id: String) -> Connect {
         let cfg = remote.way_to(&id).unwrap_or_else(nowhere);
         Box::new(WsClient::connect(cfg, Some(waker)))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_on_the_screen_is_read_as_it_was_kept() {
+        let (place, mark) = (Place::Session("a".into()), ScrollMark::at(3, 0.0, false));
+        for scroll in [None, Some(&mark)] {
+            for focus in [None, Some("/exemplo/proj-a")] {
+                let kept = saved(&place, scroll, focus);
+                assert_eq!(place_of(&kept), Some(place.clone()));
+                assert_eq!(mark_of(&kept).as_ref(), scroll);
+                assert_eq!(focus_of(&kept).as_deref(), focus);
+            }
+        }
+    }
 }

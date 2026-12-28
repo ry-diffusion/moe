@@ -1,6 +1,7 @@
 //! Card MOE-1378: two Moes of one account open each other through the central server (`central/`), which is another program, in Go. So it runs only
 //! by hand, where that was built (`cd central && go build -o /tmp/central .`), with `MOE_CENTRAL_BIN=/tmp/central` and the ignored tests on.
 
+#![allow(clippy::disallowed_methods)] // tests may spawn unnamed threads
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command as Program};

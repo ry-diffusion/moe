@@ -1,5 +1,6 @@
 //! The interface over the real transport and a server that is late, refuses, never answers or hangs up: no frame ever waits for it.
 
+#![allow(clippy::disallowed_methods)] // tests may spawn unnamed threads
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};

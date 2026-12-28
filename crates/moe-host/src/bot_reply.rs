@@ -228,6 +228,7 @@ impl Host {
     /// The user's message, when it is for a participant and not for the conversation's own agent: everything written in a group chat (card #647),
     /// and "@Bot text" anywhere else (card #616). `None` when it is for the agent. Only a message with nothing attached is asked about: what
     /// is attached stays with the agent, so it is not dropped.
+    #[allow(clippy::wrong_self_convention)] // it sends, and turns nothing into another thing
     pub(crate) fn to_participants(&mut self, sid: u64, text: &str) -> Option<Result<Delivered, String>> {
         if self.session(sid).is_some_and(|s| self.is_group_chat(s)) {
             return Some(self.group_send(sid, text));

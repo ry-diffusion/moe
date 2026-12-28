@@ -423,7 +423,7 @@ fn what_waits_for_the_agent_is_read_again_only_while_there_may_be_some() {
     let read = || Read::Queue(KEY.into());
     let mut m = with_queue(0, vec![ask("a"), say("b")]);
     run(&mut m, 1.0, Event::Tick, 50);
-    assert_eq!(m.queue.waiting_for().is_some(), true);
+    assert!(m.queue.waiting_for().is_some());
     run(&mut m, 1.0, reply(50, queue(&[7, 9])), 0);
     assert_eq!(waits(&m), [7], "what Moe wrote is not the person's");
     assert_eq!(asked(step(&mut m, 1.5, Event::Tick)), []);

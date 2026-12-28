@@ -121,7 +121,7 @@ fn ends(s: &State, k: &Kit, view: &SavedView) -> Vec<El> {
             })
     });
     // A run with no conversation has none to open.
-    let talk = Some(talk).filter(|_| s.model.session(&view.session_id).is_some());
+    let talk = (s.model.session(&view.session_id).is_some()).then_some(talk);
     let all = IconButton::new(&icons::COLUMNS)
         .label(i.t("results-all"))
         .on_press(|s: &mut State| s.views.saved = None);

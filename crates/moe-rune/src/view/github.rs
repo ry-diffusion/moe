@@ -33,7 +33,7 @@ impl Form {
         self.repo.replace_text(&b.repo);
         let number = b.number.map(|n| n.to_string()).unwrap_or_default();
         self.number.replace_text(&number);
-        self.people.replace_text(&b.people.join(", "));
+        self.people.replace_text(b.people.join(", "));
         self.filled = true;
     }
 

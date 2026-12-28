@@ -1,6 +1,7 @@
 //! Card #1133 (ADR 0139): the local channel between the new app and the owner of the store. The Host here is a bare hub answered by hand, in
 //! a temporary directory: nothing touches the user's data.
 
+#![allow(clippy::disallowed_methods)] // tests may spawn unnamed threads
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};

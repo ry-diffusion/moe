@@ -428,9 +428,7 @@ pub(super) fn sheet(s: &State, k: &Kit) -> Option<Sheet> {
     }
     let of = s.model.set.machines.shown()?;
     let m = of.machines.iter();
-    let m = m
-        .filter(|m| *open == form::machine(Some(&m.name)))
-        .next_back()?;
+    let m = m.rev().find(|m| *open == form::machine(Some(&m.name)))?;
     let from = MachineAddress {
         name: m.name.clone(),
         address: m.address.clone(),

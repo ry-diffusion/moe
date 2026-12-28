@@ -190,7 +190,7 @@ fn signature(s: &State, k: &Kit, layer: &mut Vec<El>, p: &Preferences, of: &Acco
         COMMIT,
         "set-sign-commit",
         &p.signature_commit,
-        |v| Preference::SignatureCommit(v),
+        Preference::SignatureCommit,
     ));
     lines.push(own(s, k, PR, "set-sign-pr", &p.signature_pr, |v| {
         Preference::SignaturePr(v)

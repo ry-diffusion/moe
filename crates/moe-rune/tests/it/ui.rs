@@ -4,9 +4,9 @@ use moe_kit::{
     BAR_H, BAR_LEFT, FACE, FOOTER_ROW_H, GCOL_W, GLYPH, GLYPH_LG, GLYPH_MD, PAD_SESSION, ROW_AGENT,
     ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SIDEBAR_W, SP_2, TOAST_BOTTOM, TOAST_W,
 };
+use moe_proto::{Event, Item};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, state};
-use moe_proto::{Event, Item};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -214,7 +214,7 @@ fn the_way_to_the_end_shows_only_away_from_it_and_moves_no_word() {
     let talk = rect(&rt, "talk-s0");
     rt.wheel(talk[0] + talk[2] / 2.0, talk[1] + 100.0, 2000.0);
     // It comes up and goes down: there is a while in which it is neither there nor away (MOE-1401).
-    let mut moving = |rt: &mut Runtime<State>| {
+    let moving = |rt: &mut Runtime<State>| {
         (0..180).any(|_| {
             rt.frame(1.0 / 60.0);
             let all = rt.elements();
@@ -281,7 +281,10 @@ fn an_answer_that_grows_keeps_the_end_in_sight_and_nothing_jumps() {
         }
         tops.push(of(&format!("item-{}", ITEMS - 1)).map(|e| e.rect[1]));
     }
-    assert!(seen.is_empty(), "the way to the end came and went: {seen:?}");
+    assert!(
+        seen.is_empty(),
+        "the way to the end came and went: {seen:?}"
+    );
     // What was above only goes up.
     let tops: Vec<f32> = tops.into_iter().flatten().collect();
     let down: Vec<_> = tops.windows(2).filter(|w| w[1] > w[0] + 0.5).collect();

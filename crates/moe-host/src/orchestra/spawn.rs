@@ -172,7 +172,7 @@ impl Host {
             return;
         };
         // Paths are known up front; the git work (worktree add) runs off the actor below.
-        let (dir, branch) = (worktree_dir(project, id), super::worktree::card_branch(&card));
+        let (dir, branch) = (worktree_dir(project, id), super::worktree::card_branch(card));
         let caller_agent = from.and_then(|f| self.session(f)).map(|s| s.agent);
         // The user's pick for workers (project override, else global) wins over the orchestrator's.
         let (picked, raw_model) = role_pick(project, "worker");

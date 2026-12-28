@@ -943,8 +943,8 @@ impl TestHost {
             },
             asked: {
                 let all = transcript(scenario).into_iter().enumerate();
-                all.filter(|(_, i)| matches!(i, Item::Permission(p) if p.answer.is_none()))
-                    .last()
+                all.rev()
+                    .find(|(_, i)| matches!(i, Item::Permission(p) if p.answer.is_none()))
             },
             cards: match scenario {
                 Scenario::Board

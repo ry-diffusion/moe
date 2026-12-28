@@ -96,7 +96,7 @@ pub(crate) fn follow(s: &mut State, now: f64, asks: &mut Vec<Ask>) {
         return;
     };
     let ask = Ask::Plugins(info.session_id.clone());
-    let seen = Some((info.session_id.clone(), info.status.clone()));
+    let seen = Some((info.session_id.clone(), info.status));
     let form = &mut s.inside.plugins;
     // Nothing tells that a plugin draws something now. Where none does, it is looked at again only when the agent starts or stops, or the
     // person opens the pane.

@@ -112,13 +112,14 @@ pub fn run(bin: &Path, spec: &Spec, out: &Path) -> Result<PathBuf, String> {
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
     // Read as it comes: a full pipe would stop the program.
-    let said = child.stderr.take().map(|mut e| {
-        std::thread::spawn(move || {
+    let said = child.stderr.take().and_then(|mut e| {
+        let read = move || {
             use std::io::Read as _;
             let mut all = Vec::new();
             let _ = e.read_to_end(&mut all);
             String::from_utf8_lossy(&all).into_owned()
-        })
+        };
+        std::thread::Builder::new().name("moe-snapshot-said".into()).spawn(read).ok()
     });
     let status = loop {
         match child.try_wait() {

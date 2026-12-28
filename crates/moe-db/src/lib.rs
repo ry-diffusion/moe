@@ -10,6 +10,7 @@
 //!
 //! Every process (the app, the plugin host, the sessions MCP) opens its own connection;
 //! WAL mode and a busy timeout let them share the file.
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 
 pub mod codec;
 mod devices;
