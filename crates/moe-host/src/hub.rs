@@ -87,8 +87,8 @@ struct Shared {
     board_subs: usize,
     /// Open session subscriptions. Zero means the host never diffs sessions.
     session_subs: usize,
-    /// What the session followers were last told, by session key.
-    seen: HashMap<String, SeenSession>,
+    /// What the session followers were last told.
+    seen: Seen,
     /// Reads that wait for a transcript to load (an archived session opened by a client).
     deferred: Vec<Deferred>,
     /// Wakes the host's thread when work is queued for it (card #502): the host serves the hub there, not in a pump.
@@ -200,6 +200,14 @@ impl Shared {
             c.push(env.clone(), cap);
         }
     }
+}
+
+/// What the followers of the sessions know, by session key.
+#[derive(Default)]
+pub struct Seen {
+    pub(crate) by_key: HashMap<String, SeenSession>,
+    /// By their place in the list, how each session was when it was last compared ([`crate::kept::Kept::rev`]).
+    pub(crate) revs: Vec<u64>,
 }
 
 /// What a session's followers know: enough to tell what changed without keeping the transcript.
@@ -405,7 +413,7 @@ impl Hub {
     /// they know, e.g. after a reattach rebuilt the sessions).
     pub fn resync_sessions(&self, ts: u64) {
         let mut s = self.lock();
-        s.seen.clear();
+        s.seen = Seen::default();
         let head_seq = s.seq;
         s.emit(ts, Event::Resync { head_seq }, Audience::Sessions);
     }
@@ -423,7 +431,7 @@ impl Hub {
 
     /// Lets the host compare sessions with what the followers were told. The closure returns the
     /// events for the changes it found; they go out as one batch.
-    pub fn diff_sessions(&self, ts: u64, f: impl FnOnce(&mut HashMap<String, SeenSession>) -> Vec<Event>) {
+    pub fn diff_sessions(&self, ts: u64, f: impl FnOnce(&mut Seen) -> Vec<Event>) {
         let mut s = self.lock();
         let events = f(&mut s.seen);
         for event in events {
@@ -552,7 +560,7 @@ impl Drop for InProcess {
         if self.sessions {
             s.session_subs = s.session_subs.saturating_sub(1);
             if s.session_subs == 0 && s.retain == 0 {
-                s.seen.clear();
+                s.seen = Seen::default();
             }
         }
     }

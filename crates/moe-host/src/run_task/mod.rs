@@ -470,7 +470,8 @@ pub fn poll(now: i64) -> Vec<Event> {
     let mut events = Vec::new();
     let mut ended_now = Vec::new();
     with_tracked(|m| {
-        for t in m.values_mut() {
+        // One that ended is as it will stay.
+        for t in m.values_mut().filter(|t| !t.last.state.ended()) {
             let Some(mut r) = read_record(&t.path) else { continue };
             // A runner that is gone left its run unfinished: it failed (a reboot, a kill -9). One that never started wrote no pid (MOE-1218).
             let age = now - r.created;

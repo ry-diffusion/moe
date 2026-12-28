@@ -27,7 +27,7 @@ const MAX_OPTION_CHARS: usize = 60;
 const ALONE: usize = 3;
 const NAMED: usize = 8;
 /// A permission or question that waits is near the end of its transcript: the agent is stopped on it.
-const ASK_TAIL: usize = 50;
+pub const ASK_TAIL: usize = 50;
 
 fn now() -> u64 {
     u64::try_from(crate::retry_host::now_secs()).unwrap_or(0)

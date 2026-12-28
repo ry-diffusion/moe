@@ -165,7 +165,7 @@ pub fn input(all: &dyn SessionsRead, cards: &[moe_db::Card], (enabled, focused):
                 _ => s
                     .transcript()
                     .items
-                    .iter()
+                    .skip_to(s.transcript().items.len().saturating_sub(moe_host::hub_chat::ASK_TAIL))
                     .filter_map(|it| match it {
                         Item::Permission(p) if p.answer.is_none() => Some(p.questions.first().map_or_else(|| p.command.clone().unwrap_or_else(|| p.title.clone()), |q| q.question.clone())),
                         _ => None,

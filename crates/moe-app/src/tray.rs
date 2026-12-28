@@ -132,7 +132,7 @@ pub fn snapshot(all: &dyn SessionsRead, cards: &[moe_db::Card], lang: Lang) -> S
     let mut sessions = vec![];
     for s in all.all().filter(|s| !s.archived()) {
         let active = s.working();
-        let waiting = s.transcript().items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
+        let waiting = s.transcript().items.iter().rev().take(moe_host::hub_chat::ASK_TAIL).any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
         if !(active || waiting) {
             continue;
         }

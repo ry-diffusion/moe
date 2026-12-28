@@ -7,7 +7,7 @@ use moe_proto::{Command, ErrorCode, ProtoError, Reason, RequestId};
 
 use crate::edit::{Edited, SessionEdit};
 use crate::host::{Change, Host};
-use crate::hub::{Hub, SeenSession};
+use crate::hub::{Hub, Seen, SeenSession};
 
 /// The commands the actor hands to the shell: (client, command id, command).
 pub type Shell = Mutex<Vec<(u64, RequestId, Command)>>;
@@ -158,10 +158,17 @@ fn posts_of(info: &moe_proto::SessionInfo, items: &moe_core::Items) -> Vec<(usiz
     items.iter().enumerate().filter(|(_, i)| matches!(i, moe_proto::Item::BotReply { post: Some(_), .. })).map(|(i, it)| (i, it.clone())).collect()
 }
 
-fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenSession>) -> Vec<moe_proto::Event> {
+fn diff_sessions(host: &Host, seen: &mut Seen) -> Vec<moe_proto::Event> {
     use moe_proto::Event;
     let mut out = Vec::new();
-    for s in &host.sessions {
+    let Seen { by_key: seen, revs } = seen;
+    revs.resize(host.sessions.len(), 0);
+    for (s, rev) in host.sessions.iter().zip(revs) {
+        // Most are archived, and what is told of one of those is only its own.
+        if s.archived && *rev == s.rev() {
+            continue;
+        }
+        *rev = s.rev();
         // The idle path compares by reference: nothing is cloned or allocated for a session that did not change.
         if let Some(old) = seen.get(&s.key)
             && old.quick.0 == s.t.items.rev()
@@ -300,12 +307,28 @@ mod cost_tests {
         h.sessions[0].t.apply(&serde_json::json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}));
     }
 
+    #[test]
+    fn an_archived_session_is_looked_at_again_only_when_it_changed() {
+        let mut h = host_with(3);
+        h.sessions.iter_mut().for_each(|s| s.archived = true);
+        let mut seen = Seen::default();
+        assert_eq!(diff_sessions(&h, &mut seen).len(), 3);
+        // What was told of it is made wrong: only a look would find it.
+        seen.by_key.get_mut("k0").unwrap().info.title = "other".into();
+        assert!(diff_sessions(&h, &mut seen).is_empty());
+        h.sessions[1].title = "new".into();
+        assert!(matches!(&diff_sessions(&h, &mut seen)[..], [moe_proto::Event::SessionUpserted { session }] if session.session_id == "k1" && session.title == "new"));
+        // Another place in the list is another look.
+        h.sessions.swap(0, 2);
+        assert!(matches!(&diff_sessions(&h, &mut seen)[..], [moe_proto::Event::SessionUpserted { session }] if session.session_id == "k0"));
+    }
+
     /// Card #645: the answer's first chunk was seen; its later chunks and the turn's end land in one step. The followers got the new
     /// item but never the growth of the one before it, so the answer stayed cut ("Os gerúndios (#619").
     #[test]
     fn an_answer_that_grows_in_the_step_that_appends_the_turn_end_reaches_followers_whole() {
         let mut h = host_with(1);
-        let (mut seen, mut view) = (std::collections::HashMap::new(), Vec::new());
+        let (mut seen, mut view) = (Seen::default(), Vec::new());
         diff_sessions(&h, &mut seen);
         let tool = serde_json::json!({"update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "x", "status": "completed"}});
         h.sessions[0].t.apply(&tool);
@@ -324,7 +347,7 @@ mod cost_tests {
     #[test]
     fn a_steer_between_two_chunks_of_the_answer_reaches_followers_whole() {
         let mut h = host_with(1);
-        let (mut seen, mut view) = (std::collections::HashMap::new(), Vec::new());
+        let (mut seen, mut view) = (Seen::default(), Vec::new());
         diff_sessions(&h, &mut seen);
         chunk(&mut h, "Coloquei o visual de");
         fold(&mut view, diff_sessions(&h, &mut seen));
@@ -341,7 +364,7 @@ mod cost_tests {
     #[test]
     fn a_chunk_after_the_turn_end_reaches_followers() {
         let mut h = host_with(1);
-        let (mut seen, mut view) = (std::collections::HashMap::new(), Vec::new());
+        let (mut seen, mut view) = (Seen::default(), Vec::new());
         diff_sessions(&h, &mut seen);
         chunk(&mut h, "I had already recorded my decision on #646 after its");
         h.sessions[0].t.end_turn(&serde_json::json!({"stopReason": "end_turn"}), 1);
@@ -356,7 +379,7 @@ mod cost_tests {
     #[test]
     fn a_follower_that_saw_the_cut_answer_catches_up_after_a_reattach() {
         let mut h = host_with(1);
-        let (mut seen, mut view) = (std::collections::HashMap::new(), Vec::new());
+        let (mut seen, mut view) = (Seen::default(), Vec::new());
         diff_sessions(&h, &mut seen);
         chunk(&mut h, "A min");
         fold(&mut view, diff_sessions(&h, &mut seen));
@@ -375,7 +398,7 @@ mod cost_tests {
     #[test]
     fn a_clear_resets_the_followers_of_that_session_only() {
         let mut h = host_with(2);
-        let mut seen = std::collections::HashMap::new();
+        let mut seen = Seen::default();
         for i in 0..5 {
             user(&mut h, &format!("old {i}"));
         }
@@ -404,7 +427,7 @@ mod cost_tests {
     #[test]
     fn a_rewind_and_a_dropped_row_reset_the_followers() {
         let mut h = host_with(1);
-        let mut seen = std::collections::HashMap::new();
+        let mut seen = Seen::default();
         for i in 0..6 {
             user(&mut h, &format!("m{i}"));
         }
@@ -425,7 +448,7 @@ mod cost_tests {
     #[test]
     fn idle_sessions_cost_next_to_nothing_per_step() {
         let h = host_with(16_000);
-        let mut seen = std::collections::HashMap::new();
+        let mut seen = Seen::default();
         assert_eq!(diff_sessions(&h, &mut seen).len(), 16_000, "first sight: one SessionUpserted each");
         let t = std::time::Instant::now();
         for _ in 0..5 {

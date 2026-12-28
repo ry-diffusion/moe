@@ -37,6 +37,9 @@ if [ "$(uname -s)" != Darwin ]; then
   export SDKROOT=$SDK
   export CC_aarch64_apple_darwin=$W/cc AR_aarch64_apple_darwin=$LLVM/llvm-ar
   export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=$W/mac-clang
+  # Moe's own crates too, a little: without it a third of what the app took of the processor was in them (MOE-1253). Only this target has
+  # them so, and nothing else builds in it.
+  export CARGO_PROFILE_DEV_OPT_LEVEL=1
 
   FLAGS+=(--target aarch64-apple-darwin)
   BUILT=target/aarch64-apple-darwin/$PROFILE

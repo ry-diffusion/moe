@@ -2,6 +2,7 @@
 //! them all took most of the actor's time while an agent worked.
 
 use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::session::Session;
@@ -10,9 +11,20 @@ use crate::session::Session;
 pub struct Kept {
     session: Session,
     copy: OnceLock<Arc<Session>>,
+    rev: u64,
+}
+
+fn next() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Kept {
+    /// Another one after each borrow that may change it, and of no other session.
+    pub(crate) const fn rev(&self) -> u64 {
+        self.rev
+    }
+
     pub(crate) fn published(&self) -> Arc<Session> {
         self.copy.get_or_init(|| Arc::new(self.session.read_copy())).clone()
     }
@@ -20,7 +32,7 @@ impl Kept {
 
 impl From<Session> for Kept {
     fn from(session: Session) -> Self {
-        Self { session, copy: OnceLock::new() }
+        Self { session, copy: OnceLock::new(), rev: next() }
     }
 }
 
@@ -34,6 +46,7 @@ impl Deref for Kept {
 impl DerefMut for Kept {
     fn deref_mut(&mut self) -> &mut Session {
         self.copy.take();
+        self.rev = next();
         &mut self.session
     }
 }
