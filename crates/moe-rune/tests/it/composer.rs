@@ -538,7 +538,9 @@ fn picked(rt: &mut Runtime<State>, files: Vec<FileHandle>, words: &str) {
     rt.resolve_file_dialog_handles(Some(files)).unwrap();
     for _ in 0..500 {
         run(rt, FRAME);
-        if says(rt, words) {
+        // Its name is there while it is read, when nothing can be sent yet.
+        let draft = rt.state.model.draft();
+        if says(rt, words) && draft.is_none_or(|d| d.reading.is_empty()) {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -561,14 +563,10 @@ fn a_picked_handle_is_attached_and_one_too_large_is_refused_in_words() {
     let small = FileHandle::from_bytes("nota.txt", b"oi".to_vec());
     picked(&mut rt, vec![small], "nota.txt");
     rt.click("composer-send");
+    run(&mut rt, 0.3);
     let uploaded =
         |c: &Command| matches!(c, Command::UploadFile { name, .. } if name == "nota.txt");
-    // Another thread makes it ready to go.
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !host.wrote().iter().any(uploaded) {
-        assert!(std::time::Instant::now() < end, "it never left");
-        rt.frame(FRAME);
-    }
+    assert!(host.wrote().iter().any(uploaded));
 
     rt.click("composer-attach");
     run(&mut rt, 0.1);
