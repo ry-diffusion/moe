@@ -380,19 +380,23 @@ fn shared() -> ViewInfo {
 
 /// The Host has it, for a scene that [`points`].
 pub fn shares(s: &mut State, then: fn(&mut State, f64)) {
-    let host = super::TestHost::new(super::Scenario::Beside);
-    host.with(|h| h.beside.more.push(shared()));
-    super::scene_on(s, &host, true);
-    s.once_listed = Some(then);
+    shares_so(s, shared(), then);
 }
 
 /// It is presented by one of them, and the other waits for a turn.
-pub fn presents(s: &mut State) {
-    points(s);
-    let mut all = s.views.list.iter_mut().filter_map(|v| v.shared.as_mut());
-    if let Some(on) = all.next() {
+pub fn presents(s: &mut State, then: fn(&mut State, f64)) {
+    let mut view = shared();
+    if let Some(on) = view.shared.as_mut() {
         (on.mode, on.turn, on.line) = (ViewMode::Turns, 1, vec![2]);
     }
+    shares_so(s, view, then);
+}
+
+fn shares_so(s: &mut State, view: ViewInfo, then: fn(&mut State, f64)) {
+    let host = super::TestHost::new(super::Scenario::Beside);
+    host.with(|h| h.beside.more.push(view));
+    super::scene_on(s, &host, true);
+    s.once_listed = Some(then);
 }
 
 /// It is on screen, and they point at something.

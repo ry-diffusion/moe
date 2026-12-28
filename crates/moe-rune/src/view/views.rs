@@ -181,7 +181,7 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
                 let who = on.guests.iter().map(|g| (g.n, g.name.clone()));
                 let link = Some(on.link.clone()).filter(|l| !l.is_empty());
                 let here = if on.guests.is_empty() {
-                    look::hint(k, i.t("share-nobody"))
+                    look::about(k, i.t("share-nobody"))
                 } else {
                     look::guests(k, who)
                 };
@@ -284,7 +284,7 @@ fn ways(s: &State, k: &Kit, on: &ViewShare, each: bool, busy: bool) -> Vec<El> {
     let title = i.t("share-mode");
     let pick = move |s: &mut State, n: usize, _: &mut Tx| act::share(s, modes.get(n).copied());
     let ways = segments(k, "share-mode", &title, (&labels, &keys), now, busy, pick);
-    let mut out = vec![ways, look::hint(k, about)];
+    let mut out = vec![ways, look::about(k, about)];
     if on.mode == ViewMode::Turns {
         let name = |n: u8| {
             let of = on.guests.iter().find(|g| g.n == n);
@@ -309,7 +309,7 @@ fn ways(s: &State, k: &Kit, on: &ViewShare, each: bool, busy: bool) -> Vec<El> {
             give("share-next", i.ta("share-next", &to), None)
         });
         let back = (on.turn != 0).then(|| give("share-back", i.t("share-back"), Some(0)));
-        out.push(look::hint(k, said).key("share-turn"));
+        out.push(look::plain(k, said).key("share-turn"));
         let gives: Vec<El> = next.into_iter().chain(back).collect();
         if !gives.is_empty() {
             out.push(ends(gives));

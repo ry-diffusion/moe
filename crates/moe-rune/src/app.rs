@@ -1699,8 +1699,8 @@ pub fn app(state: State) -> App<State> {
                 });
             }),
             ("view-shared-turns", |s| {
-                fixture::beside::shares(s, |s, _| {
-                    fixture::beside::presents(s);
+                fixture::beside::presents(s, |s, _| {
+                    fixture::beside::points(s);
                     s.surface = Some(Surface::Share);
                 });
             }),
