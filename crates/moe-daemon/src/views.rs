@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::policy::Scope;
 use crate::streams::{Backend, Read};
 
+mod mirror;
 mod shares;
 pub(crate) use shares::{serve as serve_guest, serve_site};
 
@@ -152,6 +153,7 @@ struct View {
     /// Why it did not open for the last who looked.
     trouble: Option<String>,
     share: Option<shares::Share>,
+    mirror: Weak<mirror::Mirror>,
 }
 
 impl View {
@@ -180,6 +182,7 @@ impl View {
             design: None,
             trouble: None,
             share: None,
+            mirror: Weak::new(),
         }
     }
 
@@ -585,7 +588,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         let view = state.views.iter_mut().find(|v| v.no == no)?;
         view.looking.push((id, None));
         view.used = Instant::now();
-        Some(Looking { views, no, id, room: None, pictures: false, seen: 0, guest: None, others: None })
+        Some(Looking { views, no, id, room: None, pictures: false, seen: 0, guest: None, others: None, copied: None })
     }
 
     /// Whether the engine's own frames are what it is drawn with: not one that draws itself, which gives pictures.
@@ -724,6 +727,8 @@ pub struct Looking {
     guest: Option<u8>,
     /// It draws where the others point, and the last of it that it was told.
     others: Option<u64>,
+    /// The page itself, for a guest whose browser draws it.
+    copied: Option<mirror::Copied>,
 }
 
 /// What a viewer said of itself.

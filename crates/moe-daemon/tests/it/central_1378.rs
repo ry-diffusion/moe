@@ -388,7 +388,10 @@ fn central_1379_stays_for_a_look() {
             Ok(self.0.clone())
         }
     }
-    let views = Views::new(Box::new(Has(app.clone())));
+    // With `MOE_ENGINE_PROGRAM` the page of `MOE_APP` is a real one, that all of them are in.
+    let real = std::env::var_os("MOE_ENGINE_PROGRAM").is_some();
+    let source: Box<dyn Source> = if real { Box::new(moe_daemon::views::Installed::new(server.dir.path(), true)) } else { Box::new(Has(app.clone())) };
+    let views = Views::new(source);
     desk.remote.set_views(views.clone());
     // With `MOE_APP`, a program that is on here, each one opens that by themselves; with `MOE_TURNS` it is presented.
     let program = std::env::var("MOE_APP").ok();
@@ -398,7 +401,7 @@ fn central_1379_stays_for_a_look() {
     };
     let mode = match (&program, std::env::var("MOE_TURNS")) {
         (_, Ok(_)) => moe_proto::ViewMode::Turns,
-        (Some(_), _) => moe_proto::ViewMode::Each,
+        (Some(_), _) if !real => moe_proto::ViewMode::Each,
         _ => moe_proto::ViewMode::Together,
     };
     server.takes(&desk);

@@ -16,7 +16,7 @@ git archive HEAD:central/page | tar -x -C "$to/pages"
 git show HEAD:site/worker.js > "$to/worker.js"
 mkdir "$to/views" && git show HEAD:site/views.js > "$to/views/views.js"
 mkdir -p "$to/pages/shots" && cp "$shots"/* "$to/pages/shots/"
-python3 -I - "$bundle" "$to" <<'PY'
+GO=$(git show HEAD:central/server.go) python3 -I - "$bundle" "$to" <<'PY'
 import hashlib, json, os, pathlib, re, shutil, sys
 src, to = map(pathlib.Path, sys.argv[1:]); pages = to / "pages"
 for f in json.loads((src / "manifest.json").read_text())["files"]:
@@ -42,8 +42,9 @@ common = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'sel
 app = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
 views = os.environ.get("MOE_APPS", "")
 assert re.fullmatch(r"(https://[a-z0-9.-]+)?", views), "MOE_APPS is https:// and a host"
-# Only the page of a guest has a frame, and only of that address.
-framed = f"/v/*\n  ! Content-Security-Policy\n  Content-Security-Policy: {common}; frame-src {views}\n" if views else ""
+# The page of a guest draws somebody's page, and has a frame of that one address: `guestPolicy` in central/server.go.
+guest = re.search(r'const guestPolicy = "([^"]+)"', os.environ["GO"]).group(1) + (f"; frame-src {views}" if views else "")
+framed = f"/v/*\n  ! Content-Security-Policy\n  Content-Security-Policy: {guest}\n"
 (pages / "_headers").write_text(f"""/*
   Content-Security-Policy: {common}
   Strict-Transport-Security: max-age=31536000

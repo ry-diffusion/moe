@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tungstenite::Message;
 use tungstenite::protocol::frame::coding::CloseCode;
 
+use super::mirror::Next;
 use super::{Engine, Looking, View, Views, lock};
 use crate::links::{Ws, heard};
 use crate::net;
@@ -98,6 +99,10 @@ impl Share {
         let guests = self.guests.iter().map(|g| ViewGuest { n: g.n, name: g.name.clone() }).collect();
         let until = i64::try_from(until).unwrap_or(i64::MAX);
         self.good().then(|| ViewShare { link: self.link.clone(), until, guests, mode: self.mode, turn: self.turn, line: self.line.clone() })
+    }
+
+    pub(super) fn mode(&self) -> ViewMode {
+        self.mode
     }
 
     pub(super) fn has(&self, url: &str) -> bool {
@@ -323,7 +328,7 @@ impl Views {
     }
 
     /// Someone comes in by the link whose key this is.
-    fn enter(&self, key: &str, name: &str) -> Result<Looking, &'static str> {
+    pub(super) fn enter(&self, key: &str, name: &str) -> Result<Looking, &'static str> {
         let name = clean(name);
         let mut state = lock(&self.state);
         let ours = |v: &&mut View| v.share.as_ref().is_some_and(|s| s.good() && !key.is_empty() && s.key == key);
@@ -342,7 +347,7 @@ impl Views {
         let (no, views) = (view.no, self.me.upgrade().ok_or(ENDED)?);
         drop(state);
         self.changed();
-        Ok(Looking { views, no, id, room: None, pictures: false, seen: 0, guest: Some(n), others: Some(0) })
+        Ok(Looking { views, no, id, room: None, pictures: false, seen: 0, guest: Some(n), others: Some(0), copied: None })
     }
 }
 
@@ -420,6 +425,9 @@ impl Looking {
 struct Hello {
     key: String,
     name: String,
+    /// Their browser draws the page itself ([`super::mirror`]).
+    #[serde(default)]
+    mirror: bool,
 }
 
 /// All a guest can say after it.
@@ -428,6 +436,8 @@ enum Said {
     /// The room they have, for how large the pictures are.
     Room(Size),
     Input(Input),
+    /// A press on the thing `id` of the copy of the page, at this part of its width and height.
+    On { id: u32, x: f32, y: f32, input: Input },
     /// A picture is on their screen.
     Got,
     Here,
@@ -458,13 +468,14 @@ pub(crate) fn serve(mut ws: Ws, views: &Arc<Views>, over: &AtomicBool, tell: &dy
             _ => return,
         }
     };
+    let draws = hello.as_ref().is_some_and(|h| h.mirror);
     let why = match hello.map(|h| views.enter(&h.key, &h.name)) {
         None => "what",
         Some(Err(why)) => why,
         Some(Ok(guest)) => {
             let no = guest.no;
             tell(&format!("view:{no} came in"));
-            let why = show(&mut ws, guest, over);
+            let why = show(&mut ws, guest, draws, over);
             tell(&format!("view:{no} left: {why}"));
             why
         }
@@ -472,14 +483,14 @@ pub(crate) fn serve(mut ws: Ws, views: &Arc<Views>, over: &AtomicBool, tell: &dy
     net::close(&mut ws, CloseCode::Policy, why);
 }
 
-/// Pictures and pointers out, touches in. Why it ended.
-fn show(ws: &mut Ws, mut guest: Looking, over: &AtomicBool) -> &'static str {
+/// The page or pictures of it, and pointers, out; touches in. Why it ended.
+fn show(ws: &mut Ws, mut guest: Looking, draws: bool, over: &AtomicBool) -> &'static str {
     let title = lock(&guest.views.state).views.iter().find(|v| v.no == guest.no).map(|v| v.title.clone()).unwrap_or_default();
     let hello = serde_json::json!({ "you": guest.guest, "title": title });
     if ws.send(Message::text(hello.to_string())).is_err() {
         return "gone";
     }
-    let (mut last, mut told, mut coming, mut alone) = (Instant::now(), Instant::now(), 0_u32, false);
+    let (mut last, mut told, mut coming, mut alone, mut copies) = (Instant::now(), Instant::now(), 0_u32, false, false);
     loop {
         if over.load(Ordering::Acquire) {
             return "away";
@@ -489,8 +500,17 @@ fn show(ws: &mut Ws, mut guest: Looking, over: &AtomicBool) -> &'static str {
             Ok(Some(Message::Text(said))) => {
                 last = Instant::now();
                 match serde_json::from_str(&said) {
+                    // One who has the page itself needs no picture.
+                    Ok(Said::Room(room)) if copies => guest.say(Viewer::Surface(room), true),
                     Ok(Said::Room(room)) => guest.say(Viewer::Room(room), true),
-                    Ok(Said::Input(input)) => guest.say(Viewer::Input(input), true),
+                    Ok(Said::Input(input)) => {
+                        let input = guest.aimed(None, input);
+                        guest.say(Viewer::Input(input), true);
+                    }
+                    Ok(Said::On { id, x, y, input }) => {
+                        let input = guest.aimed(Some((id, x, y)), input);
+                        guest.say(Viewer::Input(input), true);
+                    }
                     Ok(Said::Got) => coming = coming.saturating_sub(1),
                     Ok(Said::Here) => {}
                     Ok(Said::Turn(wants)) => guest.wants(wants),
@@ -516,8 +536,19 @@ fn show(ws: &mut Ws, mut guest: Looking, over: &AtomicBool) -> &'static str {
                 return "gone";
             }
         }
+        guest.copies(draws && !alone);
+        copies = false;
+        let mut sent = 0;
+        while let Next::Copy(next) = guest.copy() {
+            copies = true;
+            let Some(next) = next.filter(|_| sent < MESSAGE_MOST) else { break };
+            sent += next.len();
+            if ws.send(next).is_err() {
+                return "gone";
+            }
+        }
         // Asked also while enough are on their way: this is what says that the share is over.
-        if coming >= COMING || alone {
+        if coming >= COMING || alone || copies {
             if !lock(&guest.views.state).views.iter().any(|v| v.no == guest.no && v.share.as_ref().is_some_and(|s| s.has_in(guest.id))) {
                 return ENDED;
             }

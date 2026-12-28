@@ -1,6 +1,6 @@
 # A view that is shared by a link
 
-Cards MOE-1379 and MOE-1390, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
+Cards MOE-1379, MOE-1390 and MOE-1392, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
 
 It is kept in the memory of the Moe that has the view, and nowhere else.
 
@@ -26,7 +26,7 @@ It is kept in the memory of the Moe that has the view, and nowhere else.
 
 | Mode | What a guest sees | Who touches it |
 |---|---|---|
-| together | the person's screen, live | everybody |
+| together | the page the person is in, live: itself, or a picture of it (below) | everybody |
 | turns, a presentation | the same | who has the turn; the others only point. The person's own hand is never kept out: it is their computer |
 | each | the app itself, in their own browser, from the page the view was on | each in their own; the person's screen is not sent |
 
@@ -42,6 +42,24 @@ It is kept in the memory of the Moe that has the view, and nowhere else.
 **Each with the app itself.** A guest has a pass of 192 bits, told on their own line and good while they are in the view and the mode is this one (`Views::app_of`). Their browser opens an address that is only for that (`MOE_APPS`, `central/site.go`), which keeps the pass in a cookie and asks the Moe for one connection after another; `serve_site` joins each to the one program that is shared, `localhost` and its port, and to nothing else. The pass is asked for again twice a second, so the end of the share, another mode and a guest who left end what is open.
 
 It reaches everything that program answers, also what no page of it links to: a development server gives its sources to who asks. The window says so before.
+
+## The page itself, or a picture of it
+
+Together and in turns, the guest's browser draws the page from what it is made of ([ADR 0207](../adr/0207-a-guest-is-sent-the-page-itself-and-a-picture-only-of-what-c.md)): `views/mirror.rs`, its script in the page `views/mirror/page.js`, and `central/page/v/mirror.js`. A design and an app that draws itself are always pictures.
+
+| State | Event | Next | Effect |
+|---|---|---|---|
+| picture, at the start | the page said what it is made of | itself | the files it shows go first, then the page, then each change; the engine makes no more pictures when nobody else needs them |
+| itself | somebody else comes | itself | they get the files, the page as it last was whole, and what changed since; over 1 MB of changes it is made whole again |
+| itself | a canvas, a video or a frame of another site is on the page (`look`) | picture | the pictures come as before |
+| picture | it is gone | itself | the page comes whole |
+| itself | the page goes to another of its site | itself | what was there stays until the new one is drawn behind it |
+| itself | the page is of another site | itself | nothing of it goes out: the script says where it is, and so does the engine |
+| itself | more than 8 MB of changes since it was whole, or a line that is no message | picture, then itself | it is asked for whole |
+| itself | more than 48 MB of files | picture | until another page |
+| any | the mode is each, or nobody is left | none | 15 seconds later the script leaves the page |
+
+A press says which thing of the page it is on, and how far into it (`Said::On`): the letters of the guest's computer may be wider, so the thing may be elsewhere in the page of the person. No code of the page goes out, nor the value of a hidden field, nor its address; a password goes as its number of letters. What the page has and does not show (a closed menu, a tab) does go.
 
 ## A guest
 

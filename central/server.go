@@ -23,6 +23,10 @@ import (
 //go:embed page
 var page embed.FS
 
+// The page of a guest draws somebody's page (page/v/mirror.js): its looks, letters and pictures are taken, and still no code but its own. The
+// same is in scripts/site-deploy.sh.
+const guestPolicy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https:; font-src 'self' blob: data: https:; img-src 'self' blob: data: https:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
 type Config struct {
 	// Address is https://host, as the browser says it.
 	Address string
@@ -272,8 +276,12 @@ func (s *Server) door(host, web string) http.Handler {
 		}
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-		if s.views != "" && strings.HasPrefix(r.URL.Path, "/v/") {
-			h.Set("Content-Security-Policy", h.Get("Content-Security-Policy")+"; frame-src "+s.views)
+		if strings.HasPrefix(r.URL.Path, "/v/") {
+			rules := guestPolicy
+			if s.views != "" {
+				rules += "; frame-src " + s.views
+			}
+			h.Set("Content-Security-Policy", rules)
 		}
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("X-Content-Type-Options", "nosniff")

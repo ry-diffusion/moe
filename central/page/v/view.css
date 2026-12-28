@@ -2,6 +2,13 @@
 #live { height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #stage { flex: 1; min-height: 0; position: relative; margin: 8px 8px 0; border-radius: 20px; overflow: hidden; background: var(--low); }
 #screen { position: absolute; inset: 0; margin: auto; touch-action: none; outline: 0; }
+/* The page itself, in its own size and brought to the stage's: under the screen, which takes the hand. */
+#copy { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#copy > div { position: absolute; left: 0; top: 0; transform-origin: 0 0; visibility: hidden; }
+#copy > .on { visibility: visible; }
+#copy iframe { display: block; border: 0; background: Canvas; }
+#copy .replayer-mouse { display: none; }
+#copy i { position: absolute; border-radius: 6px; box-shadow: 0 0 0 2px var(--acc); }
 #stage:has(#screen:focus-visible) { box-shadow: 0 0 0 2px var(--acc); }
 #wait { position: absolute; inset: 0; min-height: 0; pointer-events: none; }
 #points { position: absolute; inset: 0; pointer-events: none; }
@@ -18,6 +25,6 @@ footer { display: flex; align-items: center; gap: 8px; min-height: 56px; padding
 @media (prefers-reduced-motion: reduce) { .point { transition: none; } }
 /* Each with the app itself: it takes the whole stage, and there is no screen that all of them see. */
 #app { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
-[data-mode=each] :is(#screen, #points, #wait, #type) { display: none; }
+[data-mode=each] :is(#copy, #screen, #points, #wait, #type) { display: none; }
 /* Who has the turn, while it is presented. */
 #who .has { box-shadow: inset 0 0 0 2px var(--who); font-weight: 600; }

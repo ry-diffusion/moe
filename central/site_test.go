@@ -227,7 +227,7 @@ func TestTheAddressOfTheAppsHasNothingElseAndTheOthersHaveNoApp(t *testing.T) {
 	r := httptest.NewRequest("GET", "https://moe.test/v/", nil)
 	out := httptest.NewRecorder()
 	w.s.ServeHTTP(out, r)
-	if rules := out.Header().Get("Content-Security-Policy"); !strings.HasSuffix(rules, "; frame-src "+viewsAt) {
+	if rules := out.Header().Get("Content-Security-Policy"); !strings.HasSuffix(rules, "; frame-src "+viewsAt) || !strings.Contains(rules, "script-src 'self';") {
 		t.Error(rules)
 	}
 	if _, err := New(Config{Address: at, Views: viewsAt, File: t.TempDir() + "/c.db"}); err == nil {

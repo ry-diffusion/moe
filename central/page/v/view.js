@@ -1,5 +1,7 @@
 /** A view of somebody's Moe, seen and touched by a link (`crates/moe-daemon/src/views/shares.rs`). The key is after the `#`, which no server is sent. */
 
+import { mirror } from "./mirror.js";
+
 const PT = {
   title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", ask: "Pedir a vez", hand: "Passar a vez", leave: (n) => `Sair da fila (${n}º)`, mine: "É a sua vez.", watch: "Só quem está com a vez mexe. Peça a vez.",
   alone: "Agora cada um está na sua tela.", app: "O app que compartilharam com você", name: "Seu nome", enter: "Entrar",
@@ -80,10 +82,15 @@ function connect() {
   const mine = (socket = new WebSocket(`${location.protocol === "http:" ? "ws" : "wss"}://${location.host}/v1/view/${encodeURIComponent(machine)}`));
   mine.binaryType = "arraybuffer";
   mine.onopen = () => {
-    say({ key, name });
+    say({ key, name, mirror: true });
     room();
   };
-  mine.onmessage = ({ data }) => (typeof data === "string" ? told(JSON.parse(data)) : picture(data));
+  mine.onmessage = ({ data }) => {
+    if (typeof data === "string") return told(JSON.parse(data));
+    // A picture begins with its length, which is never this large.
+    const bytes = new Uint8Array(data);
+    bytes[3] === 0x40 ? copy.take(bytes[0], bytes.subarray(4)) : picture(data);
+  };
   mine.onclose = ({ reason }) => {
     if (mine !== socket) return;
     if (["ended", "full", "what"].includes(reason)) return over(reason);
@@ -165,6 +172,7 @@ function fit() {
   if (!size[0]) return;
   const by = Math.min(stage.clientWidth / size[0], stage.clientHeight / size[1]);
   [screen.style.width, screen.style.height] = size.map((n) => `${n * by}px`);
+  copy.fit((stage.clientWidth - size[0] * by) / 2, (stage.clientHeight - size[1] * by) / 2, by);
 }
 
 /** The pointers are kept from one time to the next, so that each goes to its new place and does not jump there. */
@@ -191,6 +199,14 @@ function place() {
 }
 
 const pen = screen.getContext("2d");
+/** The page itself, drawn here under the screen, which still takes the hand. */
+const copy = mirror($("copy"), (its) => {
+  size = its;
+  pen.clearRect(0, 0, screen.width, screen.height);
+  wait.hidden = true;
+  fit();
+  place();
+});
 async function picture(data) {
   const head = new DataView(data);
   const image = await createImageBitmap(new Blob([new Uint8Array(data, 8)], { type: "image/jpeg" })).catch(() => null);
@@ -198,6 +214,7 @@ async function picture(data) {
     size = [head.getUint16(4, true), head.getUint16(6, true)];
     if (screen.width !== image.width || screen.height !== image.height) [screen.width, screen.height] = [image.width, image.height];
     pen.drawImage(image, 0, 0);
+    copy.off();
     image.close();
     wait.hidden = true;
     fit();
@@ -216,8 +233,11 @@ setInterval(() => say("Here"), 20000);
 
 const NAMES = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 const input = (what) => {
-  if (!may() && "Down" in Object(what)) tell(T.watch);
-  say({ Input: what });
+  const press = Object(what).Down;
+  if (!may() && press) tell(T.watch);
+  // The letters of this computer may be wider than theirs, so a press says what it is on.
+  const on = press && copy.aim(press.x, press.y);
+  say(on ? { On: { ...on, input: what } } : { Input: what });
 };
 
 function at(e) {
