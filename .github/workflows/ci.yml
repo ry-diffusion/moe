@@ -15,8 +15,11 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0 # nobody debugs here, and Windows takes long to write it
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # The one in use here: the clippy of a newer one finds new things in what nobody changed. Change it with the one of the computers.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
+          components: clippy
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
@@ -39,7 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
       # no_gpui runs `cargo tree --offline --target all`: fetch the crates of every target first (seen failing on a fresh Linux box).

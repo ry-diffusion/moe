@@ -428,7 +428,7 @@ impl Layout {
         let Node::Stack { children, .. } = &self.root else { return None };
         let chat = children.iter().find(|c| matches!(c, Node::Tile { pane: Pane::Chat, .. }))?.flex();
         let side = children.iter().find(|c| is_dock(c, &self.tiled))?.flex();
-        (chat > 0.).then(|| side / chat)
+        (chat > 0.).then_some(side / chat)
     }
 
     /// Moves the splitter after child `index` of stack `stack` so it sits at `frac`
