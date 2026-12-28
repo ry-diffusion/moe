@@ -434,6 +434,29 @@ fn parts_of(url: &str) -> (SocketAddr, String, String) {
     (host.parse().unwrap(), format!("/{path}"), socket)
 }
 
+/// MOE-1391: an agent gives the person the same View they open themselves, and only of a design of its project.
+#[test]
+fn an_agent_opens_a_design_for_the_person() {
+    let rig = Rig::new("agent");
+    let views = moe_daemon::views::Views::new(Box::new(Browser(Some(Arc::new(Pages::default())))));
+    rig.remote.set_views(views.clone());
+    let project = PathBuf::from(rig.project());
+    let open = |at: &Path, path: &str| moe_daemon::design::open_for_agent(&rig.remote, at, path);
+    let said = open(&project, "./design/app.figcraft").unwrap();
+    let view = views.list().remove(0);
+    assert!(said.starts_with(&format!("view: {}\n", view.view)) && !said.contains("open already") && !said.contains("http"), "{said}");
+    assert_eq!(as_view(&rig, &rig.control.1).view, Some(view.view), "it is the person's own");
+    let again = open(&project.join("design"), &rig.file().display().to_string()).unwrap();
+    assert!(again.contains("open already") && views.list().len() == 1, "{again}");
+    for path in ["notes.txt", "out.figcraft", "up/outside.figcraft", "../outside.figcraft", "/etc/hosts", "no.figcraft", ""] {
+        assert!(open(&project, path).unwrap_err().contains("not a .figcraft file of this project"), "{path}");
+    }
+    assert!(open(rig.tmp.path(), "outside.figcraft").unwrap_err().contains("not in a project"));
+    assert_eq!(views.list().len(), 1);
+    std::fs::remove_dir_all(rig.tmp.path().join("figcraft").join(VERSION)).unwrap();
+    assert!(open(&project, "design/app.figcraft").unwrap_err().contains("Download the editor"));
+}
+
 #[test]
 fn a_design_is_a_view_that_opens_by_itself_when_somebody_looks() {
     let rig = Rig::new("view");

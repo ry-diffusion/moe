@@ -117,7 +117,6 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
     // Before a client asks for the projects: their icons are looked for on a thread of their own (MOE-1179).
     handle.post_named("discover_icons", Host::discover_icons);
     let views = Views::new(Box::new(Installed::new(&data_dir, app.is_none())));
-    mcp::listen(&sock, handle.clone(), hub.clone(), app, views.clone())?;
 
     // Without the devices or the local channel the Host still does its work, so a failure is only told.
     // In a test build the rest of the store is in memory, and so is this.
@@ -146,6 +145,7 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
             }
         }
     });
+    mcp::listen(&sock, handle.clone(), hub.clone(), app, views.clone(), remote.as_ref().ok().map(Arc::downgrade))?;
     crate::served::watch(&views, ports::Ports::announced(ports::of_host(&handle)), crate::served::written(&handle));
     #[cfg(unix)]
     let local = remote

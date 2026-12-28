@@ -483,19 +483,8 @@ pub(crate) fn answer(remote: &Arc<Remote>, by: &Actor, cmd: &Command) -> Result<
             *hold(&designs.pages) = None;
             Ok(Reply::Ack)
         }
-        // It is this computer's engine that opens it, whoever asked, and it opens when somebody looks: the browser may not be here yet.
         Command::OpenDesignFile { project: p, path, view: true, .. } if scope == Scope::Control && remote.views().is_some() => {
-            if !designs.installed() {
-                return Err(missing());
-            }
-            let (name, project, rel, weak) = (p, project(p)?, path.clone(), Arc::downgrade(remote));
-            inside(&project, path)?;
-            let door = move || {
-                let remote = weak.upgrade().ok_or("Moe is closing")?;
-                remote.designs().address(&remote, &project, &rel).map_err(|e| e.message)
-            };
-            let views = remote.views().ok_or_else(|| failed("no views"))?;
-            let view = views.design(name, path, Box::new(door)).map_err(|why| refuse(ErrorCode::Busy, &why))?;
+            let view = as_view(remote, p, project(p)?, path)?;
             Ok(DesignOpened { page: String::new(), socket: String::new(), local: None, edit: true, view: Some(view) }.into())
         }
         Command::OpenDesignFile { project: p, path, edit, .. } => {
@@ -514,6 +503,41 @@ pub(crate) fn answer(remote: &Arc<Remote>, by: &Actor, cmd: &Command) -> Result<
         }
         _ => Err(refuse(ErrorCode::BadRequest, "not a command about designs")),
     }
+}
+
+/// The View of a design. It is this computer's engine that opens it, whoever asked, and it opens when somebody looks: the browser may not be
+/// here yet.
+fn as_view(remote: &Arc<Remote>, name: &str, project: PathBuf, path: &str) -> Result<u16, ProtoError> {
+    if !remote.designs().installed() {
+        return Err(missing());
+    }
+    inside(&project, path)?;
+    let (rel, weak) = (path.to_owned(), Arc::downgrade(remote));
+    let door = move || {
+        let remote = weak.upgrade().ok_or("Moe is closing")?;
+        remote.designs().address(&remote, &project, &rel).map_err(|e| e.message)
+    };
+    let views = remote.views().ok_or_else(|| failed("no views"))?;
+    views.design(name, path, Box::new(door)).map_err(|why| refuse(ErrorCode::Busy, &why))
+}
+
+/// `design_open` of an agent whose work is at `at`: the same View the person opens from the list of designs. The agent does not drive it.
+pub fn open_for_agent(remote: &Arc<Remote>, at: &Path, path: &str) -> Result<String, String> {
+    let roots = (remote.roots())();
+    let root = roots.into_iter().filter(|r| at.starts_with(r)).max_by_key(|r| r.as_os_str().len()).ok_or("your folder is not in a project of this Moe")?;
+    let full = at.join(path);
+    let not_here = || format!("not a .figcraft file of this project ({}): give its path there. A file of a worktree opens after it lands", root.display());
+    let rel: PathBuf = full.strip_prefix(&root).map_err(|_| not_here())?.components().collect();
+    let (name, rel) = (root.display().to_string(), rel.to_string_lossy().into_owned());
+    let views = remote.views().ok_or("Moe has no Views here")?;
+    let there = views.list().iter().any(|v| v.project.as_ref() == Some(&name) && v.design.as_ref() == Some(&rel));
+    let no = as_view(remote, &name, root.clone(), &rel).map_err(|e| match e.reason {
+        Some(Reason::EditorMissing) => "the FigCraft editor is not downloaded on this computer: ask the person to press \"Download the editor\" in the project's list of design files".into(),
+        _ if e.code == ErrorCode::NotFound => not_here(),
+        _ => e.message,
+    })?;
+    let before = if there { "\nIt was open already, and still shows the file as it was then: if you changed the file since, ask the person to close this View before you open it again (what they did not save is lost)." } else { "" };
+    Ok(format!("view: {no}\nThe person now has {rel} in Moe's Views, in FigCraft's own editor, and can change it there. Their changes reach the file when they press \"Save to project\"; read the file again before you change it.{before}"))
 }
 
 /// `rel` of `project`, when it is a design there: a plain relative name, and still inside after every link is followed.

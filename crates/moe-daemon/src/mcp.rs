@@ -4,7 +4,7 @@
 //! guard) over the Host handle. A tool that is not served answers with an error that says so.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use moe_host::actor::HostHandle;
@@ -13,6 +13,7 @@ use moe_host::terminals;
 use crate::DaemonError;
 use crate::ask::Ask as _;
 use crate::owner::App;
+use crate::remote::Remote;
 use crate::views::Views;
 
 /// Whether the daemon answers `tool`: the shared handler's tools (card #561 moved the board tools and `start_session` into it).
@@ -29,9 +30,13 @@ fn unavailable(tool: &str) -> String {
     }
 }
 
-/// `app`: what serves the tools that need one (the terminals, `restart_app`).
-pub fn listen(sock: &Path, host: HostHandle, hub: moe_host::hub::Hub, app: Option<Arc<dyn App>>, views: Arc<Views>) -> Result<(), DaemonError> {
+/// `app`: what serves the tools that need one (the terminals, `restart_app`). `remote`: who opens a design, when there is one.
+pub fn listen(sock: &Path, host: HostHandle, hub: moe_host::hub::Hub, app: Option<Arc<dyn App>>, views: Arc<Views>, remote: Option<Weak<Remote>>) -> Result<(), DaemonError> {
     moe_mcp::listen(sock, move |req, reply| {
+        if req.tool == "design_open" {
+            let _ = reply.send(design_tool(&host, remote.as_ref(), &req));
+            return;
+        }
         // The browser's tools go to the views when there is an engine (ADR 0197); else to what a window has.
         if req.tool.starts_with("browser_") && views.ready() {
             let _ = reply.send(views_tool(&host, &views, &req));
@@ -72,6 +77,22 @@ pub fn handle(h: &HostHandle, hub: &moe_host::hub::Hub, req: &moe_mcp::Request) 
         }
     }
     served.text
+}
+
+fn design_tool(h: &HostHandle, remote: Option<&Weak<Remote>>, req: &moe_mcp::Request) -> Result<String, String> {
+    tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
+    let prep = h
+        .call("mcp_prepare", {
+            let (tool, args, from, token) = (req.tool.clone(), req.args.clone(), req.from.clone(), req.token.clone());
+            move |host| host.mcp_prepare(&tool, &args, from.as_deref(), token.as_deref())
+        })
+        .ok_or("moe is closing")?;
+    prep.refused?;
+    let sid = prep.auth.session.ok_or("design_open works from inside a Moe session")?;
+    let at = h.call("mcp_project_of", move |host| host.project_of(sid)).flatten().ok_or("no such session")?;
+    let path = req.args["path"].as_str().ok_or("path is required")?;
+    let remote = remote.and_then(Weak::upgrade).ok_or("designs do not open in this Moe: its device store did not open")?;
+    crate::design::open_for_agent(&remote, &at, path)
 }
 
 fn views_tool(h: &HostHandle, views: &Views, req: &moe_mcp::Request) -> Result<String, String> {
