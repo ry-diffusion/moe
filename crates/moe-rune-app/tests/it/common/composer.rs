@@ -315,3 +315,66 @@ fn group() {
     let (said, orchestrators, helpers) = seen();
     assert_eq!((said.len(), orchestrators, helpers), (3, 1, 1));
 }
+
+#[test]
+fn a_message_is_seen_once_from_enter_on() {
+    common::alone(
+        "actions::composer::a_message_is_seen_once_from_enter_on",
+        once,
+    );
+}
+
+/// How many times these words of the person are on the screen: on their way, in the queue and in the conversation.
+fn times(w: &Bare, words: &str) -> usize {
+    let (key, read) = w.model.conversation().unwrap();
+    let said = read.shown().map_or(&[][..], |c| &c.items).iter();
+    let said = said.filter(|i| matches!(i, moe_proto::Item::User { text, .. } if text == words));
+    let queued = w.model.queue.shown().map_or(&[][..], Vec::as_slice);
+    let on_its_way = w.model.leaving(key).filter(|(_, said, ..)| *said == words);
+    said.count() + queued.iter().filter(|m| m.text == words).count() + on_its_way.count()
+}
+
+fn once() {
+    let moe = Moe::new(&[&folder("um", false)]);
+    let mut p = Person {
+        w: Bare::new(State::new(Lang::PtBr, vec![moe.connection()])),
+        did: HashSet::new(),
+    };
+    p.until("the list", |w| w.model.listed().len() == 2);
+    let one = moe.sessions()[0].0.clone();
+    for (running, words) in [(false, "parado"), (true, "ocupado")] {
+        let key = one.clone();
+        let work = move |h: &mut Host| {
+            h.agent_command = Some(moe_host::host::AgentCommand {
+                bin: "/bin/sh".into(),
+                args: vec!["-c".into(), "sleep 3".into()],
+            });
+            let s = h.sessions.iter_mut().find(|s| s.key == key).unwrap();
+            (s.running, s.transcript_loaded) = (running, true);
+        };
+        moe.actor.handle().test_call("a chat", work).unwrap();
+        moe.actor.handle().wake();
+        p.w.send(Event::Open(one.clone()));
+        p.until("the conversation", |w| {
+            let read = w.model.conversation().and_then(|(_, f)| f.shown());
+            read.is_some() && w.model.running() == running
+        });
+        p.w.write(words);
+        p.w.send(Event::Submit(false));
+        let (mut seen, mut quiet) = (vec![times(&p.w, words)], 0);
+        while quiet < 100 {
+            p.w.runtime().frame(0.001);
+            let n = times(&p.w, words);
+            if seen.last() != Some(&n) {
+                seen.push(n);
+            }
+            quiet = if p.w.model.pending.is_empty() {
+                quiet + 1
+            } else {
+                0
+            };
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(seen, [1], "{words}");
+    }
+}

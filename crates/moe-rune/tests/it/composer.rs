@@ -415,6 +415,14 @@ fn files_are_dropped_and_pasted_over_the_box_and_taken_out_again() {
     rt.click("picture-open-attached-0");
     run(&mut rt, 0.5);
     assert_eq!(rt.state.surface, Some(Surface::Picture));
+    // What is sent is in the conversation at once, before the Host says anything (card MOE-823).
+    rt.update(|s, _| s.surface = None);
+    host.set(Scenario::HoldsWrites);
+    rt.click("composer-send");
+    rt.frame(FRAME);
+    let id = rt.state.model.leaving("s1").next().unwrap().0;
+    assert!(part(&rt, &format!("picture-open-leaving-pictures-{id}")).is_some());
+    assert!(says(&rt, "[Arquivo]"), "the file is told");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

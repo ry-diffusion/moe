@@ -5,27 +5,58 @@ use moe_core::sleep;
 use moe_kit::SP_2;
 use moe_kit::button::small;
 use moe_kit::talk as look;
-use moe_proto::{Command, QueuedAction, QueuedMessage};
+use moe_proto::{Command, ImageRef, QueuedAction, QueuedMessage};
 use rune::{El, Tx, col};
 use rune_kit::ButtonVariant;
 
 use super::{Talk, words};
 use crate::app::State;
 use crate::model::Event;
+use crate::talk::Picture;
 
 pub(super) fn waiting(t: Talk<'_>) -> Vec<El> {
     let all = t.s.model.queue.shown().map_or(&[][..], Vec::as_slice);
-    let leaving = t.s.model.leaving(t.key).map(|(id, said)| {
+    let leaving = t.s.model.leaving(t.key).map(|(id, said, images, files)| {
         let said = if t.is_group() {
             split_quote(said).1
         } else {
             said
         };
-        let bubble = look::bubble(t.k, words::typed(t.k, t.known, said), false, None);
+        let named = |(n, i): (usize, &ImageRef)| {
+            let name = t.i().ta("rune-picture", &[("n", (n + 1).into())]);
+            (Picture::Content(i.sha256.clone()), name)
+        };
+        let images: Vec<_> = images.iter().enumerate().map(named).collect();
+        let shown = words::pictures(t, format!("leaving-pictures-{id}"), &images);
+        let bubble = bubble(t, shown, [with(t, "queue-files", files)], said);
         let label = t.i().t("queue-leaving");
         look::queued(t.k, format!("leaving-{id}"), bubble, vec![], label)
     });
     all.iter().map(|m| message(t, m)).chain(leaving).collect()
+}
+
+fn with(t: Talk<'_>, name: &str, n: usize) -> Option<String> {
+    (n > 0).then(|| t.i().ta(name, &[("n", n.into())]))
+}
+
+/// The pictures, and under them what cannot be shown and what was written.
+fn bubble<const N: usize>(
+    t: Talk<'_>,
+    pictures: Option<El>,
+    more: [Option<String>; N],
+    said: &str,
+) -> El {
+    let said = (!said.is_empty()).then(|| said.to_string());
+    let said: Vec<String> = more.into_iter().flatten().chain(said).collect();
+    let words = (!said.is_empty()).then(|| {
+        let words = words::typed(t.k, t.known, &said.join("\n"));
+        look::bubble(t.k, words, false, None)
+    });
+    col()
+        .items_end()
+        .gap(SP_2)
+        .children(pictures)
+        .children(words)
 }
 
 fn message(t: Talk<'_>, m: &QueuedMessage) -> El {
@@ -37,16 +68,12 @@ fn message(t: Talk<'_>, m: &QueuedMessage) -> El {
         &words::named(t, &m.pictures),
     );
     // An older Host says how many there are, not which.
-    let with = |name: &str, n: usize| (n > 0).then(|| i.ta(name, &[("n", n.into())]));
-    let said = [
-        with("queue-images", m.images - m.pictures.len().min(m.images)),
-        with("queue-files", m.files),
-        (!m.text.is_empty()).then(|| m.text.clone()),
+    let unseen = m.images - m.pictures.len().min(m.images);
+    let more = [
+        with(t, "queue-images", unseen),
+        with(t, "queue-files", m.files),
     ];
-    let said: Vec<String> = said.into_iter().flatten().collect();
-    let words = (!said.is_empty())
-        .then(|| look::bubble(k, words::typed(k, t.known, &said.join("\n")), false, None));
-    let bubble = col().items_end().gap(SP_2).children(shown).children(words);
+    let bubble = bubble(t, shown, more, &m.text);
     let busy = m.changing || t.s.model.acting_on(id);
     let act = |name: &str, action: QueuedAction| {
         let session_id = t.key.to_string();

@@ -233,14 +233,22 @@ impl Model {
         all.any(|p| matches!(&p.command, Command::Cancel { session_id } if Some(session_id.as_str()) == open))
     }
 
-    /// The messages that left the box of this conversation and the Host did not answer yet.
-    pub fn leaving(&self, session: &str) -> impl Iterator<Item = (u64, &str)> {
+    /// The messages that left the box of this conversation and the Host did not answer yet, with their pictures and how many files.
+    pub fn leaving(&self, session: &str) -> impl Iterator<Item = (u64, &str, &[ImageRef], usize)> {
         self.pending.iter().filter_map(move |p| match &p.command {
             Command::Send {
                 session_id,
                 message,
+                images,
+                files,
+                uploads,
                 ..
-            } if session_id == session => Some((p.id, message.as_str())),
+            } if session_id == session => Some((
+                p.id,
+                message.as_str(),
+                &images[..],
+                files.len() + uploads.len(),
+            )),
             _ => None,
         })
     }
