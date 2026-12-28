@@ -337,6 +337,7 @@ const MANY: &[Part] = &[
     Part::theirs("mode-"),
     Part::theirs("effort-"),
     Part::theirs("machine-"),
+    Part::theirs("tasks-on-"),
     Part::theirs("tasks-"),
     // What "/" and "@" list: the agent's commands, files and projects.
     Part::theirs("offered-option-"),

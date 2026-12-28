@@ -31,7 +31,7 @@ mod connections;
 mod devices;
 mod engines;
 pub(in crate::view) mod general;
-mod machines;
+pub(in crate::view) mod machines;
 mod permissions;
 mod plugins;
 mod remote;

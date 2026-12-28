@@ -3345,7 +3345,12 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         }
         Event::Halt => m.halt(now),
         Event::Reply(with) => m.reply(now, with),
-        Event::Places => m.look_at_places(now, true),
+        Event::Places => {
+            let mut effects = m.look_at_places(now, true);
+            // Who works there is told of before the place changes.
+            effects.extend(m.ask(now, Read::Machines));
+            effects
+        }
         Event::Context => {
             m.look_at_queue(now);
             Effects::none()

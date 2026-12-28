@@ -258,21 +258,53 @@ fn a_menu_opens_over_the_row_and_what_is_picked_leaves() {
     assert!(says(&rt, "Planejamento") && part(&rt, "model-menu").is_none());
 }
 
-/// Card MOE-1385: a computer is in the menu once, for the conversation and for its tasks.
+/// Cards MOE-1385 and MOE-1411: whose the conversation is, and where the builds and the tests of its project run, of the same computers.
 #[test]
-fn the_menu_of_the_computers_is_one_list_and_says_where_the_tasks_are_when_that_is_another() {
-    for away in [false, true] {
-        let host = TestHost::new(Scenario::Ready);
-        if away {
-            host.tasks_at("oficina");
-        }
-        let mut rt = opened(&host, "s1");
+fn the_menu_of_the_computers_has_the_owner_and_the_place_of_the_tasks() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    let open = |rt: &mut Runtime<State>| {
         rt.click("composer-machine");
-        run(&mut rt, 0.5);
-        assert!(part(&rt, "machine-0").is_some() && part(&rt, "machine-set").is_some());
-        assert!(part(&rt, "tasks-0").is_none() && part(&rt, "tasks-1").is_none());
-        assert_eq!(says(&rt, "Tarefas e testes em oficina"), away);
+        run(rt, 0.5);
+    };
+    let project = rt.state.model.session("s1").unwrap().cwd.clone();
+    open(&mut rt);
+    for key in ["machine-0", "tasks-on-0", "tasks-on-1", "machine-set"] {
+        assert!(part(&rt, key).is_some(), "{key}");
     }
+    assert!(says(&rt, "Dona da sessão") && says(&rt, "Claude Code roda aqui"));
+    assert!(says(&rt, "Tarefas e compilação") && says(&rt, "oficina"));
+    let put = |machine: Option<&str>| Command::SetTaskPlace {
+        project: project.clone(),
+        machine: machine.map(Into::into),
+    };
+    // The one that is picked already is not asked for again.
+    rt.click("tasks-on-0");
+    run(&mut rt, 0.5);
+    assert_eq!(host.wrote(), []);
+    if part(&rt, "tasks-on-1").is_none() {
+        open(&mut rt);
+    }
+    let pick = |rt: &mut Runtime<State>, key: &str| {
+        rt.click(key);
+        run(rt, 0.5);
+        rt.click("set-sure-yes");
+        run(rt, 0.5);
+    };
+    pick(&mut rt, "tasks-on-1");
+    assert_eq!(host.wrote(), [put(Some("oficina"))]);
+    assert!(says(&rt, "Este Mac · tarefas em oficina"));
+    open(&mut rt);
+    pick(&mut rt, "tasks-on-0");
+    assert_eq!(host.wrote()[1..], [put(None)]);
+    assert!(!says(&rt, "tarefas em oficina"));
+    // From another device they are only told: the Host would refuse it.
+    rt.update(|s, _| s.model.local = false);
+    open(&mut rt);
+    assert!(says(&rt, "Só dá para trocar no próprio computador"));
+    rt.click("tasks-on-1");
+    run(&mut rt, 0.5);
+    assert_eq!(host.wrote().len(), 2);
 }
 
 #[test]

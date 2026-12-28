@@ -1247,6 +1247,9 @@ pub fn app(state: State) -> App<State> {
                     s.surface = Some(Surface::Machine)
                 });
             }),
+            ("machine-menu-two", |s| {
+                fixture::two_computers(s);
+            }),
             ("context", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| s.on_ring = true);
             }),

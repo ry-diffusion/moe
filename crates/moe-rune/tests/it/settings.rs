@@ -945,10 +945,10 @@ fn the_machine_menu_of_the_box_leads_to_the_settings() {
     click(&mut rt, "set-back");
     assert_eq!(rt.state.settings.page, None);
     pick(&mut rt, "machine-1");
-    assert_eq!(rt.state.settings.page, Some(Page::Connections));
-    assert_eq!(rt.state.model.connection, 1);
-    run(&mut rt, 0.5);
-    assert!(get(&rt, "set-push").is_some(), "the page of the other Host");
+    assert_eq!(
+        (rt.state.settings.page, rt.state.model.connection),
+        (None, 1)
+    );
 }
 
 #[test]
@@ -1163,7 +1163,7 @@ fn the_other_moes_on_the_line_of_the_first_are_opened_through_it() {
     run(&mut rt, 25.0);
     click(&mut rt, "computers");
     run(&mut rt, 0.3);
-    assert!(says(&rt, "desconectado"));
+    assert!(says(&rt, "Sem ligação agora"));
     assert!(get(&rt, "connection-1").is_some_and(|e| e.disabled));
     rt.click("connection-1");
     run(&mut rt, 0.3);

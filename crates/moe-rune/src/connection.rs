@@ -49,19 +49,32 @@ fn runs_on(s: &State) -> Option<&'static str> {
     (here.system.as_deref() == Some("macos")).then_some("mac")
 }
 
-/// The mark of a computer this window opens. One that did not say what it is has the one of any computer, here or far.
-pub(crate) fn mark(s: &State, n: usize) -> &'static Icon {
+/// What the computer this window opens first runs on, or another one, by the code it said.
+fn kind(s: &State, n: usize) -> Option<&str> {
     let peers = s.model.peers.shown();
     let peer = n.checked_sub(1).and_then(|n| peers?.get(n));
-    let kind = match n {
+    match n {
         0 => s.model.runs_on.as_deref().or_else(|| runs_on(s)),
         _ => peer.and_then(|p| p.kind.as_deref()),
-    };
+    }
+}
+
+/// The mark of a computer this window opens. One that did not say what it is has the one of any computer, here or far.
+pub(crate) fn mark(s: &State, n: usize) -> &'static Icon {
     let any = match s.connections[n].open_host {
         Some(_) => &icons::LAPTOP,
         None => &icons::GLOBE_SIMPLE,
     };
-    kind.and_then(mark_of).unwrap_or(any)
+    kind(s, n).and_then(mark_of).unwrap_or(any)
+}
+
+/// The mark of another computer by its name, wherever this window knows it from.
+pub(crate) fn mark_by_name(s: &State, name: &str) -> &'static Icon {
+    let mut peers = s.model.peers.shown().into_iter().flatten();
+    let kind = peers
+        .find(|p| p.name == name)
+        .and_then(|p| p.kind.as_deref());
+    kind.and_then(mark_of).unwrap_or(&icons::HARD_DRIVES)
 }
 
 /// The mark of a paired device, by the name it gave: the one thing it says of itself.
@@ -79,10 +92,16 @@ pub(crate) fn mark_of_device(name: &str) -> &'static Icon {
     }
 }
 
+/// What the computer of this window is called.
+pub(crate) fn own(s: &State) -> String {
+    let mac = kind(s, 0) == Some("mac");
+    s.i18n.t(if mac { "this-mac" } else { "this-computer" })
+}
+
 /// What each computer this window opens is called.
 pub(crate) fn names(s: &State) -> Vec<String> {
     let names = s.connections.iter().map(|c| match c.open_host {
-        Some(_) => s.i18n.t("this-computer"),
+        Some(_) => own(s),
         None => c.name.clone(),
     });
     names.collect()

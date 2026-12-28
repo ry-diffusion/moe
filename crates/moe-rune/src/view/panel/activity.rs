@@ -66,10 +66,9 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
 }
 
 fn environment(s: &State, k: &Kit, key: &str) -> El {
-    let i = &s.i18n;
     let here = s.model.local;
     let machine = if here {
-        look::fact(k, &icons::LAPTOP, i.t("this-computer"))
+        look::fact(k, &icons::LAPTOP, crate::connection::own(s))
     } else {
         let name = s.connections[s.model.connection].name.clone();
         look::fact(k, &icons::GLOBE_SIMPLE, name)

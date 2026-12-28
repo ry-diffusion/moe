@@ -37,6 +37,18 @@ pub(crate) fn called(s: &State, name: &str) -> String {
     }
 }
 
+/// The name of a machine as a title.
+pub(crate) fn title_of(s: &State, name: &str) -> String {
+    let name = called(s, name);
+    let mut all = name.chars();
+    let first = all.next().map(char::to_uppercase);
+    if name == called(s, HERE) {
+        first.into_iter().flatten().chain(all).collect()
+    } else {
+        name
+    }
+}
+
 fn say(s: &State, machine: &str, words: impl Fn(&Names) -> String) -> String {
     let names = Names {
         i18n: &s.i18n,

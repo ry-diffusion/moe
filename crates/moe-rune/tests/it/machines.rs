@@ -128,6 +128,30 @@ fn a_project_changes_machine_on_its_own_settings_and_asks_when_workers_are_at_wo
     assert_eq!(wrote.last(), Some(&home("/exemplo/proj-c")), "nobody works");
 }
 
+/// Card MOE-1411: the menu under the conversation asks the same.
+#[test]
+fn the_menu_of_a_conversation_asks_too_when_workers_are_at_work() {
+    let (host, mut rt) = opened(Scenario::MachinesFull);
+    click(&mut rt, "session-s0");
+    run(&mut rt, 0.5);
+    let pick = |rt: &mut Runtime<State>| {
+        click(rt, "composer-machine");
+        click(rt, "tasks-on-1");
+        run(rt, 0.5);
+    };
+    pick(&mut rt);
+    assert!(says(&rt, "4 agentes estão trabalhando. Eles não param"));
+    click(&mut rt, "set-sure-no");
+    assert_eq!(host.wrote(), []);
+    pick(&mut rt);
+    click(&mut rt, "set-sure-yes");
+    let there = Command::SetTaskPlace {
+        project: A.into(),
+        machine: Some("oficina".into()),
+    };
+    assert_eq!(host.wrote(), [there]);
+}
+
 #[test]
 fn a_card_that_waits_says_which_limit_holds_it_and_leads_there() {
     let (_, mut rt) = opened(Scenario::MachinesFull);

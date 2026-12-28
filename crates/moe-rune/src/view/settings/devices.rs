@@ -139,7 +139,7 @@ fn mark(k: &Kit, i: &'static Icon) -> Option<El> {
 /// The name of the computer this page is of: from far it has the name it is opened by.
 fn this(s: &State) -> String {
     if s.model.local {
-        machines::title_of(s, HERE)
+        crate::machines::title_of(s, HERE)
     } else {
         s.connections[s.model.connection].name.clone()
     }
@@ -250,14 +250,15 @@ fn which(s: &State, k: &Kit, by: Option<&str>, all: &Machines) -> Option<El> {
 fn computer(s: &State, k: &Kit, of: Option<&RemoteAccess>, m: &MachineInfo) -> El {
     let linked = of.and_then(|of| of.through.as_ref());
     let linked = linked.is_some_and(|t| t.linked && t.machine == m.name);
-    let peers = s.model.peers.shown().into_iter().flatten();
-    let kind = peers
-        .filter(|p| p.name == m.name)
-        .find_map(|p| p.kind.as_deref());
-    let i = kind
-        .and_then(connection::mark_of)
-        .unwrap_or(&icons::HARD_DRIVES);
-    let id = if linked { "mesh-hub" } else { "mesh-runs" };
+    let peers = s.model.peers.shown().into_iter().flatten().zip(1..);
+    let same = peers.filter(|(p, _)| p.name == m.name).last();
+    let i = connection::mark_by_name(s, &m.name);
+    // One of the account opens here too, and is the same computer.
+    let id = match same {
+        _ if linked => "mesh-hub",
+        Some((p, _)) if !p.away => "mesh-both",
+        _ => "mesh-runs",
+    };
     let says = s.i18n.ta(id, &[("address", m.address.as_str().into())]);
     // Phones enter by this one, and its own page has them.
     let at = s.model.peers.shown().into_iter().flatten().zip(1..);

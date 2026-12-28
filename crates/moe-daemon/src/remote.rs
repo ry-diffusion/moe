@@ -277,6 +277,14 @@ impl Remote {
     /// Who `by` can open from here, and who it could when they were on the line. A device of another Moe is not told of that one: it came
     /// from there.
     pub(crate) fn peers(&self, by: &Actor) -> Vec<moe_proto::Peer> {
+        let mut all = self.on_the_line(by);
+        for p in &mut all {
+            p.name = moe_host::run_task::remote::called(&p.name);
+        }
+        all
+    }
+
+    fn on_the_line(&self, by: &Actor) -> Vec<moe_proto::Peer> {
         // In an account, the computers are the ones of it: a Moe that was paired with this one before is there too, or is not the person's any
         // more. A device that came straight here, and not by the account, opens only the ones that dial this computer.
         let by_account = matches!(by, Actor::Local) || matches!(by, Actor::Device { id, .. } if id.starts_with("through-"));

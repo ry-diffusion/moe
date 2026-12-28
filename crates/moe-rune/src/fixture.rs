@@ -709,6 +709,17 @@ pub(crate) fn computers(s: &mut State) {
     s.goes_through(Box::new(move |_| host.named("").connect));
 }
 
+/// The menu of the computers with two of them, both on, and the tasks on the other one.
+pub(crate) fn two_computers(s: &mut State) {
+    let host = TestHost::new(Scenario::Ready);
+    host.on_the_line(&[("d-2", "oficina"), ("d-3", "sala")]);
+    host.away("d-3", true);
+    host.tasks_at("oficina");
+    scene_on(s, &host, true);
+    s.goes_through(Box::new(move |_| host.named("").connect));
+    s.once_listed = Some(|s, _| s.surface = Some(crate::app::Surface::Machine));
+}
+
 /// Somebody whose photo is a drawing the Host has.
 fn ana(projects: &moe_proto::ProjectsReply) -> moe_proto::AccountOf {
     moe_proto::AccountOf {

@@ -15,7 +15,7 @@ use super::group::{is_open_group, wide};
 use super::mark_name;
 use super::sidebar::{go_to, logo_of, shows_tool, tool_icon, tool_name};
 use crate::app::{State, Surface};
-use crate::machines::called;
+use crate::machines::title_of;
 use crate::model::Event;
 use crate::settings::{Page, form};
 use crate::tree::{Mark, Tool, archived, folder, hidden, in_chats, mark, project_of};
@@ -164,7 +164,7 @@ fn machine(s: &State, k: &Kit, m: &MachineWorkers) -> El {
     let args = [("n", m.running.into()), ("limit", m.limit.into())];
     let head = look::Machine {
         key: format!("team-machine-{}", m.machine),
-        name: called(s, &m.machine),
+        name: title_of(s, &m.machine),
         // The places are for agents with an issue: with none of them, what the machine does is said instead.
         does: match (m.running, runs.len()) {
             (0, 0) => i.t("team-free"),

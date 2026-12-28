@@ -686,6 +686,7 @@ fn a_computer_in_both_lists_is_there_once_with_the_address_the_person_gave() {
     std::fs::write(dir.join("task-host-names/oficina"), "moe-probe\nVps-1.local\n").unwrap();
     remote::set_of_account(vec![("vps-1".into(), "x1".into()), ("mac".into(), "x2".into())]);
     let all = remote::places();
+    assert_eq!(["vps-1", "VPS-1.local", "mac"].map(remote::called), ["oficina", "oficina", "mac"], "one name for each, everywhere");
     remote::set_of_account(vec![]);
     let alone = remote::places();
     std::fs::remove_file(remote::hosts_path()).unwrap();

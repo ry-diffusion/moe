@@ -24,18 +24,6 @@ use crate::sheets::PROJECT_MAX;
 const WORKERS: u32 = 64;
 const GIB: u64 = 1 << 30;
 
-/// The name of a machine as a title.
-pub(super) fn title_of(s: &State, name: &str) -> String {
-    let name = machines::called(s, name);
-    let mut all = name.chars();
-    let first = all.next().map(char::to_uppercase);
-    if name == machines::called(s, HERE) {
-        first.into_iter().flatten().chain(all).collect()
-    } else {
-        name
-    }
-}
-
 /// The same of the machine with this name, once its load came. The limits are beside the list, and it is there without them.
 pub(super) fn load_of(s: &State, k: &Kit, name: &str) -> Option<El> {
     let of = &s.model.set.workers;
@@ -371,7 +359,9 @@ fn place(
     if names.clone().count() == 1 {
         return None;
     }
-    let all = names.map(|n| (n.to_string(), title_of(s, n))).collect();
+    let all = names
+        .map(|n| (n.to_string(), machines::title_of(s, n)))
+        .collect();
     let key = format!("set-of-place-{}-{path}", m.machine);
     let to = |machine: String| {
         let asks = working > 0 && machine != now;
@@ -390,8 +380,10 @@ fn place(
 }
 
 /// The machine a project is on, and how many workers it has there now.
-fn lives(s: &State, path: &str) -> Option<(String, u32)> {
-    let all = &s.model.set.workers.shown()?.machines;
+pub(in crate::view) fn lives(s: &State, path: &str) -> Option<(String, u32)> {
+    // Out of the settings, by the list beside the conversation.
+    let set = s.model.set.workers.shown().map(|w| w.machines.as_slice());
+    let all = set.or_else(|| s.model.sheets.machines.shown().map(Vec::as_slice))?;
     all.iter().find_map(|m| {
         let its = m.projects.iter().flatten().find(|p| p.project == path)?;
         Some((m.machine.clone(), its.running))

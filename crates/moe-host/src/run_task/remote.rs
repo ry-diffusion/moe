@@ -85,6 +85,12 @@ fn host_name(name: &str) -> Option<String> {
     kept.lines().map(plain).rfind(|n| !n.is_empty())
 }
 
+/// What a computer of the account is called here: by the name the person gave it in the list, if they did, as in all that is said of tasks.
+pub fn called(name: &str) -> String {
+    let given = hosts().unwrap_or_default().into_keys().find(|of| host_name(of).is_some_and(|host| host == plain(name)));
+    given.unwrap_or_else(|| name.to_string())
+}
+
 /// After a task ran on it: asks once what it calls itself.
 pub fn learn_name(name: &str, target: &str) {
     if id_of(target).is_some() || host_name(name).is_some() || name.contains(['/', '\\']) {
