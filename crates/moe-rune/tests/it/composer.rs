@@ -561,10 +561,14 @@ fn a_picked_handle_is_attached_and_one_too_large_is_refused_in_words() {
     let small = FileHandle::from_bytes("nota.txt", b"oi".to_vec());
     picked(&mut rt, vec![small], "nota.txt");
     rt.click("composer-send");
-    run(&mut rt, 0.3);
     let uploaded =
         |c: &Command| matches!(c, Command::UploadFile { name, .. } if name == "nota.txt");
-    assert!(host.wrote().iter().any(uploaded));
+    // Another thread makes it ready to go.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !host.wrote().iter().any(uploaded) {
+        assert!(std::time::Instant::now() < end, "it never left");
+        rt.frame(FRAME);
+    }
 
     rt.click("composer-attach");
     run(&mut rt, 0.1);
