@@ -10,7 +10,7 @@ use moe_core::changes::{GitStatusInfo, parse_branch_status, parse_numstat};
 pub type Files = Vec<(String, u64, u64)>;
 
 /// What git prints, and nothing when it refuses. Names come as they are, accents too.
-fn git_out(cwd: &Path, args: &[&str]) -> String {
+pub(crate) fn git_out(cwd: &Path, args: &[&str]) -> String {
     std::process::Command::new("git")
         .arg("-C")
         .arg(cwd)

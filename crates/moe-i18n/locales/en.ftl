@@ -1985,6 +1985,7 @@ why-repository = Write the repository as owner/repo.
 why-person = One of the people is not a GitHub user name.
 why-private-list = The list of private words is missing. Create the file private-words.txt in Moe's data folder, one word per line, so that nothing private goes out.
 why-card-with-person = Somebody took this issue on GitHub. It comes back when the one on GitHub is no longer assigned to them.
+gh-set-elsewhere = { $repo } is public and is not the repository of this folder. Everybody would see the issues of this project, so nothing was sent. Use the project's repository or a private one.
 gh-set-reading = Reading how this board goes to GitHub…
 gh-set-failed = GitHub or Moe did not answer.
 act-no-project = Open a conversation of a project first.

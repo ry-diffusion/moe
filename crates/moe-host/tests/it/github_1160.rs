@@ -42,6 +42,8 @@ struct Fake {
     writes: Vec<String>,
     reads: usize,
     clock: i64,
+    /// Everybody reads the repository.
+    public: bool,
     /// The next writes fail with this; the write is done first when `after` says so.
     fail: Option<(&'static str, bool)>,
 }
@@ -160,7 +162,7 @@ impl Fake {
                     "labels": {"nodes": i.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()}, "assignees": {"nodes": i.assignees.iter().map(|l| json!({"login": l})).collect::<Vec<_>>()},
                     "comments": {"nodes": i.comments}, "timelineItems": {"nodes": i.events}})
             });
-            return json!({"viewer": {"login": "bia"}, "repository": {"issues": nodes(list.collect()), "pullRequests": {"nodes": self.pulls}}});
+            return json!({"viewer": {"login": "bia"}, "repository": {"isPrivate": !self.public, "issues": nodes(list.collect()), "pullRequests": {"nodes": self.pulls}}});
         }
         if query.contains("items(first") {
             let list = self.issues.iter().filter(|(_, i)| i.item).map(|(n, i)| json!({"id": format!("T{n}"), "fieldValueByName": i.column.as_ref().map(|c| json!({"name": c})), "content": {"number": n, "repository": {"nameWithOwner": "Bia/demo"}, "timelineItems": {"nodes": i.moved.iter().collect::<Vec<_>>()}}}));
@@ -169,7 +171,7 @@ impl Fake {
         if query.contains("projectV2(number") {
             return json!({"repository": {"owner": {"projectV2": {"id": "P", "number": v["n"], "field": self.status()}}}});
         }
-        json!({"repository": {"id": "R", "owner": {"id": "O"}}})
+        json!({"repository": {"id": "R", "isPrivate": !self.public, "owner": {"id": "O"}}})
     }
 
     fn change(&mut self, method: &str, path: &str, name: &str, body: &Value) -> Value {
@@ -317,6 +319,31 @@ fn with_session(w: &World, id: i64, key: Option<&'static str>) {
         None => { store::with("test: release", move |db| db.release(id)); }
     }
     load(&w.r, &w.p);
+}
+
+/// Card MOE-1419: the issues of a private project were once sent to the public repository of another.
+#[test]
+fn a_public_repository_takes_only_the_board_of_its_own_folder() {
+    let mut w = world("elsewhere");
+    add(&w.p, "a");
+    w.gh().public = true;
+    let preview = w.r.ask(Command::PreviewGithubBoard { project: w.p.clone() });
+    assert_eq!(preview.unwrap_err().reason, Some(Reason::RepositoryInvalid), "nothing chosen yet");
+    w.set(GithubBoard { on: false, ..board(false) });
+    let no = w.r.ask(Command::PreviewGithubBoard { project: w.p.clone() }).unwrap_err();
+    assert!(no.message.contains(REPO), "{no:?}");
+    // Switched on past the dry run, it still writes nothing; nor over a Project that is there.
+    for number in [None, Some(4)] {
+        w.set(GithubBoard { number, ..board(true) });
+        w.round();
+        assert_eq!(w.see().writes, [] as [&str; 0]);
+    }
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&w.p).args(args).status().unwrap().success());
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", "git@github.com:Bia/demo.git"]);
+    w.set(board(true));
+    w.round();
+    assert_eq!(w.see().issues.len(), 1, "its own repository, as the person has it");
 }
 
 #[test]

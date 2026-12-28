@@ -204,7 +204,7 @@ fn nodes(v: &Value) -> impl Iterator<Item = &Value> {
 /// Pages a round reads at most; what is left comes in the next one, from where this stopped.
 const PAGES: usize = 20;
 
-const ISSUES: &str = "query($owner:String!,$name:String!,$filter:IssueFilters,$states:[IssueState!],$after:String,$base:String){viewer{login} repository(owner:$owner,name:$name){
+const ISSUES: &str = "query($owner:String!,$name:String!,$filter:IssueFilters,$states:[IssueState!],$after:String,$base:String){viewer{login} repository(owner:$owner,name:$name){isPrivate
 issues(first:50,after:$after,states:$states,filterBy:$filter,orderBy:{field:UPDATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{number id title body state stateReason updatedAt author{login} editor{login} lastEditedAt
 labels(first:50){nodes{name}} assignees(first:10){nodes{login}} comments(last:50){nodes{fullDatabaseId author{login} body}}
 timelineItems(last:50,itemTypes:[RENAMED_TITLE_EVENT,LABELED_EVENT,UNLABELED_EVENT,CLOSED_EVENT,REOPENED_EVENT,ASSIGNED_EVENT]){nodes{__typename
@@ -216,8 +216,13 @@ const ITEMS: &str = "query($id:ID!,$after:String){node(id:$id){... on ProjectV2{
 fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}
 content{... on Issue{number repository{nameWithOwner} timelineItems(last:1,itemTypes:[PROJECT_V2_ITEM_STATUS_CHANGED_EVENT]){nodes{... on ProjectV2ItemStatusChangedEvent{actor{login} createdAt status}}}}}}}}}}";
 
+/// Stops at a repository everybody reads when `elsewhere` has something to say of it: it is not the one of the project's own folder.
+pub(crate) fn closed_to_others(repository: &Value, elsewhere: Option<&str>) -> Result<(), String> {
+    elsewhere.filter(|_| repository["isPrivate"] != true).map_or(Ok(()), |no| Err(no.into()))
+}
+
 /// Reads what changed on GitHub since the last round. Only reads.
-pub fn read(api: &Api, repo: &str, base: Option<&str>, state: &State) -> Result<Remote, String> {
+pub fn read(api: &Api, repo: &str, base: Option<&str>, state: &State, elsewhere: Option<&str>) -> Result<Remote, String> {
     let (owner, name) = repo.split_once('/').ok_or("the repository is not owner/repo")?;
     let mut out = Remote { since: state.since.clone(), pulls_until: state.pulls, ..Default::default() };
     let filter = state.since.as_ref().map_or_else(|| json!({}), |s| json!({"since": s}));
@@ -232,6 +237,7 @@ pub fn read(api: &Api, repo: &str, base: Option<&str>, state: &State) -> Result<
             if r.is_null() {
                 return Err(format!("GitHub shows no repository {repo} to this account"));
             }
+            closed_to_others(r, elsewhere)?;
             for p in nodes(&r["pullRequests"]).filter(|_| base.is_some()) {
                 let by = Change { who: text(&p["mergedBy"]["login"]), at: time(&p["mergedAt"]) };
                 if by.at > state.pulls {

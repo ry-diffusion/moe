@@ -60,7 +60,17 @@ struct Context {
     words: PathBuf,
     i: I18n,
     base: Option<String>,
+    dir: PathBuf,
     stop: Arc<AtomicBool>,
+}
+
+/// Said of a repository that is not the one of the project's own folder, in case everybody reads it (card MOE-1419): the titles of a private
+/// project were once public, in the repository of another.
+async fn elsewhere(cx: &Context, repo: &str) -> Option<String> {
+    let dir = cx.dir.clone();
+    let url = smol::unblock(move || crate::changes::git_out(&dir, &["remote", "get-url", "origin"])).await;
+    let own = url.trim().rsplit_once("github.com").map(|(_, r)| r.trim_start_matches([':', '/']).trim_end_matches('/').trim_end_matches(".git"));
+    (!own.is_some_and(|own| own.eq_ignore_ascii_case(repo))).then(|| cx.i.ta("gh-set-elsewhere", &[("repo", repo.into())]))
 }
 
 fn json_of(v: &impl serde::Serialize) -> String {
@@ -97,7 +107,7 @@ impl Host {
     /// `None` when the project left the list: nothing of it is published any more.
     fn github_context(&self, project: &str) -> Option<Context> {
         let dir = self.projects.iter().find(|p| crate::orchestra::project_key(p) == project)?;
-        Some(Context { api: self.github.api(), words: self.github.words.clone(), i: I18n::new(self.i18n.lang), base: crate::orchestra::base_branch(dir), stop: self.github.stop.clone() })
+        Some(Context { api: self.github.api(), words: self.github.words.clone(), i: I18n::new(self.i18n.lang), base: crate::orchestra::base_branch(dir), dir: dir.clone(), stop: self.github.stop.clone() })
     }
 
     /// The keys of the sessions that are working now.
@@ -126,7 +136,8 @@ fn read_words(file: &std::path::Path) -> Result<Vec<String>, String> {
 async fn decide(me: &HostHandle, cx: &Context, project: &str, board: &GithubBoard, state: &State) -> Result<(Plan, github::Remote), String> {
     let words = read_words(&cx.words)?;
     let (api, repo, base, st) = (cx.api.clone()?, board.repo.clone(), cx.base.clone(), state.clone());
-    let remote = smol::unblock(move || github::read(&*api, &repo, base.as_deref(), &st)).await?;
+    let no = elsewhere(cx, &repo).await;
+    let remote = smol::unblock(move || github::read(&*api, &repo, base.as_deref(), &st, no.as_deref())).await?;
     let working = me.call_async("github_working", |h| h.github_working()).await.ok_or("the host is not answering")?;
     let (key, board, lang) = (project.to_string(), board.clone(), cx.i.lang);
     store::call("github plan", move |db| {
@@ -163,7 +174,8 @@ async fn round(me: &HostHandle, cx: &Context, project: &str, board: &GithubBoard
         let key = project.to_string();
         let code = store::call("project code", move |db| db.ensure_project_code(&key)).await.unwrap_or_default();
         let (api, b, mut st) = (cx.api.clone()?, board.clone(), state.clone());
-        let (st, r) = smol::unblock(move || { let r = find_or_make_project(&*api, &b, &code, &mut st); (st, r) }).await;
+        let no = elsewhere(cx, &b.repo).await;
+        let (st, r) = smol::unblock(move || { let r = find_or_make_project(&*api, &b, &code, &mut st, no.as_deref()); (st, r) }).await;
         *state = st;
         r?;
     }
@@ -394,16 +406,17 @@ fn find_project(api: &Api, repo: &str, number: u32) -> Result<ProjectIds, String
 }
 
 /// Sets `state.project`. Its id is there as soon as the Project exists, so a failure half way does not make another.
-fn find_or_make_project(api: &Api, board: &GithubBoard, code: &str, state: &mut State) -> Result<(), String> {
+fn find_or_make_project(api: &Api, board: &GithubBoard, code: &str, state: &mut State, elsewhere: Option<&str>) -> Result<(), String> {
     if let Some(n) = board.number.filter(|n| state.project.as_ref().is_none_or(|p| p.number != *n)) {
         state.project = Some(find_project(api, &board.repo, n)?);
         return Ok(());
     }
     if state.project.is_none() {
         let (owner, name) = board.repo.split_once('/').unwrap_or_default();
-        let v = graphql(api, "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id owner{id}}}", json!({"owner": owner, "name": name}))?;
+        let v = graphql(api, "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id isPrivate owner{id}}}", json!({"owner": owner, "name": name}))?;
         let q = format!("mutation($o:ID!,$r:ID!,$t:String!){{createProjectV2(input:{{ownerId:$o,repositoryId:$r,title:$t}}){{projectV2{{{STATUS}}}}}}}");
         let r = &v["repository"];
+        github::closed_to_others(r, elsewhere)?;
         let made = graphql(api, &q, json!({"o": r["owner"]["id"], "r": r["id"], "t": format!("Moe {code}")}))?;
         // Its first columns are GitHub's own, not the lanes.
         let made = ProjectIds { options: Default::default(), ..project_ids(&made["createProjectV2"]["projectV2"]) };
