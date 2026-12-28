@@ -206,7 +206,7 @@ fn rest(s: &State, k: &Kit, m: &MachineWorkers) -> Option<El> {
 }
 
 /// A line that opens and closes what is under it.
-pub(super) fn folds(s: &State, k: &Kit, key: &str, words: String) -> (bool, El) {
+pub(in crate::view) fn folds(s: &State, k: &Kit, key: &str, words: String) -> (bool, El) {
     let open = s.settings.machines.open.contains(key);
     let caret = if open {
         &icons::CARET_DOWN

@@ -7,6 +7,7 @@ use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::controls::{switch, tabs};
 use moe_kit::dialog::dialog;
 use moe_kit::icons;
+use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::nav::tight;
 use moe_kit::settings::{ends, line, segments};
 use moe_kit::{BAR_PROJECT_W, SP_2, SP_3, TOUCH_SLOP, Width, bar_h, width};
@@ -20,6 +21,7 @@ use super::browser::{list as list_of_all, tool};
 use super::conversation::{bar_of, framed};
 use super::panel::design;
 use super::settings::general::engine_files;
+use super::settings::machines::folds;
 use crate::app::{State, Surface};
 use crate::beside::{Answer, Ask};
 use crate::browser::{EngineHas, OWN, may_open};
@@ -42,7 +44,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let bar = bar_of(s, k, layer, said(s, k, live), ends);
     let inside = match (live, &s.views.saved) {
         (Some(view), _) if view.view >= OWN => super::browser::page(s, k, view),
-        (Some(view), _) => one(s, k, view),
+        (Some(view), _) => one(s, k, layer, view),
         (_, Some(view)) => super::result::saved(s, k, view),
         _ if s.views.fresh => fresh(s, k),
         _ if s.views.results => results(s, k),
@@ -197,8 +199,8 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
                 (
                     i.ta("share-until", &[("at", at.into())]),
                     (shown.into_iter().chain(ways))
-                        .chain(on.direct.map(|on| direct(s, k, on, busy)))
                         .chain([here])
+                        .chain(on.direct.map(|on| direct(s, k, on, busy)))
                         .collect(),
                     foot.into_iter().chain(copy).collect(),
                 )
@@ -264,8 +266,12 @@ fn narrow(k: &Kit) -> bool {
     width(k) == Width::Compact || tight(k)
 }
 
-/// Whether they may reach the computer with nothing between, which shows them its address (card MOE-1406).
+/// Whether they may reach the computer with nothing between, which shows them its address (card MOE-1406). It is on, and folded: few change it.
 fn direct(s: &State, k: &Kit, on: bool, busy: bool) -> El {
+    let (open, head) = folds(s, k, "share-more", s.i18n.t("share-more"));
+    if !open {
+        return head;
+    }
     let title = s.i18n.t("share-direct");
     let look = Switch::new(on)
         .label(title.clone())
@@ -273,7 +279,8 @@ fn direct(s: &State, k: &Kit, on: bool, busy: bool) -> El {
         .disabled(busy)
         .on_toggle(move |s: &mut State| act::go_direct(s, !on));
     let about = s.i18n.t("share-direct-about");
-    line(k, title, Some(about), Some(switch(k, "share-direct", look)))
+    let line = line(k, title, Some(about), Some(switch(k, "share-direct", look)));
+    col().w_full().gap(SP_2).child(head).child(line)
 }
 
 /// How the others are in it, and whose turn it is while it is presented (card MOE-1390).
@@ -502,7 +509,72 @@ fn shapes(s: &State, k: &Kit, phone: bool) -> El {
     })
 }
 
-fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
+/// How large its page is: as the window lets it, or of a size of its own, which the next ones are given too (card MOE-1413).
+fn sizes(s: &State, k: &Kit, layer: &mut Vec<El>, view: &ViewInfo) -> El {
+    let i = &s.i18n;
+    let name = i.t("view-size");
+    let look = IconButton::new(&icons::ARROWS_OUT)
+        .label(name.clone())
+        .on_press(|s: &mut State| s.toggle(Surface::ViewSize));
+    let button = quiet_icon(k, "view-size", look).help(name);
+    let now = view.size.filter(|_| view.shape == ViewShape::Computer);
+    let high = now.map_or(act::HEIGHTS[2], |(_, h)| h);
+    let its = |of| now.is_some_and(|now| now == act::sized(of, now.1));
+    let ratio = act::RATIOS.into_iter().find(|of| its(*of));
+    let words = |(w, h): (u16, u16)| format!("{w} × {h}");
+    let free = Choice {
+        key: "view-size-free".into(),
+        label: i.t("view-size-free"),
+        about: Some(i.t("view-size-free-about")),
+        head: Some(i.t("view-ratio")),
+        on: Some(now.is_none() && view.shape == ViewShape::Computer),
+        ..Choice::default()
+    };
+    let mut all = vec![(free, None)];
+    for of in act::RATIOS {
+        let size = act::sized(of, high);
+        let choice = Choice {
+            key: format!("view-ratio-{}-{}", of.0, of.1),
+            label: format!("{}:{}", of.0, of.1),
+            about: Some(words(size)),
+            on: Some(ratio == Some(of)),
+            ..Choice::default()
+        };
+        all.push((choice, Some(size)));
+    }
+    for (n, h) in act::HEIGHTS.into_iter().enumerate() {
+        let size = act::sized(ratio.unwrap_or(act::RATIOS[0]), h);
+        let choice = Choice {
+            key: format!("view-high-{h}"),
+            label: format!("{h}p"),
+            about: Some(words(size)),
+            head: (n == 0).then(|| i.t("view-resolution")),
+            on: Some(now == Some(size)),
+            part: 1,
+            ..Choice::default()
+        };
+        all.push((choice, Some(size)));
+    }
+    let (choices, to): (Vec<_>, Vec<_>) = all.into_iter().unzip();
+    pick_one(
+        k,
+        layer,
+        "view-size-menu",
+        Anchor::Trigger(button),
+        0.0,
+        s.surface == Some(Surface::ViewSize),
+        choices,
+        move |s: &mut State, n, _: &mut Tx| {
+            s.surface = None;
+            act::resize(s, to[n]);
+        },
+        |s: &mut State| {
+            s.surface.take_if(|open| *open == Surface::ViewSize);
+        },
+    )
+}
+
+fn one(s: &State, k: &Kit, layer: &mut Vec<El>, view: &ViewInfo) -> El {
     let i = &s.i18n;
     let address = TextInput::new(&s.views.address)
         .label(i.t("web-address"))
@@ -556,6 +628,7 @@ fn one(s: &State, k: &Kit, view: &ViewInfo) -> El {
         all.extend(moves);
         all.push(address);
         all.push(shapes);
+        all.push(sizes(s, k, layer, view));
         all.extend(give);
         all.push(share(s, k, view));
         all.push(close);

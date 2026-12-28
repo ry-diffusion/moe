@@ -9,7 +9,9 @@ use moe_core::tiles::Pane;
 use moe_kit::check::broken;
 use moe_kit::{WINDOW, WINDOW_MIN};
 use moe_proto::client::Link;
-use moe_proto::{Command, Event as HostEvent, ViewGuest, ViewInfo, ViewMode, ViewShare};
+use moe_proto::{
+    Command, Event as HostEvent, ViewAct, ViewDriver, ViewGuest, ViewInfo, ViewMode, ViewShare,
+};
 use moe_rune::agent_browser::{self, AgentPage, PageInput};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::artifacts;
@@ -937,6 +939,71 @@ fn a_page_a_program_makes_is_said_once_and_asks_for_the_browser_there() {
     }
 }
 
+/// Card MOE-1413: the ratio and the resolution of a page, which the next ones are given too, and that stay.
+#[test]
+fn a_view_is_given_a_size_and_the_next_ones_are_too() {
+    let host = TestHost::new(Scenario::Beside).at_rest();
+    let mut rt =
+        app(window(vec![host.named("a")])).headless_runtime((1280.0, 860.0), Env::new(true, 1.0));
+    run(&mut rt, 0.5);
+    let views = |rt: &mut Runtime<State>, sizes: [Option<(u16, u16)>; 2]| {
+        let of = |view, size| ViewInfo {
+            size,
+            driver: ViewDriver::Nobody,
+            served: false,
+            ..page_of(view, "Loja", false)
+        };
+        let views = vec![of(6, sizes[0]), of(7, sizes[1])];
+        host.emit(HostEvent::ViewsChanged { views });
+        run(rt, 0.5);
+    };
+    let sent = || {
+        let all = host.wrote().into_iter();
+        let all = all.filter_map(|c| match c {
+            Command::ActOnView {
+                view,
+                act: ViewAct::Size(size),
+            } => Some((view, size)),
+            _ => None,
+        });
+        all.collect::<Vec<_>>()
+    };
+    let show = |rt: &mut Runtime<State>, view| {
+        rt.update(|s, tx| {
+            moe_rune::views::show(s, tx.clock(), moe_rune::tree::ViewId::Live(view));
+        });
+        run(rt, 0.5);
+    };
+    let pick = |rt: &mut Runtime<State>, key: &str| {
+        rt.click("view-size");
+        run(rt, 0.5);
+        rt.click(key);
+        run(rt, 0.5);
+    };
+    views(&mut rt, [None, None]);
+    show(&mut rt, 6);
+    assert_eq!(sent(), [], "nobody chose anything");
+    pick(&mut rt, "view-ratio-16-9");
+    assert_eq!(sent(), [(6, Some((1920, 1080)))]);
+    views(&mut rt, [Some((1920, 1080)), None]);
+    pick(&mut rt, "view-high-720");
+    assert_eq!(sent()[1..], [(6, Some((1280, 720)))]);
+    views(&mut rt, [Some((1280, 720)), None]);
+    show(&mut rt, 7);
+    assert_eq!(
+        sent()[2..],
+        [(7, Some((1280, 720)))],
+        "the next one is like it"
+    );
+    let kept = rt.state.seen().pages.expect("the list came");
+    let mut again = window(vec![TestHost::new(Scenario::Beside).named("a")]);
+    moe_rune::kept::read(&mut again, &kept);
+    assert_eq!(again.views.size, Some((1280, 720)));
+    views(&mut rt, [Some((1280, 720)); 2]);
+    pick(&mut rt, "view-size-free");
+    assert_eq!(sent()[3..], [(7, None)]);
+}
+
 fn shares(on: bool, mode: ViewMode) -> Command {
     let direct = None;
     Command::ShareView {
@@ -972,25 +1039,33 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
             rt.click(key);
             run(rt, 0.5);
         };
+        let scrolls = |rt: &mut Runtime<State>, by: f32| {
+            rt.wheel(size.0 / 2.0, size.1 / 2.0, by);
+            run(rt, 1.0);
+        };
         tells(&mut rt, None);
         rt.update(|s, tx| moe_rune::views::show(s, tx.clock(), moe_rune::tree::ViewId::Live(6)));
         run(&mut rt, 0.5);
         press(&mut rt, "view-share");
         assert!(host.wrote().is_empty(), "it only says what it is");
+        let says_ip = |rt: &Runtime<State>| {
+            let has = |t: &Option<String>| t.as_deref().is_some_and(|t| t.contains("IP"));
+            rt.elements().iter().any(|e| has(&e.text))
+        };
         let direct = |on| Command::ShareView {
             view: 6,
             on: true,
             mode: ViewMode::Together,
             direct: Some(on),
         };
-        // Cards MOE-1406 and MOE-1408: nobody is asked of it, and nobody sees the address of the computer before the person lets them.
+        // Cards MOE-1406 and MOE-1414: they reach this computer with nothing between, and who does not want it finds where, folded.
         assert!(
             !rt.elements()
                 .iter()
                 .any(|e| e.key.as_deref() == Some("share-direct"))
         );
         press(&mut rt, "share-yes");
-        assert_eq!(host.wrote(), [direct(false)]);
+        assert_eq!(host.wrote(), [direct(true)]);
         let guest = |n, name: &str| ViewGuest {
             n,
             name: name.into(),
@@ -1009,16 +1084,22 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
                 .iter()
                 .any(|e| e.key.as_deref() == Some("share-direct"))
         );
-        share.direct = Some(false);
+        share.direct = Some(true);
         tells(&mut rt, Some(share.clone()));
+        assert!(!says_ip(&rt), "it is folded");
+        press(&mut rt, "share-more");
+        assert!(says_ip(&rt), "and says what it shows");
+        scrolls(&mut rt, -900.0);
         press(&mut rt, "share-direct");
-        assert_eq!(host.wrote()[1..], [direct(true)]);
+        assert_eq!(host.wrote()[1..], [direct(false)]);
         // The next link is like it, also in another day.
         let kept = rt.state.seen().pages.expect("the list came");
         let mut again = window(vec![TestHost::new(Scenario::Beside).named("a")]);
         moe_rune::kept::read(&mut again, &kept);
-        assert!(again.views.direct);
-        share.direct = Some(true);
+        assert!(again.views.relayed);
+        press(&mut rt, "share-more");
+        scrolls(&mut rt, 900.0);
+        share.direct = Some(false);
         tells(&mut rt, Some(share.clone()));
         press(&mut rt, "share-copy");
         assert_eq!(
@@ -1040,10 +1121,6 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
         tells(&mut rt, Some(share.clone()));
         assert!(says(&rt, "Com a vez: Bia. Na fila: Caio."));
         // In the smallest window what is in it scrolls.
-        let scrolls = |rt: &mut Runtime<State>, by: f32| {
-            rt.wheel(size.0 / 2.0, size.1 / 2.0, by);
-            run(rt, 1.0);
-        };
         scrolls(&mut rt, -900.0);
         press(&mut rt, "share-next");
         press(&mut rt, "share-back");

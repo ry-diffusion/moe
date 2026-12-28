@@ -1,6 +1,6 @@
 # A view that is shared by a link
 
-Cards MOE-1379, MOE-1390, MOE-1392, MOE-1406, MOE-1407 and MOE-1408, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
+Cards MOE-1379, MOE-1390, MOE-1392, MOE-1406, MOE-1407, MOE-1408, MOE-1413 and MOE-1414, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
 
 It is kept in the memory of the Moe that has the view, and nowhere else.
 
@@ -71,11 +71,11 @@ A press says which thing of the page it is on, and how far into it (`Said::On`):
 
 "Direct Access" for the people. By the line of the central server, which every guest comes in by, or by a channel straight to this computer ([ADR 0208](../adr/0208-a-guest-of-a-shared-view-reaches-the-computer-over-webrtc-wh.md)): `direct::Line`, and `straight` in `central/page/v/direct.js`. The line stays open under the channel. Who may be in and what they may do does not change with it.
 
-It is off until both chose it (card MOE-1408), for each then sees the address of the other: the person in the window of the share, whose next links are like the last one, and the guest under "stream quality", where the other choice is how the page comes. Each choice stays in the browser it was made in.
+It is on from the start (the person's word of 2026-12-28, card MOE-1414), and each of the two may turn it off, for each sees the address of the other: the person under "more options" of the share, whose next links are like the last one, and the guest under "advanced" of the stream quality. Both places say so. A no stays in the window or the browser it was said in.
 
 | State | Event | Next | Condition | Effect |
 |---|---|---|---|---|
-| line | the guest's browser offers a channel (`Said::Direct`) | tries | the person lets guests do it (`Share.direct`), the guest chose it, and the mode is not each | the answer goes by the line; everything else still does too |
+| line | the guest's browser offers a channel (`Said::Direct`) | tries | the person did not turn it off (`Share.direct`), nor did the guest, and the mode is not each | the answer goes by the line; everything else still does too |
 | line | the same | line | the person does not | nothing: no answer, and no address goes out |
 | tries | the channel opens | channel | | `{"direct": true}` is the last thing this side says by the line; the guest answers `Over` by the line, the last of theirs |
 | tries | 15 seconds, or the two networks do not meet | line | | the page says "through the server"; it tries again after 10 seconds, then after 60, and no more |
@@ -100,7 +100,9 @@ What comes by the channel before `{"direct": true}` came by the line waits for i
 | in | anything that is not `Said` | outside | | closed with "what": no command of Moe is one of theirs |
 | in | silent for 90 seconds, or gone | outside | | their pointer goes; written in the log |
 
-The person is never kept waiting by a guest, and the page is always drawn for the person's room, whatever a guest's screen is.
+The person is never kept waiting by a guest, and the page is always drawn for the person's room, whatever a guest's screen is, or for the size the person gave it (`ViewAct::Size`): a ratio and a resolution, which the next pages they look at are given too.
+
+While the stream quality is open, the guest's browser says a number each second (`Said::Ping`) and is told the same one: that is the latency. The speed is what came in that second, by either way.
 
 ## What does not fit
 

@@ -89,6 +89,8 @@ pub enum Surface {
     More,
     /// The computers this window opens, beside the person's name.
     Computers,
+    /// How large the page of a View is.
+    ViewSize,
     /// The menu of the open conversation.
     Talk,
     /// The menus under the box: where the conversation runs, its model and its mode.
@@ -1691,6 +1693,16 @@ pub fn app(state: State) -> App<State> {
                     let reason = moe_proto::Reason::NoAccount;
                     let code = moe_proto::ErrorCode::NotAvailable;
                     s.views.no_link = Some(moe_proto::ProtoError::because(code, reason, ""));
+                });
+            }),
+            ("view-size", |s| {
+                fixture::beside::shares(s, |s, _| {
+                    fixture::beside::points(s);
+                    s.views
+                        .list
+                        .iter_mut()
+                        .for_each(|v| v.size = Some((1600, 900)));
+                    s.surface = Some(Surface::ViewSize);
                 });
             }),
             ("view-shared", |s| {

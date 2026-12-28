@@ -769,6 +769,9 @@ pub struct ViewInfo {
     pub kind: ViewKind,
     #[serde(default, skip_serializing_if = "crate::ViewShape::is_computer")]
     pub shape: crate::ViewShape,
+    /// The size it was given, when it does not follow the room of who looks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<(u16, u16)>,
     /// The project it is of, when it is of no session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,

@@ -6,6 +6,7 @@ use moe_kit::{
 };
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, state};
+use moe_proto::{Event, Item};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -235,6 +236,56 @@ fn the_way_to_the_end_shows_only_away_from_it_and_moves_no_word() {
     run(&mut rt, 3.0);
     assert!(has(&rt, &format!("item-{}", ITEMS - 1)));
     assert!(!has(&rt, "\"floating\""), "{}", dump(&rt));
+}
+
+/// Card MOE-1412: what is written meanwhile is followed, and says of no way to an end that is in sight.
+#[test]
+fn an_answer_that_grows_keeps_the_end_in_sight_and_nothing_jumps() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = window(moe_rune::fixture::window(vec![host.named("a")]));
+    run(&mut rt, 0.1);
+    rt.click("session-s0");
+    run(&mut rt, 3.0);
+    let mut words = String::from("Começo.");
+    let (mut seen, mut tops) = (Vec::new(), Vec::new());
+    for n in 0..240 {
+        if n % 6 == 0 {
+            words.push_str(" Mais uma frase da resposta que cresce aos poucos.");
+            if n % 48 == 0 {
+                words.push_str("\n\n");
+            }
+            let item = Item::Agent {
+                text: words.clone(),
+                images: vec![],
+            };
+            let (session_id, index) = ("s0".into(), ITEMS);
+            host.emit(if n == 0 {
+                Event::ItemAppended {
+                    session_id,
+                    index,
+                    item,
+                }
+            } else {
+                Event::ItemUpdated {
+                    session_id,
+                    index,
+                    item,
+                }
+            });
+        }
+        rt.frame(FRAME);
+        let all = rt.elements();
+        let of = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key));
+        if of("to-latest").is_some() {
+            seen.push(n);
+        }
+        tops.push(of(&format!("item-{}", ITEMS - 1)).map(|e| e.rect[1]));
+    }
+    assert!(seen.is_empty(), "the way to the end came and went: {seen:?}");
+    // What was above only goes up.
+    let tops: Vec<f32> = tops.into_iter().flatten().collect();
+    let down: Vec<_> = tops.windows(2).filter(|w| w[1] > w[0] + 0.5).collect();
+    assert!(down.is_empty(), "it went back down: {down:?}");
 }
 
 /// The codes that are links on screen: (target, words, tooltip).

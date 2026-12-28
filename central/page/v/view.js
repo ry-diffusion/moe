@@ -6,9 +6,10 @@ import { mirror } from "./mirror.js";
 const PT = {
   title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", ask: "Pedir a vez", hand: "Passar a vez", leave: (n) => `Sair da fila (${n}º)`, mine: "É a sua vez.", watch: "Só quem está com a vez mexe. Peça a vez.",
   alone: "Agora cada um está na sua tela.", app: "O app que compartilharam com você", name: "Seu nome", enter: "Entrar",
-  quality: "Qualidade", looks: "Qualidade da transmissão", page: "Direct Drive", pageWhy: "WebUI: a própria página, nítida e rápida. Recomendado.", only: "Esta página só dá para ver em vídeo.",
-  video: "Vídeo", videoWhy: "Para quando algo não aparecer certo.", light: "Vídeo leve", lightWhy: "Menos detalhe, para internet lenta.",
-  access: "Direct Access", accessWhy: "Liga direto ao computador, sem o servidor. Pode ser melhor em VPNs internas. Um vê o IP do outro.", accessTries: "Procurando o caminho…", accessOn: "Ligado: nada passa pelo servidor.", accessNot: "Esta rede não deixou. Segue pelo servidor, e funciona igual.",
+  quality: "Qualidade", looks: "Qualidade da transmissão", page: "Melhor qualidade", pageTag: "Direct Drive", pageWhy: "Nítida e rápida. Recomendada.", only: "Não dá para esta página: ela só aparece em vídeo.",
+  video: "Vídeo", videoWhy: "Use se alguma coisa aparecer errada.", light: "Vídeo econômico", lightWhy: "Gasta menos internet. A imagem perde nitidez.",
+  speed: "Velocidade", still: "tela parada", delay: "Latência", more: "Avançado",
+  access: "Conexão direta", accessTag: "Direct Access", accessWhy: "Desligada: tudo passa pelo servidor.", accessTries: "Tentando ligar direto…", accessOn: "Ligada: mais rápida, sem passar pelo servidor. Você e quem compartilhou podem ver o IP um do outro.", accessNot: "Esta rede não deixou. Está pelo servidor, e funciona igual.",
   owner: "Dono", you: "Você", keys: "Teclado", screen: "Tela compartilhada", again: "Sem conexão. Tentando de novo…", back: "De volta.",
   ended: "Este convite acabou", endedWhy: "Quem compartilhou encerrou, ou passaram as 24 horas. Peça um link novo.",
   full: "A tela está cheia", fullWhy: "Já tem gente demais nela agora. Tente de novo daqui a pouco.", away: "O computador está desligado", awayWhy: "Quem compartilhou precisa estar com o Moe aberto. Tente de novo daqui a pouco.",
@@ -17,9 +18,10 @@ const PT = {
 const EN = {
   title: "You are invited", why: "Somebody shared a screen with you. You can watch it live, touch it and type in it, together with whoever is there.", ask: "Ask for a turn", hand: "Hand on the turn", leave: (n) => `Leave the line (${n})`, mine: "It is your turn.", watch: "Only who has the turn touches it. Ask for a turn.",
   alone: "Now each one has a screen of their own.", app: "The app that was shared with you", name: "Your name", enter: "Come in",
-  quality: "Quality", looks: "Stream quality", page: "Direct Drive", pageWhy: "WebUI: the page itself, sharp and fast. Recommended.", only: "This page can only be seen as video.",
-  video: "Video", videoWhy: "For when something does not look right.", light: "Light video", lightWhy: "Less detail, for a slow connection.",
-  access: "Direct Access", accessWhy: "Connects straight to the computer, with no server. It may be better in internal VPNs. Each sees the IP of the other.", accessTries: "Looking for a way…", accessOn: "On: nothing goes through the server.", accessNot: "This network did not allow it. It goes through the server, and works the same.",
+  quality: "Quality", looks: "Stream quality", page: "Best quality", pageTag: "Direct Drive", pageWhy: "Sharp and fast. Recommended.", only: "Not for this page: it can only be seen as video.",
+  video: "Video", videoWhy: "Use it if something looks wrong.", light: "Light video", lightWhy: "Uses less data. The picture is less sharp.",
+  speed: "Speed", still: "nothing moves", delay: "Latency", more: "Advanced",
+  access: "Direct connection", accessTag: "Direct Access", accessWhy: "Off: everything goes through the server.", accessTries: "Trying to connect directly…", accessOn: "On: faster, with no server between. You and whoever shared it can see the IP of each other.", accessNot: "This network did not allow it. It goes through the server, and works the same.",
   owner: "Owner", you: "You", keys: "Keyboard", screen: "Shared screen", again: "No connection. Trying again…", back: "Back again.",
   ended: "This invite is over", endedWhy: "Whoever shared it ended it, or its 24 hours went by. Ask for a new link.",
   full: "The screen is full", fullWhy: "There are too many people in it now. Try again in a while.", away: "The computer is off", awayWhy: "Whoever shared it has to have Moe open. Try again in a while.",
@@ -44,8 +46,8 @@ let others = [];
 let tries = 0;
 /** How everybody is in the view (`How`, shares.rs): all in one screen, taking turns in it, or each with the app itself. */
 let how = { mode: "together", turn: 0, line: [] };
-/** Whether this browser may look for a way with no server between, which shows its address to who shares: only once somebody chose it here. */
-const wants = () => localStorage.access === "yes";
+/** Whether this browser may look for a way with no server between, which shows its address to who shares. A no that was said here stays. */
+const wants = () => localStorage.access !== "no";
 
 function h(tag, props = {}, ...inside) {
   const e = document.createElement(tag);
@@ -90,7 +92,9 @@ const way = straight(line, comes, (on) => (access.lastChild.lastChild.textConten
 /** Each with the app itself has nothing to send by it. */
 const direct = () => how.direct && how.mode !== "each" && wants();
 
+let came = 0;
 function comes(data) {
+  came += data.length ?? data.byteLength;
   if (typeof data === "string") return told(JSON.parse(data));
   // A picture begins with its length, which is never this large.
   const bytes = new Uint8Array(data);
@@ -125,7 +129,7 @@ function told(said) {
   if (said.you !== undefined) {
     me = said.you;
     looks.firstChild.hidden = !said.draws;
-    picks = !!said.picks;
+    [picks, pings] = [!!said.picks, !!said.pings];
     can = true;
     looked();
     if (tries && notice.textContent) {
@@ -134,6 +138,7 @@ function told(said) {
     }
     tries = 0;
   }
+  if (said.pong !== undefined) return ponged(said.pong);
   if (said.can !== undefined) {
     can = said.can;
     looked();
@@ -151,7 +156,7 @@ function told(said) {
 let can = true;
 const video = () => ["video", "light"].includes(localStorage.looks);
 const [looks, access, menu] = ["looks", "access", "menu"].map($);
-const choice = (title, why) => h("span", {}, h("b", {}, title), h("small", {}, why));
+const choice = (title, tag, why) => h("span", {}, h("b", {}, title, ...(tag ? [h("i", {}, tag)] : [])), h("small", {}, why));
 function looked() {
   const now = can && !video() ? "page" : video() ? localStorage.looks : "video";
   for (const b of looks.children) b.setAttribute("aria-checked", b.value === now);
@@ -165,19 +170,43 @@ looks.append(...["page", "video", "light"].map((value) => h("button", { value, r
   room();
   looked();
   menu.hidePopover();
-} }, choice(T[value], T[`${value}Why`]))));
+} }, choice(T[value], T[`${value}Tag`], T[`${value}Why`]))));
 
 /** With no server between, or with it, as was chosen here and the other side lets. */
 function goes() {
   access.setAttribute("aria-checked", wants());
   if (way.may(direct())) access.lastChild.lastChild.textContent = direct() ? T.accessTries : T.accessWhy;
 }
-access.append(choice(T.access, T.accessWhy));
+access.append(choice(T.access, T.accessTag, T.accessWhy));
 access.addEventListener("click", () => {
   localStorage.access = wants() ? "no" : "yes";
   goes();
 });
+$("more").firstChild.textContent = T.more;
 $("menu-title").textContent = T.looks;
+
+// How fast it comes and how long a word takes there and back, only while somebody looks at it.
+const [speed, delay] = ["speed", "delay"].map((id) => { const e = h("b", {}, "…"); $(id).append(T[id], e); return e; });
+let [pings, asked, rounds, looks_at] = [false, 0, 0, 0];
+function measures() {
+  const [from, since] = [came, performance.now()];
+  if (pings) {
+    asked = since;
+    say({ Ping: ++rounds });
+  }
+  looks_at = setTimeout(() => {
+    const bits = ((came - from) * 8) / ((performance.now() - since) / 1000);
+    const n = (v) => v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 1 : 0 });
+    speed.textContent = bits < 1000 ? T.still : bits < 1e6 ? `${n(bits / 1e3)} kb/s` : `${n(bits / 1e6)} Mb/s`;
+    measures();
+  }, 1000);
+}
+const ponged = (n) => n === rounds && (delay.textContent = `${Math.max(1, Math.round(performance.now() - asked))} ms`);
+menu.addEventListener("toggle", ({ newState }) => {
+  clearTimeout(looks_at);
+  $("delay").hidden = !pings;
+  if (newState === "open") measures();
+});
 $("quality").append(T.quality);
 
 let hush;
@@ -194,7 +223,7 @@ function becomes(now) {
   const was = how;
   how = now;
   live.dataset.mode = now.mode;
-  access.hidden = !now.direct;
+  $("more").hidden = !now.direct;
   goes();
   const place = now.line.indexOf(me) + 1;
   turn.hidden = now.mode !== "turns";
@@ -255,7 +284,9 @@ function place() {
       points.append(e);
     }
     e.lastChild.textContent = label(w);
-    e.style.transform = `translate(${left - from.left + (w.at[0] / size[0]) * width}px, ${top - from.top + (w.at[1] / size[1]) * height}px)`;
+    // On a whole point: where it stops between two, Safari draws it once more a little aside.
+    const [x, y] = [left - from.left + (w.at[0] / size[0]) * width, top - from.top + (w.at[1] / size[1]) * height].map(Math.round);
+    e.style.transform = `translate(${x}px, ${y}px)`;
   }
   for (const e of [...points.children]) if (!here.has(e.id)) e.remove();
 }

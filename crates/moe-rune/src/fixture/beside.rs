@@ -648,6 +648,7 @@ pub(super) fn is_write(cmd: &Command) -> bool {
             | Command::PressAgentBand { .. }
             | Command::SendSideChat { .. }
             | Command::ShareView { .. }
+            | Command::ActOnView { .. }
             | Command::PassTurn { .. }
     )
 }

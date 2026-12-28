@@ -19,6 +19,8 @@ pub enum ViewAct {
     Give,
     /// Shows the page as another device would.
     Shape(ViewShape),
+    /// The page is this large, in its own points, whatever the room of who looks (card MOE-1413). `None`: as large as that room.
+    Size(Option<(u16, u16)>),
 }
 
 /// The device a view is seen as.

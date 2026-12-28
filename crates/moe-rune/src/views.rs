@@ -10,7 +10,7 @@ use moe_proto::client::{Client, Link};
 use moe_proto::mux::{ClientMux, Out};
 use moe_proto::{
     Command, Envelope, Event, ProtoError, Reply, RequestId, SavedStep, SavedView, ViewAct,
-    ViewInfo, ViewMode, ViewShape,
+    ViewDriver, ViewInfo, ViewMode, ViewShape,
 };
 use rune::{Image, ImageCache, Ime, Key, KeyEvent, NativeSurface, TextEdit, Tx, Waker};
 
@@ -55,8 +55,12 @@ pub struct Views {
     under: Option<Under>,
     /// It opens as a phone: what was chosen last.
     pub phone: bool,
-    /// Who comes by a link may reach the computer with nothing between: what was chosen last (cards MOE-1406 and MOE-1408).
-    pub direct: bool,
+    /// The size every page the person looks at is given, whatever the room of the window: what was chosen last (card MOE-1413).
+    pub size: Option<(u16, u16)>,
+    /// The view that was told of it.
+    sized: Option<u16>,
+    /// Who comes by a link does not reach the computer with nothing between: what was chosen last (cards MOE-1406 and MOE-1414).
+    pub relayed: bool,
     /// The answer that opens it, and the tabs there were before.
     opens: Option<(RequestId, Vec<u16>)>,
     /// The Host could not open it, and what it said.
@@ -255,6 +259,7 @@ impl Views {
         if self.of != wanted {
             self.look_at(client, waker, wanted);
         }
+        self.gives_size(client);
         for frame in client.frames() {
             if let Err(e) = self.mux().on_frame(frame) {
                 tracing::debug!(error = %e, "a frame of a view was not taken");
@@ -298,6 +303,25 @@ impl Views {
         }
         self.send_out(client);
         self.decode(decoder) | moved
+    }
+
+    /// Once for each view that is looked at: another device may give it another size after. Not under an agent that is at work in it.
+    fn gives_size(&mut self, client: &mut dyn Client) {
+        let view = self.list.iter().find(|v| Some(v.view) == self.of);
+        let Some(view) = view.filter(|_| self.sized != self.of) else {
+            return;
+        };
+        let its = view.kind.is_page() && view.shape == ViewShape::Computer;
+        // Nothing chosen here takes no size away: another device may have given it.
+        let new = self.size.is_some() && view.size != self.size;
+        if its && new && view.driver != ViewDriver::Agent {
+            let act = ViewAct::Size(self.size);
+            client.send(Command::ActOnView {
+                view: view.view,
+                act,
+            });
+        }
+        self.sized = self.of;
     }
 
     fn look_at(&mut self, client: &mut dyn Client, waker: Option<Waker>, wanted: Option<u16>) {
@@ -426,6 +450,21 @@ pub(crate) fn shape(s: &mut State, phone: bool) {
     }
 }
 
+/// The sizes a page may be given: of how wide for how high, and how high.
+pub(crate) const RATIOS: [(u16, u16); 3] = [(16, 9), (16, 10), (4, 3)];
+pub(crate) const HEIGHTS: [u16; 3] = [720, 900, 1080];
+
+pub(crate) fn sized((w, h): (u16, u16), high: u16) -> (u16, u16) {
+    (high / h * w, high)
+}
+
+/// Gives the page that is looked at this size, and the next ones too. `None`: as large as the window lets it.
+pub(crate) fn resize(s: &mut State, size: Option<(u16, u16)>) {
+    (s.views.size, s.views.phone) = (size, false);
+    act(s, ViewAct::Size(size));
+    (s.views.said, s.views.sized) = (None, s.views.of);
+}
+
 /// Opens what there is to know of sharing the view that is looked at. Nothing is shared by it.
 pub(crate) fn ask_to_share(s: &mut State) {
     s.views.no_link = None;
@@ -437,7 +476,7 @@ pub(crate) fn share(s: &mut State, on: Option<ViewMode>) {
     let Some(view) = s.views.open else { return };
     let is = looked_at(s).is_some_and(|v| v.shared.is_some());
     // One that is shared stays as it is in that: it may have been said from another device.
-    let direct = (on.is_some() && !is).then_some(s.views.direct);
+    let direct = (on.is_some() && !is).then_some(!s.views.relayed);
     let (on, mode) = (on.is_some(), on.unwrap_or_default());
     tell_share(
         s,
@@ -452,7 +491,7 @@ pub(crate) fn share(s: &mut State, on: Option<ViewMode>) {
 
 /// Whether who comes by the link may reach the computer with nothing between. The next link is like it.
 pub(crate) fn go_direct(s: &mut State, on: bool) {
-    s.views.direct = on;
+    s.views.relayed = !on;
     let Some(view) = looked_at(s) else { return };
     let Some(mode) = view.shared.as_ref().map(|v| v.mode) else {
         return;

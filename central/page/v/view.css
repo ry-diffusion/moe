@@ -12,7 +12,7 @@
 #stage:has(#screen:focus-visible) { box-shadow: 0 0 0 2px var(--acc); }
 #wait { position: absolute; inset: 0; min-height: 0; pointer-events: none; }
 #points { position: absolute; inset: 0; pointer-events: none; }
-.point { position: absolute; left: 0; top: 0; transition: transform .09s linear; color: var(--who); }
+.point { position: absolute; left: 0; top: 0; transition: transform .09s linear; will-change: transform; color: var(--who); }
 .point svg { width: 22px; height: 22px; display: block; filter: drop-shadow(0 1px 2px #0006); }
 .point b { position: absolute; left: 16px; top: 18px; padding: 2px 10px; border-radius: 12px; background: var(--who); color: #161616; font: 500 13px/20px system-ui, sans-serif; white-space: nowrap; }
 footer { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 6px 12px; }
@@ -43,7 +43,12 @@ footer button { flex: none; }
 #menu small { display: block; font-size: 14px; line-height: 20px; font-weight: 400; color: var(--muted); }
 #menu [role=radio]::before { content: ""; box-sizing: border-box; flex: none; width: 20px; height: 20px; border: 2px solid var(--muted); border-radius: 50%; }
 #menu [role=radio][aria-checked=true]::before { border: 6px solid var(--acc); }
-#access { margin-top: 8px; }
+#menu i { margin-left: 8px; padding: 2px 8px; border-radius: 8px; background: var(--top); font: 500 12px/16px system-ui, sans-serif; color: var(--muted); white-space: nowrap; }
+#line { display: flex; gap: 8px; padding: 0 12px 12px; }
+#line span { flex: 1; font-size: 13px; line-height: 20px; color: var(--muted); }
+#line b { font-size: 16px; line-height: 24px; color: var(--text); font-variant-numeric: tabular-nums; }
+#more summary { min-height: 44px; padding: 12px; border-radius: 16px; font-size: 14px; line-height: 20px; color: var(--muted); cursor: pointer; }
+#more summary:hover { background: var(--top); }
 #access::after { content: ""; flex: none; width: 52px; height: 32px; border-radius: 16px; background: radial-gradient(circle at 16px, var(--muted) 8px, transparent 8.5px) var(--top); transition: background-color .2s; }
 #access[aria-checked=true]::after { background: radial-gradient(circle at 36px, var(--on-acc) 12px, transparent 12.5px) var(--acc); }
 @media (prefers-reduced-motion: reduce) { #menu { transition: none; } }

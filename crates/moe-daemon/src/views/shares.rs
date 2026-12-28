@@ -473,6 +473,8 @@ enum Said {
     On { id: u32, x: f32, y: f32, input: Input },
     /// The option `n` of the list `id` of the copy.
     Pick { id: u32, n: u32 },
+    /// How long a word takes there and back.
+    Ping(u32),
     /// A picture is on their screen.
     Got,
     Here,
@@ -529,9 +531,9 @@ pub(crate) fn serve(mut ws: Ws, views: &Arc<Views>, over: &AtomicBool, tell: &dy
 /// The page or pictures of it, and pointers, out; touches in. Why it ended.
 fn show(line: &mut Line<'_>, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> &'static str {
     let mut title = guest.title();
-    // Whether there is a page to choose, and not only pictures: an app that draws itself has none. And that `Said::Pick` is known here: the page of
+    // Whether there is a page to choose, and not only pictures: an app that draws itself has none. And which later words of `Said` are known here: the page of
     // a guest is of the central server, which may be newer than this.
-    let hello = serde_json::json!({ "you": guest.guest, "title": title, "draws": draws && guest.is_a_page(), "picks": true });
+    let hello = serde_json::json!({ "you": guest.guest, "title": title, "draws": draws && guest.is_a_page(), "picks": true, "pings": true });
     if line.send(Message::text(hello.to_string())).is_err() {
         return "gone";
     }
@@ -565,6 +567,7 @@ fn show(line: &mut Line<'_>, mut guest: Looking, mut draws: bool, over: &AtomicB
                         guest.say(Viewer::Input(input), true);
                     }
                     Ok(Said::Pick { id, n }) => guest.picks(id, n),
+                    Ok(Said::Ping(n)) => drop(line.send(Message::text(serde_json::json!({ "pong": n }).to_string()))),
                     Ok(Said::Got) => coming = coming.saturating_sub(1),
                     // It is how the page knows that the channel still carries.
                     Ok(Said::Here) if line.is_direct() => drop(line.send(Message::text("{}"))),
@@ -805,6 +808,26 @@ mod tests {
     fn at(x: f32, y: f32) -> (Viewer, Viewer, Viewer) {
         let say = Viewer::Input;
         (say(Input::Move { x, y }), say(Input::Down { x, y }), say(Input::Up { x, y }))
+    }
+
+    /// Card MOE-1413.
+    #[test]
+    fn a_page_of_a_size_of_its_own_stays_so_whatever_room_there_is() {
+        let (pages, views, no, _) = shared();
+        let act = |act| views.command(&Command::ActOnView { view: no, act }, Scope::Control).unwrap().unwrap();
+        let mut mine = views.look(no).unwrap();
+        mine.say(ROOM, true);
+        act(moe_proto::ViewAct::Size(Some((1920, 1080))));
+        mine.say(Viewer::Room(Size { width: 500, height: 600, scale: 2.0 }), true);
+        assert_eq!((pages.did(), info(&views).size), (vec!["400x700".into(), "1920x1080".into()], Some((1920, 1080))));
+        // As a phone for a while, and back to it.
+        act(moe_proto::ViewAct::Shape(moe_proto::ViewShape::Phone));
+        act(moe_proto::ViewAct::Shape(moe_proto::ViewShape::Computer));
+        act(moe_proto::ViewAct::Size(Some((9, 60000))));
+        act(moe_proto::ViewAct::Size(None));
+        mine.say(ROOM, true);
+        assert_eq!(pages.did(), ["390x844", "1920x1080", "320x2560", "1280x800", "400x700"]);
+        assert_eq!(info(&views).size, None);
     }
 
     #[test]

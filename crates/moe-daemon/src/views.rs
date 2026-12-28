@@ -141,6 +141,8 @@ struct View {
     frozen: bool,
     size: Size,
     shape: ViewShape,
+    /// The size the person gave it: then no room changes it.
+    fixed: Option<(u16, u16)>,
     /// The viewer the page is drawn for.
     hand: Option<u64>,
     /// Who looks, and the pixels each has room for.
@@ -174,6 +176,7 @@ impl View {
             frozen: false,
             size: SIZE,
             shape: ViewShape::Computer,
+            fixed: None,
             hand: None,
             looking: Vec::new(),
             cast: None,
@@ -211,6 +214,7 @@ impl View {
             driver,
             kind: self.kind,
             shape: self.shape,
+            size: self.fixed,
             project: design.map(|d| d.project.clone()),
             design: design.map(|d| d.path.clone()),
             served: self.served.is_some(),
@@ -331,7 +335,7 @@ impl Views {
         make_room(&mut state)?;
         state.next = state.next.wrapping_add(1).max(1);
         let no = state.next;
-        let size = if shape == ViewShape::Phone { PHONE } else { SIZE };
+        let size = size_of(shape, None);
         state.views.push(View { from, shape, size, ..View::new(no, url, session) });
         wake(&mut state, no);
         drop(state);
@@ -439,7 +443,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         }
         let Some(page) = v.page else { return };
         let drives = !me.guest && (v.hand == Some(me.id) || (v.hand.is_none() && !v.agent && !v.taken));
-        if let Some(room) = me.room.filter(|_| drives && engine.takes() && v.shape == ViewShape::Computer)
+        if let Some(room) = me.room.filter(|_| drives && engine.takes() && v.shape == ViewShape::Computer && v.fixed.is_none())
             && room != v.size
         {
             v.size = room;
@@ -535,9 +539,16 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
                 })?;
             }
             // Who looks says its room again after it, which is what the page of a computer is drawn for.
-            ViewAct::Shape(shape) => self.with(no, |engine, page, view| {
-                view.shape = *shape;
-                view.size = if *shape == ViewShape::Phone { PHONE } else { SIZE };
+            ViewAct::Shape(_) | ViewAct::Size(_) => self.with(no, |engine, page, view| {
+                match act {
+                    ViewAct::Shape(shape) => view.shape = *shape,
+                    ViewAct::Size(size) => {
+                        let side = |n: u16| n.clamp(320, 2560);
+                        (view.shape, view.fixed) = (ViewShape::Computer, size.map(|(w, h)| (side(w), side(h))));
+                    }
+                    _ => {}
+                }
+                view.size = size_of(view.shape, view.fixed);
                 engine.size(page, view.size);
                 recast(engine, page, view);
             })?,
@@ -739,6 +750,16 @@ struct Mine {
     guest: bool,
     room: Option<Size>,
     pictures: bool,
+}
+
+/// What a page is drawn for before anybody's room is known, or whatever it is.
+fn size_of(shape: ViewShape, fixed: Option<(u16, u16)>) -> Size {
+    match (shape, fixed) {
+        (ViewShape::Phone, _) => PHONE,
+        (_, None) => SIZE,
+        // A large one is seen smaller than it is: more points for each would only cost.
+        (_, Some((width, height))) => Size { width: width.into(), height: height.into(), scale: if width > 1440 { 1.0 } else { 2.0 } },
+    }
 }
 
 fn bounded(room: Size) -> Size {
