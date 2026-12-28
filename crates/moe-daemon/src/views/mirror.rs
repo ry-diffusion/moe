@@ -180,6 +180,14 @@ impl Looking {
         lock(&self.copied.as_ref()?.of.0).can
     }
 
+    /// Chooses the option `n` of the list `on` of the copy. Who may press a key may do this.
+    pub(super) fn picks(&mut self, on: u32, n: u32) {
+        if self.copied.is_some() {
+            let body = format!("globalThis.moeMirror?.pick({on}, {n})");
+            self.does(&Input::Key("Enter".into()), |engine, page| drop(engine.run(page, &body)));
+        }
+    }
+
     /// A press on `(x, y)` of the thing `on` of the copy, in parts of its size: the same thing may be elsewhere in the page itself, whose letters
     /// are other ones. The moves after it and the end of the press go as far aside.
     pub(super) fn aimed(&mut self, on: Option<(u32, f32, f32)>, input: Input) -> Input {
@@ -514,6 +522,19 @@ mod tests {
             assert!(Instant::now() < until);
             std::thread::sleep(SOON);
         }
+    }
+
+    #[test]
+    fn who_may_touch_the_page_chooses_from_its_lists() {
+        let (page, views, no, key) = shared();
+        let mut ana = comes(&views, &key);
+        let ran = || lock(&page.ran).values().any(|body| body.contains("pick(7, 2)"));
+        views.share(no, true, ViewMode::Turns, None).unwrap();
+        ana.picks(7, 2);
+        assert!(!ran(), "it is not their turn");
+        views.share(no, true, ViewMode::Together, None).unwrap();
+        ana.picks(7, 2);
+        assert!(ran() && views.list()[0].driver == moe_proto::ViewDriver::Person);
     }
 
     #[test]

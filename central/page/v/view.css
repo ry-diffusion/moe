@@ -29,15 +29,30 @@ footer { display: flex; align-items: center; gap: 8px; min-height: 56px; padding
 /* The page itself or pictures of it, for who looks to choose. In a phone the people have a line of their own. */
 footer button { flex: none; }
 @media (max-width: 480px) { footer { flex-wrap: wrap; } #who { flex: 1 0 100%; } }
-#looks { display: flex; flex: none; padding: 2px; border-radius: 24px; background: var(--low); }
-#looks[hidden], [data-mode=each] #looks { display: none; }
-#looks button { padding: 8px 12px; background: none; color: var(--muted); }
-#looks [aria-checked=true] { background: var(--tint); color: var(--on-tint); }
+[data-mode=each] #quality { display: none; }
+/* How it comes here, all of it behind one button: over its end of the foot, and in a phone from side to side. */
+#menu { position: fixed; inset: auto max(12px, env(safe-area-inset-right)) calc(68px + env(safe-area-inset-bottom)) auto; width: min(360px, 100vw - 24px); max-height: calc(100dvh - 84px); margin: 0; padding: 20px 12px 12px; border: 0; border-radius: 28px; background: var(--high); color: var(--text); box-shadow: 0 8px 32px #0006; overflow: auto; opacity: 0; translate: 0 12px; transition: opacity .15s, translate .3s var(--spring), display .3s allow-discrete, overlay .3s allow-discrete; }
+#menu:popover-open { opacity: 1; translate: none; }
+@starting-style { #menu:popover-open { opacity: 0; translate: 0 12px; } }
+#menu h2 { padding: 0 12px 12px; }
+#menu button { width: 100%; min-height: 64px; padding: 10px 12px; justify-content: start; gap: 16px; border-radius: 16px; background: none; text-align: left; }
+#menu button:hover { background: var(--top); }
+#menu button:disabled { opacity: .6; cursor: default; background: none; }
+#menu span { flex: 1; min-width: 0; }
+#menu b { display: block; font-weight: 500; }
+#menu small { display: block; font-size: 14px; line-height: 20px; font-weight: 400; color: var(--muted); }
+#menu [role=radio]::before { content: ""; box-sizing: border-box; flex: none; width: 20px; height: 20px; border: 2px solid var(--muted); border-radius: 50%; }
+#menu [role=radio][aria-checked=true]::before { border: 6px solid var(--acc); }
+#access { margin-top: 8px; }
+#access::after { content: ""; flex: none; width: 52px; height: 32px; border-radius: 16px; background: radial-gradient(circle at 16px, var(--muted) 8px, transparent 8.5px) var(--top); transition: background-color .2s; }
+#access[aria-checked=true]::after { background: radial-gradient(circle at 36px, var(--on-acc) 12px, transparent 12.5px) var(--acc); }
+@media (prefers-reduced-motion: reduce) { #menu { transition: none; } }
+/* A list of the page, beside it. */
+#pick { position: fixed; inset: auto; max-width: calc(100vw - 16px); margin: 0; padding: 8px; border: 0; border-radius: 20px; background: var(--high); color: var(--text); box-shadow: 0 8px 32px #0006; overflow: auto; }
+#pick button { display: flex; width: 100%; min-height: 44px; padding: 8px 16px; justify-content: start; border-radius: 12px; background: none; text-align: left; font-weight: 400; }
+#pick button:is(:hover, :focus-visible) { background: var(--top); }
+#pick button:disabled { opacity: .5; background: none; }
+#pick [aria-selected=true] { background: var(--tint); color: var(--on-tint); }
+#pick small { display: block; padding: 8px 16px 4px; font-size: 13px; line-height: 20px; color: var(--muted); }
 /* Who has the turn, while it is presented. */
 #who .has { box-shadow: inset 0 0 0 2px var(--who); font-weight: 600; }
-/* How it comes here: with no server between, or by it. */
-#way { flex: none; font-size: 13px; line-height: 20px; color: var(--muted); }
-#way::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; }
-label.way { grid-template-columns: auto 1fr; gap: 12px; align-items: start; text-align: left; }
-.way input { width: 20px; height: 20px; min-height: 0; margin: 2px 0; accent-color: var(--acc); }
-.way b { display: block; color: var(--text); font-weight: 500; }

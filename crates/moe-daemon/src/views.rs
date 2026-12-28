@@ -776,14 +776,19 @@ impl Looking {
 
     /// A touch takes the page, and from then on it is drawn for who touched.
     fn touch(&mut self, input: Input) {
+        self.does(&input, |engine, page| engine.input(page, input.clone()));
+    }
+
+    /// Does something to the page, if who looks may do `input` to it now.
+    fn does(&mut self, input: &Input, act: impl FnOnce(&dyn Engine, u64)) {
         // Moving a pointer over a page takes nothing.
         let takes = !matches!(input, Input::Move { .. });
         let done = self.views.with(self.no, |engine, page, view| {
             let size = view.size;
-            if view.share.as_mut().is_some_and(|s| !s.lets(self.id, self.guest, &input, size)) || !engine.takes() {
+            if view.share.as_mut().is_some_and(|s| !s.lets(self.id, self.guest, input, size)) || !engine.takes() {
                 return (false, false);
             }
-            engine.input(page, input);
+            act(engine, page);
             let news = takes && !view.taken;
             if takes {
                 view.taken = true;

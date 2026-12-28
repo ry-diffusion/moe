@@ -4,18 +4,22 @@ import { straight } from "./direct.js";
 import { mirror } from "./mirror.js";
 
 const PT = {
-  title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", ask: "Pedir a vez", hand: "Passar a vez", leave: (n) => `Sair da fila (${n}º)`, mine: "É a sua vez.", looks: "Como ver", page: "Página", video: "Vídeo", only: "Esta página só dá para ver em vídeo.", watch: "Só quem está com a vez mexe. Peça a vez.",
+  title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", ask: "Pedir a vez", hand: "Passar a vez", leave: (n) => `Sair da fila (${n}º)`, mine: "É a sua vez.", watch: "Só quem está com a vez mexe. Peça a vez.",
   alone: "Agora cada um está na sua tela.", app: "O app que compartilharam com você", name: "Seu nome", enter: "Entrar",
-  straight: "Ligação direta", straightWhy: "Mais rápida, sem passar pelo servidor. Quem compartilhou pode ver o endereço de IP deste aparelho.", served: "Pelo servidor", servedWhy: "As duas redes não deixaram ligar direto. Funciona igual, só um pouco mais devagar.",
+  quality: "Qualidade", looks: "Qualidade da transmissão", page: "Direct Drive", pageWhy: "WebUI: a própria página, nítida e rápida. Recomendado.", only: "Esta página só dá para ver em vídeo.",
+  video: "Vídeo", videoWhy: "Para quando algo não aparecer certo.", light: "Vídeo leve", lightWhy: "Menos detalhe, para internet lenta.",
+  access: "Direct Access", accessWhy: "Liga direto ao computador, sem o servidor. Pode ser melhor em VPNs internas. Um vê o IP do outro.", accessTries: "Procurando o caminho…", accessOn: "Ligado: nada passa pelo servidor.", accessNot: "Esta rede não deixou. Segue pelo servidor, e funciona igual.",
   owner: "Dono", you: "Você", keys: "Teclado", screen: "Tela compartilhada", again: "Sem conexão. Tentando de novo…", back: "De volta.",
   ended: "Este convite acabou", endedWhy: "Quem compartilhou encerrou, ou passaram as 24 horas. Peça um link novo.",
   full: "A tela está cheia", fullWhy: "Já tem gente demais nela agora. Tente de novo daqui a pouco.", away: "O computador está desligado", awayWhy: "Quem compartilhou precisa estar com o Moe aberto. Tente de novo daqui a pouco.",
   what: "Este link está incompleto", whatWhy: "Copie o endereço inteiro, até a última letra, e abra de novo.", retry: "Tentar de novo",
 };
 const EN = {
-  title: "You are invited", why: "Somebody shared a screen with you. You can watch it live, touch it and type in it, together with whoever is there.", ask: "Ask for a turn", hand: "Hand on the turn", leave: (n) => `Leave the line (${n})`, mine: "It is your turn.", looks: "How to see it", page: "Page", video: "Video", only: "This page can only be seen as video.", watch: "Only who has the turn touches it. Ask for a turn.",
+  title: "You are invited", why: "Somebody shared a screen with you. You can watch it live, touch it and type in it, together with whoever is there.", ask: "Ask for a turn", hand: "Hand on the turn", leave: (n) => `Leave the line (${n})`, mine: "It is your turn.", watch: "Only who has the turn touches it. Ask for a turn.",
   alone: "Now each one has a screen of their own.", app: "The app that was shared with you", name: "Your name", enter: "Come in",
-  straight: "Direct connection", straightWhy: "Faster, with no server between. Whoever shared it can see the IP address of this device.", served: "Through the server", servedWhy: "The two networks did not let you connect directly. It works the same, only a little slower.",
+  quality: "Quality", looks: "Stream quality", page: "Direct Drive", pageWhy: "WebUI: the page itself, sharp and fast. Recommended.", only: "This page can only be seen as video.",
+  video: "Video", videoWhy: "For when something does not look right.", light: "Light video", lightWhy: "Less detail, for a slow connection.",
+  access: "Direct Access", accessWhy: "Connects straight to the computer, with no server. It may be better in internal VPNs. Each sees the IP of the other.", accessTries: "Looking for a way…", accessOn: "On: nothing goes through the server.", accessNot: "This network did not allow it. It goes through the server, and works the same.",
   owner: "Owner", you: "You", keys: "Keyboard", screen: "Shared screen", again: "No connection. Trying again…", back: "Back again.",
   ended: "This invite is over", endedWhy: "Whoever shared it ended it, or its 24 hours went by. Ask for a new link.",
   full: "The screen is full", fullWhy: "There are too many people in it now. Try again in a while.", away: "The computer is off", awayWhy: "Whoever shared it has to have Moe open. Try again in a while.",
@@ -40,8 +44,8 @@ let others = [];
 let tries = 0;
 /** How everybody is in the view (`How`, shares.rs): all in one screen, taking turns in it, or each with the app itself. */
 let how = { mode: "together", turn: 0, line: [] };
-/** Whether this browser may look for a way with no server between, which shows its address to who shares. A no stays. */
-const wants = () => localStorage.straight !== "no";
+/** Whether this browser may look for a way with no server between, which shows its address to who shares: only once somebody chose it here. */
+const wants = () => localStorage.access === "yes";
 
 function h(tag, props = {}, ...inside) {
   const e = document.createElement(tag);
@@ -60,14 +64,12 @@ const over = (word) => alone(T[word], T[`${word}Why`], ...(word === "ended" || w
 
 function hello() {
   const field = h("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: "", value: localStorage.guest ?? "" });
-  const box = h("input", { type: "checkbox", ...(wants() && { checked: "" }) });
   const go = (e) => {
     e.preventDefault();
-    localStorage.straight = box.checked ? "yes" : "no";
     name = localStorage.guest = field.value.trim();
     if (name) enter();
   };
-  alone(T.title, T.why, h("form", { class: "stack", onsubmit: go }, h("label", {}, T.name, field), h("label", { class: "way" }, box, h("span", {}, h("b", {}, T.straight), T.straightWhy)), h("button", { class: "first" }, T.enter)));
+  alone(T.title, T.why, h("form", { class: "stack", onsubmit: go }, h("label", {}, T.name, field), h("button", { class: "first" }, T.enter)));
   field.focus();
 }
 
@@ -84,12 +86,7 @@ function enter() {
 const line = (what) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(what));
 const say = (what) => way.say(what) || line(what);
 
-const by = $("way");
-const way = straight(line, comes, (on) => {
-  by.textContent = on ? T.straight : T.served;
-  by.title = on ? T.straightWhy : T.servedWhy;
-  by.hidden = !on && !direct();
-});
+const way = straight(line, comes, (on) => (access.lastChild.lastChild.textContent = !direct() ? T.accessWhy : on ? T.accessOn : T.accessNot));
 /** Each with the app itself has nothing to send by it. */
 const direct = () => how.direct && how.mode !== "each" && wants();
 
@@ -107,14 +104,13 @@ function connect() {
   mine.binaryType = "arraybuffer";
   mine.onopen = () => {
     say({ key, name, mirror: true });
-    if (localStorage.looks === "video") say({ Draws: false });
+    if (video()) say({ Draws: false });
     room();
   };
   mine.onmessage = ({ data }) => comes(data);
   mine.onclose = ({ reason }) => {
     if (mine !== socket) return;
     way.ends();
-    by.hidden = true;
     if (["ended", "full", "what"].includes(reason)) return over(reason);
     // The first time, somebody has to be told that nobody is there; later it is a line that fell.
     if (++tries > 5) return over("away");
@@ -128,7 +124,7 @@ function told(said) {
   if (said.title) document.title = said.title;
   if (said.you !== undefined) {
     me = said.you;
-    looks.hidden = !said.draws;
+    looks.firstChild.hidden = !said.draws;
     can = true;
     looked();
     if (tries && notice.textContent) {
@@ -152,18 +148,36 @@ function told(said) {
 
 /** Whether the page that is there can be drawn here. What is chosen is of this browser, and stays. */
 let can = true;
-const looks = $("looks");
+const video = () => ["video", "light"].includes(localStorage.looks);
+const [looks, access, menu] = ["looks", "access", "menu"].map($);
+const choice = (title, why) => h("span", {}, h("b", {}, title), h("small", {}, why));
 function looked() {
-  const video = !can || localStorage.looks === "video";
-  for (const b of looks.children) b.setAttribute("aria-checked", (b.value === "video") === video);
+  const now = can && !video() ? "page" : video() ? localStorage.looks : "video";
+  for (const b of looks.children) b.setAttribute("aria-checked", b.value === now);
+  looks.firstChild.disabled = !can;
+  looks.firstChild.querySelector("small").textContent = can ? T.pageWhy : T.only;
 }
 looks.setAttribute("aria-label", T.looks);
-looks.append(...["page", "video"].map((value) => h("button", { value, class: "small", role: "radio", onclick: () => {
-  if (value === "page" && !can) return tell(T.only);
+looks.append(...["page", "video", "light"].map((value) => h("button", { value, role: "radio", onclick: () => {
   localStorage.looks = value;
   say({ Draws: value === "page" });
+  room();
   looked();
-} }, T[value])));
+  menu.hidePopover();
+} }, choice(T[value], T[`${value}Why`]))));
+
+/** With no server between, or with it, as was chosen here and the other side lets. */
+function goes() {
+  access.setAttribute("aria-checked", wants());
+  if (way.may(direct())) access.lastChild.lastChild.textContent = direct() ? T.accessTries : T.accessWhy;
+}
+access.append(choice(T.access, T.accessWhy));
+access.addEventListener("click", () => {
+  localStorage.access = wants() ? "no" : "yes";
+  goes();
+});
+$("menu-title").textContent = T.looks;
+$("quality").append(T.quality);
 
 let hush;
 function tell(words) {
@@ -179,8 +193,8 @@ function becomes(now) {
   const was = how;
   how = now;
   live.dataset.mode = now.mode;
-  way.may(direct());
-  if (!direct()) by.hidden = true;
+  access.hidden = !now.direct;
+  goes();
   const place = now.line.indexOf(me) + 1;
   turn.hidden = now.mode !== "turns";
   turn.textContent = now.turn === me ? T.hand : place ? T.leave(place) : T.ask;
@@ -272,7 +286,11 @@ async function picture(data) {
   say("Got");
 }
 
-const room = () => say({ Room: { width: Math.round(stage.clientWidth), height: Math.round(stage.clientHeight), scale: devicePixelRatio } });
+/** How large the pictures are: half of it each way is a quarter of what goes. */
+const room = () => {
+  const by = localStorage.looks === "light" ? 0.5 : 1;
+  say({ Room: { width: Math.round(stage.clientWidth * by), height: Math.round(stage.clientHeight * by), scale: devicePixelRatio } });
+};
 new ResizeObserver(() => { room(); fit(); place(); }).observe(stage);
 // By the line also while nothing else goes by it: one that is silent is cut.
 setInterval(() => line("Here"), 20000);
@@ -301,12 +319,47 @@ function move(e) {
   next = at(e);
 }
 
+/** A list of the page, opened here: what is chosen goes there. */
+const pick = $("pick");
+function opens({ id, all, at, box }) {
+  pick.replaceChildren(...all.flatMap(({ words, of, off, hidden }, n) => {
+    if (hidden) return [];
+    const one = h("button", { role: "option", "aria-selected": n === at, ...(n === at && { autofocus: "" }), onclick: () => { say({ Pick: { id, n } }); pick.hidePopover(); } }, words || "\u00a0");
+    one.disabled = off;
+    return of && of !== all[n - 1]?.of ? [h("small", {}, of), one] : [one];
+  }));
+  const on = screen.getBoundingClientRect();
+  const by = on.width / size[0];
+  const [left, top, bottom] = [on.left + box.left * by, on.top + box.top * by, on.top + box.bottom * by];
+  const under = innerHeight - bottom > Math.min(all.length * 44 + 16, top);
+  Object.assign(pick.style, { left: `${left}px`, top: under ? `${bottom + 4}px` : "auto", bottom: under ? "auto" : `${innerHeight - top + 4}px`, minWidth: `${box.width * by}px`, maxHeight: `${(under ? innerHeight - bottom : top) - 16}px` });
+  pick.showPopover();
+  // Not over the edge of the window.
+  pick.style.left = `${Math.max(8, Math.min(left, innerWidth - pick.offsetWidth - 8))}px`;
+}
+for (const all of [menu, pick]) all.addEventListener("keydown", (e) => {
+  const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!by) return;
+  e.preventDefault();
+  const each = [...all.querySelectorAll("button:enabled:not([hidden])")];
+  each.at((each.indexOf(document.activeElement) + by) % each.length)?.focus();
+});
+
+let list;
+const down = (at) => (list = may() && copy.list(at.x, at.y)) || input({ Down: at });
+function up(at) {
+  // Once this press is over: the end of one closes what is open.
+  if (list) setTimeout(opens, 0, list);
+  else input({ Up: at });
+  list = null;
+}
+
 let finger;
 screen.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   screen.setPointerCapture(e.pointerId);
   screen.focus({ preventScroll: true });
-  if (e.pointerType === "mouse") return input({ Down: at(e) });
+  if (e.pointerType === "mouse") return down(at(e));
   finger = { ...at(e), id: e.pointerId, far: false, from: [e.clientX, e.clientY] };
 });
 screen.addEventListener("pointermove", (e) => {
@@ -319,10 +372,10 @@ screen.addEventListener("pointermove", (e) => {
   Object.assign(finger, now, { far: true });
 });
 const lift = (e) => {
-  if (e.pointerType === "mouse") return e.button === 0 && input({ Up: at(e) });
+  if (e.pointerType === "mouse") return e.button === 0 && up(at(e));
   if (finger?.id === e.pointerId && !finger.far && e.type === "pointerup") {
-    input({ Down: at(e) });
-    input({ Up: at(e) });
+    down(at(e));
+    up(at(e));
   }
   finger = null;
 };

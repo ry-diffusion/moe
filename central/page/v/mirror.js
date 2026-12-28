@@ -91,8 +91,11 @@ export function mirror(root, shown) {
    * classes of a thing takes these away. */
   function holds(page) {
     page.asked = false;
+    // A window that opens takes the keyboard to its first field, here too: what is typed is for the page itself, by the screen over the copy.
+    if (document.activeElement === page.player.iframe) root.nextElementSibling.focus({ preventScroll: true });
     if (!page.hand) return;
-    const { hover, active, focus, visible } = page.hand;
+    const { hover, active, focus, visible, over = [] } = page.hand;
+    opens(page.player.iframe.contentDocument, over.map((id) => page.player.getMirror().getNode(id)));
     const has = new Map();
     const mark = (id, name, up) => {
       for (let e = page.player.getMirror().getNode(id); e?.classList; e = up ? e.parentElement : null) has.set(e, [...(has.get(e) ?? []), name]);
@@ -105,6 +108,22 @@ export function mirror(root, shown) {
     for (const [e, names] of page.marked ?? []) for (const name of names) if (!has.get(e)?.includes(name)) e.classList.remove(name);
     for (const [e, names] of has) e.classList.add(...names);
     page.marked = has;
+  }
+
+  /** What is open over the page: only its own browser knows it, so here it is opened and closed as there. */
+  function opens(page, over) {
+    // The library closes a window by taking `open` off it, and a browser still holds one like that over all the rest.
+    for (const e of page.querySelectorAll("dialog:modal:not([open])")) {
+      e.setAttribute("open", "");
+      e.close();
+    }
+    for (const e of page.querySelectorAll(":popover-open")) if (!over.includes(e)) e.hidePopover();
+    for (const e of over) {
+      if (!e?.isConnected || !e.popover || e.matches(":popover-open")) continue;
+      // Some are placed beside the button that opens them.
+      const by = e.id && [...page.querySelectorAll(`[popovertarget="${CSS.escape(e.id)}"]`)].find((b) => !e.contains(b));
+      e.showPopover(by ? { source: by } : {});
+    }
   }
 
   /** Around the field that has the keyboard on the page: here nothing has it. */
@@ -140,6 +159,14 @@ export function mirror(root, shown) {
     fit(left, top, by) {
       place = `translate(${left}px, ${top}px) scale(${by})`;
       for (const page of [now, next]) if (page) page.box.style.transform = place;
+    },
+    /** The list at this place of the page, which only its own browser can open: its number, where it is, and what there is to choose. */
+    list(x, y) {
+      const e = now?.player.iframe.contentDocument?.elementFromPoint(x, y)?.closest("select");
+      const id = e && !e.multiple && e.size < 2 && !e.disabled ? now.player.getMirror().getId(e) : -1;
+      if (id < 0) return null;
+      const all = [...e.options].map((o) => ({ words: o.label, of: o.parentNode.label, off: o.disabled || !!o.parentNode.disabled, hidden: o.hidden }));
+      return { id, all, at: e.selectedIndex, box: e.getBoundingClientRect() };
     },
     /** What is at this place of the page, and where in it. */
     aim(x, y) {

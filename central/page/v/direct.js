@@ -74,14 +74,17 @@ export function straight(line, comes, turns) {
   }
 
   return {
-    /** Whether both sides want it. */
+    /** Whether both sides want it. Says whether that is news. */
     may(on) {
-      if (on === allowed || !globalThis.RTCPeerConnection) return;
+      if (on === allowed || !globalThis.RTCPeerConnection) return false;
       allowed = on;
       tries = 0;
-      if (on) return void start();
-      if (now) line({ Direct: null });
-      drop();
+      if (on) start();
+      else {
+        if (now) line({ Direct: null });
+        drop();
+      }
+      return true;
     },
     /** The line fell, and all goes with it. */
     ends() {

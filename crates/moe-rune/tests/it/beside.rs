@@ -983,13 +983,12 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
             mode: ViewMode::Together,
             direct: Some(on),
         };
-        // Card MOE-1406: that they may see the address is said before there is a link, and what was chosen stays.
-        press(&mut rt, "share-direct");
-        assert!(host.wrote().is_empty() && rt.state.views.relayed);
-        let kept = rt.state.seen().pages.expect("the list came");
-        let mut again = window(vec![TestHost::new(Scenario::Beside).named("a")]);
-        moe_rune::kept::read(&mut again, &kept);
-        assert!(again.views.relayed);
+        // Cards MOE-1406 and MOE-1408: nobody is asked of it, and nobody sees the address of the computer before the person lets them.
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("share-direct"))
+        );
         press(&mut rt, "share-yes");
         assert_eq!(host.wrote(), [direct(false)]);
         let guest = |n, name: &str| ViewGuest {
@@ -1014,6 +1013,11 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
         tells(&mut rt, Some(share.clone()));
         press(&mut rt, "share-direct");
         assert_eq!(host.wrote()[1..], [direct(true)]);
+        // The next link is like it, also in another day.
+        let kept = rt.state.seen().pages.expect("the list came");
+        let mut again = window(vec![TestHost::new(Scenario::Beside).named("a")]);
+        moe_rune::kept::read(&mut again, &kept);
+        assert!(again.views.direct);
         share.direct = Some(true);
         tells(&mut rt, Some(share.clone()));
         press(&mut rt, "share-copy");

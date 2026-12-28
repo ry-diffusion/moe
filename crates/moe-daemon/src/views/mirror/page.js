@@ -22,6 +22,7 @@ let busy = false;
 let picture;
 let loose;
 let held = "";
+let over = [];
 let last = 0;
 let brought = 0;
 let number = 0;
@@ -96,6 +97,8 @@ function walk(v, see, key, tag) {
   // What the page does at a press is code, and none of it goes.
   const kept = Object.entries(v).filter(([k]) => key !== "attributes" || !k.startsWith("on"));
   const all = Object.fromEntries(kept.map(([k, one]) => [k, walk(one, see, k, of)]));
+  // The copy opens and closes them (`hand`), and none by itself for another that opens.
+  if (typeof all.attributes?.popover === "string") all.attributes.popover = "manual";
   // The icon of the tab, and what a page asks for early: not what it shows.
   if (of === "link" && all.attributes && !/stylesheet/.test(all.attributes.rel ?? node(v.id)?.rel)) delete all.attributes.href;
   // Nobody sees it on the page.
@@ -142,12 +145,16 @@ function emit(e) {
   send();
 }
 
-/** What is under the pointer, what is pressed and what has the keyboard. */
+/** What is under the pointer, what is pressed and what has the keyboard, and what is open over the page (`popover`), the last one on top: its
+ * document says none of it. */
+// shortcut: not what is inside of a shadow; look into each if an app made of those is shared.
 function hand() {
   const id = (e) => (e ? record.mirror.getId(e) : -1);
   const under = (what) => id([...document.querySelectorAll(what)].pop());
   const has = document.activeElement === document.body ? null : document.activeElement;
-  const payload = { hover: under(":hover"), active: under(":active"), focus: id(has), visible: !!has?.matches(":focus-visible") };
+  const open = [...document.querySelectorAll(":popover-open")].map(id);
+  over = [...over.filter((one) => open.includes(one)), ...open.filter((one) => !over.includes(one))];
+  const payload = { hover: under(":hover"), active: under(":active"), focus: id(has), visible: !!has?.matches(":focus-visible"), over };
   const now = JSON.stringify(payload);
   if (now === held) return;
   held = now;
@@ -215,7 +222,7 @@ function whole() {
 look();
 const quit = record({ emit, recordAfter: "DOMContentLoaded", slimDOMOptions: "all", inlineStylesheet: true, sampling: { mousemove: false, mouseInteraction: false, scroll: 50 } });
 const again = setInterval(look, LOOK);
-const moves = ["mouseover", "mousedown", "mouseup", "focusin", "focusout"];
+const moves = ["mouseover", "mousedown", "mouseup", "focusin", "focusout", "toggle"];
 // Once the page is done with it.
 const moved = () => setTimeout(hand);
 for (const one of moves) addEventListener(one, moved, true);
@@ -239,6 +246,14 @@ globalThis.moeMirror = {
     let n = 0;
     while (n < out.length && (n === 0 || out.slice(0, n + 1).reduce((sum, line) => sum + line.length, 0) < 900_000)) n++;
     return [location.origin, ...out.splice(0, n)].join("\n");
+  },
+  /** What a guest chose of a list: the one that the engine opens is no part of the page, so they open their own. */
+  pick(id, n) {
+    const e = node(id);
+    const one = e?.nodeName === "SELECT" && e.isConnected && !e.disabled && e.options[n];
+    if (!one || one.selected || one.disabled || one.parentNode.disabled) return;
+    e.selectedIndex = n;
+    for (const type of ["input", "change"]) e.dispatchEvent(new Event(type, { bubbles: true }));
   },
   /** Where a place of something in the copy is here: the letters of the guest's computer may be wider. */
   at(id, x, y) {

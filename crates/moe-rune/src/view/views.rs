@@ -223,9 +223,7 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
                     act::share(s, Some(ViewMode::Together));
                 });
                 let why = why.as_ref().map(|e| look::hint(k, e.message.clone()));
-                let direct = direct(s, k, !s.views.relayed, busy);
-                let inside = why.into_iter().chain([direct]).collect();
-                (i.t("share-why"), inside, vec![no, yes])
+                (i.t("share-why"), why.into_iter().collect(), vec![no, yes])
             }
         };
         let foot = row().gap(SP_2).children(foot);

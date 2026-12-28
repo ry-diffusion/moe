@@ -471,6 +471,8 @@ enum Said {
     Input(Input),
     /// A press on the thing `id` of the copy of the page, at this part of its width and height.
     On { id: u32, x: f32, y: f32, input: Input },
+    /// The option `n` of the list `id` of the copy.
+    Pick { id: u32, n: u32 },
     /// A picture is on their screen.
     Got,
     Here,
@@ -561,6 +563,7 @@ fn show(line: &mut Line<'_>, mut guest: Looking, mut draws: bool, over: &AtomicB
                         let input = guest.aimed(Some((id, x, y)), input);
                         guest.say(Viewer::Input(input), true);
                     }
+                    Ok(Said::Pick { id, n }) => guest.picks(id, n),
                     Ok(Said::Got) => coming = coming.saturating_sub(1),
                     // It is how the page knows that the channel still carries.
                     Ok(Said::Here) if line.is_direct() => drop(line.send(Message::text("{}"))),

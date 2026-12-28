@@ -55,8 +55,8 @@ pub struct Views {
     under: Option<Under>,
     /// It opens as a phone: what was chosen last.
     pub phone: bool,
-    /// Who comes by a link does not reach the computer with nothing between: what was chosen last (card MOE-1406).
-    pub relayed: bool,
+    /// Who comes by a link may reach the computer with nothing between: what was chosen last (cards MOE-1406 and MOE-1408).
+    pub direct: bool,
     /// The answer that opens it, and the tabs there were before.
     opens: Option<(RequestId, Vec<u16>)>,
     /// The Host could not open it, and what it said.
@@ -437,7 +437,7 @@ pub(crate) fn share(s: &mut State, on: Option<ViewMode>) {
     let Some(view) = s.views.open else { return };
     let is = looked_at(s).is_some_and(|v| v.shared.is_some());
     // One that is shared stays as it is in that: it may have been said from another device.
-    let direct = (on.is_some() && !is).then_some(!s.views.relayed);
+    let direct = (on.is_some() && !is).then_some(s.views.direct);
     let (on, mode) = (on.is_some(), on.unwrap_or_default());
     tell_share(
         s,
@@ -450,9 +450,9 @@ pub(crate) fn share(s: &mut State, on: Option<ViewMode>) {
     );
 }
 
-/// Whether who comes by the link may reach the computer with nothing between. Before there is a link it is only kept.
+/// Whether who comes by the link may reach the computer with nothing between. The next link is like it.
 pub(crate) fn go_direct(s: &mut State, on: bool) {
-    s.views.relayed = !on;
+    s.views.direct = on;
     let Some(view) = looked_at(s) else { return };
     let Some(mode) = view.shared.as_ref().map(|v| v.mode) else {
         return;
