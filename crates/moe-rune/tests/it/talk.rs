@@ -7,7 +7,7 @@ use moe_proto::{Command, Event, Item, QueuedAction, SessionStatus};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, window as state_of};
 use moe_rune::watch::Place;
-use rune::{Env, Runtime};
+use rune::{Env, Runtime, TouchPhase};
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -693,4 +693,52 @@ fn a_view_is_drawn_with_its_steps_and_their_pictures_are_walked() {
     rt.click("picture-next");
     run(&mut rt, 1.0);
     says(&rt, &["2 de 3", "2. Pôr um item no carrinho"]);
+}
+
+/// Card MOE-1389: nothing an agent said could be picked, with the mouse or with a finger.
+#[test]
+fn a_piece_of_a_message_is_picked_with_the_mouse_and_with_a_held_finger() {
+    // What an agent said, and what the person did.
+    for (words, far) in [("Nem em", 0.0), ("Pedido 4995", 400.0)] {
+        for finger in [false, true] {
+            let host = TestHost::new(Scenario::Ready);
+            let mut state = state_of(vec![host.named("Exemplo")]);
+            state.model.page = 60;
+            let size = moe_kit::WINDOW_MIN;
+            let mut rt = app(state).headless_runtime(size, Env::new(false, 1.0));
+            run(&mut rt, 0.1);
+            rt.click("session-s0");
+            run(&mut rt, 1.0);
+            scroll(&mut rt, far);
+            let all = rt.elements();
+            let it = |t: &str| t.starts_with(words);
+            let mut all = all.iter().filter(|e| e.text.as_deref().is_some_and(it));
+            let [x, y, w, _] = all.next().unwrap_or_else(|| panic!("no {words}")).rect;
+            let line = y + 12.0;
+            let picked = if finger {
+                // It takes the word under it, and there are ends to stretch it by.
+                rt.touch(1, TouchPhase::Started, x + 8.0, line, 10.0);
+                run(&mut rt, 0.8);
+                rt.touch(1, TouchPhase::Ended, x + 8.0, line, 10.8);
+                run(&mut rt, 0.2);
+                let ends = rt.touch_selection_snapshot().expect("its ends");
+                assert!(ends.can_copy && ends.end.is_some(), "{ends:?}");
+                rt.selected_text()
+            } else {
+                rt.pointer_move(x + 2.0, line);
+                rt.pointer_down(x + 2.0, line);
+                for n in 1..=5_u8 {
+                    rt.pointer_move(x + w * f32::from(n) / 10.0, line);
+                    run(&mut rt, 0.02);
+                }
+                rt.pointer_up(x + w / 2.0, line);
+                rt.selected_text()
+            };
+            let picked = picked.unwrap_or_default();
+            assert!(
+                picked.starts_with(&words[..3]) && (finger || picked.len() > 8),
+                "{words}, finger {finger}: {picked:?}"
+            );
+        }
+    }
 }

@@ -68,8 +68,9 @@ pub fn words(k: &Kit) -> MarkdownStyle {
     style
 }
 
-/// The words of an agent; the ones that just came show softly while `live`.
+/// The words of an agent, of which a piece can be picked; the ones that just came show softly while `live`.
 pub fn said(k: &Kit, words_in: Markdown, live: bool) -> El {
+    let words_in = words_in.selectable(true);
     let words_in = words_in.streaming(live).streaming_motion(false);
     let words_in = if live && !moves(k).reduced {
         words_in.reveal(WORD_FADE)
@@ -508,6 +509,7 @@ pub fn code(k: &Kit, fenced: &str) -> El {
         .code_block_padding(0.0, 0.0)
         .code_margin(0.0, 0.0);
     Markdown::new(fenced)
+        .selectable(true)
         .wrap_code(true)
         .render(&style)
         .w_full()
