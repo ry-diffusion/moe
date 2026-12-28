@@ -1,6 +1,6 @@
 # A run on another computer
 
-Card MOE-1035, [ADR 0209](../adr/). The code is `script`, `starts`, `FOLLOWS`, `ENDS` and `STOPS` in `crates/moe-host/src/run_task/remote.rs`. A task (`run_task`) and a gate on another machine are both one of these. The line is `ssh`, or Moe's own to a computer of the account (`run_task/line.rs`); neither changes anything here.
+Card MOE-1035, [ADR 0209](../adr/0209-a-task-on-another-computer-outlives-the-line-and-the-line-is.md). The code is `script`, `starts`, `FOLLOWS`, `ENDS` and `STOPS` in `crates/moe-host/src/run_task/remote.rs`. A task (`run_task`) and a gate on another machine are both one of these. The line is `ssh`, or Moe's own to a computer of the account (`run_task/line.rs`); neither changes anything here.
 
 What the run is, is kept at the other computer, in `~/.cache/moe/runs/<project>[-<slot>]`: `pid`, `out` (all it said), `exit` (once it is over) and `seen` (when somebody followed it last).
 

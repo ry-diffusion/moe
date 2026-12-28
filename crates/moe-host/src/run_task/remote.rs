@@ -258,7 +258,7 @@ pub fn queue_name(host: &str, top: &Path) -> String {
 /// How long a command goes on at the host with nobody following it, in seconds.
 const GRACE: u32 = if cfg!(test) { 10 } else { 180 };
 /// How long the script tries to reach a host that does not answer, in seconds, and how often.
-const GIVES_UP: u32 = if cfg!(test) { 20 } else { 600 };
+const GIVES_UP: u32 = if cfg!(test) { 6 } else { 600 };
 const AGAIN: u32 = if cfg!(test) { 1 } else { 5 };
 
 /// The files of the run that is in the project's folder `dir` on the host: `pid`, `out`, `exit` once it is over, and `seen`, when somebody
@@ -310,7 +310,7 @@ esac 2>/dev/null
 "#;
 
 /// What came out of the run after the first `$1` bytes, until its end. It leaves with 143 when its stdin closes.
-const FOLLOWS: &str = r#"n=$1
+const FOLLOWS: &str = r#"n=$1 p=$(cat "$d/pid")
 exec 3<&0 2>/dev/null
 set -m
 { cat <&3; kill -TERM $$; } >/dev/null &
@@ -321,7 +321,8 @@ i=0
 while [ -d "$d" ]; do
   [ $((i % 5)) -ne 0 ] || { date +%s >"$d/seen.$$" && mv "$d/seen.$$" "$d/seen"; }
   i=$((i + 1)) over=
-  [ ! -f "$d/exit" ] || over=1
+  # Over, or killed with no time to say so.
+  if [ -f "$d/exit" ] || ! kill -0 "$p" 2>/dev/null; then over=1; fi
   s=$(($(wc -c <"$d/out")))
   if [ "$s" -gt "$n" ]; then
     tail -c "+$((n + 1))" "$d/out" | head -c "$((s - n))"
