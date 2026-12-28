@@ -8,7 +8,7 @@ const MORE = 0x80, NEW = 0x40;
 /** Of one line, before the base64: with it and what goes around it, it fits where it goes by (`shares::MESSAGE_MOST`, `host::ANSWER`). */
 const PIECE = 480_000;
 const FILE_MOST = 4 << 20, FILES_MOST = 40 << 20, FILE_WAIT = 3000;
-const LOOK = 200, ALONE = 15000;
+const LOOK = 200, ALONE = 15000, OFTEN = 2000;
 /** A picture this small is no reason to leave the page's own words. */
 const SMALL = 2500;
 
@@ -20,7 +20,9 @@ let wake;
 let changes = [];
 let busy = false;
 let picture;
-let loose = "";
+let loose;
+let held = "";
+let last = 0;
 let brought = 0;
 let number = 0;
 let taken = Date.now();
@@ -70,19 +72,32 @@ async function file(url) {
 
 const SHOWS = { src: ["img", "input"], srcset: ["img", "source"], poster: ["video"], href: ["image", "use"], "xlink:href": ["image", "use"] };
 
+/** Rules as the copy needs them. Nothing in it is under a pointer or has the keyboard, so what is here is a class there, with the name rrweb gives it
+ * (`hand`); it would do so itself, and leaves out the rules of what is not under the pointer. What the computer has is asked of this one. How wide a
+ * scroll bar is goes apart (`bar`): these would have each system decide. */
+const rules = (css) => css
+  .replace(/(?<!\\|hover\s*):(hover|focus-within|focus-visible|focus|active)(?![\w-])/g, ".\\3a $1")
+  .replace(/\((?:any-)?(?:hover|pointer)\s*:\s*\w+\s*\)/g, (asked) => (matchMedia(asked).matches ? "(min-width: 0px)" : "(max-width: 0px)"))
+  .replace(/scrollbar-(color\s*:[^;}]*|width\s*:\s*(thin|auto)\s*);?/g, "");
+
 /** The same event, with `see` of each address of a file in it. */
 function walk(v, see, key, tag) {
   if (typeof v === "string") {
+    if (tag === "style" || key === "_cssText") v = rules(v);
     if (v.includes("url(")) return v.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (_, _q, url) => `url("${see(url)}")`);
     if (!SHOWS[key]?.includes(tag)) return v;
     return key === "srcset" ? v.replace(/(^|,\s+)(\S+)/g, (_, before, url) => before + see(url)) : see(v);
   }
   if (Array.isArray(v)) return v.map((one) => walk(one, see, key, tag));
   if (!v || typeof v !== "object") return v;
-  const of = v.tagName ?? (v.id && v.attributes ? node(v.id)?.nodeName?.toLowerCase() : undefined) ?? tag;
+  // A change says of what it is by its number; one of words is of what they are in.
+  const its = v.tagName || !v.id ? undefined : v.attributes ? node(v.id) : "value" in v ? node(v.id)?.parentNode : undefined;
+  const of = v.tagName ?? its?.nodeName?.toLowerCase() ?? tag;
   // What the page does at a press is code, and none of it goes.
   const kept = Object.entries(v).filter(([k]) => key !== "attributes" || !k.startsWith("on"));
   const all = Object.fromEntries(kept.map(([k, one]) => [k, walk(one, see, k, of)]));
+  // The icon of the tab, and what a page asks for early: not what it shows.
+  if (of === "link" && all.attributes && !/stylesheet/.test(all.attributes.rel ?? node(v.id)?.rel)) delete all.attributes.href;
   // Nobody sees it on the page.
   if (of === "input" && all.attributes && (all.attributes.type ?? node(v.id)?.type) === "hidden") delete all.attributes.value;
   return all;
@@ -117,10 +132,41 @@ async function send() {
 function emit(e) {
   if (picture) return;
   // Its address is not for who looks.
-  if (e.type === 4) Object.assign(e.data, { href: "", dark: matchMedia("(prefers-color-scheme: dark)").matches });
+  if (e.type === 4) Object.assign(e.data, { href: "", dark: matchMedia("(prefers-color-scheme: dark)").matches, bar: bar() });
   if (e.type === 3 && e.data.source === 5) values.set(node(e.data.id), state(node(e.data.id)));
   changes.push(e);
+  if (e.type === 2) {
+    held = "";
+    setTimeout(hand);
+  }
   send();
+}
+
+/** What is under the pointer, what is pressed and what has the keyboard. */
+function hand() {
+  const id = (e) => (e ? record.mirror.getId(e) : -1);
+  const under = (what) => id([...document.querySelectorAll(what)].pop());
+  const has = document.activeElement === document.body ? null : document.activeElement;
+  const payload = { hover: under(":hover"), active: under(":active"), focus: id(has), visible: !!has?.matches(":focus-visible") };
+  const now = JSON.stringify(payload);
+  if (now === held) return;
+  held = now;
+  emit({ type: 5, timestamp: Date.now(), data: { tag: "hand", payload } });
+}
+
+/** How much of a box its scroll bar takes: nothing on most Macs, and a good piece elsewhere. Of one that scrolls and has no bar of its own making. */
+function bar() {
+  for (const e of document.querySelectorAll("*")) {
+    if (e.scrollHeight <= e.clientHeight || !e.clientHeight) continue;
+    if (e === document.documentElement) {
+      if (getComputedStyle(e).overflowY !== "hidden") return innerWidth - e.clientWidth;
+      continue;
+    }
+    const its = getComputedStyle(e);
+    if (!/auto|scroll/.test(its.overflowY) || getComputedStyle(e, "::-webkit-scrollbar").width !== "auto") continue;
+    return Math.max(0, Math.round(e.offsetWidth - e.clientWidth - parseFloat(its.borderLeftWidth) - parseFloat(its.borderRightWidth)));
+  }
+  return 0;
 }
 
 const state = (e) => e && `${e.type} ${e.checked} ${e.value}`;
@@ -141,6 +187,7 @@ function look() {
     if (back) whole();
   }
   if (picture) return;
+  hand();
   // A value that the page set by itself.
   for (const e of document.querySelectorAll("input, textarea, select")) {
     const now = state(e);
@@ -150,20 +197,31 @@ function look() {
   }
   // shortcut: rules put in a sheet with no text (styled-components and emotion in production) send the page whole again; send only the rule if
   // a page that does it all the time is slow to follow.
-  const rules = (sheet) => { try { return sheet.cssRules.length; } catch { return 0; } };
+  const many = (sheet) => { try { return sheet.cssRules.length; } catch { return 0; } };
   const blank = [...document.styleSheets].filter((s) => s.ownerNode?.nodeName === "STYLE" && !s.ownerNode.textContent.trim());
-  const now = [...blank, ...document.adoptedStyleSheets].map(rules).join();
-  if (now !== loose && loose !== "") whole();
-  loose = now || "-";
+  const now = [...blank, ...document.adoptedStyleSheets].map(many).join();
+  // Not again at once: the copy of before has to be on a screen first.
+  if (now !== loose && Date.now() - last > OFTEN) {
+    if (loose !== undefined) whole();
+    loose = now;
+  }
 }
 
-const whole = () => record.takeFullSnapshot(true);
+function whole() {
+  last = Date.now();
+  record.takeFullSnapshot(true);
+}
 
 look();
-const quit = record({ emit, recordAfter: "DOMContentLoaded", slimDOMOptions: "all", inlineStylesheet: true, sampling: { mousemove: 50, mousemoveCallback: 100, scroll: 50 } });
+const quit = record({ emit, recordAfter: "DOMContentLoaded", slimDOMOptions: "all", inlineStylesheet: true, sampling: { mousemove: false, mouseInteraction: false, scroll: 50 } });
 const again = setInterval(look, LOOK);
+const moves = ["mouseover", "mousedown", "mouseup", "focusin", "focusout"];
+// Once the page is done with it.
+const moved = () => setTimeout(hand);
+for (const one of moves) addEventListener(one, moved, true);
 function stop() {
   clearInterval(again);
+  for (const one of moves) removeEventListener(one, moved, true);
   quit?.();
   delete globalThis.moeMirror;
 }

@@ -27,6 +27,8 @@ const GOOD_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 const GUESTS: usize = 8;
 /// A press holds the pointer of the page, so that two people who drag do not pull at each other; one that is never let go of ends by this.
 const HELD: Duration = Duration::from_secs(5);
+/// A pointer that did nothing for this long leaves the page to who moves theirs.
+const STANDS: Duration = Duration::from_secs(1);
 const NAME_MOST: usize = 40;
 const TEXT_MOST: usize = 2000;
 
@@ -42,8 +44,9 @@ pub(super) struct Share {
     /// Moves with each of the two above.
     version: u64,
     held: Option<(u64, Instant)>,
-    /// Who did something in it last: their pointer is the page's.
+    /// Who did something in it last, and when: their pointer is the page's, and another's once it stands still.
     last: Option<u64>,
+    since: Instant,
     /// And it was a guest: where the page goes from there is no choice of the person's.
     guests_turn: bool,
     mode: ViewMode,
@@ -177,15 +180,18 @@ impl Share {
         }
         let others = self.held.is_some_and(|(by, since)| by != id && since.elapsed() < HELD);
         let lets = match input {
-            Input::Move { .. } => !others && (guest.is_none() || self.last == Some(id)),
+            Input::Move { .. } => !others && (guest.is_none() || self.last == Some(id) || self.last.is_none() || self.since.elapsed() > STANDS),
             // The person's own press is never kept waiting.
             Input::Down { .. } => guest.is_none() || !others,
             Input::Up { .. } => self.held.is_some_and(|(by, _)| by == id) || guest.is_none(),
             _ => true,
         };
+        if lets {
+            (self.last, self.since) = (Some(id), Instant::now());
+        }
         if lets && !matches!(input, Input::Move { .. }) {
             self.held = matches!(input, Input::Down { .. }).then(|| (id, Instant::now()));
-            (self.last, self.guests_turn) = (Some(id), guest.is_some());
+            self.guests_turn = guest.is_some();
         }
         lets
     }
@@ -295,6 +301,7 @@ impl Views {
                 version: 1,
                 held: None,
                 last: None,
+                since: Instant::now(),
                 guests_turn: false,
                 mode,
                 turn: 0,
@@ -370,6 +377,10 @@ struct App {
 }
 
 impl Looking {
+    fn title(&self) -> String {
+        lock(&self.views.state).views.iter().find(|v| v.no == self.no).map(|v| v.title.clone()).unwrap_or_default()
+    }
+
     fn how(&self) -> Option<How> {
         let state = lock(&self.views.state);
         let share = state.views.iter().find(|v| v.no == self.no)?.share.as_ref()?;
@@ -453,6 +464,7 @@ const SILENCE: Duration = Duration::from_secs(90);
 /// Pictures on their way: what a slow guest has not seen yet is not sent, so they always see the newest.
 const COMING: u32 = 3;
 const TELL_EVERY: Duration = Duration::from_millis(40);
+const NAME_EVERY: Duration = Duration::from_millis(500);
 /// The central server takes no message over this.
 const MESSAGE_MOST: usize = 1 << 20;
 
@@ -485,12 +497,13 @@ pub(crate) fn serve(mut ws: Ws, views: &Arc<Views>, over: &AtomicBool, tell: &dy
 
 /// The page or pictures of it, and pointers, out; touches in. Why it ended.
 fn show(ws: &mut Ws, mut guest: Looking, draws: bool, over: &AtomicBool) -> &'static str {
-    let title = lock(&guest.views.state).views.iter().find(|v| v.no == guest.no).map(|v| v.title.clone()).unwrap_or_default();
+    let mut title = guest.title();
     let hello = serde_json::json!({ "you": guest.guest, "title": title });
     if ws.send(Message::text(hello.to_string())).is_err() {
         return "gone";
     }
     let (mut last, mut told, mut coming, mut alone, mut copies) = (Instant::now(), Instant::now(), 0_u32, false, false);
+    let mut named = Instant::now();
     loop {
         if over.load(Ordering::Acquire) {
             return "away";
@@ -534,6 +547,17 @@ fn show(ws: &mut Ws, mut guest: Looking, draws: bool, over: &AtomicBool) -> &'st
             let said = serde_json::json!({ "who": who, "size": [size.width, size.height], "how": how });
             if ws.send(Message::text(said.to_string())).is_err() {
                 return "gone";
+            }
+        }
+        // The page's name changes with where it is.
+        if named.elapsed() >= NAME_EVERY {
+            named = Instant::now();
+            let now = guest.title();
+            if now != title {
+                title = now;
+                if ws.send(Message::text(serde_json::json!({ "title": title }).to_string())).is_err() {
+                    return "gone";
+                }
             }
         }
         guest.copies(draws && !alone);
@@ -742,10 +766,15 @@ mod tests {
         let names: Vec<_> = info(&views).shared.unwrap().guests.into_iter().map(|g| (g.n, g.name)).collect();
         assert_eq!(names, [(1, "Ana Clara".into()), (2, "Bia".into())]);
 
-        // One who only points moves their pointer, and not the one of the page.
+        // One who only points has the pointer of the page, and another only their own until that one stands still.
         let (moves, down, up) = at(10.0, 20.0);
         ana.say(moves.clone(), true);
-        assert_eq!(pages.did(), [""; 0]);
+        bia.say(at(30.0, 40.0).0, true);
+        assert_eq!(pages.did(), ["Move { x: 10.0, y: 20.0 }"]);
+        lock(&views.state).views[0].share.as_mut().unwrap().since -= STANDS * 2;
+        bia.say(at(30.0, 40.0).0, true);
+        ana.say(moves, true);
+        assert_eq!(pages.did(), ["Move { x: 30.0, y: 40.0 }"]);
         ana.say(down.clone(), true);
         // While Ana presses, Bia waits; the person does not.
         let (bias, presses, lifts) = at(30.0, 40.0);

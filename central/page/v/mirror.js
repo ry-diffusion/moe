@@ -16,12 +16,15 @@ const load = () => (library ??= new Promise((go, no) => {
 const inflate = (bytes) => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
 const drawn = () => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go)));
 
+/** The scroll bars take of a box what they take on the page: its own may be of another system. The page's rules come after these. */
+const bars = (width) => [`::-webkit-scrollbar { width: ${width}px; height: ${width}px }`, ...(width ? ["::-webkit-scrollbar-thumb { background: #8888; border-radius: 9px; border: 3px solid transparent; background-clip: content-box }"] : [])];
+
 /** Draws in `root`; `shown` is called with its width and height when a whole page is there, and when it has another size. */
 export function mirror(root, shown) {
   const files = new Map();
   let parts = [[], []];
   let line = Promise.resolve();
-  let now, next, focus, asked;
+  let now, next, asked;
   let place = "";
 
   function file(bytes) {
@@ -39,13 +42,13 @@ export function mirror(root, shown) {
   };
 
   /** A new page is made behind the one that is there, which goes when it is ready. */
-  function fresh(Replayer) {
+  function fresh(Replayer, { bar = 0 }) {
     drop(next);
     const box = document.createElement("div");
     box.style.transform = place;
     root.append(box);
-    const player = new Replayer([], { root: box, liveMode: true, mouseTail: false, triggerFocus: false, useVirtualDom: false, showWarning: false, pauseAnimation: false });
-    const page = (next = { player, box, ring: document.createElement("i") });
+    const player = new Replayer([], { root: box, liveMode: true, mouseTail: false, triggerFocus: false, useVirtualDom: false, showWarning: false, pauseAnimation: false, insertStyleRules: bars(bar) });
+    const page = (next = { player, box, ring: document.createElement("i"), from: performance.now(), began: Date.now() });
     box.append(page.ring);
     player.on("resize", ({ width, height }) => {
       page.size = [width, height];
@@ -55,33 +58,59 @@ export function mirror(root, shown) {
       await drawn();
       if (page !== next) return;
       drop(now);
-      [now, next, focus] = [page, null, null];
+      [now, next] = [page, null];
       box.className = "on";
       shown(page.size);
     });
-    player.startLive(Date.now());
+    player.on("custom-event", (e) => {
+      if (e.data.tag === "hand") page.hand = e.data.payload;
+    });
+    player.on("event-cast", () => {
+      if (!page.asked) page.asked = queueMicrotask(() => holds(page)) ?? true;
+    });
+    player.startLive(page.began);
   }
 
   async function changes(bytes, anew) {
     const Replayer = await load();
     const words = (await inflate(bytes)).replace(/moe-file:(\d+);/g, (_, n) => files.get(Number(n)) ?? "about:blank");
-    if (anew) fresh(Replayer);
+    const all = JSON.parse(words);
+    if (anew) fresh(Replayer, all[0].data);
     const page = next ?? now;
     if (!page) return;
-    for (const e of JSON.parse(words)) {
+    for (const e of all) {
       if (e.type === 4) page.player.iframe.style.colorScheme = e.data.dark ? "dark" : "light";
-      if (e.type === 3 && e.data.source === 2 && (e.data.type === 5 || e.data.type === 6)) focus = e.data.type === 5 ? e.data.id : null;
-      // By this clock and not by the other computer's: it is drawn as it comes.
-      page.player.addEvent({ ...e, timestamp: Date.now() + 10 });
+      // As it comes, by the clock the player goes by: one that is set meanwhile would have it do a change before the one it is made to.
+      page.player.addEvent({ ...e, timestamp: page.began + performance.now() - page.from + 10 });
     }
     clearTimeout(asked);
     asked = setTimeout(ring, 60);
   }
 
+  /** Marks what is under the pointer, pressed or has the keyboard on the page, as its rules here ask (`rules`, page.js). After each change: one of the
+   * classes of a thing takes these away. */
+  function holds(page) {
+    page.asked = false;
+    if (!page.hand) return;
+    const { hover, active, focus, visible } = page.hand;
+    const has = new Map();
+    const mark = (id, name, up) => {
+      for (let e = page.player.getMirror().getNode(id); e?.classList; e = up ? e.parentElement : null) has.set(e, [...(has.get(e) ?? []), name]);
+    };
+    mark(hover, ":hover", true);
+    mark(active, ":active", true);
+    mark(focus, ":focus", false);
+    mark(focus, ":focus-within", true);
+    if (visible) mark(focus, ":focus-visible", false);
+    for (const [e, names] of page.marked ?? []) for (const name of names) if (!has.get(e)?.includes(name)) e.classList.remove(name);
+    for (const [e, names] of has) e.classList.add(...names);
+    page.marked = has;
+  }
+
   /** Around the field that has the keyboard on the page: here nothing has it. */
   function ring() {
     if (!now) return;
-    const e = focus && now.player.getMirror().getNode(focus);
+    const e = now.hand && now.player.getMirror().getNode(now.hand.focus);
     const box = e?.matches?.("input, textarea, select, [contenteditable]") && e.getBoundingClientRect();
     now.ring.hidden = !box;
     if (box) Object.assign(now.ring.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
@@ -106,7 +135,7 @@ export function mirror(root, shown) {
     off() {
       drop(next);
       drop(now);
-      now = next = focus = null;
+      now = next = null;
     },
     fit(left, top, by) {
       place = `translate(${left}px, ${top}px) scale(${by})`;

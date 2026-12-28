@@ -102,9 +102,9 @@ function connect() {
 }
 
 function told(said) {
+  if (said.title) document.title = said.title;
   if (said.you !== undefined) {
     me = said.you;
-    if (said.title) document.title = said.title;
     if (tries && notice.textContent) {
       notice.textContent = T.back;
       setTimeout(() => (notice.textContent = ""), 2000);
