@@ -308,7 +308,7 @@ fn central_1379_a_guest_sees_and_touches_the_view_of_their_link() {
     let app = std::sync::Arc::new(App::default());
     let no = views.show(ViewKind::App, app.clone(), "Loja".into(), Size { width: 390, height: 844, scale: 1.0 }, None);
     server.takes(&desk);
-    let share = |on: bool| views.command(&Command::ShareView { view: no, on, mode: Default::default() }, moe_daemon::policy::Scope::Control).unwrap();
+    let share = |on: bool| views.command(&Command::ShareView { view: no, on, mode: Default::default(), direct: None }, moe_daemon::policy::Scope::Control).unwrap();
     until("there is a way to it", || share(true).is_ok());
     let link = views.list()[0].shared.clone().unwrap().link;
 
@@ -405,7 +405,7 @@ fn central_1379_stays_for_a_look() {
         _ => moe_proto::ViewMode::Together,
     };
     server.takes(&desk);
-    let share = || views.command(&Command::ShareView { view: no, on: true, mode }, moe_daemon::policy::Scope::Control).unwrap();
+    let share = || views.command(&Command::ShareView { view: no, on: true, mode, direct: Some(true) }, moe_daemon::policy::Scope::Control).unwrap();
     until("there is a way to it", || share().is_ok());
     std::fs::write(var("MOE_LINK"), views.list()[0].shared.clone().unwrap().link).unwrap();
     let end = Instant::now() + Duration::from_secs(var("MOE_STAY").parse().unwrap());

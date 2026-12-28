@@ -801,6 +801,9 @@ pub struct ViewShare {
     pub guests: Vec<ViewGuest>,
     #[serde(default, skip_serializing_if = "ViewMode::is_together")]
     pub mode: ViewMode,
+    /// Whether a guest may reach the computer with nothing between (card MOE-1406). `None`: a Host that does not know the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct: Option<bool>,
     /// While it is presented: whose turn it is, 0 for the person whose view it is, and who waits for one, the first first.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub turn: u8,

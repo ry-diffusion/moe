@@ -1,6 +1,6 @@
 # A view that is shared by a link
 
-Cards MOE-1379, MOE-1390 and MOE-1392, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
+Cards MOE-1379, MOE-1390, MOE-1392 and MOE-1406, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
 
 It is kept in the memory of the Moe that has the view, and nowhere else.
 
@@ -64,6 +64,23 @@ Together and in turns, the guest's browser draws the page from what it is made o
 What is under the pointer, pressed or has the keyboard on the page is said apart (`hand`, page.js), and its rules (`:hover` and the like) are of classes in the copy, where nothing is under a pointer. The page is made whole again for a sheet that a script fills, at most every 2 seconds, so that the copy of before is on the screen first.
 
 A press says which thing of the page it is on, and how far into it (`Said::On`): the letters of the guest's computer may be wider, so the thing may be elsewhere in the page of the person. No code of the page goes out, nor the value of a hidden field, nor its address; a password goes as its number of letters. What the page has and does not show (a closed menu, a tab) does go.
+
+## The way to a guest
+
+By the line of the central server, which every guest comes in by, or by a channel straight to this computer ([ADR 0208](../adr/)): `direct::Line`, and `straight` in `central/page/v/direct.js`. The line stays open under the channel. Who may be in and what they may do does not change with it.
+
+| State | Event | Next | Condition | Effect |
+|---|---|---|---|---|
+| line | the guest's browser offers a channel (`Said::Direct`) | tries | the person lets guests do it (`Share.direct`), the guest did not say no, and the mode is not each | the answer goes by the line; everything else still does too |
+| line | the same | line | the person does not | nothing: no answer, and no address goes out |
+| tries | the channel opens | channel | | `{"direct": true}` is the last thing this side says by the line; the guest answers `Over` by the line, the last of theirs |
+| tries | 15 seconds, or the two networks do not meet | line | | the page says "through the server"; it tries again after 10 seconds, then after 60, and no more |
+| channel | it closes, or is silent for 10 seconds | line | the guest says they are there every 2 seconds, and is answered | `{"direct": false}` by the line, and the page goes whole: what was on its way is lost |
+| channel | the person turns it off, or the mode is each | line | | the same |
+| channel | the line falls, or the share ends | outside | | the channel closes with it |
+| channel | another offer | tries | | as when it closes, then as at the start |
+
+What comes by the channel before `{"direct": true}` came by the line waits for it, so nothing is seen out of order. A guest who takes less than they are sent is sent no more until 512 KB of what waits is gone.
 
 ## A guest
 

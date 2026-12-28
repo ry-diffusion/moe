@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::policy::Scope;
 use crate::streams::{Backend, Read};
 
+mod direct;
 mod mirror;
 mod shares;
 pub(crate) use shares::{serve as serve_guest, serve_site};
@@ -570,7 +571,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
             Command::ShareView { on: true, .. } if lock(&self.door).is_none() => {
                 return Some(Err(ProtoError::because(ErrorCode::NotAvailable, Reason::NoAccount, "this computer is in no account")));
             }
-            Command::ShareView { view, on, mode } => self.share(*view, *on, *mode),
+            Command::ShareView { view, on, mode, direct } => self.share(*view, *on, *mode, *direct),
             Command::PassTurn { view, to } => self.pass_turn(*view, *to),
             _ => return None,
         };

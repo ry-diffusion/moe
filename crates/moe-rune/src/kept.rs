@@ -96,6 +96,7 @@ pub(crate) fn write(s: &State) -> String {
         "pages": pages, "folds": folds, "only": only, "turned": turned,
         "columns": s.board.columns, "paused": s.board.paused_open,
         "side": !s.sidebar_hidden, "side_hub": s.side_in_hub,
+        "relayed": s.views.relayed,
     })
     .to_string()
 }
@@ -127,6 +128,7 @@ pub fn read(s: &mut State, kept: &str) {
     s.board.paused_open = v["paused"].as_bool().unwrap_or_default();
     s.sidebar_hidden = v["side"].as_bool() == Some(false);
     s.side_in_hub = v["side_hub"].as_bool().unwrap_or_default();
+    s.views.relayed = v["relayed"].as_bool().unwrap_or_default();
 }
 
 /// Goes to a project, to the page of it that was left.

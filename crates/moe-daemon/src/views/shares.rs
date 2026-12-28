@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tungstenite::Message;
 use tungstenite::protocol::frame::coding::CloseCode;
 
+use super::direct::Line;
 use super::mirror::Next;
 use super::{Engine, Looking, View, Views, lock};
 use crate::links::{Ws, heard};
@@ -50,6 +51,8 @@ pub(super) struct Share {
     /// And it was a guest: where the page goes from there is no choice of the person's.
     guests_turn: bool,
     mode: ViewMode,
+    /// A guest may reach this computer with nothing between ([`super::direct`]).
+    direct: bool,
     /// While it is presented: who touches it, and who waits to. 0 is the person.
     turn: u8,
     line: Vec<u8>,
@@ -101,7 +104,7 @@ impl Share {
         let until = self.until.duration_since(UNIX_EPOCH).ok()?.as_secs();
         let guests = self.guests.iter().map(|g| ViewGuest { n: g.n, name: g.name.clone() }).collect();
         let until = i64::try_from(until).unwrap_or(i64::MAX);
-        self.good().then(|| ViewShare { link: self.link.clone(), until, guests, mode: self.mode, turn: self.turn, line: self.line.clone() })
+        self.good().then(|| ViewShare { link: self.link.clone(), until, guests, mode: self.mode, direct: Some(self.direct), turn: self.turn, line: self.line.clone() })
     }
 
     pub(super) fn mode(&self) -> ViewMode {
@@ -279,7 +282,9 @@ impl Views {
         }
     }
 
-    pub(super) fn share(&self, no: u16, on: bool, mode: ViewMode) -> Result<(), String> {
+    /// `direct`: whether a guest may reach this computer with nothing between. `None`: as it was, and at the start no, for who asks may not have
+    /// been told what it shows.
+    pub(super) fn share(&self, no: u16, on: bool, mode: ViewMode, direct: Option<bool>) -> Result<(), String> {
         let door = lock(&self.door).clone().unwrap_or_default();
         let mut state = lock(&self.state);
         let view = state.views.iter_mut().find(|v| v.no == no).ok_or("there is no such view")?;
@@ -304,11 +309,16 @@ impl Views {
                 since: Instant::now(),
                 guests_turn: false,
                 mode,
+                direct: direct.unwrap_or_default(),
                 turn: 0,
                 line: Vec::new(),
             });
         } else if let Some(share) = &mut view.share {
             share.becomes(mode);
+            if let Some(direct) = direct.filter(|d| *d != share.direct) {
+                share.direct = direct;
+                share.version += 1;
+            }
         }
         drop(state);
         self.changed();
@@ -362,6 +372,8 @@ impl Views {
 #[derive(Serialize)]
 struct How {
     mode: ViewMode,
+    /// Whether their browser may look for a way straight to this computer.
+    direct: bool,
     turn: u8,
     line: Vec<u8>,
     /// How their browser opens the app itself: with this, at that host, and first on that page.
@@ -389,7 +401,17 @@ impl Looking {
             let path = last.strip_prefix(site.as_str()).filter(|p| p.starts_with('/')).unwrap_or("/");
             Some(App { pass, host: site.strip_prefix("http://")?.into(), path: path.into() })
         });
-        Some(How { mode: share.mode, turn: share.turn, line: share.line.clone(), app })
+        Some(How { mode: share.mode, direct: share.direct, turn: share.turn, line: share.line.clone(), app })
+    }
+
+    /// Whether the person lets a guest reach this computer with nothing between: they then see its address.
+    fn may_go_direct(&self) -> bool {
+        self.how().is_some_and(|h| h.direct)
+    }
+
+    /// Everything is news to them again.
+    fn renews(&mut self) {
+        (self.seen, self.others, self.copied) = (0, Some(0), None);
     }
 
     /// This guest asks for a turn, or hands on the one they have.
@@ -456,6 +478,10 @@ enum Said {
     Turn(bool),
     /// The page itself, or pictures of it all the same: which one is theirs to say.
     Draws(bool),
+    /// The offer of a channel straight to this computer ([`super::direct`]), or its end.
+    Direct(Option<String>),
+    /// By the line: from now on they speak over the channel.
+    Over,
 }
 
 const LOOK: Duration = Duration::from_millis(20);
@@ -489,7 +515,8 @@ pub(crate) fn serve(mut ws: Ws, views: &Arc<Views>, over: &AtomicBool, tell: &dy
         Some(Ok(guest)) => {
             let no = guest.no;
             tell(&format!("view:{no} came in"));
-            let why = show(&mut ws, guest, draws, over);
+            let mut line = Line::new(&mut ws);
+            let why = show(&mut line, guest, draws, over);
             tell(&format!("view:{no} left: {why}"));
             why
         }
@@ -498,11 +525,11 @@ pub(crate) fn serve(mut ws: Ws, views: &Arc<Views>, over: &AtomicBool, tell: &dy
 }
 
 /// The page or pictures of it, and pointers, out; touches in. Why it ended.
-fn show(ws: &mut Ws, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> &'static str {
+fn show(line: &mut Line<'_>, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> &'static str {
     let mut title = guest.title();
     // Whether there is a page to choose, and not only pictures: an app that draws itself has none.
     let hello = serde_json::json!({ "you": guest.guest, "title": title, "draws": draws && guest.is_a_page() });
-    if ws.send(Message::text(hello.to_string())).is_err() {
+    if line.send(Message::text(hello.to_string())).is_err() {
         return "gone";
     }
     let (mut last, mut told, mut coming, mut alone, mut copies) = (Instant::now(), Instant::now(), 0_u32, false, false);
@@ -511,9 +538,16 @@ fn show(ws: &mut Ws, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> 
         if over.load(Ordering::Acquire) {
             return "away";
         }
-        match heard(ws) {
-            Err(()) | Ok(Some(Message::Close(_))) => return "gone",
-            Ok(Some(Message::Text(said))) => {
+        // What was on its way when the channel fell is lost: they are told all of it again.
+        if line.fell() {
+            guest.renews();
+            (coming, told) = (0, Instant::now() - TELL_EVERY);
+        }
+        match line.heard() {
+            Err(()) => return "gone",
+            // Something of the line itself.
+            Ok(Some(said)) if said.is_empty() => last = Instant::now(),
+            Ok(Some(said)) => {
                 last = Instant::now();
                 match serde_json::from_str(&said) {
                     // One who has the page itself needs no picture.
@@ -528,13 +562,16 @@ fn show(ws: &mut Ws, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> 
                         guest.say(Viewer::Input(input), true);
                     }
                     Ok(Said::Got) => coming = coming.saturating_sub(1),
+                    // It is how the page knows that the channel still carries.
+                    Ok(Said::Here) if line.is_direct() => drop(line.send(Message::text("{}"))),
                     Ok(Said::Here) => {}
+                    Ok(Said::Direct(offer)) => line.offered(offer.filter(|_| guest.may_go_direct())),
+                    Ok(Said::Over) => line.theirs(),
                     Ok(Said::Turn(wants)) => guest.wants(wants),
                     Ok(Said::Draws(on)) => draws = on,
                     Err(_) => return "what",
                 }
             }
-            Ok(Some(_)) => last = Instant::now(),
             Ok(None) if last.elapsed() > SILENCE => return "gone",
             Ok(None) => {}
         }
@@ -543,13 +580,16 @@ fn show(ws: &mut Ws, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> 
         {
             told = Instant::now();
             let how = guest.how();
+            if line.is_direct() && !how.as_ref().is_some_and(|h| h.direct) {
+                line.leaves();
+            }
             let each = how.as_ref().is_some_and(|h| h.mode == ViewMode::Each);
             // Back from their own screen they have none of this one.
             if std::mem::replace(&mut alone, each) && !each {
                 guest.seen = 0;
             }
             let said = serde_json::json!({ "who": who, "size": [size.width, size.height], "how": how });
-            if ws.send(Message::text(said.to_string())).is_err() {
+            if line.send(Message::text(said.to_string())).is_err() {
                 return "gone";
             }
         }
@@ -559,7 +599,7 @@ fn show(ws: &mut Ws, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> 
             let now = guest.title();
             if now != title {
                 title = now;
-                if ws.send(Message::text(serde_json::json!({ "title": title }).to_string())).is_err() {
+                if line.send(Message::text(serde_json::json!({ "title": title }).to_string())).is_err() {
                     return "gone";
                 }
             }
@@ -569,22 +609,24 @@ fn show(ws: &mut Ws, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> 
         let can = guest.can_copy();
         if can.is_some() && can != could {
             could = can;
-            if ws.send(Message::text(serde_json::json!({ "can": can }).to_string())).is_err() {
+            if line.send(Message::text(serde_json::json!({ "can": can }).to_string())).is_err() {
                 return "gone";
             }
         }
-        copies = false;
-        let mut sent = 0;
-        while let Next::Copy(next) = guest.copy() {
+        let (room, mut sent) = (line.has_room(), 0);
+        copies &= !room;
+        while line.has_room()
+            && let Next::Copy(next) = guest.copy()
+        {
             copies = true;
             let Some(next) = next.filter(|_| sent < MESSAGE_MOST) else { break };
             sent += next.len();
-            if ws.send(next).is_err() {
+            if line.send(next).is_err() {
                 return "gone";
             }
         }
         // Asked also while enough are on their way: this is what says that the share is over.
-        if coming >= COMING || alone || copies {
+        if coming >= COMING || alone || copies || !room {
             if !lock(&guest.views.state).views.iter().any(|v| v.no == guest.no && v.share.as_ref().is_some_and(|s| s.has_in(guest.id))) {
                 return ENDED;
             }
@@ -595,7 +637,7 @@ fn show(ws: &mut Ws, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> 
             Ok(Some(picture)) if picture.len() > MESSAGE_MOST => tracing::warn!(bytes = picture.len(), "a picture is too large for a guest"),
             Ok(Some(picture)) => {
                 coming += 1;
-                if ws.send(Message::binary(picture)).is_err() {
+                if line.send(Message::binary(picture)).is_err() {
                     return "gone";
                 }
             }
@@ -740,7 +782,7 @@ mod tests {
         let pages = Arc::new(Pages::default());
         let views = Views::new(Box::new(One(pages.clone())));
         let no = views.open(&format!("{SITE}/cart?of=ana"), None, None).unwrap();
-        let share = Command::ShareView { view: no, on: true, mode: ViewMode::Together };
+        let share = Command::ShareView { view: no, on: true, mode: ViewMode::Together, direct: None };
         let refused = views.command(&share, Scope::Control).unwrap().unwrap_err();
         assert_eq!((refused.code, refused.reason), (ErrorCode::NotAvailable, Some(moe_proto::Reason::NoAccount)));
         views.set_door(Some("https://moe.example/v/#mac.".into()));
@@ -876,8 +918,15 @@ mod tests {
         let Some(Ok(Reply::Views(seen))) = views.command(&Command::ListViews, Scope::Read) else { panic!() };
         let seen = seen.views[0].shared.clone().unwrap();
         assert_eq!((seen.link.as_str(), seen.guests.len()), ("", GUESTS));
+        // They reach this computer with nothing between only once the person said so, and no longer when they take it back.
+        assert!(info(&views).shared.unwrap().direct == Some(false) && !all[0].may_go_direct());
+        views.share(no, true, ViewMode::Together, Some(true)).unwrap();
+        assert!(info(&views).shared.unwrap().direct == Some(true) && all[0].may_go_direct());
         // Asked again it is the same one.
-        views.share(no, true, ViewMode::Together).unwrap();
+        views.share(no, true, ViewMode::Together, None).unwrap();
+        assert!(all[0].may_go_direct());
+        views.share(no, true, ViewMode::Together, Some(false)).unwrap();
+        assert!(!all[0].may_go_direct());
         assert!(views.enter(&key, "x").err() == Some(FULL) && info(&views).shared.unwrap().link.ends_with(&key));
 
         lock(&views.state).views[0].share.as_mut().unwrap().until = SystemTime::now();
@@ -886,9 +935,9 @@ mod tests {
         assert!(lock(&views.state).views[0].share.is_none());
         all.clear();
 
-        for ends in [&(|| views.share(no, false, ViewMode::Together).unwrap()) as &dyn Fn(), &|| views.set_door(None)] {
+        for ends in [&(|| views.share(no, false, ViewMode::Together, None).unwrap()) as &dyn Fn(), &|| views.set_door(None)] {
             views.set_door(Some("https://moe.example/v/#mac.".into()));
-            views.share(no, true, ViewMode::Together).unwrap();
+            views.share(no, true, ViewMode::Together, None).unwrap();
             let link = info(&views).shared.unwrap().link;
             let mut ana = views.enter(link.rsplit('.').next().unwrap(), "Ana").ok().unwrap();
             ends();
@@ -901,7 +950,7 @@ mod tests {
     fn while_it_is_presented_only_who_has_the_turn_touches_it() {
         let (pages, views, no, key) = shared();
         let mut all: Vec<_> = ["Ana", "Bia", "Caio"].map(|n| views.enter(&key, n).ok().unwrap()).into();
-        views.share(no, true, ViewMode::Turns).unwrap();
+        views.share(no, true, ViewMode::Turns, None).unwrap();
         let state = |views: &Views| info(views).shared.map(|s| (s.turn, s.line, s.guests.len())).unwrap();
         let press = |look: &mut Looking| {
             let (moves, down, up) = at(1.0, 1.0);
@@ -930,7 +979,7 @@ mod tests {
         assert!(state(&views).0 == 1 && press(&mut all[0]));
         views.pass_turn(no, Some(0)).unwrap();
         assert!(!press(&mut all[0]));
-        views.share(no, true, ViewMode::Together).unwrap();
+        views.share(no, true, ViewMode::Together, None).unwrap();
         assert!(press(&mut all[0]) && press(&mut all[1]) && info(&views).shared.unwrap().link.ends_with(&key));
         assert!(views.pass_turn(no + 1, None).is_err());
     }
@@ -953,7 +1002,7 @@ mod tests {
         let views = Views::new(Box::new(One(pages)));
         let no = views.open(&format!("http://localhost:{port}/cart?of=ana"), None, None).unwrap();
         views.set_door(Some("https://moe.example/v/#mac.".into()));
-        views.share(no, true, ViewMode::Each).unwrap();
+        views.share(no, true, ViewMode::Each, None).unwrap();
         let link = info(&views).shared.unwrap().link;
         let mut ana = views.enter(link.rsplit('.').next().unwrap(), "Ana").ok().unwrap();
         let how = |look: &Looking| look.how().unwrap().app;
@@ -984,10 +1033,10 @@ mod tests {
         assert_eq!(closed(&mut through(&views, "")), ENDED);
         assert_eq!(closed(&mut through(&views, &app.pass[1..])), ENDED);
         // Another way to be in it, or the end of theirs, ends what is open too.
-        views.share(no, true, ViewMode::Turns).unwrap();
+        views.share(no, true, ViewMode::Turns, None).unwrap();
         assert!(how(&ana).is_none());
         assert_eq!(closed(&mut line), ENDED);
-        views.share(no, true, ViewMode::Each).unwrap();
+        views.share(no, true, ViewMode::Each, None).unwrap();
         let mut line = through(&views, &app.pass);
         drop(ana);
         assert_eq!(closed(&mut line), ENDED);
@@ -996,7 +1045,7 @@ mod tests {
             assert_eq!(program(site(url)).is_some(), may, "{url}");
         }
         let far = views.open("https://localhost:3000/", None, None).unwrap();
-        assert!(views.share(far, true, ViewMode::Each).is_err() && views.share(far, true, ViewMode::Turns).is_ok());
+        assert!(views.share(far, true, ViewMode::Each, None).is_err() && views.share(far, true, ViewMode::Turns, None).is_ok());
     }
 
     /// An app that draws itself has no address, so nothing takes a guest out of it.
@@ -1004,7 +1053,7 @@ mod tests {
     fn an_app_is_shared_too() {
         let (pages, views, _, _) = shared();
         let no = views.show(ViewKind::App, pages, "App".into(), super::super::SIZE, None);
-        views.share(no, true, ViewMode::Together).unwrap();
+        views.share(no, true, ViewMode::Together, None).unwrap();
         let link = views.list()[1].shared.clone().unwrap().link;
         let mut ana = views.enter(link.rsplit('.').next().unwrap(), "Ana").ok().unwrap();
         ana.say(ROOM, true);

@@ -1,5 +1,6 @@
 {
   "data": {
+    "direct": true,
     "mode": "turns",
     "on": true,
     "view": 1

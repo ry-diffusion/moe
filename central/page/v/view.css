@@ -35,3 +35,9 @@ footer button { flex: none; }
 #looks [aria-checked=true] { background: var(--tint); color: var(--on-tint); }
 /* Who has the turn, while it is presented. */
 #who .has { box-shadow: inset 0 0 0 2px var(--who); font-weight: 600; }
+/* How it comes here: with no server between, or by it. */
+#way { flex: none; font-size: 13px; line-height: 20px; color: var(--muted); }
+#way::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; }
+label.way { grid-template-columns: auto 1fr; gap: 12px; align-items: start; text-align: left; }
+.way input { width: 20px; height: 20px; min-height: 0; margin: 2px 0; accent-color: var(--acc); }
+.way b { display: block; color: var(--text); font-weight: 500; }

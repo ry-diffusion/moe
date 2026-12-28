@@ -372,6 +372,7 @@ fn shared() -> ViewInfo {
             link: "https://moe.example.com/v/#m4c.ExemploDeChaveSemLugarParaQuebrar".into(),
             until: 1_800_000_000,
             guests: vec![guest(1, "Bia"), guest(2, "Caio")],
+            direct: Some(true),
             ..ViewShare::default()
         }),
         ..ViewInfo::default()

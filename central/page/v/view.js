@@ -1,10 +1,12 @@
 /** A view of somebody's Moe, seen and touched by a link (`crates/moe-daemon/src/views/shares.rs`). The key is after the `#`, which no server is sent. */
 
+import { straight } from "./direct.js";
 import { mirror } from "./mirror.js";
 
 const PT = {
   title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", ask: "Pedir a vez", hand: "Passar a vez", leave: (n) => `Sair da fila (${n}º)`, mine: "É a sua vez.", looks: "Como ver", page: "Página", video: "Vídeo", only: "Esta página só dá para ver em vídeo.", watch: "Só quem está com a vez mexe. Peça a vez.",
   alone: "Agora cada um está na sua tela.", app: "O app que compartilharam com você", name: "Seu nome", enter: "Entrar",
+  straight: "Ligação direta", straightWhy: "Mais rápida, sem passar pelo servidor. Quem compartilhou pode ver o endereço de IP deste aparelho.", served: "Pelo servidor", servedWhy: "As duas redes não deixaram ligar direto. Funciona igual, só um pouco mais devagar.",
   owner: "Dono", you: "Você", keys: "Teclado", screen: "Tela compartilhada", again: "Sem conexão. Tentando de novo…", back: "De volta.",
   ended: "Este convite acabou", endedWhy: "Quem compartilhou encerrou, ou passaram as 24 horas. Peça um link novo.",
   full: "A tela está cheia", fullWhy: "Já tem gente demais nela agora. Tente de novo daqui a pouco.", away: "O computador está desligado", awayWhy: "Quem compartilhou precisa estar com o Moe aberto. Tente de novo daqui a pouco.",
@@ -13,6 +15,7 @@ const PT = {
 const EN = {
   title: "You are invited", why: "Somebody shared a screen with you. You can watch it live, touch it and type in it, together with whoever is there.", ask: "Ask for a turn", hand: "Hand on the turn", leave: (n) => `Leave the line (${n})`, mine: "It is your turn.", looks: "How to see it", page: "Page", video: "Video", only: "This page can only be seen as video.", watch: "Only who has the turn touches it. Ask for a turn.",
   alone: "Now each one has a screen of their own.", app: "The app that was shared with you", name: "Your name", enter: "Come in",
+  straight: "Direct connection", straightWhy: "Faster, with no server between. Whoever shared it can see the IP address of this device.", served: "Through the server", servedWhy: "The two networks did not let you connect directly. It works the same, only a little slower.",
   owner: "Owner", you: "You", keys: "Keyboard", screen: "Shared screen", again: "No connection. Trying again…", back: "Back again.",
   ended: "This invite is over", endedWhy: "Whoever shared it ended it, or its 24 hours went by. Ask for a new link.",
   full: "The screen is full", fullWhy: "There are too many people in it now. Try again in a while.", away: "The computer is off", awayWhy: "Whoever shared it has to have Moe open. Try again in a while.",
@@ -37,6 +40,8 @@ let others = [];
 let tries = 0;
 /** How everybody is in the view (`How`, shares.rs): all in one screen, taking turns in it, or each with the app itself. */
 let how = { mode: "together", turn: 0, line: [] };
+/** Whether this browser may look for a way with no server between, which shows its address to who shares. A no stays. */
+const wants = () => localStorage.straight !== "no";
 
 function h(tag, props = {}, ...inside) {
   const e = document.createElement(tag);
@@ -55,12 +60,14 @@ const over = (word) => alone(T[word], T[`${word}Why`], ...(word === "ended" || w
 
 function hello() {
   const field = h("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: "", value: localStorage.guest ?? "" });
+  const box = h("input", { type: "checkbox", ...(wants() && { checked: "" }) });
   const go = (e) => {
     e.preventDefault();
+    localStorage.straight = box.checked ? "yes" : "no";
     name = localStorage.guest = field.value.trim();
     if (name) enter();
   };
-  alone(T.title, T.why, h("form", { class: "stack", onsubmit: go }, h("label", {}, T.name, field), h("button", { class: "first" }, T.enter)));
+  alone(T.title, T.why, h("form", { class: "stack", onsubmit: go }, h("label", {}, T.name, field), h("label", { class: "way" }, box, h("span", {}, h("b", {}, T.straight), T.straightWhy)), h("button", { class: "first" }, T.enter)));
   field.focus();
 }
 
@@ -74,7 +81,24 @@ function enter() {
 
 // ---- the line -------------------------------------------------------------------------------------------------------------------
 
-const say = (what) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(what));
+const line = (what) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(what));
+const say = (what) => way.say(what) || line(what);
+
+const by = $("way");
+const way = straight(line, comes, (on) => {
+  by.textContent = on ? T.straight : T.served;
+  by.title = on ? T.straightWhy : T.servedWhy;
+  by.hidden = !on && !direct();
+});
+/** Each with the app itself has nothing to send by it. */
+const direct = () => how.direct && how.mode !== "each" && wants();
+
+function comes(data) {
+  if (typeof data === "string") return told(JSON.parse(data));
+  // A picture begins with its length, which is never this large.
+  const bytes = new Uint8Array(data);
+  bytes[3] === 0x40 ? copy.take(bytes[0], bytes.subarray(4)) : picture(data);
+}
 
 function connect() {
   const [machine, key] = location.hash.slice(1).split(".");
@@ -86,14 +110,11 @@ function connect() {
     if (localStorage.looks === "video") say({ Draws: false });
     room();
   };
-  mine.onmessage = ({ data }) => {
-    if (typeof data === "string") return told(JSON.parse(data));
-    // A picture begins with its length, which is never this large.
-    const bytes = new Uint8Array(data);
-    bytes[3] === 0x40 ? copy.take(bytes[0], bytes.subarray(4)) : picture(data);
-  };
+  mine.onmessage = ({ data }) => comes(data);
   mine.onclose = ({ reason }) => {
     if (mine !== socket) return;
+    way.ends();
+    by.hidden = true;
     if (["ended", "full", "what"].includes(reason)) return over(reason);
     // The first time, somebody has to be told that nobody is there; later it is a line that fell.
     if (++tries > 5) return over("away");
@@ -103,6 +124,7 @@ function connect() {
 }
 
 function told(said) {
+  if (said.direct !== undefined) return way.told(said.direct);
   if (said.title) document.title = said.title;
   if (said.you !== undefined) {
     me = said.you;
@@ -157,6 +179,8 @@ function becomes(now) {
   const was = how;
   how = now;
   live.dataset.mode = now.mode;
+  way.may(direct());
+  if (!direct()) by.hidden = true;
   const place = now.line.indexOf(me) + 1;
   turn.hidden = now.mode !== "turns";
   turn.textContent = now.turn === me ? T.hand : place ? T.leave(place) : T.ask;
@@ -250,7 +274,8 @@ async function picture(data) {
 
 const room = () => say({ Room: { width: Math.round(stage.clientWidth), height: Math.round(stage.clientHeight), scale: devicePixelRatio } });
 new ResizeObserver(() => { room(); fit(); place(); }).observe(stage);
-setInterval(() => say("Here"), 20000);
+// By the line also while nothing else goes by it: one that is silent is cut.
+setInterval(() => line("Here"), 20000);
 
 // ---- the hand -------------------------------------------------------------------------------------------------------------------
 

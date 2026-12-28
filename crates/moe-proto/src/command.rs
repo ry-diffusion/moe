@@ -376,6 +376,10 @@ pub enum Command {
         /// How they are in it. Said again of a view that is shared, it changes under who is there, and the link stays (card MOE-1390).
         #[serde(default, skip_serializing_if = "ViewMode::is_together")]
         mode: ViewMode,
+        /// Whether a guest may reach this computer with nothing between, and so see its address (card MOE-1406). Without it: as it was, and no
+        /// for a share that starts, for who asks may not know what it shows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direct: Option<bool>,
     },
     /// Who touches a view that is presented: a guest by their number, 0 for the person whose it is, and without one the next in line.
     PassTurn { view: u16, to: Option<u8> },

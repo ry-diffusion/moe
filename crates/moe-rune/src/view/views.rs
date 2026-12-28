@@ -4,17 +4,17 @@ use moe_engine::wire::{Input, Size};
 use moe_kit::beside as look;
 use moe_kit::button::{button, danger, quiet_icon, small};
 use moe_kit::containers::{ListRow, empty, list_row};
-use moe_kit::controls::tabs;
+use moe_kit::controls::{switch, tabs};
 use moe_kit::dialog::dialog;
 use moe_kit::icons;
 use moe_kit::nav::tight;
-use moe_kit::settings::{ends, segments};
+use moe_kit::settings::{ends, line, segments};
 use moe_kit::{BAR_PROJECT_W, SP_2, SP_3, TOUCH_SLOP, Width, bar_h, width};
 use moe_proto::{
     Command, Reason, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewMode, ViewShape, ViewShare,
 };
 use rune::{El, Key, Phase, PointerKind, SurfaceFit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, Switch, TextInput};
 
 use super::browser::{list as list_of_all, tool};
 use super::conversation::{bar_of, framed};
@@ -196,7 +196,10 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
                 let foot = vec![danger(k, "share-end", end)];
                 (
                     i.ta("share-until", &[("at", at.into())]),
-                    shown.into_iter().chain(ways).chain([here]).collect(),
+                    (shown.into_iter().chain(ways))
+                        .chain(on.direct.map(|on| direct(s, k, on, busy)))
+                        .chain([here])
+                        .collect(),
                     foot.into_iter().chain(copy).collect(),
                 )
             }
@@ -220,7 +223,9 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
                     act::share(s, Some(ViewMode::Together));
                 });
                 let why = why.as_ref().map(|e| look::hint(k, e.message.clone()));
-                (i.t("share-why"), why.into_iter().collect(), vec![no, yes])
+                let direct = direct(s, k, !s.views.relayed, busy);
+                let inside = why.into_iter().chain([direct]).collect();
+                (i.t("share-why"), inside, vec![no, yes])
             }
         };
         let foot = row().gap(SP_2).children(foot);
@@ -259,6 +264,18 @@ fn others(s: &State, k: &Kit, no: u16) -> Vec<El> {
 /// The window's bar has room for the name alone.
 fn narrow(k: &Kit) -> bool {
     width(k) == Width::Compact || tight(k)
+}
+
+/// Whether they may reach the computer with nothing between, which shows them its address (card MOE-1406).
+fn direct(s: &State, k: &Kit, on: bool, busy: bool) -> El {
+    let title = s.i18n.t("share-direct");
+    let look = Switch::new(on)
+        .label(title.clone())
+        .hide_label()
+        .disabled(busy)
+        .on_toggle(move |s: &mut State| act::go_direct(s, !on));
+    let about = s.i18n.t("share-direct-about");
+    line(k, title, Some(about), Some(switch(k, "share-direct", look)))
 }
 
 /// How the others are in it, and whose turn it is while it is presented (card MOE-1390).

@@ -198,7 +198,7 @@ fn commands() -> Vec<Command> {
         Command::OpenView { url: s("http://localhost:3000/"), session_id: Some(s("k1")), shape: ViewShape::Computer },
         Command::CloseView { view: 1 },
         Command::ActOnView { view: 1, act: ViewAct::Give },
-        Command::ShareView { view: 1, on: true, mode: ViewMode::Turns },
+        Command::ShareView { view: 1, on: true, mode: ViewMode::Turns, direct: Some(true) },
         Command::PassTurn { view: 1, to: Some(2) },
         Command::ListDevices,
         Command::RevokeDevice { device_id: s("dev-1") },

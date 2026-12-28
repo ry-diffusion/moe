@@ -400,7 +400,7 @@ mod tests {
         let views = Views::new(Box::new(One(page.clone())));
         let no = views.open(&format!("{SITE}/"), None, None).unwrap();
         views.set_door(Some("https://moe.example/v/#mac.".into()));
-        views.command(&Command::ShareView { view: no, on: true, mode: ViewMode::Together }, Scope::Control).unwrap().unwrap();
+        views.command(&Command::ShareView { view: no, on: true, mode: ViewMode::Together, direct: None }, Scope::Control).unwrap().unwrap();
         let link = views.list().remove(0).shared.unwrap().link;
         (page, views, no, link.rsplit('.').next().unwrap().into())
     }

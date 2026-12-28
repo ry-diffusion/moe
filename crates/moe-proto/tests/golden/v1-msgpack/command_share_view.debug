@@ -9,5 +9,8 @@ CommandFrame {
         view: 1,
         on: true,
         mode: Turns,
+        direct: Some(
+            true,
+        ),
     },
 }

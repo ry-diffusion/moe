@@ -112,6 +112,7 @@ const OTHERS: &[Part] = &[
     Part::new("doubt-yes"),
     Part::new("share-no"),
     Part::theirs("share-mode-"),
+    Part::new("share-direct"),
     Part::new("share-next"),
     Part::new("share-back"),
     Part::new("share-yes"),

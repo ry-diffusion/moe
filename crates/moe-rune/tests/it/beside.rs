@@ -938,7 +938,13 @@ fn a_page_a_program_makes_is_said_once_and_asks_for_the_browser_there() {
 }
 
 fn shares(on: bool, mode: ViewMode) -> Command {
-    Command::ShareView { view: 6, on, mode }
+    let direct = None;
+    Command::ShareView {
+        view: 6,
+        on,
+        mode,
+        direct,
+    }
 }
 
 /// Card MOE-1379: nothing is shared before the person said yes to what it means, and it is always on screen that it is.
@@ -971,8 +977,21 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
         run(&mut rt, 0.5);
         press(&mut rt, "view-share");
         assert!(host.wrote().is_empty(), "it only says what it is");
+        let direct = |on| Command::ShareView {
+            view: 6,
+            on: true,
+            mode: ViewMode::Together,
+            direct: Some(on),
+        };
+        // Card MOE-1406: that they may see the address is said before there is a link, and what was chosen stays.
+        press(&mut rt, "share-direct");
+        assert!(host.wrote().is_empty() && rt.state.views.relayed);
+        let kept = rt.state.seen().pages.expect("the list came");
+        let mut again = window(vec![TestHost::new(Scenario::Beside).named("a")]);
+        moe_rune::kept::read(&mut again, &kept);
+        assert!(again.views.relayed);
         press(&mut rt, "share-yes");
-        assert_eq!(host.wrote(), [shares(true, ViewMode::Together)]);
+        assert_eq!(host.wrote(), [direct(false)]);
         let guest = |n, name: &str| ViewGuest {
             n,
             name: name.into(),
@@ -984,6 +1003,18 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
             guests: vec![],
             ..ViewShare::default()
         };
+        // A Host that does not know the way has nothing to turn on.
+        tells(&mut rt, Some(share.clone()));
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("share-direct"))
+        );
+        share.direct = Some(false);
+        tells(&mut rt, Some(share.clone()));
+        press(&mut rt, "share-direct");
+        assert_eq!(host.wrote()[1..], [direct(true)]);
+        share.direct = Some(true);
         tells(&mut rt, Some(share.clone()));
         press(&mut rt, "share-copy");
         assert_eq!(
@@ -1019,7 +1050,7 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
         assert!(says(&rt, "servidor de desenvolvimento"));
         let wrote = host.wrote();
         assert_eq!(
-            wrote[1..],
+            wrote[2..],
             [
                 shares(true, ViewMode::Turns),
                 view(None),
@@ -1033,7 +1064,7 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
         let copies = |e: &rune::ElementInfo| e.key.as_deref() == Some("share-copy");
         assert!(!rt.elements().iter().any(copies));
         press(&mut rt, "share-end");
-        assert_eq!(host.wrote()[5..], [shares(false, ViewMode::Together)]);
+        assert_eq!(host.wrote()[6..], [shares(false, ViewMode::Together)]);
         tells(&mut rt, None);
         assert!(!says(&rt, "2 pessoas") && !says(&rt, "2 vendo"));
     }
