@@ -48,7 +48,7 @@ pub fn snippet(text: &str, query: &str, radius: usize) -> Option<String> {
 
 /// Sessions matching `query` by title, branch, folder and message content (the sidebar search), in the host's session order; `side`
 /// sessions never match. Reads every item, so the answer is the same whatever page of the transcript a client holds.
-pub fn search_sessions(sessions: &[Session], query: &str, limit: usize, archived_only: bool) -> SearchHits {
+pub fn search_sessions(sessions: &[impl std::ops::Deref<Target = Session>], query: &str, limit: usize, archived_only: bool) -> SearchHits {
     let q = query.trim().to_lowercase();
     let mut hits = vec![];
     if q.is_empty() {

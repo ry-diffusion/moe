@@ -569,10 +569,10 @@ mod tests {
         s.queued.push(pending);
         let sid = s.id;
         let old = s.connection.advance();
-        assert!(is_current_connection(std::slice::from_ref(&s), sid, old));
+        assert!(s.connection.is_current(old));
 
         reset_agent_for_migration(&mut s, "Expired on migration");
-        assert!(!is_current_connection(std::slice::from_ref(&s), sid, old));
+        assert!(!s.connection.is_current(old));
         assert_eq!(s.last_seq, 0);
         assert!(s.t.above_prompt.is_none());
         assert!(s.t.resume.is_none() && s.turn_started.is_none());
@@ -585,7 +585,7 @@ mod tests {
         s.agent = AgentKind::Codex;
         s.connecting = true;
         let new = s.connection.advance();
-        let sessions = [s];
+        let sessions = vec![s].into();
         assert!(!is_current_connection(&sessions, sid, old));
         assert!(is_current_connection(&sessions, sid, new));
     }

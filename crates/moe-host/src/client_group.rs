@@ -45,7 +45,7 @@ impl Host {
 
     fn members(&self, key: &str, you: &str) -> Answer {
         let sid = self.group(key)?;
-        let all: Vec<&dyn SessionRead> = self.sessions.iter().map(|s| s as &dyn SessionRead).collect();
+        let all: Vec<&dyn SessionRead> = self.sessions.iter().map(|s| &**s as &dyn SessionRead).collect();
         let items = self.session(sid).into_iter().flat_map(|s| s.t.items.iter());
         let mut members = group_members(sid, &all, items, you, |p| self.project_name(p));
         // Every project is in the Hub.

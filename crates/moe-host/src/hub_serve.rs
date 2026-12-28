@@ -178,7 +178,7 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         }
         let quick = (s.t.items.rev(), s.parent, s.cwd.clone(), s.transcript_loaded);
         let info = host.session_info(s, Some(crate::mcp_rules::LAST_MESSAGE_CUT));
-        let s: &dyn moe_proto::SessionRead = s;
+        let s: &dyn moe_proto::SessionRead = &**s;
         let (items, key) = (&s.transcript().items, info.session_id.clone());
         let Some(old) = seen.get_mut(&key) else {
             out.push(Event::SessionUpserted { session: info.clone() });

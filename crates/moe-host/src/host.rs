@@ -145,7 +145,7 @@ pub struct BoardPrefs {
 
 /// The host's state: sessions, cards, plugins and permissions, profiles and project settings. More domains join it as they move (card #353).
 pub struct Host {
-    pub sessions: Vec<Session>,
+    pub sessions: crate::kept::Sessions,
     /// Whether the `present_files` tool answers (card #699): off when `MOE_NO_PRESENT_FILES` is set at start. Nothing is saved for it.
     pub present_files_on: bool,
     /// The session the UI shows. The host keeps it because commands default to it.
@@ -369,7 +369,7 @@ impl Host {
 
     pub fn with_plugins(plugins: moe_plugins::Host) -> Self {
         Self {
-            sessions: vec![],
+            sessions: crate::kept::Sessions::default(),
             present_files_on: !std::env::var_os("MOE_NO_PRESENT_FILES").is_some_and(|v| !v.is_empty() && v != "0"),
             current: None,
             current_token: 0,
@@ -477,17 +477,17 @@ impl Host {
     }
 
     pub fn session(&self, id: u64) -> Option<&Session> {
-        self.sessions.iter().find(|s| s.id == id)
+        self.sessions.iter().find(|s| s.id == id).map(|s| &**s)
     }
 
     pub fn session_mut(&mut self, id: u64) -> Option<&mut Session> {
-        self.sessions.iter_mut().find(|s| s.id == id)
+        self.sessions.iter_mut().find(|s| s.id == id).map(|s| &mut **s)
     }
 
     /// Writes the queued messages and coordinator notices when they changed (ADR 0038). Call it
     /// after the queues change, and after a delivery: a crash mid-delivery keeps the old rows.
     pub fn persist_pending(&mut self) {
-        let key_of = |sessions: &[Session], id: u64| sessions.iter().find(|s| s.id == id).map(|s| s.key.clone());
+        let key_of = |sessions: &crate::kept::Sessions, id: u64| sessions.iter().find(|s| s.id == id).map(|s| s.key.clone());
         let mut staged = pending::Staged::default();
         let snap = &mut staged.rest;
         for s in self.sessions.iter().filter(|s| !s.queued.is_empty()) {
@@ -535,11 +535,11 @@ impl Host {
 
 /// Puts a stored snapshot back on the sessions. A digest becomes one note at the end of the
 /// coordinator's queue (no timer is re-armed, so it is not sent twice).
-pub fn apply_pending(snap: &pending::Snapshot, sessions: &mut [Session], coord_queue: &mut HashMap<u64, Vec<String>>) {
+pub fn apply_pending(snap: &pending::Snapshot, sessions: &mut crate::kept::Sessions, coord_queue: &mut HashMap<u64, Vec<String>>) {
     if snap.is_empty() {
         return;
     }
-    let id_of = |sessions: &[Session], key: &str| sessions.iter().find(|s| s.key == key).map(|s| s.id);
+    let id_of = |sessions: &crate::kept::Sessions, key: &str| sessions.iter().find(|s| s.key == key).map(|s| s.id);
     for (key, msgs) in &snap.queued {
         if let Some(s) = sessions.iter_mut().find(|s| &s.key == key) {
             s.queued = msgs.iter().map(pending::load_message).collect();
@@ -582,11 +582,11 @@ impl moe_proto::SessionsRead for Host {
     }
 
     fn by_key(&self, key: &str) -> Option<&dyn moe_proto::SessionRead> {
-        self.sessions.iter().find(|s| s.key == key).map(|s| s as &dyn moe_proto::SessionRead)
+        self.sessions.iter().find(|s| s.key == key).map(|s| &**s as &dyn moe_proto::SessionRead)
     }
 
     fn all(&self) -> Box<dyn Iterator<Item = &dyn moe_proto::SessionRead> + '_> {
-        Box::new(self.sessions.iter().map(|s| s as &dyn moe_proto::SessionRead))
+        Box::new(self.sessions.iter().map(|s| &**s as &dyn moe_proto::SessionRead))
     }
 }
 
@@ -611,7 +611,7 @@ pub(crate) mod tests {
     fn stored_duplicate_notices_collapse_on_load() {
         let mut snap = pending::Snapshot::default();
         snap.coord_queue.insert("coord".into(), vec!["x".into(), "y".into(), "x".into(), "x".into()]);
-        let mut sessions = vec![session(2, "coord")];
+        let mut sessions = vec![session(2, "coord")].into();
         let mut q = HashMap::new();
         apply_pending(&snap, &mut sessions, &mut q);
         assert_eq!(q[&2], vec!["x", "y"]);
@@ -623,7 +623,7 @@ pub(crate) mod tests {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
         let mut a = Host::new();
-        a.sessions = vec![session(1, "worker"), session(2, "coord")];
+        a.sessions = vec![session(1, "worker"), session(2, "coord")].into();
         a.sessions[0].queued = ["one", "two", "three"].iter().map(|t| crate::session::PendingMessage::new((*t).into(), vec![], (*t == "two").then_some("note"))).collect();
         a.sessions[0].queue = [vec![serde_json::json!({"type":"text","text":"p"})]].into_iter().collect();
         a.coord_queue.insert(2, vec!["n1".into(), "n2".into()]);
@@ -634,7 +634,7 @@ pub(crate) mod tests {
 
         // A restart: a new owner with the same sessions (ids differ, keys match) and nothing queued.
         let mut b = Host::new();
-        b.sessions = vec![session(10, "worker"), session(20, "coord")];
+        b.sessions = vec![session(10, "worker"), session(20, "coord")].into();
         b.restore_pending();
         let q: Vec<_> = b.sessions[0].queued.iter().map(|m| (m.text.as_str(), m.system.as_deref())).collect();
         assert_eq!(q, [("one", None), ("two", Some("note")), ("three", None)]);
@@ -669,7 +669,7 @@ pub(crate) mod tests {
         crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
         let queue_of = |key: &str, text: &str| {
             let mut h = Host::new();
-            h.sessions = vec![session(1, key)];
+            h.sessions = vec![session(1, key)].into();
             h.sessions[0].queued.push(crate::session::PendingMessage::new(text.into(), vec![], None));
             h
         };
@@ -716,7 +716,7 @@ pub(crate) mod tests {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
         let mut h = Host::new();
-        h.sessions = vec![session(1, "w")];
+        h.sessions = vec![session(1, "w")].into();
         let big = moe_core::Img::new("image/png", vec![7u8; 8 << 20]);
         h.sessions[0].queued.push(crate::session::PendingMessage::new("first".into(), vec![big.clone(), big], None));
         let t = Instant::now();

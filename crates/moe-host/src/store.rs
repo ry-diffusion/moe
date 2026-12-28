@@ -1434,7 +1434,7 @@ fn note_pictures(key: &str, blobs: &[(&str, &str, &[u8])]) {
 
 /// Lets go of the pictures the last saves wrote, once each is seen on the disk (MOE-1294). An agent that looks at a screen every few
 /// minutes brought some megabytes each time, and they stayed until Moe closed.
-pub fn release_pictures(sessions: &mut [Session]) {
+pub fn release_pictures(sessions: &mut crate::kept::Sessions) {
     let written = std::mem::take(&mut *WRITTEN_PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     for (key, hashes) in written {
         let Some(s) = sessions.iter_mut().find(|s| s.key == key && s.transcript_loaded) else { continue };
@@ -1765,7 +1765,7 @@ mod tests {
         note_pictures(&s.key, &blobs);
         SENT.lock().unwrap().insert(s.key.clone(), s.t.items.shared().to_vec());
         let before = serde_json::to_string(&s.t).unwrap();
-        let mut all = [s];
+        let mut all = vec![s].into();
         release_pictures(&mut all);
         let s = &mut all[0];
         // Nobody holds the old block, and nothing is left to save.

@@ -234,7 +234,7 @@ mod notice_tests {
         let mut s = crate::session::Session::new(2, AgentKind::Claude, "/p".into(), Level::default());
         s.role = "coordinator".into();
         s.key = "coord".into();
-        h.sessions = vec![s];
+        h.sessions = vec![s].into();
         h
     }
 

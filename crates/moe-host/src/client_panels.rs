@@ -570,7 +570,7 @@ impl Host {
             }
         }
         let session = |s: &crate::session::Session| (s.id, s.key.clone(), s.title.clone(), self.project_of(s.id).unwrap_or_else(|| s.cwd.clone()).display().to_string());
-        Names { sessions: self.sessions.iter().filter(|s| !s.archived).map(session).collect(), shells: self.terminals.lock().shells(), worktrees }
+        Names { sessions: self.sessions.iter().filter(|s| !s.archived).map(|s| session(s)).collect(), shells: self.terminals.lock().shells(), worktrees }
     }
 }
 

@@ -1571,7 +1571,7 @@ mod host_tests {
         let mut s = crate::session::Session::new(2, moe_acp::AgentKind::Claude, p.clone(), moe_core::Level::default());
         s.role = "coordinator".into();
         s.key = "coord694".into();
-        h.sessions = vec![s];
+        h.sessions = vec![s].into();
         h.sessions[0].running = true;
         let rev = DiffRevision { base: "b".into(), head: "h".into() };
         let mut sensitive = card(880_201, &p, "ready");
@@ -1611,7 +1611,7 @@ mod host_tests {
         s.role = "coordinator".into();
         s.key = "coord694b".into();
         s.running = true;
-        h.sessions = vec![s];
+        h.sessions = vec![s].into();
         let mut c = card(880_202, &p, "ready");
         c.branch = Some("moe/card-t".into());
         let rev = DiffRevision { base: "b".into(), head: "h1".into() };

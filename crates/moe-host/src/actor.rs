@@ -103,7 +103,7 @@ pub fn take_stats() -> MailboxStats {
 /// What the shell reads without asking the actor: copies the actor published after its last change. The transcripts share their
 /// blocks (ADR 0060) and the card caches are `Arc`s, so a publish copies pointers and a few small maps, not the conversation.
 pub struct Snapshot {
-    pub sessions: Vec<Session>,
+    pub sessions: Vec<Arc<Session>>,
     pub current: Option<u64>,
     /// The Hub's session and how much of it the person saw (ADR 0198).
     pub hub: Option<(u64, usize)>,
@@ -146,20 +146,20 @@ pub struct Snapshot {
 
 impl moe_proto::SessionsRead for Snapshot {
     fn get(&self, id: u64) -> Option<&dyn moe_proto::SessionRead> {
-        self.sessions.iter().find(|s| s.id == id).map(|s| s as &dyn moe_proto::SessionRead)
+        self.sessions.iter().find(|s| s.id == id).map(|s| &**s as &dyn moe_proto::SessionRead)
     }
     fn by_key(&self, key: &str) -> Option<&dyn moe_proto::SessionRead> {
-        self.sessions.iter().find(|s| s.key == key).map(|s| s as &dyn moe_proto::SessionRead)
+        self.sessions.iter().find(|s| s.key == key).map(|s| &**s as &dyn moe_proto::SessionRead)
     }
     fn all(&self) -> Box<dyn Iterator<Item = &dyn moe_proto::SessionRead> + '_> {
-        Box::new(self.sessions.iter().map(|s| s as &dyn moe_proto::SessionRead))
+        Box::new(self.sessions.iter().map(|s| &**s as &dyn moe_proto::SessionRead))
     }
 }
 
 impl Snapshot {
     fn of(h: &Host) -> Self {
         Self {
-            sessions: h.sessions.iter().map(Session::read_copy).collect(),
+            sessions: h.sessions.iter().map(crate::kept::Kept::published).collect(),
             current: h.current,
             hub: h.hub_id().map(|id| (id, h.hub_seen)),
             current_token: h.current_token,
@@ -192,7 +192,7 @@ impl Snapshot {
     }
 
     pub fn session(&self, id: u64) -> Option<&Session> {
-        self.sessions.iter().find(|s| s.id == id)
+        self.sessions.iter().find(|s| s.id == id).map(|s| &**s)
     }
 
     /// The project's coordinator session (`Host::coordinator`).

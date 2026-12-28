@@ -46,7 +46,7 @@ pub(super) fn rig(name: &str, window: bool) -> Rig {
     std::fs::create_dir_all(&a).unwrap();
     let mut host = Host::new();
     host.headless = !window;
-    host.sessions = vec![chat(next(&host), &format!("{name}-1"), &a), chat(next(&host), &format!("{name}-2"), &a)];
+    host.sessions = vec![chat(next(&host), &format!("{name}-1"), &a), chat(next(&host), &format!("{name}-2"), &a)].into();
     host.projects = vec![a];
     let done = host.done.clone();
     let actor = HostActor::start(host);

@@ -334,7 +334,7 @@ mod tests {
     fn host(sessions: Vec<Session>) -> Host {
         let mut h = Host::new();
         h.auto_continue = true;
-        h.sessions = sessions;
+        h.sessions = sessions.into();
         h
     }
 

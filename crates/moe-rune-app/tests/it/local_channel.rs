@@ -225,7 +225,7 @@ fn host_has(w: &mut Bare, moe: &Moe, what: &str, so: impl Fn(&Listed) -> bool) {
             let one = |s: &moe_host::session::Session| {
                 (s.key.clone(), s.title.clone(), s.archived, s.role.clone())
             };
-            h.sessions.iter().map(one).collect::<Listed>()
+            h.sessions.iter().map(|s| one(s)).collect::<Listed>()
         });
         let list = list.unwrap();
         let told = &w.model.notices;

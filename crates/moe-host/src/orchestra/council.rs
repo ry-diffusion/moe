@@ -685,7 +685,7 @@ mod host_tests {
         let mut h = Host::new();
         let mut s = crate::session::Session::new(2, AgentKind::Claude, project.clone(), Level::default());
         s.role = "coordinator".into();
-        h.sessions = vec![s];
+        h.sessions = vec![s].into();
         set_fsd(&project, true);
         store::flush();
         (h, project)

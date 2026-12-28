@@ -140,7 +140,7 @@ impl Host {
     /// Every changed session to the database on quit or restart (card #333, #335): called once per quit.
     pub fn save_all(&self) -> crate::store::QuitStats {
         let parents: Vec<Option<String>> = self.sessions.iter().map(|s| s.parent.and_then(|p| self.session(p)).map(|p| p.key.clone())).collect();
-        let list: Vec<(&Session, Option<&str>)> = self.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
+        let list: Vec<(&Session, Option<&str>)> = self.sessions.iter().zip(&parents).map(|(s, p)| (&**s, p.as_deref())).collect();
         crate::store::save_dirty(&list)
     }
 

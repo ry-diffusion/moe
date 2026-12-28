@@ -277,7 +277,7 @@ impl Desk {
     fn end_all(&self) {
         let Some((host, face)) = self.up() else { return };
         tracing::info!("quitting Moe and all agents from the menu bar");
-        host.post_named("stop_all_agents", |h| h.sessions.iter().for_each(moe_host::session::stop_agent));
+        host.post_named("stop_all_agents", |h| h.sessions.iter().for_each(|s| moe_host::session::stop_agent(s)));
         tray::end_agents(host.snapshot().sessions.iter().map(|s| s.key.clone()).collect());
         face.quit();
     }

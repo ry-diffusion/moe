@@ -83,6 +83,7 @@ pub mod retry;
 pub mod search;
 pub mod retry_host;
 pub mod send;
+pub mod kept;
 pub mod session;
 pub mod sleep_host;
 pub mod starter;

@@ -493,7 +493,7 @@ mod host_tests {
         let mut other = session(2, "w2", "worker", 7);
         other.running = true;
         let idle = session(3, "w", "worker", 7);
-        h.sessions = vec![mine, other, idle];
+        h.sessions = vec![mine, other, idle].into();
         assert_eq!(h.lease_beats(SystemTime::now()), vec![(7, 3)], "the running holder only");
     }
 
@@ -501,7 +501,7 @@ mod host_tests {
     fn an_expired_lease_names_every_worker_and_frees_the_target() {
         let mut h = Host::new();
         cached(&mut h, 7, "inbox", None);
-        h.sessions = vec![session(1, "w", "worker", 7), session(2, "r", "reviewer", 7), session(3, "w9", "worker", 8)];
+        h.sessions = vec![session(1, "w", "worker", 7), session(2, "r", "reviewer", 7), session(3, "w9", "worker", 8)].into();
         let e = h.expired_leases(vec![7]);
         assert_eq!(e.len(), 1);
         assert_eq!((e[0].card, e[0].workers.clone(), e[0].free_target.clone()), (7, vec![1], Some(PathBuf::from("/tmp/wt"))));
@@ -518,7 +518,7 @@ mod host_tests {
     fn a_finished_worker_is_archived_only_when_auto_archive_is_on_and_it_is_not_on_screen() {
         let mut h = Host::new();
         cached(&mut h, 7, "done", Some("w"));
-        h.sessions = vec![session(1, "host-leases-w", "worker", 7), session(2, "host-leases-r", "reviewer", 7)];
+        h.sessions = vec![session(1, "host-leases-w", "worker", 7), session(2, "host-leases-r", "reviewer", 7)].into();
         h.current = Some(2);
         // The pass only decides (the caller writes), so the test touches no global store state.
         assert_eq!(h.stop_finished_pass(Some(7), false), (false, vec![]), "setting off: nothing happens");
@@ -531,7 +531,7 @@ mod host_tests {
     fn a_resumed_worker_takes_its_card_out_of_needs_you_only_when_it_holds_it() {
         let mut h = Host::new();
         cached(&mut h, 7, "needs_you", Some("w"));
-        h.sessions = vec![session(1, "w", "worker", 7), session(2, "x", "worker", 7)];
+        h.sessions = vec![session(1, "w", "worker", 7), session(2, "x", "worker", 7)].into();
         assert_eq!(h.worker_resumed(1), Some(7));
         assert_eq!(h.worker_resumed(2), None, "not the holder");
         cached(&mut h, 7, "building", Some("w"));

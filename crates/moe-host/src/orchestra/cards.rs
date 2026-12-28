@@ -1017,7 +1017,7 @@ mod plan_tests {
         let mut h = Host::new();
         let mut waiting = worker("k", false);
         waiting.transcript_loaded = false; // read in the background after launch: items [], turns 0, resume None
-        h.sessions = vec![waiting];
+        h.sessions = vec![waiting].into();
         assert!(h.unbriefed_workers().is_empty(), "needs_you card, brief delivered, transcript not in yet: not resumed");
         // The transcript lands with the brief and the agent's answers: still not resumed.
         let mut t = moe_core::Transcript::default();
@@ -1050,7 +1050,7 @@ mod plan_tests {
     #[test]
     fn a_bounce_with_a_note_goes_to_the_idle_worker_that_owns_the_branch() {
         let mut h = Host::new();
-        h.sessions = vec![worker("k", false)];
+        h.sessions = vec![worker("k", false)].into();
         let (before, mut after) = (card("validating"), card("building"));
         after.session_key = Some("k".into());
         after.lease_epoch = 4;
@@ -1107,7 +1107,7 @@ mod plan_tests {
     #[test]
     fn back_to_the_inbox_stops_the_old_worker_and_frees_the_target() {
         let mut h = Host::new();
-        h.sessions = vec![worker("k", true)];
+        h.sessions = vec![worker("k", true)].into();
         let mut before = card("building");
         before.session_key = Some("k".into());
         let mut after = card("inbox");
@@ -1167,7 +1167,7 @@ mod plan_tests {
         let mut c = card("inbox");
         c.session_key = Some("k".into());
         let mut h = Host::new();
-        h.sessions = vec![worker("k", false)];
+        h.sessions = vec![worker("k", false)].into();
         assert!(h.spawn_refusal(p, &c, None).unwrap_err().contains("already has a worker session"));
         h.sessions[0].archived = true;
         assert!(h.spawn_refusal(p, &c, None).is_ok());

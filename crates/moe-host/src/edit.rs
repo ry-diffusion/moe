@@ -461,7 +461,7 @@ impl Host {
             }
         }
         // A session that was not found in the database stays unloaded and unsaved: nothing to overwrite.
-        for s in &mut self.sessions {
+        for s in self.sessions.iter_mut().filter(|s| s.transcript_loading) {
             s.transcript_loading = false;
         }
         ids

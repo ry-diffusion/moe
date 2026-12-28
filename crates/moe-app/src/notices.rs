@@ -87,7 +87,7 @@ pub fn quota_id(agent: AgentKind) -> String {
 
 /// The sessions of an account that would move.
 fn of_account<'a>(snap: &'a Snapshot, agent: AgentKind, profile: Option<&'a str>) -> impl Iterator<Item = &'a moe_host::session::Session> {
-    snap.sessions.iter().filter(move |s| !s.archived && !moe_core::is_side(&s.role) && s.agent == agent && s.profile_id.as_deref() == profile)
+    snap.sessions.iter().map(|s| &**s).filter(move |s| !s.archived && !moe_core::is_side(&s.role) && s.agent == agent && s.profile_id.as_deref() == profile)
 }
 
 /// Suggests moving the sessions of an account that reached its limit: to another signed-in account of the same engine that is not near its

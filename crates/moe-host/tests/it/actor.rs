@@ -79,6 +79,18 @@ fn a_read_does_not_republish_and_a_call_does() {
     assert!(!std::sync::Arc::ptr_eq(&before, &h.snapshot()));
 }
 
+/// Card MOE-1253: a person has thousands of archived sessions, and each change copied them all.
+#[test]
+fn a_session_that_did_not_change_is_not_copied_again() {
+    let actor = actor_with(&["still", "moves"]);
+    let h = actor.handle();
+    let before = h.snapshot();
+    h.test_call("rename", |h| h.session_mut(2).unwrap().title = "new".into()).unwrap();
+    let after = h.snapshot();
+    assert!(std::sync::Arc::ptr_eq(&before.sessions[0], &after.sessions[0]));
+    assert_eq!((before.sessions[1].title == "new", after.sessions[1].title.as_str()), (false, "new"));
+}
+
 #[test]
 fn a_panic_in_a_message_reaches_the_caller_and_the_actor_keeps_serving() {
     let actor = actor_with(&["a"]);

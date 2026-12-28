@@ -246,7 +246,7 @@ fn board_list_shows_the_place_in_line_and_queue_position_reorders() {
     moe_host::store::flush();
     let key = project_key(&p);
     let cards: Vec<moe_db::Card> = moe_host::store::with("test: cards", move |db| db.cards(Some(&key))).unwrap();
-    let view = moe_host::orchestra::prompts::cards_view(&cards, &[], &moe_host::orchestra::BoardQuery::default());
+    let view = moe_host::orchestra::prompts::cards_view(&cards, &moe_host::kept::Sessions::default(), &moe_host::orchestra::BoardQuery::default());
     let place = |id: i64| view.as_array().unwrap().iter().find(|v| v["card"] == id).map(|v| v["queue_position"].clone());
     assert_eq!((place(a), place(b), place(c)), (Some(1.into()), Some(2.into()), Some(3.into())));
     // A card that is not in the inbox has no place; with the flag off nobody does.
@@ -254,7 +254,7 @@ fn board_list_shows_the_place_in_line_and_queue_position_reorders() {
     let x = inbox_card(&off, "x");
     let key = project_key(&off);
     let cards: Vec<moe_db::Card> = moe_host::store::with("test: cards", move |db| db.cards(Some(&key))).unwrap();
-    let view = moe_host::orchestra::prompts::cards_view(&cards, &[], &moe_host::orchestra::BoardQuery::default());
+    let view = moe_host::orchestra::prompts::cards_view(&cards, &moe_host::kept::Sessions::default(), &moe_host::orchestra::BoardQuery::default());
     assert!(view.as_array().unwrap().iter().find(|v| v["card"] == x).unwrap().get("queue_position").is_none());
 }
 

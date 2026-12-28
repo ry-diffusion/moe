@@ -265,7 +265,7 @@ mod tests {
         let mut s = crate::session::Session::new(2, AgentKind::Claude, "/p".into(), Level::default());
         s.role = "coordinator".into();
         s.running = true;
-        h.sessions = vec![s];
+        h.sessions = vec![s].into();
         h.chat_asks = vec![ask(1, 10, false, false), ask(2, 11, true, false), ask(3, 12, false, true)];
         h.sync_handling(2);
         assert_eq!(h.session(2).unwrap().handling_chats, [10]);

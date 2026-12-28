@@ -40,7 +40,7 @@ pub fn drain_batch(first: Event, rx: &mut futures::channel::mpsc::UnboundedRecei
     batch
 }
 
-pub fn is_current_connection(sessions: &[Session], sid: u64, generation: u64) -> bool {
+pub fn is_current_connection(sessions: &crate::kept::Sessions, sid: u64, generation: u64) -> bool {
     sessions.iter().any(|s| s.id == sid && s.connection.is_current(generation))
 }
 

@@ -57,11 +57,11 @@ pub fn select_cards<'a>(cards: &'a [Card], q: &BoardQuery, now: i64) -> Vec<(&'a
 }
 
 /// The orchestrator prompt's board: the lean default view.
-pub fn cards_json(cards: &[Card], sessions: &[crate::session::Session]) -> Value {
+pub fn cards_json(cards: &[Card], sessions: &[impl std::ops::Deref<Target = crate::session::Session>]) -> Value {
     cards_view(cards, sessions, &BoardQuery::default())
 }
 
-pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &BoardQuery) -> Value {
+pub fn cards_view(cards: &[Card], sessions: &[impl std::ops::Deref<Target = crate::session::Session>], q: &BoardQuery) -> Value {
     // The start queue (card #737): with the project's flag on, each ready inbox card shows its place in line (1 starts first).
     let line: Vec<i64> = if cards.first().is_some_and(|c| super::queue::queue_enabled(Path::new(&c.project))) {
         moe_db::queue_order(cards).into_iter().filter(|id| crate::store::read("open blockers", |db| db.open_blockers(*id)).unwrap_or_default().is_empty()).collect()

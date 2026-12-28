@@ -75,7 +75,7 @@ impl Host {
     pub fn restore_saved_sessions(&mut self) {
         let ids = self.next_id.clone();
         let saved = crate::store::load_rows(|| ids.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        self.sessions = saved;
+        self.sessions = saved.into();
     }
 
     /// Loads the transcripts of every session that is not archived (archived ones load when opened); the launch probe runs beside the read.
@@ -315,6 +315,6 @@ pub fn watch_stop_signals(host: crate::actor::HostHandle, exit: impl Fn(i32) + S
 /// The sessions of a published snapshot to the writer, as [`Host::save_all`] does for the live ones.
 pub fn save_snapshot(snap: &crate::actor::Snapshot) -> crate::store::QuitStats {
     let parents: Vec<Option<String>> = snap.sessions.iter().map(|s| s.parent.and_then(|p| snap.sessions.iter().find(|q| q.id == p)).map(|p| p.key.clone())).collect();
-    let list: Vec<(&crate::session::Session, Option<&str>)> = snap.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
+    let list: Vec<(&crate::session::Session, Option<&str>)> = snap.sessions.iter().zip(&parents).map(|(s, p)| (&**s, p.as_deref())).collect();
     crate::store::save_dirty(&list)
 }
