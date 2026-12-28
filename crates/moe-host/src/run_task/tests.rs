@@ -670,6 +670,110 @@ fn closing_the_link_stops_the_command_on_the_host() {
     }
 }
 
+/// The processes that have this folder in their command: the `ssh`s of a run.
+#[cfg(unix)]
+fn cut_the_line(ssh: &str) {
+    let _ = std::process::Command::new("pkill").args(["-KILL", "-f", &format!("{ssh}.*moe [0-9]+$")]).status();
+}
+
+/// Card MOE-1035: a short fall of the line ended a test there. Now the run goes on, and what it said meanwhile comes when the line is back.
+#[cfg(unix)]
+#[test]
+fn a_run_outlives_the_fall_of_its_line_and_nothing_it_said_is_lost_or_said_twice() {
+    use std::io::Read as _;
+    let (repo, home, ssh) = fake_host("falls");
+    // This one waits for its command, so that it is there to be killed.
+    let text = std::fs::read_to_string(&ssh).unwrap().replace("\nexec /bin/sh", "\n/bin/sh");
+    std::fs::write(&ssh, text).unwrap();
+    std::fs::write(repo.join("a"), "a").unwrap();
+    let mut c = on_box(&repo, &ssh, "", "echo $$ >~/runs; for n in 1 2 3 4 5 6 7 8 9; do echo line $n; sleep 0.3; done; exit 7");
+    let stdin = c.stdin.take();
+    let t = Instant::now();
+    while !home.join("runs").exists() {
+        assert!(t.elapsed() < Duration::from_secs(20), "it never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for _ in 0..2 {
+        std::thread::sleep(Duration::from_millis(400));
+        cut_the_line(&ssh);
+    }
+    let mut out = String::new();
+    c.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    assert_eq!(c.wait().unwrap().code(), Some(7), "{out}");
+    drop(stdin);
+    let said: Vec<&str> = out.lines().filter(|l| l.starts_with("line ")).collect();
+    assert_eq!(said, (1..=9).map(|n| format!("line {n}")).collect::<Vec<_>>(), "{out}");
+    assert_eq!(out.matches("the line fell").count(), 1, "said once: {out}");
+}
+
+/// The same with a real `ssh`: `MOE_TRY_HOST=user@host cargo nextest run -p moe-host --run-ignored only -E 'test(over_a_real_line)'`.
+#[cfg(unix)]
+#[test]
+#[ignore = "it needs a machine of the person's"]
+fn a_run_outlives_the_fall_over_a_real_line() {
+    use std::io::{BufRead as _, BufReader};
+    let host = std::env::var("MOE_TRY_HOST").expect("MOE_TRY_HOST");
+    let (repo, _, _) = fake_host("real");
+    std::fs::write(repo.join("a"), "a").unwrap();
+    let line = remote::script("ssh", &host, &repo, Path::new(""), "for n in $(seq 40); do echo line $n; sleep 0.3; done; exit 7", None, 1);
+    let mut c = std::process::Command::new("/bin/sh").arg("-c").arg(format!("exec 2>&1\n{line}")).current_dir(&repo).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let (stdin, mut out) = (c.stdin.take(), String::new());
+    for said in BufReader::new(c.stdout.take().unwrap()).lines() {
+        let said = said.unwrap();
+        if ["line 8", "line 24"].contains(&said.as_str()) {
+            let _ = std::process::Command::new("pkill").args(["-KILL", "-f", &format!("ssh .*runs/{}.*moe [0-9]+$", slug(&repo))]).status();
+        }
+        out += &format!("{said}\n");
+    }
+    let code = c.wait().unwrap().code();
+    drop(stdin);
+    let there = format!("rm -rf .cache/moe/tasks/{0} .cache/moe/runs/{0}", slug(&repo));
+    let _ = std::process::Command::new("ssh").args(["-o", "BatchMode=yes", &host, &there]).status();
+    println!("{out}");
+    let said: Vec<&str> = out.lines().filter(|l| l.starts_with("line ")).collect();
+    assert_eq!((code, said), (Some(7), (1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().iter().map(String::as_str).collect()), "{out}");
+    assert!(out.contains("the line fell"), "{out}");
+}
+
+/// Nobody comes back: the host stops it by itself. And a new run in the same folder does not find the old one at work.
+#[cfg(unix)]
+#[test]
+fn a_run_nobody_follows_is_stopped_by_the_host_or_by_the_next_one() {
+    let (repo, home, ssh) = fake_host("alone");
+    std::fs::write(repo.join("a"), "a").unwrap();
+    let start = |mark: &str| {
+        let mut c = on_box(&repo, &ssh, "", &format!("sleep 300 & echo $! > ~/{mark}.tmp; mv ~/{mark}.tmp ~/{mark}; wait"));
+        let (stdin, t) = (c.stdin.take(), Instant::now());
+        while !home.join(mark).exists() {
+            assert!(t.elapsed() < Duration::from_secs(20), "it never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pid: u32 = std::fs::read_to_string(home.join(mark)).unwrap().trim().parse().unwrap();
+        (c, stdin, pid)
+    };
+    let gone = |pid: u32, within: u64| {
+        let t = Instant::now();
+        while alive(pid) {
+            assert!(t.elapsed() < Duration::from_secs(within), "it is still there");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // Killed at once with all it started here, as this computer going away.
+    let (mut c, stdin, first) = start("first");
+    let _ = std::process::Command::new("pkill").args(["-KILL", "-P", &c.id().to_string()]).status();
+    c.kill().unwrap();
+    c.wait().unwrap();
+    cut_the_line(&ssh);
+    assert!(alive(first), "it goes on for a while");
+    let (mut c2, stdin2, second) = start("second");
+    assert!(!alive(first), "the next one stopped it");
+    c2.kill().unwrap();
+    c2.wait().unwrap();
+    cut_the_line(&ssh);
+    drop((stdin, stdin2));
+    gone(second, 40);
+}
+
 // ---- a computer of the account (card MOE-1385) ----
 
 #[test]
@@ -678,7 +782,7 @@ fn a_computer_of_the_account_is_reached_by_this_program_and_never_by_ssh() {
     assert_eq!((remote::id_of(&target), remote::id_of("user@example.com"), remote::id_of("box")), (Some("-aB_9"), None, None));
     let p = project("account-script", "");
     let there = remote::script("ssh", &target, &p, Path::new(""), "true", None, 1) + &remote::fetch("ssh", &target, &p, 1, &["out".into()]);
-    assert!(!there.contains("BatchMode") && there.matches("task-line").count() == 4, "{there}");
+    assert!(!there.contains("BatchMode") && there.matches("task-line").count() == 3, "{there}");
     assert!(there.contains("GIT_SSH_VARIANT=simple GIT_SSH_COMMAND="), "{there}");
     let by_ssh = remote::script("ssh", "user@example.com", &p, Path::new(""), "true", None, 1);
     assert!(!by_ssh.contains("task-line") && !by_ssh.contains("GIT_SSH_VARIANT"));

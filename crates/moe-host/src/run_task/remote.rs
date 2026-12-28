@@ -2,8 +2,9 @@
 //!
 //! The script is one local `/bin/sh` process group, so the runner's log, progress and cancel work on it unchanged. It writes the working
 //! tree as a commit without history through a temporary index (the user's index, branches and hooks are not touched), pushes it over the
-//! system `ssh`, checks it out on the host and runs the command there. The runner holds the last ssh's stdin open: when it closes (a
-//! cancel, a dead runner, a lost link) the host kills the command's process group.
+//! system `ssh`, checks it out on the host and starts the command there, with its output and its exit code in files. Then it follows them. When
+//! the line falls it follows again from where it was (ADR 0209). The runner holds the script's stdin open: when it closes, or on a cancel, the
+//! command is stopped there; and the host stops by itself one that nobody follows for [`GRACE`] seconds.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -254,32 +255,84 @@ pub fn queue_name(host: &str, top: &Path) -> String {
     format!("remote-{host}-{}", super::slug(&super::main_repo(top)))
 }
 
-/// What the host runs, in a login shell (its PATH has the toolchains): check the pushed commit out, then the command in a process group
-/// of its own, killed when stdin closes. Ignored files stay (`clean` without -x): the build cache is there.
+/// How long a command goes on at the host with nobody following it, in seconds.
+const GRACE: u32 = if cfg!(test) { 10 } else { 180 };
+/// How long the script tries to reach a host that does not answer, in seconds, and how often.
+const GIVES_UP: u32 = if cfg!(test) { 20 } else { 600 };
+const AGAIN: u32 = if cfg!(test) { 1 } else { 5 };
+
+/// The files of the run that is in the project's folder `dir` on the host: `pid`, `out`, `exit` once it is over, and `seen`, when somebody
+/// followed it last.
+fn run_dir(dir: &str) -> String {
+    format!("d=\"$HOME\"/{}\n", quote(&dir.replace("/tasks/", "/runs/")))
+}
+
+/// Starts the command and leaves, in a login shell (its PATH has the toolchains): stop what is still there of the run before, which nobody
+/// follows, check the pushed commit out, then the command in a process group of its own. Ignored files stay (`clean` without -x): the build
+/// cache is there.
 ///
 /// Cargo locks its build folder, and the host's configuration may name one for everything: a slot after the first has its own.
-fn on_host(dir: &str, slot: usize, sub: &Path, cmd: &str) -> String {
+fn starts(dir: &str, slot: usize, sub: &Path, cmd: &str) -> String {
     let build_dir = if slot > 1 { format!("export CARGO_BUILD_BUILD_DIR=\"$HOME/.cargo/shared-build-{slot}\"\n") } else { String::new() };
     let sub = if sub.as_os_str().is_empty() { ".".into() } else { sub.display().to_string() };
+    // `$1` is the folder of the run, and it is how the process is known from another that got its number.
+    let job = format!(
+        r##"( trap '' TERM
+while sleep {AGAIN}; do
+  [ $(($(date +%s) - $(cat "$1/seen"))) -gt {GRACE} ] || continue
+  echo "# nobody followed this run: stopped"
+  kill -TERM 0; sleep 1; echo gone >"$1/exit"; kill -KILL 0
+done ) &
+sh -c "$2"
+echo $? >"$1/code" && mv "$1/code" "$1/exit"
+kill -KILL 0"##
+    );
     format!(
-        r#"cd "$HOME"/{dir} && git checkout -q -f --detach refs/moe/run && git clean -ffdq && cd {sub} || exit 1
+        r#"{run}{stop}rm -rf "$d" && mkdir -p "$d" && cd "$HOME"/{dir} && git checkout -q -f --detach refs/moe/run && git clean -ffdq && cd {sub} || exit 1
 export CARGO_TERM_PROGRESS_WHEN=always CARGO_TERM_PROGRESS_WIDTH=120
-{build_dir}exec 3<&0
+{build_dir}date +%s >"$d/seen"
 set -m
-sh -c {cmd} </dev/null 3<&- 2>&1 &
-job=$!
-{{ cat <&3 >/dev/null; kill -TERM -- -$job; }} >/dev/null 2>&1 &
-watch=$!
-exec >/dev/null 2>&1 # bash prints job notices ("[1]- Exit 7"); the command has its own output already
-wait $job
-code=$?
-kill -KILL -- -$job -$watch 2>/dev/null
-exit $code"#,
+sh -c {job} moe-run "$d" {cmd} </dev/null >"$d/out" 2>&1 &
+echo $! >"$d/pid""#,
+        run = run_dir(dir),
+        stop = STOPS,
         dir = quote(dir),
         sub = quote(&sub),
+        job = quote(&job),
         cmd = quote(cmd),
     )
 }
+
+/// Stops the run of `$d`, if its process is still the one.
+const STOPS: &str = r#"p=$(cat "$d/pid" 2>/dev/null) && case "$(ps -ww -o args= -p "$p" 2>/dev/null)" in
+*"$d"*) kill -TERM -- "-$p"; sleep 1; kill -KILL -- "-$p" ;;
+esac 2>/dev/null
+"#;
+
+/// What came out of the run after the first `$1` bytes, until its end. It leaves with 143 when its stdin closes.
+const FOLLOWS: &str = r#"n=$1
+exec 3<&0 2>/dev/null
+set -m
+{ cat <&3; kill -TERM $$; } >/dev/null &
+w=$!
+trap 'exit 143' TERM
+trap 'kill -KILL -- "-$w"' EXIT
+i=0
+while [ -d "$d" ]; do
+  [ $((i % 5)) -ne 0 ] || { date +%s >"$d/seen.$$" && mv "$d/seen.$$" "$d/seen"; }
+  i=$((i + 1)) over=
+  [ ! -f "$d/exit" ] || over=1
+  s=$(($(wc -c <"$d/out")))
+  if [ "$s" -gt "$n" ]; then
+    tail -c "+$((n + 1))" "$d/out" | head -c "$((s - n))"
+    n=$s
+  elif [ -n "$over" ]; then break
+  else sleep 0.2
+  fi
+done"#;
+
+/// The exit code of the run, `runs` while it has none, or `gone` when it left without one.
+const ENDS: &str = r#"cat "$d/exit" 2>/dev/null || if kill -0 "$(cat "$d/pid")" 2>/dev/null; then echo runs; else cat "$d/exit" 2>/dev/null || echo gone; fi"#;
 
 /// The whole run as one local shell script, for `/bin/sh -c` with its folder at `top` and stdin held open. `ssh` is the program (tests
 /// give a script), `slot` the one the run holds there, from 1.
@@ -300,6 +353,8 @@ pub fn script(ssh: &str, target: &str, top: &Path, sub: &Path, cmd: &str, base: 
         )
     });
     let ssh = carrier(ssh, target);
+    let run = run_dir(&dir);
+    let there = |shell: &str, script: &str| quote(&format!("bash {shell} {}", quote(script)));
     // Git asks a program it does not know what it is; this one takes a host and a command.
     let variant = if id_of(target).is_some() { "GIT_SSH_VARIANT=simple " } else { "" };
     format!(
@@ -313,14 +368,44 @@ GIT_INDEX_FILE="$tmp/index" git add -A </dev/null
 tree=$(GIT_INDEX_FILE="$tmp/index" git write-tree)
 parent=
 {parent}commit=$(git commit-tree "$tree" $parent -m "moe run_task" </dev/null)
-{ssh} {target} {init} </dev/null
+there() {{ {ssh} {target} "$@"; }}
+there {init} </dev/null
 {variant}GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "${{commit}}:refs/moe/run" </dev/null
-{ssh} {target} {run}"#,
+there {starts} </dev/null
+stop() {{ trap '' TERM INT HUP; there {stops} </dev/null >/dev/null 2>&1; exit 143; }}
+trap stop TERM INT HUP
+set +e
+: >"$tmp/out"
+last=$(date +%s) fell=
+while :; do
+  n=$(($(wc -c <"$tmp/out")))
+  {{ there {follows}" moe $n"; echo $? >"$tmp/left"; }} | tee -a "$tmp/out"
+  left=$(cat "$tmp/left")
+  # Nobody holds this script any more.
+  [ "$left" != 143 ] || stop
+  code=$(there {ends} </dev/null)
+  case "$code" in
+  '') [ $(($(date +%s) - last)) -lt {GIVES_UP} ] || {{ printf '\n# no answer: gave up\n'; exit 255; }} ;;
+  gone) printf '\n# the run is gone from there, with no exit code\n'; exit 255 ;;
+  runs) last=$(date +%s) ;;
+  # What came last may still be there.
+  *) [ "$left" = 0 ] && break; last=$(date +%s) ;;
+  esac
+  [ -n "$fell" ] || printf '\n# the line fell: following the run again\n'
+  fell=1
+  sleep {AGAIN}
+done
+set -e
+trap 'exit 143' TERM INT HUP
+[ "$code" = 0 ] || exit "$code""#,
         target = quote(target),
         init = quote(&format!("git init -q {}", quote(&dir))),
         ssh_q = quote(&ssh),
         url = quote(&format!("{target}:{dir}")),
-        run = quote(&format!("bash -lc {}", quote(&on_host(&dir, slot, sub, cmd)))),
+        starts = there("-lc", &starts(&dir, slot, sub, cmd)),
+        follows = there("-c", &format!("{run}{FOLLOWS}")),
+        ends = there("-c", &format!("{run}{ENDS}")),
+        stops = there("-c", &format!("{run}{STOPS}")),
     )
 }
 

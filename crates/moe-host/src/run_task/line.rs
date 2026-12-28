@@ -28,7 +28,6 @@ pub enum Came {
 }
 
 /// An `exec` stream on the Moe this client is of. Nothing here waits.
-// shortcut: a run ends when this Moe starts again, for the line is of its process; a direct way of the runner's own when that is a nuisance.
 pub struct Line {
     client: WsClient,
     mux: ClientMux,
