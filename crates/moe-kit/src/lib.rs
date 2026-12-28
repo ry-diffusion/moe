@@ -28,6 +28,7 @@ pub mod menu;
 pub mod motion;
 pub mod nav;
 pub mod panel;
+pub mod result;
 pub mod settings;
 pub mod swipe;
 pub mod talk;

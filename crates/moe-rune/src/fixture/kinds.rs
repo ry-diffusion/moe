@@ -141,6 +141,7 @@ pub(super) fn views() -> Vec<Item> {
         label: label.into(),
         picture: shown.map(screen),
         ok,
+        ..ViewStep::default()
     };
     vec![
         asked("Teste o carrinho e guarde o que viu"),

@@ -44,24 +44,46 @@ pub(crate) fn saved_views() -> Vec<SavedView> {
 }
 
 fn saved_steps(id: i64) -> Vec<SavedStep> {
-    let step = |label: &str, seen: bool, ok| SavedStep {
+    let step = |label: &str, seen: bool, ok, ms| SavedStep {
         label: label.into(),
         picture: seen.then(|| super::kinds::picture().sha256().to_string()),
         ok,
+        ms: Some(ms),
+        ..SavedStep::default()
     };
-    if id == 1 {
-        vec![
-            step("Abrir a loja", true, None),
-            step("Pôr um item no carrinho", true, Some(true)),
-            step("Esperar o frete", false, Some(true)),
-            step("Aplicar o cupom: o total não mudou", true, Some(false)),
-        ]
-    } else {
-        vec![
-            step("Abrir a tela de entrada", true, None),
-            step("Senha errada: a mensagem aparece", true, Some(true)),
-        ]
+    if id != 1 {
+        return vec![
+            step("Abrir a tela de entrada", true, None, 40),
+            step("Senha errada: a mensagem aparece", true, Some(true), 300),
+        ];
     }
+    let mut all = vec![
+        step("Navigate to \"/\" localhost:4000/", true, None, 640),
+        step(
+            "Click getByRole('button', { name: 'Comprar' })",
+            true,
+            None,
+            90,
+        ),
+        step(
+            "Expect \"toBeVisible\" getByText('Carrinho')",
+            true,
+            Some(true),
+            120,
+        ),
+    ];
+    // As in a real one: most of them wait or look.
+    for _ in 0..12 {
+        all.push(step("Wait for timeout", true, None, 500));
+        all.push(step("Evaluate", false, None, 10));
+    }
+    all.push(step("Fill \"…\" getByLabel('Cupom')", true, None, 60));
+    all.push(SavedStep {
+        why: "expect(locator).toHaveText(expected) failed\nLocator: getByTestId('total')\nExpected: \"R$ 90,00\"\nReceived: \"R$ 100,00\"\nTimeout: 5000ms".into(),
+        at: "testes/loja.spec.ts:41".into(),
+        ..step("Expect \"toHaveText\" getByTestId('total')", true, Some(false), 5040)
+    });
+    all
 }
 
 pub(super) fn report() -> Report {

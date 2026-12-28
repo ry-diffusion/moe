@@ -57,6 +57,8 @@ Together and in turns, the guest's browser draws the page from what it is made o
 | itself | the page is of another site | itself | nothing of it goes out: the script says where it is, and so does the engine |
 | itself | more than 8 MB of changes since it was whole, or a line that is no message | picture, then itself | it is asked for whole |
 | itself | more than 48 MB of files | picture | until another page |
+| itself | the guest chooses the video (`Said::Draws(false)`) | picture | only for them, from the newest; what was there stays until it comes. The browser remembers it |
+| picture | the guest chooses the page (`Said::Draws(true)`) | itself | when the page can be copied: `can` says so each time it changes, and the choice says why when it cannot |
 | any | the mode is each, or nobody is left | none | 15 seconds later the script leaves the page |
 
 What is under the pointer, pressed or has the keyboard on the page is said apart (`hand`, page.js), and its rules (`:hover` and the like) are of classes in the copy, where nothing is under a pointer. The page is made whole again for a sheet that a script fills, at most every 2 seconds, so that the copy of before is on the screen first.

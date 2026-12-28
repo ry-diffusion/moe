@@ -25,6 +25,9 @@ Envelope {
                         },
                     ),
                     ok: None,
+                    why: "",
+                    at: "",
+                    ms: None,
                 },
                 ViewStep {
                     label: "Apply the coupon",
@@ -32,6 +35,9 @@ Envelope {
                     ok: Some(
                         false,
                     ),
+                    why: "",
+                    at: "",
+                    ms: None,
                 },
             ],
         },

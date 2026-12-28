@@ -26,5 +26,12 @@ footer { display: flex; align-items: center; gap: 8px; min-height: 56px; padding
 /* Each with the app itself: it takes the whole stage, and there is no screen that all of them see. */
 #app { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
 [data-mode=each] :is(#copy, #screen, #points, #wait, #type) { display: none; }
+/* The page itself or pictures of it, for who looks to choose. In a phone the people have a line of their own. */
+footer button { flex: none; }
+@media (max-width: 480px) { footer { flex-wrap: wrap; } #who { flex: 1 0 100%; } }
+#looks { display: flex; flex: none; padding: 2px; border-radius: 24px; background: var(--low); }
+#looks[hidden], [data-mode=each] #looks { display: none; }
+#looks button { padding: 8px 12px; background: none; color: var(--muted); }
+#looks [aria-checked=true] { background: var(--tint); color: var(--on-tint); }
 /* Who has the turn, while it is presented. */
 #who .has { box-shadow: inset 0 0 0 2px var(--who); font-weight: 600; }

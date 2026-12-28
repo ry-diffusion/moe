@@ -454,6 +454,8 @@ enum Said {
     Here,
     /// Of a view that is presented: they want to be the one who touches it, or no longer.
     Turn(bool),
+    /// The page itself, or pictures of it all the same: which one is theirs to say.
+    Draws(bool),
 }
 
 const LOOK: Duration = Duration::from_millis(20);
@@ -496,14 +498,15 @@ pub(crate) fn serve(mut ws: Ws, views: &Arc<Views>, over: &AtomicBool, tell: &dy
 }
 
 /// The page or pictures of it, and pointers, out; touches in. Why it ended.
-fn show(ws: &mut Ws, mut guest: Looking, draws: bool, over: &AtomicBool) -> &'static str {
+fn show(ws: &mut Ws, mut guest: Looking, mut draws: bool, over: &AtomicBool) -> &'static str {
     let mut title = guest.title();
-    let hello = serde_json::json!({ "you": guest.guest, "title": title });
+    // Whether there is a page to choose, and not only pictures: an app that draws itself has none.
+    let hello = serde_json::json!({ "you": guest.guest, "title": title, "draws": draws && guest.is_a_page() });
     if ws.send(Message::text(hello.to_string())).is_err() {
         return "gone";
     }
     let (mut last, mut told, mut coming, mut alone, mut copies) = (Instant::now(), Instant::now(), 0_u32, false, false);
-    let mut named = Instant::now();
+    let (mut named, mut could) = (Instant::now(), None);
     loop {
         if over.load(Ordering::Acquire) {
             return "away";
@@ -527,6 +530,7 @@ fn show(ws: &mut Ws, mut guest: Looking, draws: bool, over: &AtomicBool) -> &'st
                     Ok(Said::Got) => coming = coming.saturating_sub(1),
                     Ok(Said::Here) => {}
                     Ok(Said::Turn(wants)) => guest.wants(wants),
+                    Ok(Said::Draws(on)) => draws = on,
                     Err(_) => return "what",
                 }
             }
@@ -561,6 +565,14 @@ fn show(ws: &mut Ws, mut guest: Looking, draws: bool, over: &AtomicBool) -> &'st
             }
         }
         guest.copies(draws && !alone);
+        // A page may turn into one that only a picture shows, and back.
+        let can = guest.can_copy();
+        if can.is_some() && can != could {
+            could = can;
+            if ws.send(Message::text(serde_json::json!({ "can": can }).to_string())).is_err() {
+                return "gone";
+            }
+        }
         copies = false;
         let mut sent = 0;
         while let Next::Copy(next) = guest.copy() {

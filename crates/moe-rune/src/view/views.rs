@@ -11,8 +11,7 @@ use moe_kit::nav::tight;
 use moe_kit::settings::{ends, segments};
 use moe_kit::{BAR_PROJECT_W, SP_2, SP_3, TOUCH_SLOP, Width, bar_h, width};
 use moe_proto::{
-    Command, Reason, SavedView, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewMode, ViewShape,
-    ViewShare,
+    Command, Reason, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewMode, ViewShape, ViewShare,
 };
 use rune::{El, Key, Phase, PointerKind, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
@@ -24,8 +23,6 @@ use super::settings::general::engine_files;
 use crate::app::{State, Surface};
 use crate::beside::{Answer, Ask};
 use crate::browser::{EngineHas, OWN, may_open};
-use crate::inside::Doubt;
-use crate::model::Event;
 use crate::project;
 use crate::settings::{Page, form};
 use crate::talk::Picture;
@@ -46,7 +43,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let inside = match (live, &s.views.saved) {
         (Some(view), _) if view.view >= OWN => super::browser::page(s, k, view),
         (Some(view), _) => one(s, k, view),
-        (_, Some(view)) => saved(s, k, view),
+        (_, Some(view)) => super::result::saved(s, k, view),
         _ if s.views.fresh => fresh(s, k),
         _ if s.views.results => results(s, k),
         _ => list(s, k),
@@ -343,45 +340,6 @@ fn about(s: &State, view: &ViewInfo) -> String {
     let url = url.or(view.design.clone());
     let all = [session.map(|r| r.title.clone()), driver, url];
     all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
-}
-
-/// One that was saved, with the way to the conversation it was saved in.
-fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
-    let i = &s.i18n;
-    let all = IconButton::new(&icons::COLUMNS)
-        .label(i.t("results-all"))
-        .on_press(|s: &mut State| s.views.saved = None);
-    let all = quiet_icon(k, "view-list", all).help(i.t("results-all"));
-    let of = view.session_id.clone();
-    let talk = small(k, "view-talk", i.t("view-open-talk"), |b| {
-        b.on_press(move |s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::Open(of.clone()));
-        })
-    });
-    // A run with no conversation has none to open.
-    let talk = Some(talk).filter(|_| s.model.session(&view.session_id).is_some());
-    let gone = s.model.focused().map(|of| Doubt::Forget {
-        project: of.into(),
-        id: view.id,
-        title: view.title.clone(),
-    });
-    let gone = gone.map(|doubt| {
-        small(k, "view-remove", i.t("view-remove"), |b| {
-            b.on_press(move |s: &mut State| crate::inside::ask(s, doubt.clone()))
-        })
-    });
-    let steps = s.model.saved_steps(view.id);
-    let body = match steps.map(|l| (l.shown(), l.error())) {
-        Some((Some(steps), _)) => super::talk::saved_view(s, k, view, steps),
-        Some((None, Some(_))) => look::hint(k, i.t("view-lost")),
-        _ => look::waits(k, i.t("view-reading")),
-    };
-    let bar = [Some(all), talk, gone].into_iter().flatten().collect();
-    let inside = col()
-        .w_full()
-        .child(look::bar("view-saved-bar", bar))
-        .child(look::lines(vec![body]));
-    look::scrolls("view-saved-page", inside)
 }
 
 /// The tabs that are open now: of the project of the list, or of all of them when it is of all.

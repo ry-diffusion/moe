@@ -126,7 +126,7 @@ fn a_tab_and_a_result_open_from_the_list_of_their_project() {
     });
     run(&mut rt, 0.5);
     click(&mut rt, "view-saved-1");
-    assert!(there(&rt, "view-saved-page") && there(&rt, "picture-open-view-step-0"));
+    assert!(there(&rt, "view-saved-page") && there(&rt, "picture-open-view-step"));
     click(&mut rt, "go-inbox");
     assert!(rt.state.inbox && !there(&rt, "view-saved-page"));
     click(&mut rt, "view-saved-2");
@@ -212,6 +212,61 @@ fn a_design_opens_as_a_view_from_the_new_tab() {
     assert!(host.wrote().contains(&save), "{:?}", host.wrote());
     click(&mut rt, &format!("rail-{B}"));
     assert!(!there(&rt, "view-live-7"), "it is of its project");
+}
+
+/// Card MOE-1402: a result opens at the step that failed, with why, and the arrows walk the steps from there.
+#[test]
+fn a_result_opens_where_it_broke_and_is_walked_with_the_arrows() {
+    let mut rt = opened(|_| ());
+    click(&mut rt, &format!("rail-{A}"));
+    rt.update(|s, tx| {
+        for part in ["part-code", "part-results"] {
+            step(&mut s.model, tx.clock(), Event::Fold(part.into()));
+        }
+    });
+    run(&mut rt, 0.5);
+    click(&mut rt, "view-saved-1");
+    run(&mut rt, 1.0);
+    let says = |rt: &Runtime<State>, words: &str| {
+        let all = rt.elements();
+        all.iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)))
+    };
+    assert!(
+        says(&rt, "Falhou no passo 29 de 29")
+            && says(&rt, "R$ 100,00")
+            && says(&rt, "loja.spec.ts:41")
+    );
+    let seen = |rt: &Runtime<State>, key: &str| {
+        let all = rt.elements();
+        let e = all.iter().find(|e| e.key.as_deref() == Some(key));
+        e.is_some_and(|e| e.visible[3] > 0.0)
+    };
+    assert!(seen(&rt, "step-29"), "the list is at the step");
+    rt.update(|_, tx| tx.focus("step-29", true));
+    run(&mut rt, 0.2);
+    let mut to = |rt: &mut Runtime<State>, key| {
+        rt.key(KeyEvent::from(key));
+        run(rt, 0.5);
+        rt.state.views.step
+    };
+    assert_eq!(to(&mut rt, Key::Down), Some(28), "it is the last");
+    assert_eq!(to(&mut rt, Key::Up), Some(27));
+    assert!(!says(&rt, "Por que falhou"));
+    assert_eq!(to(&mut rt, Key::Home), Some(0));
+    assert_eq!(to(&mut rt, Key::Down), Some(1), "the keyboard went with it");
+    assert!(seen(&rt, "step-2") && says(&rt, "Passo 2 de 29"));
+    click(&mut rt, "step-before");
+    assert_eq!(rt.state.views.step, Some(0));
+    click(&mut rt, "step-3");
+    assert_eq!(rt.state.views.step, Some(2));
+    // One that passed says so, and shows how it ended.
+    click(&mut rt, "view-saved-2");
+    run(&mut rt, 1.0);
+    assert!(
+        says(&rt, "Passou") && says(&rt, "2 passos · 1 conferência") && says(&rt, "Passo 2 de 2")
+    );
+    assert!(!says(&rt, "Por que falhou") && says(&rt, "o Moe não executou"));
 }
 
 /// Card MOE-1354: a result goes only after a question, and leaves every list; no is no.

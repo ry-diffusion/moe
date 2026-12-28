@@ -17,6 +17,8 @@ pub const MAX_PICTURE: u64 = 8 * 1024 * 1024;
 pub const MAX_TOTAL: u64 = 50 * 1024 * 1024;
 const TITLE_CHARS: usize = 120;
 const LABEL_CHARS: usize = 200;
+/// Of what went wrong: an expected and a received value, and not the page.
+const WHY_CHARS: usize = 1000;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ViewError {
@@ -87,7 +89,8 @@ pub fn read(root: &Path, args: &Value) -> Result<Recorded, ViewError> {
             }
             None => None,
         };
-        steps.push(ViewStep { label, picture, ok });
+        let ms = s["ms"].as_u64().and_then(|ms| u32::try_from(ms).ok());
+        steps.push(ViewStep { label, picture, ok, why: words(&s["why"], WHY_CHARS), at: words(&s["at"], LABEL_CHARS), ms });
     }
     Ok(Recorded { title, steps })
 }

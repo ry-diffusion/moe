@@ -3,7 +3,7 @@
 import { mirror } from "./mirror.js";
 
 const PT = {
-  title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", ask: "Pedir a vez", hand: "Passar a vez", leave: (n) => `Sair da fila (${n}º)`, mine: "É a sua vez.", watch: "Só quem está com a vez mexe. Peça a vez.",
+  title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", ask: "Pedir a vez", hand: "Passar a vez", leave: (n) => `Sair da fila (${n}º)`, mine: "É a sua vez.", looks: "Como ver", page: "Página", video: "Vídeo", only: "Esta página só dá para ver em vídeo.", watch: "Só quem está com a vez mexe. Peça a vez.",
   alone: "Agora cada um está na sua tela.", app: "O app que compartilharam com você", name: "Seu nome", enter: "Entrar",
   owner: "Dono", you: "Você", keys: "Teclado", screen: "Tela compartilhada", again: "Sem conexão. Tentando de novo…", back: "De volta.",
   ended: "Este convite acabou", endedWhy: "Quem compartilhou encerrou, ou passaram as 24 horas. Peça um link novo.",
@@ -11,7 +11,7 @@ const PT = {
   what: "Este link está incompleto", whatWhy: "Copie o endereço inteiro, até a última letra, e abra de novo.", retry: "Tentar de novo",
 };
 const EN = {
-  title: "You are invited", why: "Somebody shared a screen with you. You can watch it live, touch it and type in it, together with whoever is there.", ask: "Ask for a turn", hand: "Hand on the turn", leave: (n) => `Leave the line (${n})`, mine: "It is your turn.", watch: "Only who has the turn touches it. Ask for a turn.",
+  title: "You are invited", why: "Somebody shared a screen with you. You can watch it live, touch it and type in it, together with whoever is there.", ask: "Ask for a turn", hand: "Hand on the turn", leave: (n) => `Leave the line (${n})`, mine: "It is your turn.", looks: "How to see it", page: "Page", video: "Video", only: "This page can only be seen as video.", watch: "Only who has the turn touches it. Ask for a turn.",
   alone: "Now each one has a screen of their own.", app: "The app that was shared with you", name: "Your name", enter: "Come in",
   owner: "Owner", you: "You", keys: "Keyboard", screen: "Shared screen", again: "No connection. Trying again…", back: "Back again.",
   ended: "This invite is over", endedWhy: "Whoever shared it ended it, or its 24 hours went by. Ask for a new link.",
@@ -83,6 +83,7 @@ function connect() {
   mine.binaryType = "arraybuffer";
   mine.onopen = () => {
     say({ key, name, mirror: true });
+    if (localStorage.looks === "video") say({ Draws: false });
     room();
   };
   mine.onmessage = ({ data }) => {
@@ -105,11 +106,18 @@ function told(said) {
   if (said.title) document.title = said.title;
   if (said.you !== undefined) {
     me = said.you;
+    looks.hidden = !said.draws;
+    can = true;
+    looked();
     if (tries && notice.textContent) {
       notice.textContent = T.back;
       setTimeout(() => (notice.textContent = ""), 2000);
     }
     tries = 0;
+  }
+  if (said.can !== undefined) {
+    can = said.can;
+    looked();
   }
   if (said.who) {
     others = said.who;
@@ -119,6 +127,21 @@ function told(said) {
     draw();
   }
 }
+
+/** Whether the page that is there can be drawn here. What is chosen is of this browser, and stays. */
+let can = true;
+const looks = $("looks");
+function looked() {
+  const video = !can || localStorage.looks === "video";
+  for (const b of looks.children) b.setAttribute("aria-checked", (b.value === "video") === video);
+}
+looks.setAttribute("aria-label", T.looks);
+looks.append(...["page", "video"].map((value) => h("button", { value, class: "small", role: "radio", onclick: () => {
+  if (value === "page" && !can) return tell(T.only);
+  localStorage.looks = value;
+  say({ Draws: value === "page" });
+  looked();
+} }, T[value])));
 
 let hush;
 function tell(words) {

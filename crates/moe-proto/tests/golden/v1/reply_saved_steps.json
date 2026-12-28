@@ -8,7 +8,11 @@
           "picture": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
         {
-          "label": "Pay"
+          "at": "shop.spec.ts:14",
+          "label": "Pay",
+          "ms": 1200,
+          "ok": false,
+          "why": "Expected: 90\nReceived: 100"
         }
       ]
     },

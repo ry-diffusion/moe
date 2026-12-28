@@ -462,7 +462,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "view-saved",
             "3",
-            "bar-name + view-saved-page + 1 falhou + picture-open-view-step-3",
+            "bar-name + view-saved-page + Falhou no passo 29 de 29 + picture-open-view-step + result-why + loja.spec.ts:41",
         ),
         ("plugin", "3", "Uma venda falhou + plugin-notice-0"),
         ("plugin-menu", "3", "plugin-does-0 + agent-band-0"),

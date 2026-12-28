@@ -47,7 +47,14 @@ pub fn listed(v: ViewRow) -> SavedView {
 }
 
 pub fn row(session: &str, by: &str, view: &moe_core::view::Recorded) -> ViewRow {
-    let step = |s: &moe_core::ViewStep| SavedStep { label: s.label.clone(), picture: s.picture.as_ref().map(|p| p.sha256().into()), ok: s.ok };
+    let step = |s: &moe_core::ViewStep| SavedStep {
+        label: s.label.clone(),
+        picture: s.picture.as_ref().map(|p| p.sha256().into()),
+        ok: s.ok,
+        why: s.why.clone(),
+        at: s.at.clone(),
+        ms: s.ms,
+    };
     let steps: Vec<_> = view.steps.iter().map(step).collect();
     ViewRow {
         session_key: session.into(),

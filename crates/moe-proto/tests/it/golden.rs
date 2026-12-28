@@ -488,7 +488,7 @@ fn replies() -> Vec<Reply> {
         Reply::ProjectFiles(ProjectFiles { files: vec![s("docs/plan.md"), s("src/lib.rs")], more: true }),
         Reply::Worktrees(Worktrees { worktrees: vec![Worktree { name: s("card-7"), branch: Some(s("cards/7")), said: s("Add a flag"), at: 1_780_000_000, main: false }] }),
         Reply::SavedViews(SavedViews { views: vec![SavedView { id: 12, session_id: s("abc"), title: s("Buy with a coupon"), by: s("Claude Code"), at: 1_780_000_000, ran: true, commit: s("3f2a1b9"), steps: 2, failed: 1, picture: Some("a".repeat(64)) }] }),
-        Reply::SavedSteps(SavedSteps { steps: vec![SavedStep { label: s("Open the shop"), picture: Some("a".repeat(64)), ok: Some(true) }, SavedStep { label: s("Pay"), picture: None, ok: None }] }),
+        Reply::SavedSteps(SavedSteps { steps: vec![SavedStep { label: s("Open the shop"), picture: Some("a".repeat(64)), ok: Some(true), ..SavedStep::default() }, SavedStep { label: s("Pay"), ok: Some(false), why: s("Expected: 90\nReceived: 100"), at: s("shop.spec.ts:14"), ms: Some(1200), ..SavedStep::default() }] }),
         Reply::Symbols(Symbols { symbols: vec![SymbolAt { path: s("src/lib.rs"), line: 12, text: s("pub fn price() -> u64 {") }], more: true }),
         Reply::Adrs(Adrs { adrs: vec![AdrInfo { number: 7, title: s("Use a flag"), status: s("accepted") }] }),
         Reply::Migrating(Migrating { sessions: vec![s("abc")] }),
@@ -932,7 +932,7 @@ fn a_bot_reply_is_a_new_item_variant() {
 /// Card MOE-1306: what an agent saved of a test. Its pictures go by hash, and what a step does not say is not written.
 #[test]
 fn a_view_is_a_new_item_variant() {
-    let step = |label: &str, picture: Option<Vec<u8>>, ok| moe_core::ViewStep { label: s(label), picture: picture.map(|b| moe_core::Img::new("image/png", b)), ok };
+    let step = |label: &str, picture: Option<Vec<u8>>, ok| moe_core::ViewStep { label: s(label), picture: picture.map(|b| moe_core::Img::new("image/png", b)), ok, ..moe_core::ViewStep::default() };
     let steps = vec![step("Open the store", Some(vec![1, 2, 3]), None), step("Apply the coupon", None, Some(false))];
     let item = Item::View { title: s("Checkout with coupon"), by: s("Claude Code"), at: 1_700_000_000, steps };
     golden("event_item_appended_view", &ev(Event::ItemAppended { session_id: s("a1b2c3"), index: 6, item: item.clone() }));

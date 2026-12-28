@@ -267,6 +267,13 @@ pub struct SavedStep {
     /// Passed, failed, or not a check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ok: Option<bool>,
+    /// What went wrong, where it is in the project and how long it took (card MOE-1402). Left out of what was kept before. Additive in v1.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u32>,
 }
 
 /// `ListWorktrees`.

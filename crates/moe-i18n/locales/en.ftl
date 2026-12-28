@@ -3366,3 +3366,24 @@ share-turn = Has the turn: { $name }.
 share-line = In line: { $names }.
 share-next = Pass to { $name }
 share-back = Take the turn
+
+# The page of a result (MOE-1402).
+result-steps = Steps
+result-step = Step { $n } of { $all }
+result-before = Step before
+result-after = Next step
+result-failed-at = Failed at step { $n } of { $all }
+result-failed-more = { $more ->
+    [one] Failed at step { $n } and at 1 more
+   *[other] Failed at step { $n } and at { $more } more
+}
+result-no-checks = Nothing was checked
+result-checks = { $n ->
+    [one] 1 check
+   *[other] { $n } checks
+}
+result-no-picture = No picture of this step
+result-why = Why it failed
+result-why-old = The reason was not kept in this result. The next tests keep it.
+result-why-none = Whoever saved it did not say why.
+result-copy = Copy the reason

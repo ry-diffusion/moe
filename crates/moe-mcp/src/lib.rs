@@ -195,7 +195,9 @@ pub fn tools() -> Value {
             "steps": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"type": "object", "properties": {
                 "label": {"type": "string", "maxLength": 200, "description": "What was done or seen; no passwords or secrets"},
                 "picture": {"type": "string", "description": "Path of the picture of this step"},
-                "ok": {"type": "boolean", "description": "true passed, false failed; leave out when the step checks nothing"}}, "required": ["label"]}}}, "required": ["title", "steps"]}},
+                "ok": {"type": "boolean", "description": "true passed, false failed; leave out when the step checks nothing"},
+                "why": {"type": "string", "maxLength": 1000, "description": "Of a step that failed: what was expected and what came, in a line or a few; no secrets"},
+                "at": {"type": "string", "maxLength": 200, "description": "Of a step that failed: where in the project, as file:line"}}, "required": ["label"]}}}, "required": ["title", "steps"]}},
         {"name": "snapshot_ui", "description": "A picture of Moe's own UI, drawn by Moe itself: one scene of the real interface, with no window, from made-up data (projects proj-a, Pessoal, Loja; user EU; example.com). It returns the PNG's path in a temp folder. Use it whenever you need an image of the UI (before/after of a UI card); never take a system screen or window capture (forbidden). It needs moe-rune-fixture built in your worktree. Read the file, then delete it; never commit it.",
          "inputSchema": {"type": "object", "properties": {
             "screen": {"type": "string", "description": "A scene by name (default conversation): home, board, card, hub, hub-waits, views, view-live, design, browser, inbox, docs, settings-general, settings-work and the others in the list `scenes` of crates/moe-rune/src/app.rs"},
@@ -276,8 +278,9 @@ pub fn tools() -> Value {
 
 /// The version of the tools' surface (ADR 0016), apart from the app's. 2.0.0 (card #1123): the answers write a card as `MOE-1099`, no longer
 /// `#1099`; the arguments and the numeric fields of 1.x still work. 2.1.0 (MOE-1289): the `browser_*` tools. 2.2.0: the ones that act and wait. 2.3.0 (MOE-1306):
-/// `view_save`. 2.4.0 (MOE-1391): `design_open`.
-pub const TOOLS_API: &str = "2.4.0";
+/// `view_save`. 2.4.0 (MOE-1391): `design_open`. 2.5.0 (MOE-1402):
+/// `why` and `at` of a step of `view_save`.
+pub const TOOLS_API: &str = "2.5.0";
 
 /// One JSON-RPC message of the stdio server → the line to answer with (`None` for a notification,
 /// which has no id). `call(tool, args)` forwards a tool call to the app: `Ok(text)` or `Err(text)`
@@ -468,7 +471,7 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["version"], moe_db::version::short(), "the app's version, not Cargo's 0.0.0");
         let told = init["result"]["instructions"].as_str().unwrap();
         assert!(told.contains("open it with browser_open") && told.contains("docs/adr"), "when to look at a page, and where what lasts goes");
-        assert_eq!(init["result"]["_meta"]["moe/api"], "2.4.0", "ADR 0016: the answers' card codes broke 1.x");
+        assert_eq!(init["result"]["_meta"]["moe/api"], "2.5.0", "ADR 0016: the answers' card codes broke 1.x");
         assert_eq!(init["result"]["protocolVersion"], "x");
         assert_eq!(handle_rpc(&json!({"id": 3, "method": "ping"}), None, &mut call).unwrap()["result"], json!({}));
     }

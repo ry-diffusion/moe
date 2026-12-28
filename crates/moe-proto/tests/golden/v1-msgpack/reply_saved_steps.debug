@@ -19,11 +19,21 @@ Envelope {
                         ok: Some(
                             true,
                         ),
+                        why: "",
+                        at: "",
+                        ms: None,
                     },
                     SavedStep {
                         label: "Pay",
                         picture: None,
-                        ok: None,
+                        ok: Some(
+                            false,
+                        ),
+                        why: "Expected: 90\nReceived: 100",
+                        at: "shop.spec.ts:14",
+                        ms: Some(
+                            1200,
+                        ),
                     },
                 ],
             },

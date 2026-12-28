@@ -3372,3 +3372,24 @@ share-turn = Com a vez: { $name }.
 share-line = Na fila: { $names }.
 share-next = Passar para { $name }
 share-back = Pegar a vez
+
+# A página de um resultado (MOE-1402).
+result-steps = Passos
+result-step = Passo { $n } de { $all }
+result-before = Passo anterior
+result-after = Próximo passo
+result-failed-at = Falhou no passo { $n } de { $all }
+result-failed-more = { $more ->
+    [one] Falhou no passo { $n } e em mais 1
+   *[other] Falhou no passo { $n } e em mais { $more }
+}
+result-no-checks = Nada foi conferido
+result-checks = { $n ->
+    [one] 1 conferência
+   *[other] { $n } conferências
+}
+result-no-picture = Sem imagem deste passo
+result-why = Por que falhou
+result-why-old = O motivo não foi guardado neste resultado. Os próximos testes já guardam.
+result-why-none = Quem salvou não disse o motivo.
+result-copy = Copiar o motivo

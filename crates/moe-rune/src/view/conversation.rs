@@ -10,7 +10,8 @@ use moe_kit::floating::{Glass, edge, floating, floats, on_glass, over_page, tool
 use moe_kit::motion::{self, still};
 use moe_kit::nav::tight;
 use moe_kit::{
-    BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_5, TALK_W, Width, above, bar_h, icons, width,
+    BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_1, SP_2, SP_3, SP_5, TALK_W, Width, above, bar_h, icons,
+    width,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -65,12 +66,8 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 })
         })
     });
-    let said = project
-        .into_iter()
-        .flatten()
-        .chain(title)
-        .chain(talk_menu(s, k, layer))
-        .collect();
+    let said = project.into_iter().flatten().chain(title).collect();
+    let said = (said, talk_menu(s, k, layer));
     let ends = ways(s, k, layer).into_iter();
     let wide = width(k) != Width::Compact && !tight(k);
     let wide = wide && !crate::hub::is_open(s);
@@ -86,7 +83,7 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, ends: Vec<El>) -> El {
     edge(
         k.c.bg_base,
-        bar_with(s, &over_page(k), layer, said, None, ends),
+        bar_with(s, &over_page(k), layer, (said, None), None, ends),
     )
 }
 
@@ -118,7 +115,8 @@ fn bar_with(
     s: &State,
     k: &Kit,
     layer: &mut Vec<El>,
-    mut said: Vec<El>,
+    // What is on screen, and the menu of what is done to it.
+    (mut said, menu): (Vec<El>, Option<El>),
     plugins: Option<El>,
     mut ends: Vec<El>,
 ) -> El {
@@ -132,13 +130,14 @@ fn bar_with(
     };
     said.drain(..way);
     let some = !said.is_empty();
-    let name = row().min_w(0.0).px(SP_3).gap(SP_2).items_center();
+    // A button has its own room around its icon: with the one of the words too, the end of the piece looks empty.
+    let end = if menu.is_some() { SP_1 } else { SP_3 };
+    let name = row().min_w(0.0).pl(SP_3).pr(end).gap(SP_2).items_center();
     let name = name.shrink().children(said);
     let name = some.then(|| {
         let named = s.i18n.t("bar-name");
-        toolbar(k, "bar-name", named, vec![name])
-            .min_w(0.0)
-            .shrink()
+        let all = std::iter::once(name).chain(menu).collect();
+        toolbar(k, "bar-name", named, all).min_w(0.0).shrink()
     });
     let up = up.map(|b| toolbar(k, "bar-up", s.i18n.t("nav-up"), vec![b]));
     let said = row().grow(1.0).min_w(0.0).pl(SP_2).children(name);

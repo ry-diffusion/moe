@@ -225,6 +225,8 @@ pub const PICTURE_MOST: [f32; 2] = [TALK_W, IMAGE_H];
 pub const PICTURE_SHARP: f32 = 2.0;
 pub const PICTURE_W: f32 = z(240.0);
 pub const PICTURE_H: f32 = z(160.0);
+/// Of the step of a result that is looked at: what it says is under it, and in sight.
+pub const STAGE_H: f32 = z(340.0);
 /// A drawing the agent wrote.
 pub const DRAWING_H: f32 = z(420.0);
 pub const CHART_H: f32 = z(240.0);

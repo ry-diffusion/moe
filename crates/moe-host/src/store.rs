@@ -2291,7 +2291,7 @@ mod tests {
         let (mut db, _p) = temp_db("view-gc");
         let img = moe_core::Img::new("image/png", vec![3; 500]);
         let (mut row, mut t) = with_images("a", vec![]);
-        let step = moe_core::ViewStep { label: "open".into(), picture: Some(img.clone()), ok: Some(true) };
+        let step = moe_core::ViewStep { label: "open".into(), picture: Some(img.clone()), ok: Some(true), ..moe_core::ViewStep::default() };
         t.items.push(moe_core::Item::View { title: "t".into(), by: "Codex".into(), at: 1, steps: vec![step] });
         write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
         assert_eq!(db.gc_blobs().unwrap(), 0);

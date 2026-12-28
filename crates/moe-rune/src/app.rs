@@ -811,6 +811,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.come_back(now);
     changed |= reading::follow(s, now, tx);
+    crate::views::settle(s, tx);
     if !s.model.rows.is_empty()
         && let Some(act) = s.once_listed.take()
     {

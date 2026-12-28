@@ -43,6 +43,15 @@ const words = title => title.replace(/^(Fill|Type|Press sequentially) "[^]*"/i, 
 const name = s => words(s.title) + (s.subtitle ? ' ' + s.subtitle.replace(/\?.*$/, m => /^(\/|\w+:)/.test(s.subtitle) ? '?…' : m) : '');
 const failed = s => Boolean(s.error) || s.steps.some(failed);
 
+// What went wrong, in the words of the test: the expected and the received, and not the lines of its code. Colours and frames go, and what is typed too.
+const LINES = 12;
+const reason = error => {
+  const said = (error?.message ?? String(error?.value ?? '')).replace(/\x1b\[[0-9;]*m|[\u2500-\u257f]/g, '').replace(/(https?:\/\/[^\s?"']+)\?[^\s"']*/g, '$1?…');
+  // After it comes each try, which says the same.
+  return said.split(/^\s*Call log:/m)[0].split('\n').map(l => words(l.trim())).filter(l => l.trim()).slice(0, LINES).join('\n');
+};
+const place = at => at?.file ? `${path.relative(process.cwd(), at.file)}:${at.line}` : undefined;
+
 function view(test, result) {
   let zip = new Map(), all = [];
   const trace = result.attachments.find(a => a.name === 'trace' && a.path);
@@ -70,11 +79,14 @@ function view(test, result) {
     label: name(s),
     picture: shot(s.startTime.getTime() + Math.max(s.duration, 0) + 100),
     ok: s.error ? (passed ? undefined : false) : s.category === 'expect' ? true : undefined,
+    ms: Math.max(Math.round(s.duration), 0),
+    // A step that holds the one that failed says the same: once is enough.
+    ...(s.error && !passed && !s.steps.some(failed) ? { why: reason(s.error), at: place(s.error.location ?? s.location) } : {}),
   }));
   // A test may fail outside of any step.
   if (!passed && !said.some(s => s.ok === false)) {
     const why = (result.error?.message || result.status).split('\n')[0];
-    said.push({ label: words(why), picture: shot(Infinity), ok: false });
+    said.push({ label: words(why), picture: shot(Infinity), ok: false, why: reason(result.error), at: place(result.error?.location ?? test.location) });
   }
   if (!said.length) said.push({ label: result.status, ok: passed });
   // The end says how it went: that is what stays of a very long one.

@@ -41,6 +41,7 @@ mod plugins;
 mod progress;
 mod project;
 mod projects;
+mod result;
 mod session;
 mod settings;
 mod sheets;

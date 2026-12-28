@@ -89,7 +89,7 @@ pub(super) fn copy(t: Talk<'_>, key: &str, name: &str, said: Rc<str>) -> El {
     copy_words(t.i(), t.k, key, name, said)
 }
 
-pub(super) fn copy_words(i: &I18n, k: &Kit, key: &str, name: &str, said: Rc<str>) -> El {
+pub(in crate::view) fn copy_words(i: &I18n, k: &Kit, key: &str, name: &str, said: Rc<str>) -> El {
     let button = IconButton::new(&icons::COPY_SIMPLE)
         .label(i.t(name))
         .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(said.to_string()));
@@ -174,7 +174,7 @@ pub(super) fn opens(t: Talk<'_>, which: String, of: &Picture, name: &str, high: 
 }
 
 /// The same outside of a conversation. `room`: its size, when it is known before it comes.
-pub(super) fn opens_in(
+pub(in crate::view) fn opens_in(
     s: &State,
     k: &Kit,
     which: String,

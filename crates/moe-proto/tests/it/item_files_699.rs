@@ -38,7 +38,7 @@ fn an_unknown_item_kind_is_unknown_in_json_and_messagepack_and_in_an_update() {
 #[test]
 fn a_view_item_crosses_the_wire_with_its_pictures_named_by_hash() {
     let picture = moe_core::Img::new("image/png", b"px".to_vec());
-    let step = moe_core::ViewStep { label: "open".into(), picture: Some(picture.clone()), ok: Some(false) };
+    let step = moe_core::ViewStep { label: "open".into(), picture: Some(picture.clone()), ok: Some(false), ..moe_core::ViewStep::default() };
     let item = Item::View { title: "Login".into(), by: "Codex".into(), at: 3, steps: vec![step] };
     let ev = Event::ItemAppended { session_id: "k".into(), index: 1, item };
     let sent = serde_json::to_string(&ev).unwrap();

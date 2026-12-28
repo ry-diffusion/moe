@@ -400,6 +400,15 @@ pub struct ViewStep {
     /// Passed, failed, or not a check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ok: Option<bool>,
+    /// What went wrong, in the words of the test: a line or a few.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+    /// Where it is in the project, `file:line`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+    /// How long it took, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

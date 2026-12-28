@@ -281,6 +281,8 @@ const MANY: &[Part] = &[
     Part::theirs("agent-band-"),
     // The views: one of the list, and what is done with the one that is open.
     Part::theirs("view-"),
+    Part::theirs("step-"),
+    Part::new("result-copy"),
     // The names of the frames are of the design.
     Part::new("design-install"),
     Part::theirs("design-open-"),

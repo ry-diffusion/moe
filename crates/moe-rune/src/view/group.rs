@@ -71,7 +71,7 @@ pub(super) fn people(s: &State) -> Vec<(Author, String)> {
         .collect()
 }
 
-/// Shows who was called: the conversation of a project, and for the others the list of who is there.
+/// Goes to who was called: the conversation of a project, and the box to answer in for who has none here.
 pub(super) fn show(s: &mut State, tx: &mut Tx, id: &str) {
     let talk = project_of(id).and_then(|path| {
         let talk = crate::project::orchestrator(s, &path.to_string_lossy());
@@ -79,8 +79,7 @@ pub(super) fn show(s: &mut State, tx: &mut Tx, id: &str) {
     });
     match talk {
         Some(talk) => group::open_member(s, tx, talk),
-        // In a wide window it is there, unless it was put away.
-        None => s.bot.turned = s.model.narrow,
+        None => super::composer::focus_box(s, tx),
     }
 }
 

@@ -9,10 +9,10 @@ use moe_engine::wire::{Input, PICTURE_HEADER, PICTURE_MOST, Size, VIEW_KIND, Vie
 use moe_proto::client::{Client, Link};
 use moe_proto::mux::{ClientMux, Out};
 use moe_proto::{
-    Command, Envelope, Event, ProtoError, Reply, RequestId, SavedView, ViewAct, ViewInfo, ViewMode,
-    ViewShape,
+    Command, Envelope, Event, ProtoError, Reply, RequestId, SavedStep, SavedView, ViewAct,
+    ViewInfo, ViewMode, ViewShape,
 };
-use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Tx, Waker};
+use rune::{Image, ImageCache, Ime, Key, KeyEvent, NativeSurface, TextEdit, Tx, Waker};
 
 use crate::app::{State, Surface};
 use crate::browser::{self, EngineHas, OWN};
@@ -47,6 +47,8 @@ pub struct Views {
     /// The page is of the results that were kept, and not of the tabs; and the one that is looked at.
     pub results: bool,
     pub saved: Option<SavedView>,
+    /// The step of it that is looked at. `None`: it was not chosen yet, and is the one that says most.
+    pub step: Option<usize>,
     /// A new tab waits for its address.
     pub fresh: bool,
     /// Where the person was when one of them came over it. `None`: it was chosen in the list of them, which is what is under it.
@@ -570,6 +572,52 @@ fn pictures(s: &mut State, now: f64) -> bool {
         .fold(false, |changed, p| changed | s.send(now, Act::Show(p)))
 }
 
+/// The step that is looked at: the first that failed, until another is chosen, or else the last that has a picture.
+pub(crate) fn step(s: &State, steps: &[SavedStep]) -> usize {
+    let last = steps.len().saturating_sub(1);
+    let says = steps.iter().position(|s| s.ok == Some(false));
+    let says = says.or_else(|| steps.iter().rposition(|s| s.picture.is_some()));
+    s.views.step.or(says).unwrap_or(last).min(last)
+}
+
+pub(crate) fn go_to_step(s: &mut State, tx: &mut Tx, n: usize) {
+    s.views.step = Some(n);
+    // Only where the list has a place of its own: in a small window it is under the picture, which would leave.
+    tx.scroll_into_view_in("result-steps", format!("step-{}", n + 1));
+}
+
+/// The arrows on the list of steps. The keyboard goes with the step.
+pub(crate) fn walk_steps(s: &mut State, tx: &mut Tx, ev: &KeyEvent) -> bool {
+    let Some(steps) = steps(s) else { return false };
+    let (at, last) = (step(s, steps), steps.len().saturating_sub(1));
+    let to = match ev.key {
+        Key::Up => at.saturating_sub(1),
+        Key::Down => (at + 1).min(last),
+        Key::Home => 0,
+        Key::End => last,
+        _ => return false,
+    };
+    go_to_step(s, tx, to);
+    tx.focus(format!("step-{}", to + 1), true);
+    true
+}
+
+/// The steps of the result that is open, once they are here.
+fn steps(s: &State) -> Option<&Vec<SavedStep>> {
+    let saved = s.views.saved.as_ref().filter(|_| s.views.page)?;
+    s.model.saved_steps(saved.id)?.shown()
+}
+
+/// Before each frame: when the steps come, the list goes to the one that says most.
+pub(crate) fn settle(s: &mut State, tx: &mut Tx) {
+    if s.views.step.is_none()
+        && let Some(steps) = steps(s)
+    {
+        let at = step(s, steps);
+        go_to_step(s, tx, at);
+    }
+}
+
 /// The project a view is of: its own, or the one of the conversation that opened it.
 pub(crate) fn project_of(s: &State, view: &ViewInfo) -> Option<String> {
     let m = &s.model;
@@ -615,6 +663,7 @@ pub(crate) fn open(s: &mut State, now: f64, open: Option<u16>, saved: Option<Sav
         v.under = None;
     }
     v.results = saved.is_some();
+    v.step = None;
     (v.page, v.open, v.saved, v.fresh) = (true, open, saved, false);
     if let Some(read) = read {
         s.send(now, Act::Again(read));

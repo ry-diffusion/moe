@@ -44,6 +44,8 @@ const LATER: Duration = Duration::from_millis(100);
 struct Copy {
     /// The page can be copied, and it said so.
     shows: bool,
+    /// The same, once it said anything.
+    can: Option<bool>,
     /// Moves when another page is there: its files are others.
     page: u64,
     files: Vec<Message>,
@@ -70,6 +72,7 @@ impl Copy {
         match head & KIND {
             PICTURE => {
                 self.shows = all.get(4) == Some(&0);
+                self.can = Some(self.shows);
                 if !self.shows {
                     (self.whole, self.bytes[0]) = (self.whole + 1, 0);
                     self.changes.clear();
@@ -157,10 +160,24 @@ impl Looking {
     /// Follows the page for this guest from now on, or no longer.
     pub(super) fn copies(&mut self, on: bool) {
         if !on {
-            self.copied = None;
+            // The pictures again, from the newest: the page stays on their screen until it is there.
+            if self.copied.take().is_some() && self.room.is_some() && !self.pictures {
+                (self.pictures, self.seen) = (true, 0);
+                self.views.draw_for(self.no, self.mine());
+            }
         } else if self.copied.is_none() {
             self.copied = self.views.mirror(self.no).map(|of| Copied { of, ..Copied::default() });
         }
+    }
+
+    /// Whether it is a page of a site, which may be copied.
+    pub(super) fn is_a_page(&self) -> bool {
+        lock(&self.views.state).views.iter().any(|v| v.no == self.no && v.own.is_none() && v.design.is_none())
+    }
+
+    /// Whether the page that is there now can be copied. `None`: it did not say yet, or this guest has the pictures.
+    pub(super) fn can_copy(&self) -> Option<bool> {
+        lock(&self.copied.as_ref()?.of.0).can
     }
 
     /// A press on `(x, y)` of the thing `on` of the copy, in parts of its size: the same thing may be elsewhere in the page itself, whose letters
@@ -458,11 +475,16 @@ mod tests {
         page.say(SITE, &[CAN, (FILE | NEW, b"photo"), (CHANGES | NEW, b"second")]);
         assert_eq!(takes(&mut ana, 2), [(FILE | NEW, b"photo".to_vec()), (CHANGES | NEW, b"second".to_vec())]);
 
-        // Each by themselves: nobody has this one. The page is not asked for ever.
+        assert_eq!((ana.is_a_page(), ana.can_copy()), (true, Some(true)));
+
+        // Each by themselves, or the pictures all the same: nobody has this one. The page is not asked for ever.
+        page.did();
         for mut guest in [ana, bia, caio] {
             guest.copies(false);
-            assert!(matches!(guest.copy(), Next::Picture));
+            assert!(matches!(guest.copy(), Next::Picture) && guest.picture().unwrap().is_some());
+            assert_eq!(guest.can_copy(), None);
         }
+        assert_eq!(page.did()[0], "pictures");
         let mirror = || lock(&views.state).views.iter().find(|v| v.no == no).unwrap().mirror.strong_count();
         let until = Instant::now() + Duration::from_secs(5);
         while mirror() > 0 {
