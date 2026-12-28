@@ -123,26 +123,11 @@ impl TargetLocks {
         let mut held = vec![];
         for lock in roots.iter().flat_map(|r| CARGO_LOCKS.map(|n| r.join(n))).filter(|l| l.is_file()) {
             let f = std::fs::File::open(&lock).ok()?;
-            if !try_lock(&f) {
-                return None;
-            }
+            f.try_lock().ok()?;
             held.push(f);
         }
         Some(Self(held))
     }
-}
-
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn try_lock(f: &std::fs::File) -> bool {
-    use std::os::fd::AsRawFd;
-    // SAFETY: flock on a descriptor we own; the lock is dropped with `f`.
-    (unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) == 0
-}
-
-#[cfg(not(unix))]
-fn try_lock(_f: &std::fs::File) -> bool {
-    true
 }
 
 /// Whether a cargo build holds a lock in `dir`.

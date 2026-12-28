@@ -170,14 +170,14 @@ impl Queue {
         ensure_base_of(&self.dir)?;
         std::fs::create_dir_all(&wait)?;
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let name = format!("{}-{nanos:020}-{}-{}", priority.code(), std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst));
+        let card = card.map_or_else(String::new, |c| c.to_string());
+        let name = format!("{}-{nanos:020}-{}-{}-{card}", priority.code(), std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst));
         let path = wait.join(&name);
         // Locked and written under a dot name, which `live_names` skips, then renamed into the line (the lock follows the file). Under its
         // final name from the start, another waiter could probe it before the lock: this enqueue failed, or lost its entry as a dead one.
         let hidden = wait.join(format!(".{name}"));
         let mut file = OpenOptions::new().create(true).truncate(true).read(true).write(true).open(&hidden)?;
-        let card = card.map_or_else(String::new, |c| c.to_string());
-        let ready = lock(&file, true).and_then(|()| writeln!(file, "{}\n{card}", label.replace('\n', " "))).and_then(|()| std::fs::rename(&hidden, &path));
+        let ready = file.try_lock().map_err(std::io::Error::from).and_then(|()| writeln!(file, "{}", label.replace('\n', " "))).and_then(|()| std::fs::rename(&hidden, &path));
         if let Err(e) = ready {
             let _ = std::fs::remove_file(&hidden);
             return Err(e);
@@ -192,10 +192,9 @@ impl Queue {
             .into_iter()
             .enumerate()
             .map(|(i, name)| {
-                let text = std::fs::read_to_string(self.wait_dir().join(&name)).unwrap_or_default();
-                let mut lines = text.lines();
-                let label = lines.next().unwrap_or_default().to_string();
-                let card = lines.next().and_then(|c| c.trim().parse().ok());
+                // shortcut: on Windows nobody else reads a locked file, so a task has no label there; keep it in a second file when a person looks at it.
+                let label = std::fs::read_to_string(self.wait_dir().join(&name)).unwrap_or_default().trim_end().to_string();
+                let card = name.split('-').nth(4).and_then(|c| c.parse().ok());
                 let priority = Priority::from_code(name.split('-').next().and_then(|p| p.parse().ok()).unwrap_or(2));
                 Entry { place: i + 1, priority, label, card }
             })
@@ -233,7 +232,7 @@ impl Queue {
         ensure_base_of(&self.dir)?;
         std::fs::create_dir_all(&self.dir)?;
         let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(self.dir.join(format!("card-{card}")))?;
-        Ok(try_lock(&file).then_some(CardLock { _file: file }))
+        Ok(file.try_lock().is_ok().then_some(CardLock { _file: file }))
     }
 
     /// A slot for a task that already runs, out of the line and over the cap.
@@ -248,7 +247,7 @@ impl Queue {
         for i in 0..cap.max(1) {
             let path = self.dir.join(format!("slot-{i}"));
             let Ok(file) = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path) else { continue };
-            if try_lock(&file) {
+            if file.try_lock().is_ok() {
                 return Some(Slot { file, index: i });
             }
         }
@@ -401,42 +400,11 @@ impl Slot {
     }
 }
 
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn lock(file: &File, exclusive: bool) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let op = if exclusive { libc::LOCK_EX } else { libc::LOCK_SH };
-    // SAFETY: flock on a descriptor owned by `file`.
-    if unsafe { libc::flock(file.as_raw_fd(), op | libc::LOCK_NB) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
-}
-
-#[cfg(unix)]
-fn try_lock(file: &File) -> bool {
-    lock(file, true).is_ok()
-}
-
-/// Whether someone holds the lock on `path` (probed with a separate descriptor, which flock treats as another owner).
-#[cfg(unix)]
+/// Whether someone holds the lock on `path` (probed with a separate descriptor, which is another owner; `flock` on a Unix).
 fn is_locked(path: &Path) -> bool {
     let Ok(file) = File::open(path) else { return false };
     // Our probe gets the lock only when nobody holds it; closing `file` releases it again.
-    lock(&file, false).is_err()
-}
-
-// No flock: the queue keeps its order but cannot see dead waiters or held slots (Windows is not where the overload happened).
-#[cfg(not(unix))]
-fn lock(_: &File, _: bool) -> std::io::Result<()> {
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn try_lock(_: &File) -> bool {
-    true
-}
-
-#[cfg(not(unix))]
-fn is_locked(path: &Path) -> bool {
-    path.exists()
+    file.try_lock_shared().is_err()
 }
 
 // ---- the machine: load, RAM and the job budget --------------------------------------------------------------
