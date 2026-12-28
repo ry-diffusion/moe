@@ -50,7 +50,7 @@ fn a_plugin_is_turned_on_with_the_permissions_the_list_shows() {
 fn a_new_plugin_is_made_from_the_template_and_never_over_another() {
     let mut r = rig("1224-new-plugin", false);
     let made = r.ask(Command::CreatePlugin { name: s("my-plugin") });
-    let dir = data_dir().join("plugins/my-plugin");
+    let dir = data_dir().join("plugins").join("my-plugin");
     assert!(matches!(&made, Ok(Reply::PluginCreated(p)) if p.path == dir.display().to_string()), "{made:?}");
     for file in ["package.json", "plugin.json", "tsconfig.json", "src/index.ts"] {
         assert!(!std::fs::read_to_string(dir.join(file)).unwrap().contains("__NAME__"), "{file}");

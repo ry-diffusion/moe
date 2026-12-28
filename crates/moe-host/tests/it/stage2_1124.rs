@@ -108,7 +108,8 @@ impl Rig {
     }
 
     pub(super) fn path(&self, name: &str) -> String {
-        self.dir.join(name).display().to_string()
+        // Piece by piece: Windows keeps a `/` it is given, and what is listed has none.
+        self.dir.join(name.split('/').collect::<std::path::PathBuf>()).display().to_string()
     }
 
     fn effects(&self) -> Vec<UiEffect> {

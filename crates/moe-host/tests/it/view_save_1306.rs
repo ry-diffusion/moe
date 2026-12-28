@@ -43,7 +43,8 @@ fn view_save_puts_a_view_in_the_chat_and_refuses_who_it_cannot_prove() {
     let project = root.clone();
     h.test_call("project", move |host| host.projects.push(project)).unwrap();
     assert_eq!(save(&h, "view-key", call.clone()).unwrap(), "View saved and shown in the chat: 2 steps.");
-    let e = save(&h, "view-key", json!({"title": "t", "steps": [{"label": "l", "picture": "/etc/hosts"}]})).unwrap_err();
+    let elsewhere = std::env::current_exe().unwrap();
+    let e = save(&h, "view-key", json!({"title": "t", "steps": [{"label": "l", "picture": elsewhere}]})).unwrap_err();
     assert!(e.starts_with("step 1:") && e.contains("outside the session's folder"), "{e}");
     assert!(save(&h, "nobody", call.clone()).is_err());
     let got = items(&h);
