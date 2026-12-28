@@ -122,6 +122,7 @@ const EVERY_WAY: &[&str] = &[
     "view-live",
     "view-share",
     "view-share-out",
+    "view-size",
     "view-shared",
     "view-shared-link",
     "view-shared-turns",
@@ -415,6 +416,11 @@ fn every_state_is_drawn(of: &str) {
         ("view-share", "3", "Compartilhar esta View + share-yes"),
         ("view-share-out", "3", "share-join"),
         (
+            "view-size",
+            "3",
+            "view-size-free + view-ratio-16-9 + view-high-1080",
+        ),
+        (
             "view-shared",
             "3",
             "view-share + view-point-1 + view-point-2",
@@ -523,6 +529,11 @@ fn every_state_is_drawn(of: &str) {
         ("model-menu", "3", "Modelo leve"),
         ("mode-menu", "3", "Planejamento"),
         ("machine-menu", "3", "machine-0 + machine-set"),
+        (
+            "machine-menu-two",
+            "3",
+            "Dona da sessão + machine-1 + Sem ligação agora + Tarefas e compilação + tasks-on-1",
+        ),
         (
             "context",
             "3",
