@@ -9,7 +9,7 @@ use moe_core::tiles::Pane;
 use moe_kit::check::broken;
 use moe_kit::{WINDOW, WINDOW_MIN};
 use moe_proto::client::Link;
-use moe_proto::{Command, Event as HostEvent, ViewGuest, ViewInfo, ViewShare};
+use moe_proto::{Command, Event as HostEvent, ViewGuest, ViewInfo, ViewMode, ViewShare};
 use moe_rune::agent_browser::{self, AgentPage, PageInput};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::artifacts;
@@ -937,6 +937,10 @@ fn a_page_a_program_makes_is_said_once_and_asks_for_the_browser_there() {
     }
 }
 
+fn shares(on: bool, mode: ViewMode) -> Command {
+    Command::ShareView { view: 6, on, mode }
+}
+
 /// Card MOE-1379: nothing is shared before the person said yes to what it means, and it is always on screen that it is.
 #[test]
 fn a_view_is_shared_by_a_link_and_says_who_is_in() {
@@ -968,7 +972,7 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
         press(&mut rt, "view-share");
         assert!(host.wrote().is_empty(), "it only says what it is");
         press(&mut rt, "share-yes");
-        assert_eq!(host.wrote(), [Command::ShareView { view: 6, on: true }]);
+        assert_eq!(host.wrote(), [shares(true, ViewMode::Together)]);
         let guest = |n, name: &str| ViewGuest {
             n,
             name: name.into(),
@@ -978,6 +982,7 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
             link: link.into(),
             until: 1_800_000_000,
             guests: vec![],
+            ..ViewShare::default()
         };
         tells(&mut rt, Some(share.clone()));
         press(&mut rt, "share-copy");
@@ -993,16 +998,42 @@ fn a_view_is_shared_by_a_link_and_says_who_is_in() {
                 .any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)))
         };
         assert!(says(&rt, "Bia") && (says(&rt, "2 pessoas") || says(&rt, "2 vendo")));
+        // Card MOE-1390: how they are in it changes with them there, and while it is presented the turn goes from one to the next.
+        let view = |to| Command::PassTurn { view: 6, to };
+        press(&mut rt, "share-mode-turns");
+        (share.mode, share.turn, share.line) = (ViewMode::Turns, 1, vec![2]);
+        tells(&mut rt, Some(share.clone()));
+        assert!(says(&rt, "Com a vez: Bia. Na fila: Caio."));
+        // In the smallest window what is in it scrolls.
+        let scrolls = |rt: &mut Runtime<State>, by: f32| {
+            rt.wheel(size.0 / 2.0, size.1 / 2.0, by);
+            run(rt, 1.0);
+        };
+        scrolls(&mut rt, -900.0);
+        press(&mut rt, "share-next");
+        press(&mut rt, "share-back");
+        scrolls(&mut rt, 900.0);
+        press(&mut rt, "share-mode-each");
+        (share.mode, share.turn, share.line) = (ViewMode::Each, 0, vec![]);
+        tells(&mut rt, Some(share.clone()));
+        assert!(says(&rt, "servidor de desenvolvimento"));
+        let wrote = host.wrote();
+        assert_eq!(
+            wrote[1..],
+            [
+                shares(true, ViewMode::Turns),
+                view(None),
+                view(Some(0)),
+                shares(true, ViewMode::Each)
+            ]
+        );
         // A device that may only look is not told the link.
         share.link.clear();
         tells(&mut rt, Some(share));
         let copies = |e: &rune::ElementInfo| e.key.as_deref() == Some("share-copy");
         assert!(!rt.elements().iter().any(copies));
         press(&mut rt, "share-end");
-        assert_eq!(
-            host.wrote()[1..],
-            [Command::ShareView { view: 6, on: false }]
-        );
+        assert_eq!(host.wrote()[5..], [shares(false, ViewMode::Together)]);
         tells(&mut rt, None);
         assert!(!says(&rt, "2 pessoas") && !says(&rt, "2 vendo"));
     }

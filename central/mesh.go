@@ -49,7 +49,9 @@ type call struct {
 type pass struct {
 	session, account, machine string
 	guest                     bool
-	stop                      context.CancelCauseFunc
+	// One connection of a guest's browser to the app of a view (`site.go`).
+	site bool
+	stop context.CancelCauseFunc
 }
 
 type mesh struct {
@@ -451,7 +453,7 @@ func (s *Server) to(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	p := &pass{session: who.id, account: who.account, machine: id}
-	c, err := s.call(r, p, map[string]any{"device": who.id, "name": name, "scope": "control"}, func() error {
+	c, err := s.call(r.Context(), p, map[string]any{"device": who.id, "name": name, "scope": "control"}, func() error {
 		// It was taken off while it asked.
 		_, _, err := s.caller(r)
 		return err
@@ -487,7 +489,7 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// A page is told why by the end of its socket: of a refusal before it, it hears nothing.
-	c, err := s.call(r, p, map[string]any{"guest": true}, func() error { return nil })
+	c, err := s.call(r.Context(), p, map[string]any{"guest": true}, func() error { return nil })
 	if err != nil {
 		here.Close(websocket.StatusTryAgainLater, "away")
 		return nil
@@ -506,8 +508,8 @@ type called struct {
 }
 
 // call asks the machine of p to dial back, and tells it for whom. `still` is asked once p can be cut.
-func (s *Server) call(r *http.Request, p *pass, whom map[string]any, still func() error) (*called, error) {
-	ctx, stop := context.WithCancelCause(context.WithoutCancel(r.Context()))
+func (s *Server) call(asked context.Context, p *pass, whom map[string]any, still func() error) (*called, error) {
+	ctx, stop := context.WithCancelCause(context.WithoutCancel(asked))
 	p.stop = stop
 	made := call{p.machine, make(chan *websocket.Conn, 1)}
 	s.mesh.mu.Lock()
@@ -515,9 +517,11 @@ func (s *Server) call(r *http.Request, p *pass, whom map[string]any, still func(
 	open, most := 0, openMost
 	if p.guest {
 		most = guestsMost
+	} else if p.site {
+		most = siteMost
 	}
 	for other := range s.mesh.passes {
-		if other.guest == p.guest && other.account == p.account {
+		if other.guest == p.guest && other.site == p.site && other.account == p.account {
 			open++
 		}
 	}
@@ -552,7 +556,7 @@ func (s *Server) call(r *http.Request, p *pass, whom map[string]any, still func(
 	select {
 	case c.there = <-made.back:
 	case <-time.After(answerIn):
-	case <-r.Context().Done():
+	case <-asked.Done():
 	case <-ctx.Done():
 	}
 	if !told || c.there == nil {

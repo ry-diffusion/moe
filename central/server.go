@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,7 +29,9 @@ type Config struct {
 	// Front is the address of the pages, when something else has them and asks this server for the rest (`site/worker.js`). It proves that it is
 	// that one with FrontKey.
 	Front, FrontKey string
-	File            string
+	// Views is the address of the apps that are shared (`site.go`), which comes here by the same way as Front. Without one, nobody opens them.
+	Views string
+	File  string
 	// Setup opens the first account, which is the owner's, and nothing after it.
 	Setup          string
 	GitHub, Google Keys
@@ -41,6 +44,8 @@ type Server struct {
 	address  string
 	front    string
 	frontKey string
+	views    string
+	sites    sites
 	setup    string
 	db       *sql.DB
 	offered  []*way
@@ -68,6 +73,9 @@ func New(c Config) (*Server, error) {
 		}
 		origins = append(origins, c.Front)
 	}
+	if at, err := url.Parse(c.Views); c.Views != "" && (err != nil || at.Host == "" || at.Scheme+"://"+at.Host != c.Views || c.Front == "") {
+		return nil, errors.New("MOE_APPS is only https:// and a host of its own, and comes by the server of MOE_FRONT")
+	}
 	if len(c.Setup) > 40 {
 		return nil, errors.New("MOE_SETUP is longer than the field it is typed in: 40 letters at most")
 	}
@@ -80,7 +88,7 @@ func New(c Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{
-		address: c.Address, front: c.Front, frontKey: c.FrontKey, setup: letters(c.Setup), db: db, passkeys: passkeys, offered: offered(c),
+		address: c.Address, front: c.Front, frontKey: c.FrontKey, views: c.Views, sites: sites{all: map[string]*site{}}, setup: letters(c.Setup), db: db, passkeys: passkeys, offered: offered(c),
 		now: time.Now, web: &http.Client{Timeout: 10 * time.Second}, wrong: map[string]tries{}, mesh: newMesh(),
 		from: func(r *http.Request) string {
 			host, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -179,6 +187,7 @@ func (s *Server) door(host, web string) http.Handler {
 	on("GET /v1/link/{call}", s.answer)
 	on("GET /v1/to/{path...}", s.to)
 	on("GET /v1/view/{id}", s.view)
+	on("GET /api/views", s.whereSites)
 
 	in := func(pattern string, h func(http.ResponseWriter, *http.Request, session) error) {
 		on(pattern, func(w http.ResponseWriter, r *http.Request) error {
@@ -252,12 +261,20 @@ func (s *Server) door(host, web string) http.Handler {
 		if r.URL.Path == "/health" {
 			return
 		}
+		// Before everything that is of the accounts: what is there is somebody's app.
+		if s.views != "" && r.Header.Get("X-Moe-View") != "" && s.fronted(r) {
+			s.atSite(w, r)
+			return
+		}
 		if r.Host != host {
 			http.NotFound(w, r)
 			return
 		}
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		if s.views != "" && strings.HasPrefix(r.URL.Path, "/v/") {
+			h.Set("Content-Security-Policy", h.Get("Content-Security-Policy")+"; frame-src "+s.views)
+		}
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")

@@ -7,7 +7,8 @@ use moe_proto::{
     PluginBadge, PluginBand, PluginBlock, PluginButton, PluginButtonStyle, PluginChip, PluginColor,
     PluginEffect, PluginFact, PluginNotice, PluginRow, PluginSection, PluginStat, PluginUi,
     PluginView, PluginViewInfo, ProcessEnded, ProcessUse, ProtoError, Reason, Reply, SideChat,
-    ViewDriver, ViewGuest, ViewInfo, ViewKind, ViewShare, ViewsReply, WorktreeInfo, WorktreeSize,
+    ViewDriver, ViewGuest, ViewInfo, ViewKind, ViewMode, ViewShare, ViewsReply, WorktreeInfo,
+    WorktreeSize,
 };
 
 use super::{PROJECTS, ago};
@@ -371,6 +372,7 @@ fn shared() -> ViewInfo {
             link: "https://moe.example.com/v/#m4c.ExemploDeChaveSemLugarParaQuebrar".into(),
             until: 1_800_000_000,
             guests: vec![guest(1, "Bia"), guest(2, "Caio")],
+            ..ViewShare::default()
         }),
         ..ViewInfo::default()
     }
@@ -382,6 +384,15 @@ pub fn shares(s: &mut State, then: fn(&mut State, f64)) {
     host.with(|h| h.beside.more.push(shared()));
     super::scene_on(s, &host, true);
     s.once_listed = Some(then);
+}
+
+/// It is presented by one of them, and the other waits for a turn.
+pub fn presents(s: &mut State) {
+    points(s);
+    let mut all = s.views.list.iter_mut().filter_map(|v| v.shared.as_mut());
+    if let Some(on) = all.next() {
+        (on.mode, on.turn, on.line) = (ViewMode::Turns, 1, vec![2]);
+    }
 }
 
 /// It is on screen, and they point at something.
@@ -635,6 +646,7 @@ pub(super) fn is_write(cmd: &Command) -> bool {
             | Command::PressAgentBand { .. }
             | Command::SendSideChat { .. }
             | Command::ShareView { .. }
+            | Command::PassTurn { .. }
     )
 }
 

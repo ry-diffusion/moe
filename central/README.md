@@ -17,6 +17,7 @@ MOE_ADDRESS=http://localhost:8787 MOE_SETUP=ANYTHINGYOULIKE go run .
 | `GOOGLE_ID`, `GOOGLE_SECRET` | The same at Google, with `<address>/back/google`. |
 | `MOE_DATA` | The folder of the store. On Railway it is the volume, and it does not start without one. |
 | `MOE_FRONT`, `MOE_FRONT_KEY` | The address of the pages when they are somewhere else, and the key its server says who it is with. Then this one only answers, and leads whoever opens it there. |
+| `MOE_APPS` | The address where a guest opens the app that is shared, when each has a screen of their own. It comes by the server of `MOE_FRONT`, and has nothing else in it: it is code of somebody else. Without it that way to share does not open. |
 | `MOE_WEB` | The folder with the page of Moe, served at `/app`. `web` when it is not said. |
 | `PORT` | 8787 when it is not said. |
 

@@ -37,6 +37,7 @@ impl Server {
         let program = std::env::var("MOE_CENTRAL_BIN").expect("MOE_CENTRAL_BIN");
         let mut run = Program::new(program);
         run.env("MOE_ADDRESS", self.address()).env("PORT", self.inside.unwrap_or(self.port).to_string()).env("MOE_DATA", self.dir.path()).env("MOE_SETUP", "UNUSED");
+        // `MOE_FRONT`, its key and `MOE_APPS` are of whoever runs it by hand.
         self.runs = Some(run.spawn().unwrap());
         until("the central server is up", || self.says("GET", "/health").contains("200 OK"));
     }
@@ -307,7 +308,7 @@ fn central_1379_a_guest_sees_and_touches_the_view_of_their_link() {
     let app = std::sync::Arc::new(App::default());
     let no = views.show(ViewKind::App, app.clone(), "Loja".into(), Size { width: 390, height: 844, scale: 1.0 }, None);
     server.takes(&desk);
-    let share = |on: bool| views.command(&Command::ShareView { view: no, on }, moe_daemon::policy::Scope::Control).unwrap();
+    let share = |on: bool| views.command(&Command::ShareView { view: no, on, mode: Default::default() }, moe_daemon::policy::Scope::Control).unwrap();
     until("there is a way to it", || share(true).is_ok());
     let link = views.list()[0].shared.clone().unwrap().link;
 
@@ -377,14 +378,40 @@ fn central_1379_stays_for_a_look() {
     server.start();
     server.person();
     let desk = Moe::new_in(server.dir.path().join("a"), "/desk");
-    let views = Views::new(Box::new(NoEngine));
-    desk.remote.set_views(views.clone());
     let app = std::sync::Arc::new(Moves(std::fs::read(var("MOE_PICTURE")).unwrap(), Instant::now()));
-    let no = views.show(ViewKind::App, app, "Loja".into(), Size { width: 1280, height: 800, scale: 2.0 }, None);
+    struct Has(std::sync::Arc<Moves>);
+    impl Source for Has {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn start(&self) -> Result<std::sync::Arc<dyn Engine>, String> {
+            Ok(self.0.clone())
+        }
+    }
+    let views = Views::new(Box::new(Has(app.clone())));
+    desk.remote.set_views(views.clone());
+    // With `MOE_APP`, a program that is on here, each one opens that by themselves; with `MOE_TURNS` it is presented.
+    let program = std::env::var("MOE_APP").ok();
+    let no = match &program {
+        Some(at) => views.open(at, None, None).unwrap(),
+        None => views.show(ViewKind::App, app, "Loja".into(), Size { width: 1280, height: 800, scale: 2.0 }, None),
+    };
+    let mode = match (&program, std::env::var("MOE_TURNS")) {
+        (_, Ok(_)) => moe_proto::ViewMode::Turns,
+        (Some(_), _) => moe_proto::ViewMode::Each,
+        _ => moe_proto::ViewMode::Together,
+    };
     server.takes(&desk);
-    let share = || views.command(&Command::ShareView { view: no, on: true }, moe_daemon::policy::Scope::Control).unwrap();
+    let share = || views.command(&Command::ShareView { view: no, on: true, mode }, moe_daemon::policy::Scope::Control).unwrap();
     until("there is a way to it", || share().is_ok());
     std::fs::write(var("MOE_LINK"), views.list()[0].shared.clone().unwrap().link).unwrap();
-    std::thread::sleep(Duration::from_secs(var("MOE_STAY").parse().unwrap()));
+    let end = Instant::now() + Duration::from_secs(var("MOE_STAY").parse().unwrap());
+    while Instant::now() < end {
+        std::thread::sleep(Duration::from_secs(2));
+        // The person hands the first turn on, two seconds after somebody asked for it.
+        if views.list()[0].shared.as_ref().is_some_and(|s| s.turn == 0 && !s.line.is_empty()) {
+            let _ = views.command(&Command::PassTurn { view: no, to: None }, moe_daemon::policy::Scope::Control);
+        }
+    }
     println!("{:?}", desk.remote.auth().audit_lines(100).into_iter().filter(|r| r.kind == "view_guest").map(|r| r.target).collect::<Vec<_>>());
 }

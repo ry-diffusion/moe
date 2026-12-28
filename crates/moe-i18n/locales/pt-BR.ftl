@@ -3358,3 +3358,17 @@ edit-undo = Desfazer
 edit-redo = Refazer
 edit-open-link = Abrir link
 edit-copy-link = Copiar link
+
+# Como os outros ficam numa View compartilhada (MOE-1390).
+share-mode = Como eles ficam nela
+share-together = Juntos
+share-together-about = Todos veem a mesma tela e todos mexem.
+share-turns = Apresentação
+share-turns-about = Todos veem a mesma tela, e só quem está com a vez mexe. Os outros pedem a vez e entram na fila.
+share-each = Cada um na sua
+share-each-about = O app abre no navegador de cada pessoa, com a navegação e o login dela. Quem tem o link alcança tudo desse servidor de desenvolvimento.
+share-you = você
+share-turn = Com a vez: { $name }.
+share-line = Na fila: { $names }.
+share-next = Passar para { $name }
+share-back = Pegar a vez

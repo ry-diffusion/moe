@@ -5,14 +5,16 @@
 //! no command they could send: no list, no conversation, no terminal, no address.
 
 use std::collections::BTreeMap;
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use moe_engine::wire::{Input, PICTURE_HEADER, Size, Viewer, WHO, Who};
-use moe_proto::{ViewGuest, ViewShare};
-use serde::Deserialize;
+use moe_proto::{ViewGuest, ViewMode, ViewShare};
+use serde::{Deserialize, Serialize};
 use tungstenite::Message;
 use tungstenite::protocol::frame::coding::CloseCode;
 
@@ -43,12 +45,23 @@ pub(super) struct Share {
     last: Option<u64>,
     /// And it was a guest: where the page goes from there is no choice of the person's.
     guests_turn: bool,
+    mode: ViewMode,
+    /// While it is presented: who touches it, and who waits to. 0 is the person.
+    turn: u8,
+    line: Vec<u8>,
 }
 
 struct Guest {
     n: u8,
     id: u64,
     name: String,
+    /// What their browser shows to be let to the app itself ([`serve_site`]).
+    pass: String,
+}
+
+fn secret() -> Result<String, String> {
+    let secret = crate::secret::random_bytes::<24>().map_err(|e| e.to_string())?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret))
 }
 
 /// `scheme://host:port` of an address.
@@ -56,6 +69,17 @@ fn site(url: &str) -> &str {
     let from = url.find("://").map_or(0, |at| at + 3);
     let end = url[from..].find(['/', '?', '#']).map_or(url.len(), |at| from + at);
     &url[..end]
+}
+
+/// The host and the port of a site that is a program of this very computer: another one is for who comes to open by themselves.
+fn program(site: &str) -> Option<(&str, u16)> {
+    let at = site.strip_prefix("http://")?;
+    let (host, port) = match at.rsplit_once(':') {
+        Some((host, port)) if !port.ends_with(']') => (host, port.parse().ok()?),
+        _ => (at, 80),
+    };
+    let here = ["localhost", "127.0.0.1", "[::1]"].contains(&host) || host.ends_with(".localhost");
+    here.then_some((host, port))
 }
 
 /// A name as it is shown to the others: one line, and short.
@@ -72,7 +96,8 @@ impl Share {
     pub(super) fn info(&self) -> Option<ViewShare> {
         let until = self.until.duration_since(UNIX_EPOCH).ok()?.as_secs();
         let guests = self.guests.iter().map(|g| ViewGuest { n: g.n, name: g.name.clone() }).collect();
-        self.good().then(|| ViewShare { link: self.link.clone(), until: i64::try_from(until).unwrap_or(i64::MAX), guests })
+        let until = i64::try_from(until).unwrap_or(i64::MAX);
+        self.good().then(|| ViewShare { link: self.link.clone(), until, guests, mode: self.mode, turn: self.turn, line: self.line.clone() })
     }
 
     pub(super) fn has(&self, url: &str) -> bool {
@@ -91,6 +116,39 @@ impl Share {
         self.guests_turn = false;
     }
 
+    /// Everybody stays, and is in it another way from now on.
+    fn becomes(&mut self, mode: ViewMode) {
+        if self.mode != mode {
+            (self.mode, self.turn, self.held, self.last) = (mode, 0, None, None);
+            self.line.clear();
+            self.version += 1;
+        }
+    }
+
+    /// The turn goes to `n`, or to the next in line, or back to the person when nobody waits.
+    fn turns_to(&mut self, n: Option<u8>) {
+        let n = n.or(self.line.first().copied()).unwrap_or(0);
+        if self.mode == ViewMode::Turns && (n == 0 || self.guests.iter().any(|g| g.n == n)) {
+            self.line.retain(|other| *other != n);
+            (self.turn, self.held, self.last) = (n, None, None);
+            self.version += 1;
+        }
+    }
+
+    /// Guest `n` waits for a turn, or no longer does: who has it hands it on.
+    fn wants(&mut self, n: u8, wants: bool) {
+        if self.mode != ViewMode::Turns {
+        } else if !wants && self.turn == n {
+            self.turns_to(None);
+        } else if wants && self.turn != n && !self.line.contains(&n) {
+            self.line.push(n);
+            self.version += 1;
+        } else if !wants && self.line.contains(&n) {
+            self.line.retain(|other| *other != n);
+            self.version += 1;
+        }
+    }
+
     /// Whether what viewer `id` does goes to the page; where they point is told to the others either way.
     pub(super) fn lets(&mut self, id: u64, guest: Option<u8>, input: &Input, size: Size) -> bool {
         let inside = |x: f32, y: f32| (0.0..=size.width as f32).contains(&x) && (0.0..=size.height as f32).contains(&y);
@@ -107,6 +165,10 @@ impl Share {
             && self.points.insert(guest.unwrap_or(0), (*x, *y)) != Some((*x, *y))
         {
             self.version += 1;
+        }
+        // Who watches only points. The person's own hand is on their own computer, whoever presents.
+        if guest.is_some_and(|n| self.mode == ViewMode::Each || (self.mode == ViewMode::Turns && self.turn != n)) {
+            return false;
         }
         let others = self.held.is_some_and(|(by, since)| by != id && since.elapsed() < HELD);
         let lets = match input {
@@ -132,6 +194,9 @@ impl Share {
         }
         let had = self.guests.len();
         self.guests.retain(|g| g.id != id);
+        if let Some(n) = guest.filter(|_| self.guests.len() != had) {
+            self.wants(n, false);
+        }
         self.version += u64::from(self.guests.len() != had);
         self.guests.len() != had
     }
@@ -203,16 +268,18 @@ impl Views {
         }
     }
 
-    pub(super) fn share(&self, no: u16, on: bool) -> Result<(), String> {
+    pub(super) fn share(&self, no: u16, on: bool, mode: ViewMode) -> Result<(), String> {
         let door = lock(&self.door).clone().unwrap_or_default();
         let mut state = lock(&self.state);
         let view = state.views.iter_mut().find(|v| v.no == no).ok_or("there is no such view")?;
+        let home = view.own.is_none().then(|| (site(&view.url).to_string(), view.url.clone()));
+        if on && mode == ViewMode::Each && home.as_ref().and_then(|(site, _)| program(site)).is_none() {
+            return Err("only an app that runs on this computer opens in the browser of each one".into());
+        }
         if !on {
             view.share = None;
         } else if view.share.as_ref().is_none_or(|s| !s.good()) {
-            let secret = crate::secret::random_bytes::<24>().map_err(|e| e.to_string())?;
-            let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret);
-            let home = view.own.is_none().then(|| (site(&view.url).to_string(), view.url.clone()));
+            let key = secret()?;
             view.share = Some(Share {
                 link: format!("{door}{key}"),
                 key,
@@ -224,11 +291,35 @@ impl Views {
                 held: None,
                 last: None,
                 guests_turn: false,
+                mode,
+                turn: 0,
+                line: Vec::new(),
             });
+        } else if let Some(share) = &mut view.share {
+            share.becomes(mode);
         }
         drop(state);
         self.changed();
         Ok(())
+    }
+
+    /// The person says whose turn it is.
+    pub(super) fn pass_turn(&self, no: u16, to: Option<u8>) -> Result<(), String> {
+        let mut state = lock(&self.state);
+        let share = state.views.iter_mut().find(|v| v.no == no).and_then(|v| v.share.as_mut());
+        share.ok_or("this view is not shared")?.turns_to(to);
+        drop(state);
+        self.changed();
+        Ok(())
+    }
+
+    /// Where the app is that the guest with this pass opens by themselves, while they may.
+    fn app_of(&self, pass: &str) -> Option<(String, u16)> {
+        let state = lock(&self.state);
+        let mut all = state.views.iter().filter_map(|v| v.share.as_ref());
+        let share = all.find(|s| s.good() && s.mode == ViewMode::Each && !pass.is_empty() && s.guests.iter().any(|g| g.pass == pass))?;
+        let (host, port) = program(&share.home.as_ref()?.0)?;
+        Some((host.to_string(), port))
     }
 
     /// Someone comes in by the link whose key this is.
@@ -244,7 +335,7 @@ impl Views {
         // Their colour goes with it: the lowest that is free.
         let n = (1..=u8::MAX).find(|n| share.guests.iter().all(|g| g.n != *n)).ok_or(FULL)?;
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
-        share.guests.push(Guest { n, id, name });
+        share.guests.push(Guest { n, id, name, pass: secret().map_err(|_| FULL)? });
         share.version += 1;
         view.looking.push((id, None));
         view.used = Instant::now();
@@ -255,7 +346,50 @@ impl Views {
     }
 }
 
+/// What a guest is told of how they are in the view.
+#[derive(Serialize)]
+struct How {
+    mode: ViewMode,
+    turn: u8,
+    line: Vec<u8>,
+    /// How their browser opens the app itself: with this, at that host, and first on that page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app: Option<App>,
+}
+
+#[derive(Serialize)]
+struct App {
+    pass: String,
+    host: String,
+    path: String,
+}
+
 impl Looking {
+    fn how(&self) -> Option<How> {
+        let state = lock(&self.views.state);
+        let share = state.views.iter().find(|v| v.no == self.no)?.share.as_ref()?;
+        let app = share.home.as_ref().filter(|_| share.mode == ViewMode::Each).and_then(|(site, last)| {
+            let pass = share.guests.iter().find(|g| g.id == self.id)?.pass.clone();
+            let path = last.strip_prefix(site.as_str()).filter(|p| p.starts_with('/')).unwrap_or("/");
+            Some(App { pass, host: site.strip_prefix("http://")?.into(), path: path.into() })
+        });
+        Some(How { mode: share.mode, turn: share.turn, line: share.line.clone(), app })
+    }
+
+    /// This guest asks for a turn, or hands on the one they have.
+    fn wants(&self, wants: bool) {
+        let mut state = lock(&self.views.state);
+        let share = state.views.iter_mut().find(|v| v.no == self.no).and_then(|v| v.share.as_mut());
+        let Some((share, n)) = share.zip(self.guest) else { return };
+        let was = share.version;
+        share.wants(n, wants);
+        let news = share.version != was;
+        drop(state);
+        if news {
+            self.views.changed();
+        }
+    }
+
     /// Who else is in the view and where they point, when it is news to this viewer.
     fn others(&mut self) -> Option<(Size, Vec<Who>)> {
         let knew = self.others?;
@@ -297,6 +431,8 @@ enum Said {
     /// A picture is on their screen.
     Got,
     Here,
+    /// Of a view that is presented: they want to be the one who touches it, or no longer.
+    Turn(bool),
 }
 
 const LOOK: Duration = Duration::from_millis(20);
@@ -343,7 +479,7 @@ fn show(ws: &mut Ws, mut guest: Looking, over: &AtomicBool) -> &'static str {
     if ws.send(Message::text(hello.to_string())).is_err() {
         return "gone";
     }
-    let (mut last, mut told, mut coming) = (Instant::now(), Instant::now(), 0_u32);
+    let (mut last, mut told, mut coming, mut alone) = (Instant::now(), Instant::now(), 0_u32, false);
     loop {
         if over.load(Ordering::Acquire) {
             return "away";
@@ -357,6 +493,7 @@ fn show(ws: &mut Ws, mut guest: Looking, over: &AtomicBool) -> &'static str {
                     Ok(Said::Input(input)) => guest.say(Viewer::Input(input), true),
                     Ok(Said::Got) => coming = coming.saturating_sub(1),
                     Ok(Said::Here) => {}
+                    Ok(Said::Turn(wants)) => guest.wants(wants),
                     Err(_) => return "what",
                 }
             }
@@ -368,13 +505,19 @@ fn show(ws: &mut Ws, mut guest: Looking, over: &AtomicBool) -> &'static str {
             && let Some((size, who)) = guest.others()
         {
             told = Instant::now();
-            let said = serde_json::json!({ "who": who, "size": [size.width, size.height] });
+            let how = guest.how();
+            let each = how.as_ref().is_some_and(|h| h.mode == ViewMode::Each);
+            // Back from their own screen they have none of this one.
+            if std::mem::replace(&mut alone, each) && !each {
+                guest.seen = 0;
+            }
+            let said = serde_json::json!({ "who": who, "size": [size.width, size.height], "how": how });
             if ws.send(Message::text(said.to_string())).is_err() {
                 return "gone";
             }
         }
         // Asked also while enough are on their way: this is what says that the share is over.
-        if coming >= COMING {
+        if coming >= COMING || alone {
             if !lock(&guest.views.state).views.iter().any(|v| v.no == guest.no && v.share.as_ref().is_some_and(|s| s.has_in(guest.id))) {
                 return ENDED;
             }
@@ -390,6 +533,63 @@ fn show(ws: &mut Ws, mut guest: Looking, over: &AtomicBool) -> &'static str {
                 }
             }
             Ok(None) => {}
+        }
+    }
+}
+
+// ---- the app itself ----------------------------------------------------------------------------------------------------------
+
+/// What goes over at once.
+const PIECE: usize = 64 * 1024;
+const CONNECT_WITHIN: Duration = Duration::from_secs(5);
+/// While something goes on, and when nothing does.
+const SOON: Duration = Duration::from_millis(1);
+const LATER: Duration = Duration::from_millis(15);
+/// Asked this often whether they may still.
+const STILL: Duration = Duration::from_millis(500);
+
+/// One connection of a guest's browser to the app of a view where each has their own screen: bytes, both ways, to that program of this computer
+/// and to no other. The central server speaks HTTP over it (`central/site.go`).
+pub(crate) fn serve_site(mut ws: Ws, views: &Views, pass: &str, over: &AtomicBool) {
+    let Some((host, port)) = views.app_of(pass) else { return net::close(&mut ws, CloseCode::Policy, ENDED) };
+    // A program may listen in only one of the two worlds, whatever it calls itself.
+    let at = [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((Ipv6Addr::LOCALHOST, port))];
+    let Some(mut app) = at.iter().find_map(|at| TcpStream::connect_timeout(at, CONNECT_WITHIN).ok()) else {
+        tracing::info!(%host, port, "the app of a view does not answer");
+        return net::close(&mut ws, CloseCode::Policy, "nobody");
+    };
+    let _ = (app.set_nodelay(true), app.set_write_timeout(Some(STALL)), app.set_read_timeout(Some(SOON)));
+    let _ = ws.get_ref().set_write_timeout(Some(STALL));
+    let (mut piece, mut asked, mut busy) = (vec![0; PIECE], Instant::now(), true);
+    loop {
+        if over.load(Ordering::Acquire) || (asked.elapsed() > STILL && views.app_of(pass).is_none()) {
+            return net::close(&mut ws, CloseCode::Policy, ENDED);
+        }
+        if asked.elapsed() > STILL {
+            asked = Instant::now();
+        }
+        let _ = ws.get_ref().set_read_timeout(Some(if busy { SOON } else { LATER }));
+        busy = false;
+        match heard(&mut ws) {
+            Err(()) | Ok(Some(Message::Close(_))) => return,
+            Ok(Some(Message::Binary(bytes))) => {
+                busy = true;
+                if app.write_all(&bytes).is_err() {
+                    return net::close(&mut ws, CloseCode::Normal, "");
+                }
+            }
+            Ok(_) => {}
+        }
+        match app.read(&mut piece) {
+            Ok(0) => return net::close(&mut ws, CloseCode::Normal, ""),
+            Ok(n) => {
+                busy = true;
+                if ws.send(Message::binary(piece[..n].to_vec())).is_err() {
+                    return;
+                }
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+            Err(_) => return net::close(&mut ws, CloseCode::Normal, ""),
         }
     }
 }
@@ -473,7 +673,7 @@ mod tests {
         let pages = Arc::new(Pages::default());
         let views = Views::new(Box::new(One(pages.clone())));
         let no = views.open(&format!("{SITE}/cart?of=ana"), None, None).unwrap();
-        let share = Command::ShareView { view: no, on: true };
+        let share = Command::ShareView { view: no, on: true, mode: ViewMode::Together };
         let refused = views.command(&share, Scope::Control).unwrap().unwrap_err();
         assert_eq!((refused.code, refused.reason), (ErrorCode::NotAvailable, Some(moe_proto::Reason::NoAccount)));
         views.set_door(Some("https://moe.example/v/#mac.".into()));
@@ -605,7 +805,7 @@ mod tests {
         let seen = seen.views[0].shared.clone().unwrap();
         assert_eq!((seen.link.as_str(), seen.guests.len()), ("", GUESTS));
         // Asked again it is the same one.
-        views.share(no, true).unwrap();
+        views.share(no, true, ViewMode::Together).unwrap();
         assert!(views.enter(&key, "x").err() == Some(FULL) && info(&views).shared.unwrap().link.ends_with(&key));
 
         lock(&views.state).views[0].share.as_mut().unwrap().until = SystemTime::now();
@@ -614,9 +814,9 @@ mod tests {
         assert!(lock(&views.state).views[0].share.is_none());
         all.clear();
 
-        for ends in [&(|| views.share(no, false).unwrap()) as &dyn Fn(), &|| views.set_door(None)] {
+        for ends in [&(|| views.share(no, false, ViewMode::Together).unwrap()) as &dyn Fn(), &|| views.set_door(None)] {
             views.set_door(Some("https://moe.example/v/#mac.".into()));
-            views.share(no, true).unwrap();
+            views.share(no, true, ViewMode::Together).unwrap();
             let link = info(&views).shared.unwrap().link;
             let mut ana = views.enter(link.rsplit('.').next().unwrap(), "Ana").ok().unwrap();
             ends();
@@ -624,12 +824,115 @@ mod tests {
         }
     }
 
+    /// Card MOE-1390: one touches, and the others wait for a turn; whoever has it hands it on, and one who leaves does too.
+    #[test]
+    fn while_it_is_presented_only_who_has_the_turn_touches_it() {
+        let (pages, views, no, key) = shared();
+        let mut all: Vec<_> = ["Ana", "Bia", "Caio"].map(|n| views.enter(&key, n).ok().unwrap()).into();
+        views.share(no, true, ViewMode::Turns).unwrap();
+        let state = |views: &Views| info(views).shared.map(|s| (s.turn, s.line, s.guests.len())).unwrap();
+        let press = |look: &mut Looking| {
+            let (moves, down, up) = at(1.0, 1.0);
+            for said in [moves, down, up] {
+                look.say(said, true);
+            }
+            !pages.did().is_empty()
+        };
+        assert_eq!(state(&views), (0, vec![], 3), "who was in stays, and the person has it");
+        assert!(!press(&mut all[0]) && press(&mut views.look(no).unwrap()));
+        for n in [1, 0, 1, 2] {
+            all[n].wants(true);
+        }
+        assert_eq!(state(&views), (0, vec![2, 1, 3], 3), "each once, in the order they asked");
+        views.pass_turn(no, None).unwrap();
+        assert_eq!(state(&views), (2, vec![1, 3], 3));
+        assert!(press(&mut all[1]) && !press(&mut all[0]) && press(&mut views.look(no).unwrap()));
+        all[0].wants(false);
+        assert_eq!(state(&views), (2, vec![3], 3), "out of the line");
+        all[1].wants(false);
+        assert_eq!(state(&views), (3, vec![], 3), "handed on");
+        drop(all.pop());
+        assert_eq!(state(&views), (0, vec![], 2), "nobody waits: it is the person's again");
+        views.pass_turn(no, Some(1)).unwrap();
+        views.pass_turn(no, Some(9)).unwrap();
+        assert!(state(&views).0 == 1 && press(&mut all[0]));
+        views.pass_turn(no, Some(0)).unwrap();
+        assert!(!press(&mut all[0]));
+        views.share(no, true, ViewMode::Together).unwrap();
+        assert!(press(&mut all[0]) && press(&mut all[1]) && info(&views).shared.unwrap().link.ends_with(&key));
+        assert!(views.pass_turn(no + 1, None).is_err());
+    }
+
+    #[test]
+    fn each_opens_the_app_itself_only_while_they_may_and_only_that_program() {
+        let app = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = app.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut one in app.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut said = [0; 64];
+                    while let Ok(n @ 1..) = one.read(&mut said) {
+                        let _ = one.write_all(&said[..n]);
+                    }
+                });
+            }
+        });
+        let pages = Arc::new(Pages::default());
+        let views = Views::new(Box::new(One(pages)));
+        let no = views.open(&format!("http://localhost:{port}/cart?of=ana"), None, None).unwrap();
+        views.set_door(Some("https://moe.example/v/#mac.".into()));
+        views.share(no, true, ViewMode::Each).unwrap();
+        let link = info(&views).shared.unwrap().link;
+        let mut ana = views.enter(link.rsplit('.').next().unwrap(), "Ana").ok().unwrap();
+        let how = |look: &Looking| look.how().unwrap().app;
+        let app = how(&ana).unwrap();
+        assert_eq!((app.host.as_str(), app.path.as_str(), app.pass.len()), (format!("localhost:{port}").as_str(), "/cart?of=ana", 32));
+        ana.say(at(1.0, 1.0).1, true);
+
+        // Both ends of a line of the central server.
+        let through = |views: &Arc<Views>, pass: &str| {
+            let near = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let far = TcpStream::connect(near.local_addr().unwrap()).unwrap();
+            far.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let (here, _) = near.accept().unwrap();
+            let (views, pass) = (views.clone(), pass.to_string());
+            std::thread::spawn(move || {
+                let ws = Ws::from_raw_socket(moe_host::local::Stream::Tcp(here), tungstenite::protocol::Role::Server, None);
+                serve_site(ws, &views, &pass, &AtomicBool::new(false));
+            });
+            tungstenite::WebSocket::from_raw_socket(far, tungstenite::protocol::Role::Client, None)
+        };
+        let closed = |ws: &mut tungstenite::WebSocket<TcpStream>| match ws.read() {
+            Ok(Message::Close(Some(why))) => why.reason.to_string(),
+            other => panic!("{other:?}"),
+        };
+        let mut line = through(&views, &app.pass);
+        line.send(Message::binary(b"GET / HTTP/1.1".to_vec())).unwrap();
+        assert_eq!(line.read().unwrap().into_data(), &b"GET / HTTP/1.1"[..]);
+        assert_eq!(closed(&mut through(&views, "")), ENDED);
+        assert_eq!(closed(&mut through(&views, &app.pass[1..])), ENDED);
+        // Another way to be in it, or the end of theirs, ends what is open too.
+        views.share(no, true, ViewMode::Turns).unwrap();
+        assert!(how(&ana).is_none());
+        assert_eq!(closed(&mut line), ENDED);
+        views.share(no, true, ViewMode::Each).unwrap();
+        let mut line = through(&views, &app.pass);
+        drop(ana);
+        assert_eq!(closed(&mut line), ENDED);
+
+        for (url, may) in [("http://127.0.0.1:3000/", true), ("http://[::1]/", true), ("http://loja.localhost:4000/", true), ("http://localhost.example.com/", false), ("http://192.168.0.7:3000/", false), ("https://example.com/", false)] {
+            assert_eq!(program(site(url)).is_some(), may, "{url}");
+        }
+        let far = views.open("https://localhost:3000/", None, None).unwrap();
+        assert!(views.share(far, true, ViewMode::Each).is_err() && views.share(far, true, ViewMode::Turns).is_ok());
+    }
+
     /// An app that draws itself has no address, so nothing takes a guest out of it.
     #[test]
     fn an_app_is_shared_too() {
         let (pages, views, _, _) = shared();
         let no = views.show(ViewKind::App, pages, "App".into(), super::super::SIZE, None);
-        views.share(no, true).unwrap();
+        views.share(no, true, ViewMode::Together).unwrap();
         let link = views.list()[1].shared.clone().unwrap().link;
         let mut ana = views.enter(link.rsplit('.').next().unwrap(), "Ana").ok().unwrap();
         ana.say(ROOM, true);

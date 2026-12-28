@@ -799,6 +799,38 @@ pub struct ViewShare {
     pub until: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guests: Vec<ViewGuest>,
+    #[serde(default, skip_serializing_if = "ViewMode::is_together")]
+    pub mode: ViewMode,
+    /// While it is presented: whose turn it is, 0 for the person whose view it is, and who waits for one, the first first.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub turn: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub line: Vec<u8>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // for serde
+fn is_zero(n: &u8) -> bool {
+    *n == 0
+}
+
+/// How the ones who came by the link of a view are in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewMode {
+    /// All see one screen, and all touch it.
+    #[default]
+    Together,
+    /// All see one screen, and who has the turn touches it.
+    Turns,
+    /// Each opens the app itself, in their own browser, and goes where they want in it.
+    Each,
+}
+
+impl ViewMode {
+    #[allow(clippy::trivially_copy_pass_by_ref)] // for serde
+    pub fn is_together(&self) -> bool {
+        *self == Self::Together
+    }
 }
 
 /// Someone who came in by the link.

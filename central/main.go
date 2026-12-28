@@ -31,6 +31,7 @@ func main() {
 	s, err := New(Config{
 		Address: env("MOE_ADDRESS"),
 		Front:   env("MOE_FRONT"), FrontKey: env("MOE_FRONT_KEY"),
+		Views:  env("MOE_APPS"),
 		File:   filepath.Join(data, "central.db"),
 		Setup:  env("MOE_SETUP"),
 		GitHub: Keys{env("GITHUB_ID"), env("GITHUB_SECRET")},

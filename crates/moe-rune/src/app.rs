@@ -1698,6 +1698,12 @@ pub fn app(state: State) -> App<State> {
                     s.surface = Some(Surface::Share);
                 });
             }),
+            ("view-shared-turns", |s| {
+                fixture::beside::shares(s, |s, _| {
+                    fixture::beside::presents(s);
+                    s.surface = Some(Surface::Share);
+                });
+            }),
             ("view-needs", |s| {
                 fixture::beside::serves(s, |s, _| {
                     (s.views.page, s.views.open) = (true, Some(6));

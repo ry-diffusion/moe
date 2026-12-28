@@ -3352,3 +3352,17 @@ edit-undo = Undo
 edit-redo = Redo
 edit-open-link = Open link
 edit-copy-link = Copy link
+
+# How the others are in a shared view (MOE-1390).
+share-mode = How they are in it
+share-together = Together
+share-together-about = Everybody sees the same screen and everybody touches it.
+share-turns = Presentation
+share-turns-about = Everybody sees the same screen, and only who has the turn touches it. The others ask for a turn and wait in line.
+share-each = Each on their own
+share-each-about = The app opens in the browser of each person, with their own way through it and their own sign-in. Whoever has the link reaches everything of that development server.
+share-you = you
+share-turn = Has the turn: { $name }.
+share-line = In line: { $names }.
+share-next = Pass to { $name }
+share-back = Take the turn

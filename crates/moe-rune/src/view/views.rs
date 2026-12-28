@@ -8,8 +8,12 @@ use moe_kit::controls::tabs;
 use moe_kit::dialog::dialog;
 use moe_kit::icons;
 use moe_kit::nav::tight;
+use moe_kit::settings::{ends, segments};
 use moe_kit::{BAR_PROJECT_W, SP_2, SP_3, TOUCH_SLOP, Width, bar_h, width};
-use moe_proto::{Command, Reason, SavedView, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewShape};
+use moe_proto::{
+    Command, Reason, SavedView, ViewAct, ViewDriver, ViewInfo, ViewKind, ViewMode, ViewShape,
+    ViewShare,
+};
 use rune::{El, Key, Phase, PointerKind, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
@@ -165,7 +169,7 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
     let shut = |s: &mut State| crate::board::shut(s);
     let busy = s.views.shares.is_some();
     let no_account = s.views.no_link.as_ref().map(|e| e.reason) == Some(Some(Reason::NoAccount));
-    let ends = |key: &str, name: &str, look: ButtonVariant, press: fn(&mut State, &mut Tx)| {
+    let closes = |key: &str, name: &str, look: ButtonVariant, press: fn(&mut State, &mut Tx)| {
         let b = Button::new(i.t(name)).variant(look).disabled(busy);
         button(k, key, b.on_press(press)).press_on_return()
     };
@@ -181,9 +185,11 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
                 } else {
                     look::guests(k, who)
                 };
+                let each = view.is_some_and(act::runs_there);
+                let ways = ways(s, k, on, each, busy);
                 let shown = link.clone().map(|l| look::address(k, l));
                 let end = Button::new(i.t("share-end")).disabled(busy);
-                let end = end.on_press(|s: &mut State, _: &mut Tx| act::share(s, false));
+                let end = end.on_press(|s: &mut State, _: &mut Tx| act::share(s, None));
                 let copy = link.map(|link| {
                     let copy = Button::new(i.t("share-copy")).variant(ButtonVariant::Submit);
                     let copy =
@@ -193,12 +199,12 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
                 let foot = vec![danger(k, "share-end", end)];
                 (
                     i.ta("share-until", &[("at", at.into())]),
-                    shown.into_iter().chain([here]).collect(),
+                    shown.into_iter().chain(ways).chain([here]).collect(),
                     foot.into_iter().chain(copy).collect(),
                 )
             }
             (None, Some(_)) if no_account => {
-                let join = ends(
+                let join = closes(
                     "share-join",
                     "act-account-join",
                     ButtonVariant::Submit,
@@ -213,8 +219,8 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
                 (i.t("share-no-account"), Vec::new(), foot)
             }
             (None, why) => {
-                let yes = ends("share-yes", "share-yes", ButtonVariant::Submit, |s, _| {
-                    act::share(s, true);
+                let yes = closes("share-yes", "share-yes", ButtonVariant::Submit, |s, _| {
+                    act::share(s, Some(ViewMode::Together));
                 });
                 let why = why.as_ref().map(|e| look::hint(k, e.message.clone()));
                 (i.t("share-why"), why.into_iter().collect(), vec![no, yes])
@@ -225,6 +231,7 @@ pub(super) fn sharing(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
             d
         } else {
             d.body_padded(true)
+                .body_scrollable(true)
                 .child(col().w_full().gap(SP_3).children(inside))
         };
         d.description(said)
@@ -255,6 +262,60 @@ fn others(s: &State, k: &Kit, no: u16) -> Vec<El> {
 /// The window's bar has room for the name alone.
 fn narrow(k: &Kit) -> bool {
     width(k) == Width::Compact || tight(k)
+}
+
+/// How the others are in it, and whose turn it is while it is presented (card MOE-1390).
+fn ways(s: &State, k: &Kit, on: &ViewShare, each: bool, busy: bool) -> Vec<El> {
+    let i = &s.i18n;
+    let all = [
+        (ViewMode::Together, "together"),
+        (ViewMode::Turns, "turns"),
+        (ViewMode::Each, "each"),
+    ];
+    // Only a program of that computer can be opened by each one: a page of the network is theirs already.
+    let all = all
+        .into_iter()
+        .filter(|(m, _)| each || *m != ViewMode::Each);
+    let (modes, names): (Vec<_>, Vec<_>) = all.unzip();
+    let labels: Vec<String> = names.iter().map(|n| i.t(&format!("share-{n}"))).collect();
+    let keys: Vec<String> = names.iter().map(|n| format!("share-mode-{n}")).collect();
+    let now = modes.iter().position(|m| *m == on.mode).unwrap_or(0);
+    let about = i.t(&format!("share-{}-about", names[now]));
+    let title = i.t("share-mode");
+    let pick = move |s: &mut State, n: usize, _: &mut Tx| act::share(s, modes.get(n).copied());
+    let ways = segments(k, "share-mode", &title, (&labels, &keys), now, busy, pick);
+    let mut out = vec![ways, look::hint(k, about)];
+    if on.mode == ViewMode::Turns {
+        let name = |n: u8| {
+            let of = on.guests.iter().find(|g| g.n == n);
+            of.map_or_else(|| i.t("share-you"), |g| g.name.clone())
+        };
+        let mut said = i.ta("share-turn", &[("name", name(on.turn).into())]);
+        if !on.line.is_empty() {
+            let line: Vec<String> = on.line.iter().map(|n| name(*n)).collect();
+            said = format!(
+                "{said} {}",
+                i.ta("share-line", &[("names", line.join(", ").into())])
+            );
+        }
+        let give = |key: &str, words: String, to: Option<u8>| {
+            small(k, key, words, |b| {
+                b.disabled(busy)
+                    .on_press(move |s: &mut State| act::pass_turn(s, to))
+            })
+        };
+        let next = on.line.first().map(|n| {
+            let to = [("name", name(*n).into())];
+            give("share-next", i.ta("share-next", &to), None)
+        });
+        let back = (on.turn != 0).then(|| give("share-back", i.t("share-back"), Some(0)));
+        out.push(look::hint(k, said).key("share-turn"));
+        let gives: Vec<El> = next.into_iter().chain(back).collect();
+        if !gives.is_empty() {
+            out.push(ends(gives));
+        }
+    }
+    out
 }
 
 /// An app has no address and goes nowhere: what is done to it is at the end of the window's bar, or under it where that is narrow.

@@ -1,6 +1,6 @@
 # A view that is shared by a link
 
-Card MOE-1379, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
+Cards MOE-1379 and MOE-1390, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
 
 It is kept in the memory of the Moe that has the view, and nowhere else.
 
@@ -19,6 +19,29 @@ It is kept in the memory of the Moe that has the view, and nowhere else.
 | shared | the page leaves its site after a guest touched it | shared | | no picture of it goes out, and the page goes back to where it was |
 | shared | the page opens another one beside it, after a guest touched it | shared | | in the same view when it is of the site, else nowhere |
 | shared | the line to the central server falls | shared | | the guests lose the connection, and come back by themselves with the same link |
+
+## How the guests are in it
+
+`ViewMode`, which the person picks (`Share::becomes`). Everybody stays when it changes, and the link is the same.
+
+| Mode | What a guest sees | Who touches it |
+|---|---|---|
+| together | the person's screen, live | everybody |
+| turns, a presentation | the same | who has the turn; the others only point. The person's own hand is never kept out: it is their computer |
+| each | the app itself, in their own browser, from the page the view was on | each in their own; the person's screen is not sent |
+
+| Turn | Event | Next | Effect |
+|---|---|---|---|
+| the person's, at the start | a guest asks (`Said::Turn(true)`) | the same | they are at the end of the line, once |
+| anybody's | the person passes it (`PassTurn { to: None }`) | the first in line's; the person's when nobody waits | out of the line |
+| anybody's | the person gives it to one, or takes it (`to: Some(n)`, 0 is themselves) | theirs | a number that is nobody's changes nothing |
+| a guest's | they hand it on, or leave (`Said::Turn(false)`, `Share::leaves`) | as when it is passed | |
+| any | a guest in line gives up, or leaves | the same | out of the line |
+| any | another mode | none | the line is empty |
+
+**Each with the app itself.** A guest has a pass of 192 bits, told on their own line and good while they are in the view and the mode is this one (`Views::app_of`). Their browser opens an address that is only for that (`MOE_APPS`, `central/site.go`), which keeps the pass in a cookie and asks the Moe for one connection after another; `serve_site` joins each to the one program that is shared, `localhost` and its port, and to nothing else. The pass is asked for again twice a second, so the end of the share, another mode and a guest who left end what is open.
+
+It reaches everything that program answers, also what no page of it links to: a development server gives its sources to who asks. The window says so before.
 
 ## A guest
 

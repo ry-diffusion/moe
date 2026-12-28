@@ -687,7 +687,8 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
                     Ok(ask) => Caller::Device(ask),
                     // Only the central server has guests: a hub knows its devices, and a view is not shared through one.
                     Err(_) if matches!(at, Place::Central(_)) => match serde_json::from_str::<GuestAsk>(&text) {
-                        Ok(GuestAsk { open, guest: true }) => Caller::Guest(open),
+                        Ok(GuestAsk { open, site: Some(pass), .. }) => Caller::Site(open, pass),
+                        Ok(GuestAsk { open, guest: true, .. }) => Caller::Guest(open),
                         _ => continue,
                     },
                     Err(_) => continue,
@@ -752,12 +753,16 @@ enum Caller {
     Device(LinkAsk),
     /// Someone with a link of a view, as they say: the key is in the first thing they send, and the central server does not read it.
     Guest(u64),
+    /// One connection of a guest's browser to the app of a view, and what lets them.
+    Site(u64, String),
 }
 
 #[derive(serde::Deserialize)]
 struct GuestAsk {
     open: u64,
     guest: bool,
+    #[serde(default)]
+    site: Option<String>,
 }
 
 /// Dials back for one device, or for a guest of a view, and serves it with this Moe's own rules, for as long as the line is up.
@@ -771,6 +776,11 @@ fn answer(remote: &Weak<Remote>, machine: &str, at: &Place, token: &Secret, call
     };
     let ask = match caller {
         Caller::Device(ask) => ask,
+        Caller::Site(open, pass) => {
+            let Some(ws) = back(*open) else { return };
+            let Some(views) = remote.upgrade().and_then(|r| r.views()) else { return };
+            return crate::views::serve_site(ws, &views, pass, over);
+        }
         Caller::Guest(open) => {
             let Some(ws) = back(*open) else { return };
             let Some((views, auth)) = remote.upgrade().and_then(|r| Some((r.views()?, r.auth().clone()))) else { return };

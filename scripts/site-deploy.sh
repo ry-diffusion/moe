@@ -3,7 +3,8 @@
 # pictures of scripts/site-shots.sh. What is asked and is none of them goes on to the central server.
 #   MOE_FRONT=https://moe.example.com MOE_CENTRAL=https://central.example.com CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… \
 #     sh scripts/site-deploy.sh <folder of the bundle> <folder of the pictures>
-# The Worker's secret FRONT_KEY is the MOE_FRONT_KEY of the central server.
+# The Worker's secret FRONT_KEY is the MOE_FRONT_KEY of the central server. With MOE_APPS, an address of its own, the apps that are shared open there
+# (site/views.js): it is another Worker, `moe-views`, with the same secret.
 set -eu
 cd "$(dirname "$0")/.."
 bundle="$1"; shots="$2"
@@ -13,6 +14,7 @@ mkdir "$to/pages"
 # What is committed, and only that.
 git archive HEAD:central/page | tar -x -C "$to/pages"
 git show HEAD:site/worker.js > "$to/worker.js"
+mkdir "$to/views" && git show HEAD:site/views.js > "$to/views/views.js"
 mkdir -p "$to/pages/shots" && cp "$shots"/* "$to/pages/shots/"
 python3 -I - "$bundle" "$to" <<'PY'
 import hashlib, json, os, pathlib, re, shutil, sys
@@ -38,6 +40,10 @@ for f in json.loads((src / "manifest.json").read_text())["files"]:
 assert (pages / "app.json").exists() and (pages / "index.html").exists()
 common = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 app = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
+views = os.environ.get("MOE_APPS", "")
+assert re.fullmatch(r"(https://[a-z0-9.-]+)?", views), "MOE_APPS is https:// and a host"
+# Only the page of a guest has a frame, and only of that address.
+framed = f"/v/*\n  ! Content-Security-Policy\n  Content-Security-Policy: {common}; frame-src {views}\n" if views else ""
 (pages / "_headers").write_text(f"""/*
   Content-Security-Policy: {common}
   Strict-Transport-Security: max-age=31536000
@@ -49,7 +55,7 @@ app = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self
   Content-Security-Policy: {app}
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
-/assets/*
+{framed}/assets/*
   Cross-Origin-Embedder-Policy: require-corp
   Cache-Control: public, max-age=31536000, immutable
 /fonts/*
@@ -63,6 +69,13 @@ assert re.fullmatch(r"[a-z0-9.-]+", host), "MOE_FRONT is https:// and a host"
     "routes": [{"pattern": host, "custom_domain": True}],
     "vars": {"CENTRAL": os.environ["MOE_CENTRAL"]}, "observability": {"enabled": True},
 }))
+if views:
+    (to / "views" / "wrangler.json").write_text(json.dumps({
+        "name": "moe-views", "main": "views.js", "compatibility_date": "2026-12-01", "workers_dev": False, "preview_urls": False,
+        "routes": [{"pattern": views.removeprefix("https://"), "custom_domain": True}],
+        "vars": {"CENTRAL": os.environ["MOE_CENTRAL"]}, "observability": {"enabled": True},
+    }))
 PY
 du -sh "$to/pages" | cut -f1
 cd "$to" && WRANGLER_SEND_METRICS=false ${WRANGLER:-bunx wrangler@4} deploy --keep-vars
+[ -z "${MOE_APPS:-}" ] || { cd views && WRANGLER_SEND_METRICS=false ${WRANGLER:-bunx wrangler@4} deploy --keep-vars; }

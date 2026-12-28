@@ -5,7 +5,7 @@ use moe_core::permrules::PermRule;
 use crate::devices::{ConnectionEdit, WebAccess};
 use crate::machines::MachineEdit;
 use crate::prefs::{AccountEdit, BotEdit, Preference};
-use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, LineComment, MigrateScope, QueuedAction, Remember, SessionStatus};
+use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, LineComment, MigrateScope, QueuedAction, Remember, SessionStatus, ViewMode};
 
 /// What a person does to a view besides touching it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,7 +370,15 @@ pub enum Command {
     CloseView { view: u16 },
     ActOnView { view: u16, act: ViewAct },
     /// Others see this view and touch it, by a link that is good for a day (card MOE-1379), or no longer do.
-    ShareView { view: u16, on: bool },
+    ShareView {
+        view: u16,
+        on: bool,
+        /// How they are in it. Said again of a view that is shared, it changes under who is there, and the link stays (card MOE-1390).
+        #[serde(default, skip_serializing_if = "ViewMode::is_together")]
+        mode: ViewMode,
+    },
+    /// Who touches a view that is presented: a guest by their number, 0 for the person whose it is, and without one the next in line.
+    PassTurn { view: u16, to: Option<u8> },
 
     // Devices.
     ListDevices,
@@ -858,7 +866,7 @@ impl Command {
         "move_card", "decide_card", "acknowledge_consequences",
         "set_autopilot", "set_gate", "set_fsd", "set_council_pick", "council_overturn",
         "term_open", "term_input", "term_resize", "term_close",
-        "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port", "list_views", "open_view", "close_view", "act_on_view", "share_view",
+        "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port", "list_views", "open_view", "close_view", "act_on_view", "share_view", "pass_turn",
         "list_devices", "revoke_device", "grant_scope", "ping",
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "list_design_files", "install_design_editor", "open_design_file", "save_design_file", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
@@ -945,6 +953,7 @@ impl Command {
             Command::CloseView { .. } => "close_view",
             Command::ActOnView { .. } => "act_on_view",
             Command::ShareView { .. } => "share_view",
+            Command::PassTurn { .. } => "pass_turn",
             Command::ListDevices => "list_devices",
             Command::RevokeDevice { .. } => "revoke_device",
             Command::GrantScope { .. } => "grant_scope",

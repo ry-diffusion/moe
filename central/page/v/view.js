@@ -1,14 +1,16 @@
 /** A view of somebody's Moe, seen and touched by a link (`crates/moe-daemon/src/views/shares.rs`). The key is after the `#`, which no server is sent. */
 
 const PT = {
-  title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", name: "Seu nome", enter: "Entrar",
+  title: "Você foi convidado", why: "Alguém compartilhou uma tela com você. Dá para ver ao vivo, tocar e digitar, junto com quem estiver nela.", ask: "Pedir a vez", hand: "Passar a vez", leave: (n) => `Sair da fila (${n}º)`, mine: "É a sua vez.", watch: "Só quem está com a vez mexe. Peça a vez.",
+  alone: "Agora cada um está na sua tela.", app: "O app que compartilharam com você", name: "Seu nome", enter: "Entrar",
   owner: "Dono", you: "Você", keys: "Teclado", screen: "Tela compartilhada", again: "Sem conexão. Tentando de novo…", back: "De volta.",
   ended: "Este convite acabou", endedWhy: "Quem compartilhou encerrou, ou passaram as 24 horas. Peça um link novo.",
   full: "A tela está cheia", fullWhy: "Já tem gente demais nela agora. Tente de novo daqui a pouco.", away: "O computador está desligado", awayWhy: "Quem compartilhou precisa estar com o Moe aberto. Tente de novo daqui a pouco.",
   what: "Este link está incompleto", whatWhy: "Copie o endereço inteiro, até a última letra, e abra de novo.", retry: "Tentar de novo",
 };
 const EN = {
-  title: "You are invited", why: "Somebody shared a screen with you. You can watch it live, touch it and type in it, together with whoever is there.", name: "Your name", enter: "Come in",
+  title: "You are invited", why: "Somebody shared a screen with you. You can watch it live, touch it and type in it, together with whoever is there.", ask: "Ask for a turn", hand: "Hand on the turn", leave: (n) => `Leave the line (${n})`, mine: "It is your turn.", watch: "Only who has the turn touches it. Ask for a turn.",
+  alone: "Now each one has a screen of their own.", app: "The app that was shared with you", name: "Your name", enter: "Come in",
   owner: "Owner", you: "You", keys: "Keyboard", screen: "Shared screen", again: "No connection. Trying again…", back: "Back again.",
   ended: "This invite is over", endedWhy: "Whoever shared it ended it, or its 24 hours went by. Ask for a new link.",
   full: "The screen is full", fullWhy: "There are too many people in it now. Try again in a while.", away: "The computer is off", awayWhy: "Whoever shared it has to have Moe open. Try again in a while.",
@@ -19,7 +21,7 @@ const T = pt ? PT : EN;
 document.documentElement.lang = pt ? "pt-BR" : "en";
 
 const $ = (id) => document.getElementById(id);
-const [page, live, stage, screen, points, wait, who, type, keys, notice] = ["page", "live", "stage", "screen", "points", "wait", "who", "type", "keys", "notice"].map($);
+const [page, live, stage, screen, points, wait, who, type, keys, notice, turn] = ["page", "live", "stage", "screen", "points", "wait", "who", "type", "keys", "notice", "turn"].map($);
 /** Of each one in the view, by their number: the same in Moe (`moe_kit::beside::GUESTS`). */
 const COLOURS = ["#ff7b52", "#3ddbd9", "#be95ff", "#42be65", "#ff7eb6", "#f1c21b", "#78a9ff", "#d4bbff", "#08bdba"];
 const ARROW = "M220.49,207.8,207.8,220.49a12,12,0,0,1-17,0l-56.57-56.57L115,214.08l-.13.33A15.84,15.84,0,0,1,100.26,224l-.78,0a15.82,15.82,0,0,1-14.41-11L32.8,52.92A15.95,15.95,0,0,1,52.92,32.8L213,85.07a16,16,0,0,1,1.41,29.8l-.33.13-50.16,19.27,56.57,56.56A12,12,0,0,1,220.49,207.8Z";
@@ -31,6 +33,8 @@ let socket;
 let size = [0, 0];
 let others = [];
 let tries = 0;
+/** How everybody is in the view (`How`, shares.rs): all in one screen, taking turns in it, or each with the app itself. */
+let how = { mode: "together", turn: 0, line: [] };
 
 function h(tag, props = {}, ...inside) {
   const e = document.createElement(tag);
@@ -103,10 +107,46 @@ function told(said) {
   if (said.who) {
     others = said.who;
     size = said.size;
+    becomes(said.how ?? how);
     fit();
     draw();
   }
 }
+
+let hush;
+function tell(words) {
+  clearTimeout(hush);
+  notice.textContent = words;
+  hush = setTimeout(() => (notice.textContent = ""), 4000);
+}
+
+/** Whether what this person does reaches the page. */
+const may = () => how.mode === "together" || (how.mode === "turns" && how.turn === me);
+
+function becomes(now) {
+  const was = how;
+  how = now;
+  live.dataset.mode = now.mode;
+  const place = now.line.indexOf(me) + 1;
+  turn.hidden = now.mode !== "turns";
+  turn.textContent = now.turn === me ? T.hand : place ? T.leave(place) : T.ask;
+  turn.className = now.turn === me || !place ? "small first" : "small";
+  if (now.mode === "turns" && now.turn === me && was.turn !== me) tell(T.mine);
+  if (now.app?.pass !== was.app?.pass) open(now.app).catch((e) => { console.error(e); tell(T.again); });
+}
+
+/** The app itself, in this browser: a page of an address that is only for that, where the central server asks the computer that shares it. */
+async function open(app) {
+  $("app")?.remove();
+  if (!app) return;
+  const { at } = await (await fetch("/api/views")).json();
+  if (how.app !== app) return;
+  const asked = new URLSearchParams({ machine: location.hash.slice(1).split(".")[0], pass: app.pass, host: app.host, to: app.path });
+  // It is code of somebody else: it does what a page does, and does not take this one elsewhere.
+  stage.append(h("iframe", { id: "app", title: T.app, src: `${at}/~moe/in?${asked}`, sandbox: "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads", allow: "fullscreen; clipboard-write" }));
+  tell(T.alone);
+}
+turn.addEventListener("click", () => say({ Turn: how.turn !== me && !how.line.includes(me) }));
 
 const label = (w) => w.name || (w.n === 0 ? T.owner : "?");
 
@@ -114,6 +154,7 @@ function draw() {
   who.replaceChildren(...[{ n: me, name: `${name} (${T.you.toLowerCase()})` }, ...others].map((w) => {
     const li = h("li", {}, label(w));
     li.style.setProperty("--who", COLOURS[w.n % COLOURS.length]);
+    if (how.mode === "turns" && w.n === how.turn) li.className = "has";
     return li;
   }));
   place();
@@ -174,7 +215,10 @@ setInterval(() => say("Here"), 20000);
 // ---- the hand -------------------------------------------------------------------------------------------------------------------
 
 const NAMES = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
-const input = (what) => say({ Input: what });
+const input = (what) => {
+  if (!may() && "Down" in Object(what)) tell(T.watch);
+  say({ Input: what });
+};
 
 function at(e) {
   const { left, top, width, height } = screen.getBoundingClientRect();

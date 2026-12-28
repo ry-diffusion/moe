@@ -19,7 +19,7 @@ use crate::policy::Scope;
 use crate::streams::{Backend, Read};
 
 mod shares;
-pub(crate) use shares::serve as serve_guest;
+pub(crate) use shares::{serve as serve_guest, serve_site};
 
 /// More than these and the oldest that nobody holds or looks at goes.
 const VIEWS: usize = 8;
@@ -567,7 +567,8 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
             Command::ShareView { on: true, .. } if lock(&self.door).is_none() => {
                 return Some(Err(ProtoError::because(ErrorCode::NotAvailable, Reason::NoAccount, "this computer is in no account")));
             }
-            Command::ShareView { view, on } => self.share(*view, *on),
+            Command::ShareView { view, on, mode } => self.share(*view, *on, *mode),
+            Command::PassTurn { view, to } => self.pass_turn(*view, *to),
             _ => return None,
         };
         Some(

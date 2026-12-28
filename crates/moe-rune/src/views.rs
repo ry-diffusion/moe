@@ -9,7 +9,8 @@ use moe_engine::wire::{Input, PICTURE_HEADER, PICTURE_MOST, Size, VIEW_KIND, Vie
 use moe_proto::client::{Client, Link};
 use moe_proto::mux::{ClientMux, Out};
 use moe_proto::{
-    Command, Envelope, Event, ProtoError, Reply, RequestId, SavedView, ViewAct, ViewInfo, ViewShape,
+    Command, Envelope, Event, ProtoError, Reply, RequestId, SavedView, ViewAct, ViewInfo, ViewMode,
+    ViewShape,
 };
 use rune::{Image, ImageCache, Ime, NativeSurface, TextEdit, Tx, Waker};
 
@@ -427,13 +428,35 @@ pub(crate) fn ask_to_share(s: &mut State) {
     s.surface = Some(Surface::Share);
 }
 
-/// The person said yes to a link, or ends the one there is.
-pub(crate) fn share(s: &mut State, on: bool) {
+/// The person said yes to a link and how the others are in it, or ends the one there is.
+pub(crate) fn share(s: &mut State, on: Option<ViewMode>) {
     let Some(view) = s.views.open else { return };
+    let (on, mode) = (on.is_some(), on.unwrap_or_default());
+    tell_share(s, Command::ShareView { view, on, mode });
+}
+
+/// Who touches the view that is presented: this one, or the next in line.
+pub(crate) fn pass_turn(s: &mut State, to: Option<u8>) {
+    let Some(view) = s.views.open else { return };
+    tell_share(s, Command::PassTurn { view, to });
+}
+
+fn tell_share(s: &mut State, command: Command) {
     s.views.no_link = None;
     if let Some(client) = s.client.0.as_mut() {
-        s.views.shares = Some(client.send(Command::ShareView { view, on }));
+        s.views.shares = Some(client.send(command));
     }
+}
+
+/// Whether it is a program of the Host's computer, which each one can open in their own browser (`moe_daemon::views::shares::program`).
+pub(crate) fn runs_there(view: &ViewInfo) -> bool {
+    let at = view.url.strip_prefix("http://").unwrap_or_default();
+    let at = at.split(['/', '?', '#']).next().unwrap_or_default();
+    let port = |n: &str| n.parse::<u16>().is_ok();
+    let host = at.rsplit_once(':').filter(|(_, n)| port(n));
+    let host = host.map_or(at, |(host, _)| host);
+    let known = ["localhost", "127.0.0.1", "[::1]"].contains(&host);
+    view.kind.is_page() && (known || host.ends_with(".localhost"))
 }
 
 /// This view cannot be opened on the Host's computer as it is.

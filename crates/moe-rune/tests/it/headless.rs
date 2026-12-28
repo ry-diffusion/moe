@@ -124,6 +124,7 @@ const EVERY_WAY: &[&str] = &[
     "view-share-out",
     "view-shared",
     "view-shared-link",
+    "view-shared-turns",
     "view-needs",
     "view-design",
     "view-own",
@@ -417,6 +418,11 @@ fn every_state_is_drawn(of: &str) {
             "view-shared",
             "3",
             "view-share + view-point-1 + view-point-2",
+        ),
+        (
+            "view-shared-turns",
+            "3",
+            "Com a vez: Bia + Na fila: Caio + share-next + share-back + share-mode-each",
         ),
         (
             "view-shared-link",
