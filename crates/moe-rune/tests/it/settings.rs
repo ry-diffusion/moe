@@ -1223,7 +1223,7 @@ fn the_other_moes_on_the_line_of_the_first_are_opened_through_it() {
     click(&mut rt, "computers");
     run(&mut rt, 0.3);
     assert!(get(&rt, "connection-1").is_some_and(|e| !e.disabled));
-    assert!(!says(&rt, "desconectado"));
+    assert!(!says(&rt, "Sem ligação agora"));
     rt.update(|s, _| s.surface = None);
     // It went away: the list is asked for again.
     hub.on_the_line(&[]);
