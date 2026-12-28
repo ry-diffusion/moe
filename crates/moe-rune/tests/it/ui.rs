@@ -212,6 +212,16 @@ fn the_way_to_the_end_shows_only_away_from_it_and_moves_no_word() {
     };
     let talk = rect(&rt, "talk-s0");
     rt.wheel(talk[0] + talk[2] / 2.0, talk[1] + 100.0, 2000.0);
+    // It comes up and goes down: there is a while in which it is neither there nor away (MOE-1401).
+    let mut moving = |rt: &mut Runtime<State>| {
+        (0..180).any(|_| {
+            rt.frame(1.0 / 60.0);
+            let all = rt.elements();
+            let e = all.iter().find(|e| e.key.as_deref() == Some("to-latest"));
+            e.is_some_and(|e| e.exiting || e.opacity < 1.0)
+        })
+    };
+    assert!(moving(&mut rt), "it was there at once");
     run(&mut rt, 3.0);
     assert!(has(&rt, "\"floating\""), "{}", dump(&rt));
     assert_eq!(talk, rect(&rt, "talk-s0"), "the words changed place");
@@ -221,6 +231,7 @@ fn the_way_to_the_end_shows_only_away_from_it_and_moves_no_word() {
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
+    assert!(moving(&mut rt), "it was gone at once");
     run(&mut rt, 3.0);
     assert!(has(&rt, &format!("item-{}", ITEMS - 1)));
     assert!(!has(&rt, "\"floating\""), "{}", dump(&rt));

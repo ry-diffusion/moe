@@ -653,7 +653,11 @@ pub fn hue(dark: bool, h: Hue) -> Color {
 /// The chip a card's code is drawn as in running text. `i` is one of [`PROJECT_INKS`].
 pub fn code_pill(dark: bool, i: usize) -> PillStyle {
     let (d, l) = INKS[i % PROJECT_INKS];
-    let ink = Color::srgb(if dark { d } else { l });
+    pill(Color::srgb(if dark { d } else { l }), dark)
+}
+
+/// A chip in running text, of this colour.
+pub fn pill(ink: Color, dark: bool) -> PillStyle {
     PillStyle::new()
         .bg(ink.alpha(if dark { 0.16 } else { 0.12 }))
         .fg(ink)

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use moe_core::group_chat::{hue_of, project_of};
+use moe_core::group_chat::{FUJOSHI, FUJOSHI_NAME, hue_of, participant_id, project_of};
 use moe_kit::board::notice;
 use moe_kit::button::{button, small};
 use moe_kit::containers::failure as failed;
@@ -35,21 +35,52 @@ pub(super) fn wide(s: &State, window: (f32, f32)) -> bool {
     window.0 - side - MEMBERS_W >= MEMBERS_LEAVE
 }
 
-fn author(s: &State, m: &GroupMember) -> Author {
-    let voice = match m.id.as_str() {
+/// Who takes part in a group, by their id (`moe_core::group_chat`).
+pub(super) fn author(s: &State, id: &str, name: String) -> Author {
+    let voice = match id {
         "you" => Voice::You,
         "fujoshi" => Voice::Fujoshi,
         id => project_of(id).map_or(Voice::Other, |path: std::path::PathBuf| {
             Voice::Project(folder(&path))
         }),
     };
-    let logo = project_of(&m.id)
+    let photo = (voice == Voice::You)
+        .then(|| crate::commands::own_photo(s))
+        .flatten();
+    let logo = project_of(id)
         .and_then(|path| super::sidebar::logo_of(s, &path.to_string_lossy()).cloned());
     Author {
         logo,
-        name: m.name.clone(),
+        photo,
+        name,
         voice,
-        hue: hue_of(&m.id),
+        hue: hue_of(id),
+    }
+}
+
+/// Everybody a message may call with "@", with the id each takes part by. The person goes by their whole name and by the first.
+pub(super) fn people(s: &State) -> Vec<(Author, String)> {
+    let projects = s.model.grouped().map(|p| p.projects.as_slice());
+    let projects = projects.unwrap_or_default().iter();
+    let projects = projects.map(|p| (participant_id(Path::new(p)), crate::project::name(s, p)));
+    let own = crate::commands::own_names(s);
+    let own = own.into_iter().map(|name| ("you".to_string(), name));
+    let all = projects.chain([(FUJOSHI.to_string(), FUJOSHI_NAME.to_string())]);
+    all.chain(own)
+        .map(|(id, name)| (author(s, &id, name), id))
+        .collect()
+}
+
+/// Shows who was called: the conversation of a project, and for the others the list of who is there.
+pub(super) fn show(s: &mut State, tx: &mut Tx, id: &str) {
+    let talk = project_of(id).and_then(|path| {
+        let talk = crate::project::orchestrator(s, &path.to_string_lossy());
+        talk.map(|i| i.session_id.clone())
+    });
+    match talk {
+        Some(talk) => group::open_member(s, tx, talk),
+        // In a wide window it is there, unless it was put away.
+        None => s.bot.turned = s.model.narrow,
     }
 }
 
@@ -66,7 +97,7 @@ fn member(s: &State, k: &Kit, at: usize, m: &GroupMember) -> El {
     let line = look::member(
         k,
         format!("who-{at}"),
-        &author(s, m),
+        &author(s, &m.id, m.name.clone()),
         m.working,
         s.i18n.t(state),
         m.session_id.is_some(),

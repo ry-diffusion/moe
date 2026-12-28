@@ -2,12 +2,12 @@
 //! `moe_core::group_chat`, for both interfaces.
 
 use moe_core::group_chat::{
-    Kind, Quote, Who, continues, hue_of, named, project_of, snippet, split_quote, who_of,
+    Kind, Quote, Who, continues, named, project_of, snippet, split_quote, who_of,
 };
 use moe_core::{Post, Wait, code, say};
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::composer::round;
-use moe_kit::talk::group::{self as look, Author, Voice};
+use moe_kit::talk::group::{self as look, Author};
 use moe_kit::{SP_4, SP_5, icons};
 use moe_proto::{Command, Item};
 use rune::{El, Tx, col, el};
@@ -25,23 +25,21 @@ fn you(t: Talk<'_>) -> String {
 }
 
 fn author(s: &State, who: &Who) -> Author {
-    let logo = match &who.kind {
-        Kind::Project(path) => crate::view::sidebar::logo_of(s, &path.to_string_lossy()).cloned(),
-        _ => None,
-    };
-    Author {
-        logo,
-        name: who.name.clone(),
-        voice: match &who.kind {
-            Kind::You => Voice::You,
-            Kind::Fujoshi => Voice::Fujoshi,
-            Kind::Project(path) => {
-                Voice::Project(crate::tree::folder(&path.to_string_lossy()).to_string())
-            }
-            Kind::Other => Voice::Other,
-        },
-        hue: hue_of(&who.id),
-    }
+    crate::view::group::author(s, &who.id, who.name.clone())
+}
+
+/// The one of this name: who takes part, or who wrote something in it before.
+fn called(t: Talk<'_>, name: &str) -> Author {
+    let mut all = t.known.people.iter();
+    let known = all.find(|(a, _)| a.name.eq_ignore_ascii_case(name));
+    known.map_or_else(
+        || author(t.s, &named(name, &you(t), t.c.items.iter())),
+        |(a, _)| a.clone(),
+    )
+}
+
+fn quoted(t: Talk<'_>, q: &Quote) -> El {
+    look::quote(t.k, &called(t, &q.name), snippet(&q.snippet))
 }
 
 /// What the message being written answers, over the box, with the × that drops it.
@@ -146,10 +144,7 @@ pub(super) fn message(t: Talk<'_>, at: usize, item: &Item) -> El {
             ..
         } => {
             let (quote, said) = split_quote(text);
-            parts.extend(quote.map(|q| {
-                let of = named(&q.name, &you, t.c.items.iter());
-                look::quote(k, &author(t.s, &of), q.snippet)
-            }));
+            parts.extend(quote.map(|q| quoted(t, &q)));
             let sent = Sent {
                 text: said,
                 images,
@@ -168,13 +163,10 @@ pub(super) fn message(t: Talk<'_>, at: usize, item: &Item) -> El {
             parts.extend(
                 post.to
                     .as_ref()
-                    .map(|to| look::addressed(k, format!("@{to}"))),
+                    .map(|to| look::addressed(k, &called(t, to))),
             );
             let (quote, said) = split_quote(text);
-            parts.extend(quote.map(|q| {
-                let of = named(&q.name, &you, t.c.items.iter());
-                look::quote(k, &author(t.s, &of), q.snippet)
-            }));
+            parts.extend(quote.map(|q| quoted(t, &q)));
             said
         }
         Item::BotReply { text, .. } => text,

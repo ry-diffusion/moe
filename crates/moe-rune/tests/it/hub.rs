@@ -201,3 +201,28 @@ fn the_middle_of_a_long_talk_between_two_projects_is_behind_one_line() {
     run(&mut rt);
     assert!(!there(&rt, &fold));
 }
+
+/// MOE-1400: who is called in a message is a chip that opens their conversation, and a quote has only its words.
+#[test]
+fn who_is_called_in_the_hub_is_a_way_to_them() {
+    let (_, mut rt) = drawn(Scenario::HubTalk, (1280.0, 1400.0));
+    rt.click("rail-hub");
+    run(&mut rt);
+    let all = rt.elements();
+    let called = |id: &str| {
+        let to = format!("who:{id}");
+        all.iter()
+            .filter(|e| e.role == "link" && e.key.as_deref() == Some(to.as_str()))
+            .count()
+    };
+    // One in what the person asked, one in what they were told.
+    assert_eq!(called("project:/exemplo/proj-a"), 2);
+    assert_eq!(called("project:/exemplo/proj-b"), 1);
+    assert_eq!(called("you"), 1, "by the first name of the account");
+    let said: Vec<_> = all.iter().filter_map(|e| e.text.clone()).collect();
+    assert!(
+        said.iter()
+            .any(|t| t == "O menu recolhido NavLink, é bug ou é de prop…"),
+        "{said:?}"
+    );
+}

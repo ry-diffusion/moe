@@ -8,19 +8,21 @@ use moe_core::{
 };
 use moe_i18n::I18n;
 use moe_kit::button::quiet_icon;
+use moe_kit::talk::group::{Author, mention};
 use moe_kit::talk::{self as look, Plot};
 use moe_kit::{DRAWING_H, IMAGE_H, SP_1, SP_2, SP_5, STRIP_H, code_pill, icons};
 use rune::{El, Link, PillStyle, Tx, col, row, text};
-use rune_kit::{IconButton, Kit, Markdown};
+use rune_kit::{IconButton, Kit, Markdown, TextLink};
 
-use super::{Talk, acts, turn};
+use super::{Talk, acts, is_group, turn};
 use crate::app::{State, Surface};
 use crate::cards::{self, Card, Cards};
 use crate::talk::{Mark, Picture, drawing};
 
-/// The cards the words of a conversation may name.
+/// The cards the words of a conversation may name and, in a group, who they may call.
 pub(in crate::view) struct Known {
     pub(super) cards: Cards,
+    pub(super) people: Rc<Vec<(Author, String)>>,
     project: Option<String>,
     rev: u64,
 }
@@ -35,6 +37,10 @@ impl Known {
                 own.or_else(|| cards::project_of(&cards, i))
             }),
             cards,
+            people: Rc::new(match info {
+                Some(i) if is_group(i) => crate::view::group::people(s),
+                _ => Vec::new(),
+            }),
             rev: s.model.cards_rev,
         }
     }
@@ -47,9 +53,32 @@ fn card_pill(k: &Kit, card: &Card) -> PillStyle {
     )
 }
 
+/// Before the id of who is called, in a link.
+const WHO: &str = "who:";
+
+/// The cards named in `said` and who is called in it, as links, in their order.
+fn links(
+    cards: &Cards,
+    project: Option<&str>,
+    people: &[(Author, String)],
+    said: &str,
+) -> Vec<TextLink> {
+    let names: Vec<&str> = people.iter().map(|(a, _)| a.name.as_str()).collect();
+    let found = cards::links(cards, project, said).into_iter();
+    let mut all: Vec<_> = found.map(|(at, id)| (at, cards::target(id))).collect();
+    let called = moe_core::mention::calls(said, &names).into_iter();
+    all.extend(called.map(|(n, at)| (at, format!("{WHO}{}", people[n].1))));
+    all.sort_by_key(|(at, _)| at.start);
+    all.into_iter()
+        .map(|(at, to)| TextLink::new(at, to))
+        .collect()
+}
+
 fn follow(s: &mut State, target: &str, tx: &mut Tx) {
     if let Some(id) = cards::id_of(target) {
         s.surface = Some(Surface::Card(id));
+    } else if let Some(id) = target.strip_prefix(WHO) {
+        crate::view::group::show(s, tx, id);
     } else if let Err(error) = tx.open_url(target) {
         tracing::warn!(%error, "a link did not open");
     }
@@ -67,19 +96,25 @@ pub(super) fn copy_words(i: &I18n, k: &Kit, key: &str, name: &str, said: Rc<str>
     quiet_icon(k, key, button).size(SP_5, SP_5)
 }
 
-/// An agent's words. A card's code is a link drawn as a chip; Rune leaves code and written links alone.
+/// An agent's words. A card's code, and who is called, are links drawn as chips; Rune leaves code and written links alone.
 pub(super) fn markdown(t: Talk<'_>, k: &Kit, key: String, said: &str, live: bool) -> El {
     let known = t.known;
     let (cards, project) = (known.cards.clone(), known.project.clone());
     let (named, painted, kit) = (known.cards.clone(), known.cards.clone(), k.clone());
+    let (people, faces) = (known.people.clone(), known.people.clone());
+    let names: Vec<String> = people.iter().map(|(a, _)| a.name.clone()).collect();
     let copy_name = t.i().t("act-copy-content");
     let (inside, frame_kit, frame_key) = (key.clone(), k.clone(), (k.dark, copy_name.clone()));
     let words = Markdown::new(said)
         .key(key)
-        .text_links((known.rev, project.clone()), move |run: &str| {
-            cards::text_links(&cards, project.as_deref(), run)
+        .text_links((known.rev, project.clone(), names), move |run: &str| {
+            links(&cards, project.as_deref(), &people, run)
         })
         .link_pill(move |url| {
+            if let Some(id) = url.strip_prefix(WHO) {
+                let (who, _) = faces.iter().find(|(_, its)| its == id)?;
+                return Some((mention(&kit, who), None));
+            }
             let card = painted.get(&cards::id_of(url)?)?;
             Some((card_pill(&kit, card), None))
         })

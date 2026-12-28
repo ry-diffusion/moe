@@ -2,6 +2,7 @@
 //! Host that answers a client. Listing the files (git, a walk) is I/O and stays in the Host.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use crate::Cmd;
 
@@ -49,9 +50,47 @@ pub fn items(bot_names: &[&str], files: &[String], q: &str, badge: &str) -> Vec<
     out
 }
 
+/// Where `text` calls one of `names`: which one, and "@Name" in it. One rule for who the Host asks and for what a client draws. The "@" is at the
+/// start or after whitespace, the longest name wins ("Projeto A2" over "Projeto A"), and whitespace, punctuation or the end comes after it.
+pub fn calls(text: &str, names: &[&str]) -> Vec<(usize, Range<usize>)> {
+    let mut found: Vec<(usize, Range<usize>)> = Vec::new();
+    for (at, _) in text.match_indices('@') {
+        let inside = found.last().is_some_and(|(_, last)| at < last.end);
+        if inside || text[..at].chars().next_back().is_some_and(|c| !c.is_whitespace()) {
+            continue;
+        }
+        let rest = &text[at + 1..];
+        let called = |name: &str| {
+            // As long as the name is, letter by letter: a lowercase letter may take other bytes than its capital.
+            let mut left = rest.chars();
+            let same = name.chars().all(|c| left.next().is_some_and(|l| l == c || l.to_lowercase().eq(c.to_lowercase())));
+            let ends = left.clone().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '-'));
+            (same && ends && !name.is_empty()).then(|| rest.len() - left.as_str().len())
+        };
+        let longest = names.iter().enumerate().filter_map(|(i, name)| Some((i, called(name.trim())?))).max_by_key(|(i, len)| (*len, std::cmp::Reverse(*i)));
+        if let Some((i, len)) = longest {
+            found.push((i, at..at + 1 + len));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_called_after_an_at_sign_and_the_longest_one_wins() {
+        let names = ["Projeto A", "Projeto A2", "Fujoshi", "Loja É"];
+        let found = |text: &str| calls(text, &names).into_iter().map(|(i, at)| (names[i], text[at].to_string())).collect::<Vec<_>>();
+        let two = found("@projeto a2, veja com o @Fujoshi.\n@Projeto A!");
+        assert_eq!(two, [("Projeto A2", "@projeto a2".to_string()), ("Fujoshi", "@Fujoshi".into()), ("Projeto A", "@Projeto A".into())]);
+        assert_eq!(found("ok @loja é"), [("Loja É", "@loja é".to_string())]);
+        for none in ["eu@Fujoshi", "@Fujoshi2", "@Projeto", "@", "@Projeto A-b", "@@Fujoshi"] {
+            assert!(found(none).is_empty(), "{none}");
+        }
+        assert!(calls("@", &[""]).is_empty());
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(ToString::to_string).collect()

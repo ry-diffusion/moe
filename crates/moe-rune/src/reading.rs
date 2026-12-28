@@ -37,13 +37,17 @@ impl Reading {
     }
 }
 
+pub(crate) fn at_end(pos: &ScrollPos) -> bool {
+    pos.max[1] - pos.offset[1] <= END_SLACK
+}
+
 /// The viewport of the conversation `key` moved, or what is in it did.
 pub(crate) fn scrolled(s: &mut State, key: &str, pos: ScrollPos, tx: &mut Tx) {
     // Where it opens says nothing of where the person was: that is still to be gone back to.
     if s.reading.waits_for(key) {
         return;
     }
-    let follow = pos.max[1] - pos.offset[1] <= END_SLACK;
+    let follow = at_end(&pos);
     let key = key.to_string();
     tx.read_anchors(rows_key(&key), 1, move |s: &mut State, anchors, tx| {
         let Some(anchor) = anchors.first() else {

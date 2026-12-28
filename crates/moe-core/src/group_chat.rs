@@ -113,7 +113,13 @@ pub const SNIPPET_CHARS: usize = 80;
 
 /// The start of `text` as a one-line snippet: whitespace folded, cut at [`SNIPPET_CHARS`] with an ellipsis.
 pub fn snippet(text: &str) -> String {
-    let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The words, without the signs of Markdown: one line draws none of them, and a cut leaves half of a pair.
+    let begins = |line: &str| {
+        let line = line.trim_start().trim_start_matches(['#', '>']).trim_start();
+        line.strip_prefix("- ").or(line.strip_prefix("* ")).unwrap_or(line).to_string()
+    };
+    let bare = text.lines().map(begins).collect::<Vec<_>>().join(" ").replace("**", "").replace('`', "");
+    let one: String = bare.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() <= SNIPPET_CHARS {
         return one;
     }
@@ -182,6 +188,8 @@ mod tests {
         let s = snippet(&long);
         assert!(s.chars().count() <= SNIPPET_CHARS + 1 && s.ends_with('…'), "{s}");
         assert_eq!(snippet("short"), "short");
+        assert_eq!(snippet("## Menu\n- **É bug**: `NavLink` - veja\n> 2 > 1"), "Menu É bug: NavLink - veja 2 > 1");
+        assert_eq!(snippet("Pergunta: **isto no men…"), "Pergunta: isto no men…");
     }
 
     #[test]

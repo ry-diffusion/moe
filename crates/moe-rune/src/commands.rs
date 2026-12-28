@@ -198,6 +198,23 @@ fn photo_of<'a>(s: &'a State, of: Option<&AccountOf>) -> Option<&'a rune::Image>
     s.images.get(&photo)
 }
 
+/// The photo of the person of this window.
+pub(crate) fn own_photo(s: &State) -> Option<rune::Image> {
+    photo_of(s, whose(s).ok().flatten()).cloned()
+}
+
+/// The names the person of this window is called by: all of it, and the first.
+pub(crate) fn own_names(s: &State) -> Vec<String> {
+    let projects = s.model.grouped();
+    let whole = projects.and_then(|p| p.account.as_ref()).map(|a| &a.name);
+    let whole = whole.or(projects.and_then(|p| p.person.as_ref()));
+    let mut all: Vec<String> = whole
+        .map(|n| vec![n.clone(), first_of(n).to_string()])
+        .unwrap_or_default();
+    all.dedup();
+    all
+}
+
 /// The person of this window. Their name may be a change ahead of what the Host knows.
 pub(crate) fn own_face(s: &State, k: &Kit, name: &str, size: f32) -> El {
     face(k, Some(name), photo_of(s, whose(s).ok().flatten()), size)

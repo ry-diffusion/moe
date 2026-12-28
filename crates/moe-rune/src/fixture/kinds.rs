@@ -907,6 +907,28 @@ pub(super) fn hub_talk() -> Vec<Item> {
             at + 3240,
         ),
         said("proj-b", "proj-a", "Está no ar.", at + 3300),
+        said(
+            "proj-a",
+            "proj-b",
+            "> ↪ proj-b: **O menu** recolhido `NavLink`, é bug ou é de prop…\nÉ bug nosso. Corrijo?",
+            at + 3360,
+        ),
+        Item::User {
+            text: "sim, pode corrigir".into(),
+            images: vec![],
+            files: vec![],
+            at: at + 3420,
+            system: None,
+        },
+        Item::BotReply {
+            bot: moe_core::group_chat::FUJOSHI.into(),
+            name: moe_core::group_chat::FUJOSHI_NAME.into(),
+            avatar: None,
+            text: "Passo seu ok adiante.\n\n@proj-a pode corrigir o menu, do jeito que você propôs. Avise o @proj-b, e o **@Ana** olha depois.".into(),
+            at: at + 3480,
+            tools: 0,
+            post: None,
+        },
     ]);
     out
 }

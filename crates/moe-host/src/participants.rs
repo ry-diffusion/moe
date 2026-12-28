@@ -35,32 +35,6 @@ pub enum Route {
 
 pub use moe_core::group_chat::{FUJOSHI_NAME, participant_id, project_of};
 
-/// A mention of a project at `at` (an "@" at the start or after whitespace): the project's index and where the mention ends. The longest
-/// name wins ("Projeto A2" over "Projeto A"), and the name must be followed by whitespace, punctuation or the end.
-fn mention_at(text: &str, at: usize, projects: &[Mentionable]) -> Option<(usize, usize)> {
-    let rest = text[at..].strip_prefix('@')?;
-    let lower = rest.to_lowercase();
-    let mut best: Option<(usize, usize)> = None;
-    for (i, p) in projects.iter().enumerate() {
-        let name = p.name.trim().to_lowercase();
-        if name.is_empty() || !lower.starts_with(&name) {
-            continue;
-        }
-        // `to_lowercase` can change byte lengths for a few letters: only a name whose lowercase prefix has the same length counts.
-        if rest.len() != lower.len() && rest.get(..name.len()).is_none_or(|h| h.to_lowercase() != name) {
-            continue;
-        }
-        let after = &rest[name.len()..];
-        if after.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-') {
-            continue;
-        }
-        if best.is_none_or(|(_, len)| name.len() > len) {
-            best = Some((i, name.len()));
-        }
-    }
-    best.map(|(i, len)| (i, at + 1 + len))
-}
-
 /// Who "@" may call when `q` was typed after it: the projects first, the Fujoshi last, each with what it is.
 pub fn matching(projects: &[Mentionable], q: &str, project: &str, fujoshi: &str) -> Vec<Cmd> {
     let q = q.to_lowercase();
@@ -71,17 +45,9 @@ pub fn matching(projects: &[Mentionable], q: &str, project: &str, fujoshi: &str)
 /// The participants a message calls.
 pub fn route(text: &str, projects: &[Mentionable]) -> Route {
     let text = text.trim();
-    let mut found: Vec<(usize, usize, usize)> = vec![]; // (project, start, end)
-    let mut from = 0;
-    for (at, c) in text.char_indices() {
-        if c != '@' || at < from || !(at == 0 || text[..at].chars().next_back().is_some_and(char::is_whitespace)) {
-            continue;
-        }
-        if let Some((p, end)) = mention_at(text, at, projects) {
-            found.push((p, at, end));
-            from = end;
-        }
-    }
+    let names: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
+    // (project, start, end)
+    let found: Vec<(usize, usize, usize)> = moe_core::mention::calls(text, &names).into_iter().map(|(p, at)| (p, at.start, at.end)).collect();
     if found.is_empty() {
         let first = text.strip_prefix('@').map(|r| r.split_whitespace().next().unwrap_or("").trim_end_matches([',', ':', '.', '!', '?']));
         return match first {

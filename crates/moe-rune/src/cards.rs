@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use moe_core::code;
 use moe_proto::{CardView, SessionInfo};
-use rune_kit::TextLink;
 
 const SCHEME: &str = "card:";
 
@@ -59,13 +58,6 @@ pub fn links(cards: &Cards, project: Option<&str>, said: &str) -> Vec<(TextRange
 }
 
 pub type TextRange = std::ops::Range<usize>;
-
-pub fn text_links(cards: &Cards, project: Option<&str>, said: &str) -> Vec<TextLink> {
-    links(cards, project, said)
-        .into_iter()
-        .map(|(at, id)| TextLink::new(at, target(id)))
-        .collect()
-}
 
 pub fn target(id: i64) -> String {
     format!("{SCHEME}{id}")

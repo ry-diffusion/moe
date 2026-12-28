@@ -1,6 +1,6 @@
 //! The messages of a group chat (`group_view.rs`): all of them on the left, with who wrote each one beside it and no bubble.
 
-use rune::{Color, El, Image, TextStyle, col, el, icon, row, text};
+use rune::{Color, El, Image, PillStyle, TextStyle, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use super::{on_hover, small_icon};
@@ -27,6 +27,8 @@ pub struct Author {
     pub hue: f32,
     /// The project's own icon, where it has one.
     pub logo: Option<Image>,
+    /// The photo of the person's account.
+    pub photo: Option<Image>,
 }
 
 pub(crate) fn ink(k: &Kit, a: &Author) -> Color {
@@ -37,8 +39,12 @@ pub(crate) fn ink(k: &Kit, a: &Author) -> Color {
     }
 }
 
-/// The initial of the author: on a square for a project, as in the sidebar, and in a circle for a person.
+/// The photo of the person, where there is one; else the initial of the author: on a square for a project, as in the sidebar, and in a circle for a
+/// person.
 pub(crate) fn face(k: &Kit, a: &Author, size: f32) -> El {
+    if let Some(photo) = a.photo.as_ref().filter(|p| p.is_ready()) {
+        return crate::tree::face(k, None, Some(photo), size);
+    }
     if let Voice::Project(folder) = &a.voice {
         return crate::tree::project_mark(k, folder, a.logo.as_ref(), size);
     }
@@ -57,6 +63,11 @@ pub(crate) fn face(k: &Kit, a: &Author, size: f32) -> El {
                 .nowrap(),
         )
         .a11y_hidden()
+}
+
+/// How they are named in the words of somebody else: a chip in their colour.
+pub fn mention(k: &Kit, a: &Author) -> PillStyle {
+    pill(ink(k, a), k.dark)
 }
 
 fn name(k: &Kit, a: &Author, font: TextStyle, weight: f32) -> El {
@@ -255,10 +266,10 @@ pub fn unread(k: &Kit, said: String) -> El {
 }
 
 /// Who a message of an agent to another is for, over its words.
-pub fn addressed(k: &Kit, said: String) -> El {
-    text(said)
+pub fn addressed(k: &Kit, a: &Author) -> El {
+    text(format!("@{}", a.name))
         .font(k.ty.small_medium)
-        .color(k.c.text_accent)
+        .color(ink(k, a))
         .truncate()
         .w_full()
 }

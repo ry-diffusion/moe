@@ -7,7 +7,7 @@ use moe_kit::chat_kit;
 use moe_kit::containers::empty;
 use moe_kit::feedback::loading;
 use moe_kit::floating::{Glass, edge, floating, floats, on_glass, over_page, toolbar};
-use moe_kit::motion::still;
+use moe_kit::motion::{self, still};
 use moe_kit::nav::tight;
 use moe_kit::{
     BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_5, TALK_W, Width, above, bar_h, icons, width,
@@ -455,14 +455,15 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         .on_scroll_offset_state({
             let key = key.to_string();
             move |s: &mut State, pos, tx: &mut Tx| {
-                // Nothing drawn changes with it.
-                tx.live_only();
+                // Nothing else that is drawn changes with it. The movement is asked for: a change that no press made lands at once, and
+                // `on_at_bottom` has no way to ask.
+                if ends(s, crate::reading::at_end(&pos)) {
+                    tx.animated();
+                } else {
+                    tx.live_only();
+                }
                 crate::reading::scrolled(s, &key, pos, tx);
             }
-        })
-        .on_at_bottom(|s: &mut State, at| {
-            s.at_end = at;
-            s.model.at_end = at;
         })
         .on_near_top_if(NEAR_TOP, |s: &mut State, near| {
             s.model.near_top = near;
@@ -499,6 +500,12 @@ fn older(s: &State, k: &Kit, key: &str, there_are: bool) -> Option<El> {
     Some(row().w_full().justify_center().child(said.max_w(TALK_W)))
 }
 
+/// Whether the end of the conversation is in sight, when that is news.
+fn ends(s: &mut State, at: bool) -> bool {
+    s.model.at_end = at;
+    std::mem::replace(&mut s.at_end, at) != at
+}
+
 /// The way back to the end, only while the end is out of sight. The surface it is on has the only outline.
 fn to_latest(s: &State, k: &Kit) -> Option<El> {
     let a = actions::find("conversation-latest").filter(|a| a.blocked(s).is_none())?;
@@ -507,7 +514,8 @@ fn to_latest(s: &State, k: &Kit) -> Option<El> {
         .variant(ButtonVariant::Ghost)
         .on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx));
     let go = floating(k, button(k, LATEST, b)).key("floating");
-    Some(row().w_full().justify_center().child(go))
+    let line = row().key("to-latest").w_full().justify_center().child(go);
+    Some(motion::rises(k, line))
 }
 
 /// What is done to the conversation is asked for in its own head.

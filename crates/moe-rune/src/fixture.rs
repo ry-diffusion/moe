@@ -709,6 +709,15 @@ pub(crate) fn computers(s: &mut State) {
     s.goes_through(Box::new(move |_| host.named("").connect));
 }
 
+/// Somebody whose photo is a drawing the Host has.
+fn ana(projects: &moe_proto::ProjectsReply) -> moe_proto::AccountOf {
+    moe_proto::AccountOf {
+        name: "Ana Clara Moreira".into(),
+        at: "https://moe.example.com".into(),
+        photo: projects.icons.values().next().cloned(),
+    }
+}
+
 /// The names of a person and of a project that are longer than the sidebar.
 pub(crate) fn long_names(s: &mut State) {
     let host = TestHost::new(Scenario::Ready);
@@ -892,7 +901,10 @@ fn is_write(cmd: &Command) -> bool {
 
 impl TestHost {
     pub fn new(scenario: Scenario) -> Self {
-        let (projects, sessions) = lists(scenario);
+        let (mut projects, sessions) = lists(scenario);
+        if scenario == Scenario::HubTalk {
+            projects.account = Some(ana(&projects));
+        }
         Self(Arc::new(Mutex::new(Inner {
             projects,
             sessions,
@@ -958,11 +970,7 @@ impl TestHost {
     /// Its computer is in the account of somebody, whose photo is the drawing this Host has.
     pub fn in_account(self) -> Self {
         self.with(|h| {
-            h.projects.account = Some(moe_proto::AccountOf {
-                name: "Ana Clara Moreira".into(),
-                at: "https://moe.example.com".into(),
-                photo: h.projects.icons.values().next().cloned(),
-            });
+            h.projects.account = Some(ana(&h.projects));
         });
         self
     }

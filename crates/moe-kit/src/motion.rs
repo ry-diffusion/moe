@@ -4,7 +4,7 @@
 use rune::{Beat, El, LoopSpec, Sequence, Spring, SpringPair, Transition, Vec2};
 use rune_kit::{Kit, KitExt};
 
-use crate::values::SP_2;
+use crate::values::{SP_2, SP_5};
 
 /// The time a row says is looked at again this often.
 pub const CLOCK_EVERY: f64 = 30.0;
@@ -122,6 +122,14 @@ pub fn opens(e: El) -> El {
 /// What is read on that page comes when its title has arrived, or the title would fly over it.
 pub fn follows(e: El) -> El {
     e.transition(fade()).enter_delay(0.08)
+}
+
+/// Something small that floats over a box and leads back to it: it comes up out of the box with a bounce, and goes back down with none.
+pub fn rises(k: &Kit, e: El) -> El {
+    let from = Transition::scale_anchor(0.8, Vec2::new(0.5, 1.0));
+    let from = from.combined(Transition::offset(0.0, SP_5));
+    let moves = moves(k);
+    e.transition(from.springs(SpringPair::new(moves.fast(), moves.swift())))
 }
 
 /// Grows from `anchor` (a fraction of its own size, which may be outside it) and goes back there.
