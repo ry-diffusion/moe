@@ -441,10 +441,10 @@ fn an_agent_opens_a_design_for_the_person() {
     let views = moe_daemon::views::Views::new(Box::new(Browser(Some(Arc::new(Pages::default())))));
     rig.remote.set_views(views.clone());
     let project = PathBuf::from(rig.project());
-    let open = |at: &Path, path: &str| moe_daemon::design::open_for_agent(&rig.remote, at, path);
+    let open = |at: &Path, path: &str| moe_daemon::design::open_for_agent(&rig.remote, at, path, "Salvar no projeto");
     let said = open(&project, "./design/app.figcraft").unwrap();
     let view = views.list().remove(0);
-    assert!(said.starts_with(&format!("view: {}\n", view.view)) && !said.contains("open already") && !said.contains("http"), "{said}");
+    assert!(said.starts_with(&format!("view: {}\n", view.view)) && said.contains("\"Salvar no projeto\"") && !said.contains("open already") && !said.contains("http"), "{said}");
     assert_eq!(as_view(&rig, &rig.control.1).view, Some(view.view), "it is the person's own");
     let again = open(&project.join("design"), &rig.file().display().to_string()).unwrap();
     assert!(again.contains("open already") && views.list().len() == 1, "{again}");
@@ -454,7 +454,7 @@ fn an_agent_opens_a_design_for_the_person() {
     assert!(open(rig.tmp.path(), "outside.figcraft").unwrap_err().contains("not in a project"));
     assert_eq!(views.list().len(), 1);
     std::fs::remove_dir_all(rig.tmp.path().join("figcraft").join(VERSION)).unwrap();
-    assert!(open(&project, "design/app.figcraft").unwrap_err().contains("Download the editor"));
+    assert!(open(&project, "design/app.figcraft").unwrap_err().contains("not downloaded"));
 }
 
 #[test]

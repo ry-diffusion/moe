@@ -522,7 +522,8 @@ fn as_view(remote: &Arc<Remote>, name: &str, project: PathBuf, path: &str) -> Re
 }
 
 /// `design_open` of an agent whose work is at `at`: the same View the person opens from the list of designs. The agent does not drive it.
-pub fn open_for_agent(remote: &Arc<Remote>, at: &Path, path: &str) -> Result<String, String> {
+/// `save`: what the person reads on the button that writes the file.
+pub fn open_for_agent(remote: &Arc<Remote>, at: &Path, path: &str, save: &str) -> Result<String, String> {
     let roots = (remote.roots())();
     let root = roots.into_iter().filter(|r| at.starts_with(r)).max_by_key(|r| r.as_os_str().len()).ok_or("your folder is not in a project of this Moe")?;
     let full = at.join(path);
@@ -532,12 +533,12 @@ pub fn open_for_agent(remote: &Arc<Remote>, at: &Path, path: &str) -> Result<Str
     let views = remote.views().ok_or("Moe has no Views here")?;
     let there = views.list().iter().any(|v| v.project.as_ref() == Some(&name) && v.design.as_ref() == Some(&rel));
     let no = as_view(remote, &name, root.clone(), &rel).map_err(|e| match e.reason {
-        Some(Reason::EditorMissing) => "the FigCraft editor is not downloaded on this computer: ask the person to press \"Download the editor\" in the project's list of design files".into(),
+        Some(Reason::EditorMissing) => "the FigCraft editor is not downloaded on this computer: ask the person to download it in the project's list of design files".into(),
         _ if e.code == ErrorCode::NotFound => not_here(),
         _ => e.message,
     })?;
     let before = if there { "\nIt was open already, and still shows the file as it was then: if you changed the file since, ask the person to close this View before you open it again (what they did not save is lost)." } else { "" };
-    Ok(format!("view: {no}\nThe person now has {rel} in Moe's Views, in FigCraft's own editor, and can change it there. Their changes reach the file when they press \"Save to project\"; read the file again before you change it.{before}"))
+    Ok(format!("view: {no}\nThe person now has {rel} in Moe's Views, in FigCraft's own editor, and can change it there. Their changes reach the file when they press \"{save}\"; read the file again before you change it.{before}"))
 }
 
 /// `rel` of `project`, when it is a design there: a plain relative name, and still inside after every link is followed.

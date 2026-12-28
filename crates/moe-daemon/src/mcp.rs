@@ -89,10 +89,10 @@ fn design_tool(h: &HostHandle, remote: Option<&Weak<Remote>>, req: &moe_mcp::Req
         .ok_or("moe is closing")?;
     prep.refused?;
     let sid = prep.auth.session.ok_or("design_open works from inside a Moe session")?;
-    let at = h.call("mcp_project_of", move |host| host.project_of(sid)).flatten().ok_or("no such session")?;
+    let (at, save) = h.call("mcp_project_of", move |host| Some((host.project_of(sid)?, host.i18n.t("design-save")))).flatten().ok_or("no such session")?;
     let path = req.args["path"].as_str().ok_or("path is required")?;
     let remote = remote.and_then(Weak::upgrade).ok_or("designs do not open in this Moe: its device store did not open")?;
-    crate::design::open_for_agent(&remote, &at, path)
+    crate::design::open_for_agent(&remote, &at, path, &save)
 }
 
 fn views_tool(h: &HostHandle, views: &Views, req: &moe_mcp::Request) -> Result<String, String> {
