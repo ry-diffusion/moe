@@ -49,6 +49,8 @@ fn a_file_inside_the_folder_comes_back_as_bytes_and_a_type_and_nothing_of_the_ho
     assert!(!format!("{b:?}").contains(root.to_str().unwrap()));
 }
 
+// Windows lets no ordinary user make a link.
+#[cfg(unix)]
 #[test]
 fn a_path_outside_the_folder_is_refused_without_telling_where_the_folder_is() {
     let (h, root, outside) = setup("out");
@@ -62,6 +64,8 @@ fn a_path_outside_the_folder_is_refused_without_telling_where_the_folder_is() {
     }
 }
 
+// Windows lets no ordinary user make a link.
+#[cfg(unix)]
 #[test]
 fn the_path_is_checked_again_on_every_request() {
     let (mut h, root, outside) = setup("again");

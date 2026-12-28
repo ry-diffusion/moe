@@ -553,6 +553,7 @@ fn a_card_gate_on_another_machine_runs_only_what_the_card_changed() {
 }
 
 /// ADR 0134: a gate for another machine waits in that machine's queue and takes no gate slot or heavy slot of this one.
+#[cfg(unix)]
 #[test]
 fn a_gate_on_another_machine_takes_no_slot_here() {
     use crate::orchestra::{heavy, run_in_heavy_slot};
@@ -737,6 +738,7 @@ fn only_a_slot_after_the_first_has_its_own_folder_and_build_dir() {
     assert_eq!(two.matches(&dir).count(), two.matches(&format!("{dir}-2")).count(), "nothing of slot 2 touches the first folder: {two}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_project_has_one_slot_on_a_machine_until_the_user_gives_it_more() {
     let p = project("slot-setting", "");
@@ -905,6 +907,7 @@ fn a_test_that_fails_says_which_kind_and_never_hangs() {
     assert!(matches!(remote::probe("/nonexistent/ssh", "user@example.com", long), Err(E::NoSsh(_))));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_remote_run_names_its_machine_in_the_view() {
     let p = project("view-host", "[[task]]\nname = \"build\"\ncmd = \"true\"\n");
@@ -923,6 +926,7 @@ fn a_remote_run_names_its_machine_in_the_view() {
 }
 
 /// A git project on a fake host, with `mac-build` (brings target/mac-build back) and `bundle` (needs it, always here).
+#[cfg(unix)]
 fn needs_project(name: &str, build: &str) -> PathBuf {
     let (repo, _home, ssh) = fake_host(name);
     std::fs::create_dir_all(repo.join(".moe")).unwrap();
@@ -940,6 +944,7 @@ fn needs_project(name: &str, build: &str) -> PathBuf {
 const BUILD: &str = "mkdir -p target/mac-build && echo built-${MOE_LOCAL_TOP:+away} > target/mac-build/where";
 
 /// Card MOE-1174: the needed task follows the project's environment and its outputs come back; the one that needs it runs here.
+#[cfg(unix)]
 #[test]
 fn a_needed_task_goes_to_the_project_s_machine_and_its_outputs_come_back() {
     let _l = crate::orchestra::queue_test_lock();
@@ -953,6 +958,7 @@ fn a_needed_task_goes_to_the_project_s_machine_and_its_outputs_come_back() {
 }
 
 /// Cards MOE-1174 and MOE-1167: a run in the second slot brings its outputs back from that slot's folder.
+#[cfg(unix)]
 #[test]
 fn outputs_come_back_from_the_folder_of_the_slot_the_run_held() {
     let _l = crate::orchestra::queue_test_lock();
@@ -970,6 +976,7 @@ fn outputs_come_back_from_the_folder_of_the_slot_the_run_held() {
     assert_eq!(std::fs::read_to_string(repo.join("bundled")).unwrap(), format!("{}-2\nprebuilt=1\n", slug(&repo)));
 }
 
+#[cfg(unix)]
 #[test]
 fn without_a_machine_the_needed_task_runs_here_and_an_unlisted_one_refuses() {
     let _l = crate::orchestra::queue_test_lock();
@@ -982,6 +989,7 @@ fn without_a_machine_the_needed_task_runs_here_and_an_unlisted_one_refuses() {
     assert!(e.to_string().contains("no machine named \"ghost\""), "{e}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_needed_task_that_fails_brings_nothing_back_and_stops_the_one_that_needs_it() {
     let _l = crate::orchestra::queue_test_lock();
@@ -993,6 +1001,7 @@ fn a_needed_task_that_fails_brings_nothing_back_and_stops_the_one_that_needs_it(
     assert!(!repo.join("target").exists() && !repo.join("bundled").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn cancelling_a_run_cancels_the_task_it_is_waiting_for() {
     let _l = crate::orchestra::queue_test_lock();

@@ -459,5 +459,6 @@ pub fn refresh(root: &Path, pin: &Pin, programs: &Path) -> Result<(), Error> {
     put_programs(&app(root, pin), programs)
 }
 
-#[cfg(test)]
+// There is an engine for these two alone.
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests;
