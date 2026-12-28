@@ -125,6 +125,7 @@ function told(said) {
   if (said.you !== undefined) {
     me = said.you;
     looks.firstChild.hidden = !said.draws;
+    picks = !!said.picks;
     can = true;
     looked();
     if (tries && notice.textContent) {
@@ -346,7 +347,9 @@ for (const all of [menu, pick]) all.addEventListener("keydown", (e) => {
 });
 
 let list;
-const down = (at) => (list = may() && copy.list(at.x, at.y)) || input({ Down: at });
+/** A Moe from before this would not know what was chosen. */
+let picks = false;
+const down = (at) => (list = picks && may() && copy.list(at.x, at.y)) || input({ Down: at });
 function up(at) {
   // Once this press is over: the end of one closes what is open.
   if (list) setTimeout(opens, 0, list);
