@@ -698,6 +698,10 @@ fn a_view_is_drawn_with_its_steps_and_their_pictures_are_walked() {
 /// Card MOE-1389: nothing an agent said could be picked, with the mouse or with a finger.
 #[test]
 fn a_piece_of_a_message_is_picked_with_the_mouse_and_with_a_held_finger() {
+    let _ = state_of(vec![]);
+    let word = |label| rune::labels::label(label);
+    let words = [rune::Label::Copy, rune::Label::SelectAll].map(word);
+    assert_eq!(words, ["Copiar", "Selecionar tudo"], "the menu over it");
     // What an agent said, and what the person did.
     for (words, far) in [("Nem em", 0.0), ("Pedido 4995", 400.0)] {
         for finger in [false, true] {

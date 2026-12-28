@@ -3349,3 +3349,12 @@ own-no-broken = O servidor da conta falhou. Tente de novo.
 write-own-done = Conta alterada
 write-own-failed = A conta não mudou
 write-own-doing = Mudar a sua conta.
+
+# O menu do texto escolhido e dos campos (MOE-1389).
+edit-cut = Recortar
+edit-paste = Colar
+edit-select-all = Selecionar tudo
+edit-undo = Desfazer
+edit-redo = Refazer
+edit-open-link = Abrir link
+edit-copy-link = Copiar link

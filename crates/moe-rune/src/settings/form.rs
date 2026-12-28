@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use moe_core::say::TranscriptView;
-use moe_i18n::{I18n, Lang};
+use moe_i18n::Lang;
 use moe_proto::{
     AccountEdit, BotEdit, Command, ConnectionEdit, MachineAddress, MachineEdit, Reason, SecretText,
 };
@@ -221,7 +221,7 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
             .and_then(|p| Lang::from_code(&p.language))
         && lang != s.i18n.lang
     {
-        s.i18n = I18n::new(lang);
+        s.i18n = crate::app::speaks(lang);
         changed = true;
     }
     let thinking = s.model.preferences().is_some_and(|p| p.thinking);

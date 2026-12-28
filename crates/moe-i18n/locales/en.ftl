@@ -3343,3 +3343,12 @@ own-no-broken = The account server failed. Try again.
 write-own-done = Account changed
 write-own-failed = The account did not change
 write-own-doing = Change your account.
+
+# The menu of a picked text and of the fields (MOE-1389).
+edit-cut = Cut
+edit-paste = Paste
+edit-select-all = Select all
+edit-undo = Undo
+edit-redo = Redo
+edit-open-link = Open link
+edit-copy-link = Copy link

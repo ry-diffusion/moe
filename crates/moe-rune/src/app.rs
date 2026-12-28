@@ -382,6 +382,30 @@ fn fit(decoder: &ImageCache, img: &Img, most: [f32; 2]) -> Image {
     )
 }
 
+/// The words of the interface in this language, and the ones Rune has of its own, which are English until it is told: the menu over a text that was
+/// picked, and over a field.
+pub(crate) fn speaks(lang: Lang) -> I18n {
+    use rune::Label;
+    let i = I18n::new(lang);
+    let own = [
+        (Label::Cut, "edit-cut"),
+        (Label::Copy, "u-copy"),
+        (Label::Paste, "edit-paste"),
+        (Label::SelectAll, "edit-select-all"),
+        (Label::Undo, "edit-undo"),
+        (Label::Redo, "edit-redo"),
+        (Label::OpenLink, "edit-open-link"),
+        (Label::CopyLink, "edit-copy-link"),
+    ];
+    let own = own.map(|(label, id)| (label, i.t(id)));
+    rune::set_labels(move |label| {
+        let mut own = own.iter();
+        own.find(|(of, _)| *of == label)
+            .map(|(_, word)| word.clone())
+    });
+    i
+}
+
 /// What was done, and why not.
 type Told = (&'static str, Result<(), String>);
 
@@ -406,7 +430,7 @@ impl State {
     pub fn new(lang: Lang, connections: Vec<Connection>) -> Self {
         Self {
             model: Model::default(),
-            i18n: I18n::new(lang),
+            i18n: speaks(lang),
             surface: None,
             query: TextEdit::default(),
             github: Form::default(),
