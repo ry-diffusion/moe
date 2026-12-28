@@ -67,7 +67,7 @@ A press says which thing of the page it is on, and how far into it (`Said::On`):
 
 ## The way to a guest
 
-By the line of the central server, which every guest comes in by, or by a channel straight to this computer ([ADR 0208](../adr/)): `direct::Line`, and `straight` in `central/page/v/direct.js`. The line stays open under the channel. Who may be in and what they may do does not change with it.
+By the line of the central server, which every guest comes in by, or by a channel straight to this computer ([ADR 0208](../adr/0208-a-guest-of-a-shared-view-reaches-the-computer-over-webrtc-wh.md)): `direct::Line`, and `straight` in `central/page/v/direct.js`. The line stays open under the channel. Who may be in and what they may do does not change with it.
 
 | State | Event | Next | Condition | Effect |
 |---|---|---|---|---|
