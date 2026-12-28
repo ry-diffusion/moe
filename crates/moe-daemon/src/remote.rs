@@ -279,9 +279,14 @@ impl Remote {
     pub(crate) fn peers(&self, by: &Actor) -> Vec<moe_proto::Peer> {
         let mut all = self.on_the_line(by);
         for p in &mut all {
-            p.name = moe_host::run_task::remote::called(&p.name);
+            p.name = moe_host::run_task::remote::title_of(&p.id).unwrap_or_else(|| moe_host::run_task::remote::called(&p.name));
         }
         all
+    }
+
+    /// Gives a computer of the account a name, there.
+    pub(crate) fn name(&self, id: &str, name: &str) -> Result<(), String> {
+        self.offer_slot().as_ref().ok_or("this Moe is in no account")?.name(id, name)
     }
 
     fn on_the_line(&self, by: &Actor) -> Vec<moe_proto::Peer> {

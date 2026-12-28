@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use moe_host::central::{Central, Whose};
 use moe_host::local::Stream;
+use moe_host::run_task::remote::OfAccount;
 use moe_host::ws_client::{Secret, WsConfig};
 use moe_proto::{LinkAsk, Peer, Through};
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -420,6 +421,25 @@ impl Offer {
         }
     }
 
+    /// Gives a computer of the account a name, there: every device of the person shows it then.
+    pub(crate) fn name(&self, id: &str, name: &str) -> Result<(), String> {
+        let to = hold(&self.state).hub.clone();
+        let Some((at @ Place::Central(_), token)) = to else { return Err("the line to the account is not up".into()) };
+        let why = |fell: Fell| match fell {
+            Fell::Refused(why) | Fell::Lost(why) => why,
+        };
+        let (mut ws, _) = dial(&at, &format!("/v1/name/{id}"), Some(&token)).map_err(why)?;
+        let _ = ws.get_ref().set_read_timeout(Some(ANSWER_WITHIN));
+        ws.send(Message::text(serde_json::json!({ "name": name }).to_string())).map_err(|e| e.to_string())?;
+        match heard(&mut ws) {
+            Ok(Some(Message::Text(_))) => {
+                moe_host::run_task::remote::renamed(id, name);
+                Ok(())
+            }
+            _ => Err("the account did not take the name".into()),
+        }
+    }
+
     /// Who else is on the other side: the hub, or the computers of the account.
     pub(crate) fn others(&self) -> Vec<Peer> {
         let s = hold(&self.state);
@@ -671,9 +691,10 @@ fn stay(remote: &Weak<Remote>, machine: &str, at: Reached, stop: &Arc<AtomicBool
                     if let (Place::Central(central), Some(me), Some(views)) = (&at, me, remote.upgrade().and_then(|r| r.views())) {
                         views.set_door(Some(format!("{}/v/#{me}.", central.address())));
                     }
-                    let others: Vec<Peer> = machines.into_iter().filter(|m| !m.here).map(Into::into).collect();
+                    let others = machines.into_iter().filter(|m| !m.here);
+                    let (of, others): (Vec<_>, Vec<Peer>) = others.map(|m| (OfAccount { id: m.id.clone(), host: m.host.clone().unwrap_or_else(|| m.label.clone()), name: m.label.clone() }, m.into())).unzip();
                     // Each of them may run the tasks of a project (ADR 0206).
-                    moe_host::run_task::remote::set_of_account(others.iter().map(|p| (p.name.clone(), p.id.clone())).collect());
+                    moe_host::run_task::remote::set_of_account(of);
                     hold(state).others = others;
                     continue;
                 }
@@ -730,6 +751,8 @@ struct Person {
 struct Computer {
     id: String,
     label: String,
+    /// What it calls itself. A central server from before MOE-1415 does not say, and there a name is never another.
+    host: Option<String>,
     kind: String,
     on: bool,
     at: i64,

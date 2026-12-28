@@ -5,7 +5,7 @@
 //! The list is written here and not in the Host, whose tools the agents call. An address was read by the list's own rule before it reaches
 //! `ssh`: letters, digits and `@._-`, never starting with `-`, so it is no option and no shell word.
 
-use moe_host::orchestra::{gates, heavy, machine_wip};
+use moe_host::orchestra::{gates, heavy};
 use moe_host::run_task::remote::{self, PROBE_LIMIT, ProbeError};
 use moe_host::{jobserver, store, task_queue};
 use moe_proto::{Command, ErrorCode, MachineAddress, MachineEdit, MachineInfo, MachineSetup, MachineTest, Machines, ProtoError, Reason, Reply, SetupStep, ThisComputer};
@@ -29,7 +29,24 @@ pub(crate) fn answer(remote: &Remote, cmd: &Command) -> Result<Reply, ProtoError
         Command::ListMachines => Ok(list(remote).into()),
         Command::EditMachines { edit } => {
             let m = |a: &MachineAddress| Machine { name: a.name.trim().into(), target: a.address.trim().into() };
-            let change = match edit {
+            // The name is for people (card MOE-1415). What the tasks, the limits and each project know a machine by stays as it was.
+            let (edit, named) = match edit.clone() {
+                MachineEdit::Edit { from, mut to } => {
+                    let name = std::mem::replace(&mut to.name, from.name.clone());
+                    (MachineEdit::Edit { from, to }, Some(name))
+                }
+                MachineEdit::Add { mut machine } => {
+                    let place = moe_core::machines::place_of(&machine.name);
+                    let name = std::mem::replace(&mut machine.name, place);
+                    (MachineEdit::Add { machine }, Some(name))
+                }
+                other => (other, None),
+            };
+            let named = named.map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "));
+            if named.as_ref().is_some_and(|name| name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control)) {
+                return Err(refuse(ErrorCode::BadRequest, Reason::NameInvalid, "a name of up to 60 letters"));
+            }
+            let change = match &edit {
                 MachineEdit::Add { machine } => Change::Add(m(machine)),
                 MachineEdit::Edit { from, to } => Change::Edit { from: m(from), to: m(to) },
                 MachineEdit::Remove { machine } => Change::Remove(m(machine)),
@@ -45,8 +62,15 @@ pub(crate) fn answer(remote: &Remote, cmd: &Command) -> Result<Reply, ProtoError
                 };
                 refuse(code, reason, e.to_string())
             })?;
-            if let Change::Edit { from, to } = &change {
-                machine_wip::rename_machine_limit(&from.name, &to.name);
+            let place = match &change {
+                Change::Add(m) | Change::Edit { to: m, .. } => &m.name,
+                Change::Remove(_) => return Ok(Reply::Ack),
+            };
+            if let Some(name) = named.filter(|name| *name != remote::called(place)) {
+                match remote::in_account(place) {
+                    Some(of) => remote.name(&of.id, &name).map_err(|e| refuse(ErrorCode::NotAvailable, Reason::Unreachable, e))?,
+                    None => remote::call(place, &name).map_err(|e| refuse(ErrorCode::Internal, Reason::SystemFailed, e.to_string()))?,
+                }
             }
             Ok(Reply::Ack)
         }

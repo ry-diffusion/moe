@@ -1,12 +1,9 @@
 {
-  "v": 1,
-  "seq": 42,
-  "ts": 1780000000000,
-  "type": "result",
   "data": {
-    "id": "c-1",
-    "kind": "peers",
     "data": {
+      "names": {
+        "devbox": "Devbox SP"
+      },
       "peers": [
         {
           "id": "d-1",
@@ -14,6 +11,12 @@
           "since": 1780000000
         }
       ]
-    }
-  }
+    },
+    "id": "c-1",
+    "kind": "peers"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
 }

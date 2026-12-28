@@ -10,7 +10,7 @@ const PT = {
   choose: "Código certo", chooseHow: "Agora escolha como você quer entrar daqui em diante.",
   newGithub: "Usar o GitHub", newGoogle: "Usar o Google", newPasskey: "Usar Face ID ou Touch ID", name: "Seu nome", create: "Criar conta",
   photo: "Trocar a foto", photoOf: (who) => `Trocar a foto de ${who}`, noPhoto: "Tirar a foto", saved: "Salvo.", out: "Sair",
-  waysIn: "Como você entra", add: "Adicionar", remove: "Tirar", passkeyName: "Face ID ou Touch ID", noWays: "Você entrou com um código. Adicione um jeito de entrar para voltar sem ele.",
+  waysIn: "Como você entra", add: "Adicionar", remove: "Tirar", renames: "Renomear", machineName: "Nome do computador", passkeyName: "Face ID ou Touch ID", noWays: "Você entrou com um código. Adicione um jeito de entrar para voltar sem ele.",
   machines: "Computadores", openIt: "Abrir", isOn: "Ligado", isOff: "Desligado", seen: "Visto", noMachines: "Nenhum ainda. No Moe do computador, abra Configurações, Aparelhos, e toque em Entrar na conta.",
   addIt: (what) => `Adicionar ${what}?`, addWhy: "Os aparelhos da sua conta vão poder abrir esse computador e trabalhar nele. Só continue se foi você que pediu, agora, no Moe desse computador.", addYes: "Adicionar", addNo: "Não fui eu", added: "Pronto. O computador aparece na sua conta em alguns segundos.",
   devices: "Aparelhos", here: "Este aparelho", used: "Usado",
@@ -38,7 +38,7 @@ const EN = {
   choose: "That code is right", chooseHow: "Now choose how you will sign in from here on.",
   newGithub: "Use GitHub", newGoogle: "Use Google", newPasskey: "Use Face ID or Touch ID", name: "Your name", create: "Create account",
   photo: "Change the photo", photoOf: (who) => `Change the photo of ${who}`, noPhoto: "Remove the photo", saved: "Saved.", out: "Sign out",
-  waysIn: "How you sign in", add: "Add", remove: "Remove", passkeyName: "Face ID or Touch ID", noWays: "You came in with a code. Add a way to sign in, to come back without it.",
+  waysIn: "How you sign in", add: "Add", remove: "Remove", renames: "Rename", machineName: "Name of the computer", passkeyName: "Face ID or Touch ID", noWays: "You came in with a code. Add a way to sign in, to come back without it.",
   machines: "Computers", openIt: "Open", isOn: "On", isOff: "Off", seen: "Seen", noMachines: "None yet. In Moe on the computer, open Settings, Devices, and press Sign in to the account.",
   addIt: (what) => `Add ${what}?`, addWhy: "The devices of your account will be able to open that computer and work on it. Go on only if it was you who asked, just now, in Moe on that computer.", addYes: "Add", addNo: "It was not me", added: "Done. The computer shows in your account in a few seconds.",
   devices: "Devices", here: "This device", used: "Used",
@@ -182,6 +182,36 @@ const line = (title, words, ...buttons) => h("li", {}, h("span", { class: "grow"
 const part = (title, action, ...inside) => h("section", {}, h("div", { class: "head" }, h("h2", {}, title), action), inside);
 const small = (words, onclick, bad) => h("button", { class: bad ? "small bad" : "small", onclick }, words);
 
+/** A computer of the account. The name it is given here is the one it has on every device, and in the Moe of each. */
+function computer(m) {
+  const name = h("span", {}, m.label);
+  const edit = () => {
+    const field = h("input", { type: "text", maxlength: 60, value: m.label, "aria-label": T.machineName });
+    let left = false;
+    const leaves = async (keep) => {
+      if (left) return;
+      left = true;
+      const now = field.value.trim();
+      field.replaceWith(name);
+      if (!keep || !now || now === m.label) return;
+      try {
+        await ask("PATCH", `/api/machines/${m.id}`, { name: now });
+        await load();
+        tell(T.saved);
+      } catch (e) {
+        tell(wordsOf(e));
+      }
+    };
+    field.addEventListener("blur", () => leaves(true));
+    field.addEventListener("keydown", (e) => (e.key === "Enter" ? leaves(true) : e.key === "Escape" && leaves(false)));
+    name.replaceWith(field);
+    field.focus();
+    field.select();
+  };
+  return line(name, m.on ? T.isOn : `${T.isOff}. ${T.seen} ${day(m.at)}`,
+    m.on && h("a", { class: "button small first", href: `/app#${m.id}` }, T.openIt), small(T.renames, edit), small(T.remove, change("DELETE", `/api/machines/${m.id}`)));
+}
+
 /** Shown until the page is left or another one is made: the server has only its hash. */
 let given;
 
@@ -223,8 +253,7 @@ async function inside(is) {
       keys.map((k) => line(T.passkeyName, `${k.label}, ${day(k.at)}`, drop(`/api/passkeys/${k.id}`))),
       missing.map((w) => h("li", {}, h("span", { class: "grow" }, h("b", {}, WAYS[w])), h("a", { class: "button small", href: `/go/${w}` }, T.add))),
       passkeys && line(T.passkeyName, null, small(T.add, press(async () => (await finger("new", "keep"), await load())))))),
-    part(T.machines, null, !is.machines.length && h("p", {}, T.noMachines), is.machines.length > 0 && h("ul", {}, is.machines.map((m) => line(m.label, m.on ? T.isOn : `${T.isOff}. ${T.seen} ${day(m.at)}`,
-      m.on && h("a", { class: "button small first", href: `/app#${m.id}` }, T.openIt), small(T.remove, change("DELETE", `/api/machines/${m.id}`)))))),
+    part(T.machines, null, !is.machines.length && h("p", {}, T.noMachines), is.machines.length > 0 && h("ul", {}, is.machines.map(computer))),
     part(T.devices, null, h("ul", {}, devices.map((d) => line(d.label, d.here ? T.here : `${T.used} ${day(d.at)}`, small(d.here ? T.out : T.remove, change("DELETE", `/api/devices/${d.id}`)))))),
     owns && panel(owns));
 }

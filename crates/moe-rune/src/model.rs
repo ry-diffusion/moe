@@ -506,9 +506,11 @@ pub struct Model {
     progress_news: bool,
     /// The Moes that are opened through the first connection, and when they may be asked for again. Only a client that can go through it asks.
     pub(crate) peers: Fetch<Vec<Peer>>,
-    peers_at: Option<f64>,
+    pub(crate) peers_at: Option<f64>,
     /// What the computer of the first connection runs on, as it said with that list.
     pub(crate) runs_on: Option<String>,
+    /// What the computers of the tasks are called, by what the tasks know each by.
+    pub(crate) machine_names: std::collections::BTreeMap<String, String>,
     pub(crate) goes_through: bool,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
     pub conversations: HashMap<String, Fetch<Conversation>>,
@@ -652,6 +654,7 @@ impl Default for Model {
             peers: Fetch::default(),
             peers_at: None,
             runs_on: None,
+            machine_names: std::collections::BTreeMap::new(),
             goes_through: false,
             conversations: HashMap::new(),
             older: HashMap::new(),
@@ -2022,8 +2025,11 @@ impl Model {
             }
             Read::Peers => {
                 let said = answer.and_then(decode::<Peers>);
+                let mut named = false;
                 if let Ok(said) = &said {
                     self.runs_on.clone_from(&said.here);
+                    named = self.machine_names != said.names;
+                    self.machine_names.clone_from(&said.names);
                 }
                 let peers = said.map(|p| p.peers);
                 // A Moe from before the mesh does not know the question.
@@ -2031,7 +2037,7 @@ impl Model {
                 let was = self.peers.shown().cloned();
                 let taken = self.peers.load.finish(attempt, peers);
                 self.peers_at = Some(now + PEERS_AFTER);
-                return if taken && was.as_ref() != self.peers.shown() {
+                return if taken && (named || was.as_ref() != self.peers.shown()) {
                     Effects::two(Effect::Peers, Effect::Redraw)
                 } else {
                     Effects::none()

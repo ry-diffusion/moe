@@ -36,7 +36,14 @@ func open(file string) (*sql.DB, error) {
 	}
 	// One at a time, so each statement is whole: what works once is spent by the statement that finds it.
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec(tables)
+	if _, err = db.Exec(tables); err != nil {
+		return db, err
+	}
+	// What a machine calls itself, once a person gave it another name (card MOE-1415). Empty: it still has its own.
+	var has bool
+	if err = db.QueryRow("SELECT COUNT(*) > 0 FROM pragma_table_info('machines') WHERE name = 'host'").Scan(&has); err == nil && !has {
+		_, err = db.Exec("ALTER TABLE machines ADD COLUMN host TEXT NOT NULL DEFAULT ''")
+	}
 	return db, err
 }
 

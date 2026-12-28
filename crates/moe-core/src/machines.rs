@@ -9,6 +9,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::tasks::record::Why;
 
+/// What a new machine is known by to the tasks, from the name the person wrote (card MOE-1415): "Devbox SP" is `devbox-sp`. One that serves as it
+/// is stays as it is.
+pub fn place_of(name: &str) -> String {
+    let each = name.trim().chars().map(|c| match c {
+        'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => c,
+        // shortcut: the letters of Portuguese and Spanish; another one is a space, and the name itself is shown as it was written.
+        'á' | 'à' | 'â' | 'ã' | 'Á' | 'À' | 'Â' | 'Ã' => 'a',
+        'é' | 'ê' | 'É' | 'Ê' => 'e',
+        'í' | 'Í' => 'i',
+        'ó' | 'ô' | 'õ' | 'Ó' | 'Ô' | 'Õ' => 'o',
+        'ú' | 'ü' | 'Ú' | 'Ü' => 'u',
+        'ç' | 'Ç' => 'c',
+        'ñ' | 'Ñ' => 'n',
+        _ => ' ',
+    });
+    let words: String = each.collect();
+    let words = words.split_whitespace().collect::<Vec<_>>().join("-");
+    if words == name.trim() { words } else { words.to_lowercase() }
+}
+
 /// Whether nobody else fits: `running` against `limit`; `None` is no limit. The one comparison every limit of workers goes through.
 pub fn is_full(running: i64, limit: Option<i64>) -> bool {
     limit.is_some_and(|l| running >= l)
@@ -314,6 +334,12 @@ mod tests {
     use moe_i18n::Lang;
 
     use super::*;
+
+    #[test]
+    fn a_name_becomes_what_the_tasks_know_the_machine_by() {
+        let of = [("devbox", "devbox"), ("Vps_1", "Vps_1"), ("  Devbox SP ", "devbox-sp"), ("Máquina do João", "maquina-do-joao"), ("-x", "-x"), ("", "")];
+        assert_eq!(of.map(|(name, _)| place_of(name)), of.map(|(_, place)| place.to_string()));
+    }
 
     fn on(project: &str, running: u32, limit: u32, waiting: u32) -> ProjectLoad {
         ProjectLoad { project: project.into(), running, taken: running, limit, waiting }

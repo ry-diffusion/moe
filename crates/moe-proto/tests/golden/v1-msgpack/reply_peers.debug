@@ -20,6 +20,9 @@ Envelope {
                     },
                 ],
                 here: None,
+                names: {
+                    "devbox": "Devbox SP",
+                },
             },
         ),
     },

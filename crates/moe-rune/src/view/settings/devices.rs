@@ -251,8 +251,9 @@ fn computer(s: &State, k: &Kit, of: Option<&RemoteAccess>, m: &MachineInfo) -> E
     let linked = of.and_then(|of| of.through.as_ref());
     let linked = linked.is_some_and(|t| t.linked && t.machine == m.name);
     let peers = s.model.peers.shown().into_iter().flatten().zip(1..);
-    let same = peers.filter(|(p, _)| p.name == m.name).last();
-    let i = connection::mark_by_name(s, &m.name);
+    let name = crate::machines::called(s, &m.name);
+    let same = peers.filter(|(p, _)| p.name == name).last();
+    let i = connection::mark_by_name(s, &name);
     // One of the account opens here too, and is the same computer.
     let id = match same {
         _ if linked => "mesh-hub",
@@ -271,7 +272,7 @@ fn computer(s: &State, k: &Kit, of: Option<&RemoteAccess>, m: &MachineInfo) -> E
         });
         open.help(s.i18n.t("mesh-open-about"))
     });
-    let head = marked(k, mark(k, i), m.name.clone(), Some(says), opens);
+    let head = marked(k, mark(k, i), name, Some(says), opens);
     block(s, k, &m.name, head, || {
         machines::of_machine(s, k, m, s.model.set.workers.shown())
     })

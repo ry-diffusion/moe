@@ -191,6 +191,7 @@ func (s *Server) door(host, web string) http.Handler {
 	on("GET /v1/link/{call}", s.answer)
 	on("GET /v1/to/{path...}", s.to)
 	on("GET /v1/view/{id}", s.view)
+	on("GET /v1/name/{id}", s.name)
 	on("GET /api/views", s.whereSites)
 
 	in := func(pattern string, h func(http.ResponseWriter, *http.Request, session) error) {
@@ -220,6 +221,16 @@ func (s *Server) door(host, web string) http.Handler {
 	in("GET /api/machines/asked/{code}", s.whichMachine)
 	in("POST /api/machines/asked/{code}", s.addMachine)
 	in("DELETE /api/machines/{id}", s.dropMachine)
+	in("PATCH /api/machines/{id}", func(w http.ResponseWriter, r *http.Request, mine session) error {
+		name, err := newName(r)
+		if err == nil {
+			err = s.nameMachine(mine.account, r.PathValue("id"), name)
+		}
+		if err != nil {
+			return err
+		}
+		return done(w)
+	})
 
 	owner := func(pattern string, h handler) {
 		in(pattern, func(w http.ResponseWriter, r *http.Request, mine session) error {

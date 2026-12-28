@@ -384,6 +384,7 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
     let mut all = owners(s, k, &names);
     let picked = s.model.task_machine().map(str::to_string);
     all.extend(task_places(s, k, &own, picked.as_deref()));
+    let picked = picked.map(|to| crate::machines::called(s, &to));
     let set = Choice {
         key: "machine-set".into(),
         label: i.t("computers-set"),
@@ -476,7 +477,7 @@ fn task_places(s: &State, k: &Kit, own: &str, picked: Option<&str>) -> Vec<(Choi
         let now = to == picked;
         let mark = match to {
             None => crate::connection::mark(s, s.model.connection),
-            Some(name) => crate::connection::mark_by_name(s, name),
+            Some(to) => crate::connection::mark_by_name(s, &crate::machines::called(s, to)),
         };
         let off = match to {
             Some(_) if to == gone => Some("tasks-gone"),
@@ -485,7 +486,7 @@ fn task_places(s: &State, k: &Kit, own: &str, picked: Option<&str>) -> Vec<(Choi
         };
         let choice = Choice {
             key: format!("tasks-on-{n}"),
-            label: to.unwrap_or(own).to_string(),
+            label: to.map_or_else(|| own.to_string(), |to| crate::machines::called(s, to)),
             about: now.then(|| i.t("tasks-here")),
             lead: Some(lead(k, mark)),
             head: (n == 0).then(|| i.t("tasks-place")),

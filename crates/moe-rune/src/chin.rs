@@ -76,6 +76,10 @@ impl Model {
 
     /// The Host did it. What it will say of itself comes with the next read.
     pub(crate) fn chosen(&mut self, command: &Command) {
+        // A computer may have another name now: at once, and not when its time comes.
+        if matches!(command, Command::EditMachines { .. }) {
+            self.peers_at = None;
+        }
         if let Command::SetTaskPlace { project, machine } = command
             && let Some(places) = self.places.get_mut(project)
             && let Some(known) = places.load.shown_mut()

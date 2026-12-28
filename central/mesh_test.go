@@ -259,6 +259,63 @@ func TestNobodyElseOpensAMachine(t *testing.T) {
 	}
 }
 
+// Card MOE-1415: one name for a computer, wherever it is written, and what it calls itself beside it.
+func TestAComputerHasTheNameItsPersonGives(t *testing.T) {
+	w := port(t)
+	m := w.moe(w.owner, "moe-dev")
+	other := w.moe(w.owner, "MacBook")
+	is := func() (string, string) {
+		for _, p := range w.owner.ask(200, "GET", "/api/me", nil)["machines"].([]any) {
+			if p := p.(map[string]any); p["id"] == m.id {
+				return p["label"].(string), p["host"].(string)
+			}
+		}
+		t.Fatal("it is gone")
+		return "", ""
+	}
+	if name, host := is(); name != "moe-dev" || host != "moe-dev" {
+		t.Fatal(name, host)
+	}
+	w.owner.ask(200, "PATCH", "/api/machines/"+m.id, map[string]any{"name": "  Oficina   São Paulo "})
+	if name, host := is(); name != "Oficina São Paulo" || host != "moe-dev" {
+		t.Fatal(name, host)
+	}
+	w.owner.refused(400, "name", "PATCH", "/api/machines/"+m.id, map[string]any{"name": " "})
+	stranger := w.browser()
+	stranger.ask(200, "POST", "/api/join", map[string]any{"code": w.owner.ask(201, "POST", "/api/accounts", map[string]string{"name": "Demo"})["code"]})
+	stranger.refused(404, "gone", "PATCH", "/api/machines/"+m.id, map[string]any{"name": "mine"})
+
+	// A Moe of the account says it too, and one of another account does not.
+	gives := func(token, name string) websocket.StatusCode {
+		c, status := w.dial("/v1/name/"+m.id, "Authorization", "Bearer "+token)
+		if c == nil {
+			return websocket.StatusCode(status)
+		}
+		b, _ := json.Marshal(map[string]string{"name": name})
+		_ = c.Write(t.Context(), websocket.MessageText, b)
+		_, _, err := c.Read(t.Context())
+		if err == nil {
+			_, _, err = c.Read(t.Context())
+		}
+		return websocket.CloseStatus(err)
+	}
+	theirs := w.moe(stranger, "PC")
+	if is := gives(other.token, "Oficina SP"); is != websocket.StatusNormalClosure {
+		t.Fatal(is)
+	}
+	for _, no := range []websocket.StatusCode{gives(theirs.token, "x"), gives(other.token, " ")} {
+		if no != websocket.StatusPolicyViolation {
+			t.Fatal(no)
+		}
+	}
+	if is := gives("x", "x"); is != 401 {
+		t.Fatal(is)
+	}
+	if name, host := is(); name != "Oficina SP" || host != "moe-dev" {
+		t.Fatal(name, host)
+	}
+}
+
 func TestWhatIsTakenOffEndsAtOnce(t *testing.T) {
 	w := port(t)
 	m := w.moe(w.owner, "MacBook")

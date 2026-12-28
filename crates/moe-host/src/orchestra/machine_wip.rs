@@ -57,15 +57,6 @@ pub fn set_every_machine_limit<'a>(machines: impl IntoIterator<Item = &'a str>, 
     }
 }
 
-/// A machine changed its name in the user's list: its limit goes with it.
-pub fn rename_machine_limit(from: &str, to: &str) {
-    if from != to
-        && let Some(n) = stored(store::setting(&limit_key(from)).as_deref())
-    {
-        set_machine_limit(to, n);
-    }
-}
-
 /// The limits the boot writes: this computer and every listed machine get the number the global limit had. One that already has a limit
 /// keeps it, so a second run has nothing to write. `global_wip` stays where it is, as the fallback. `get` reads the settings just loaded.
 pub fn missing_limits<'a>(machines: impl IntoIterator<Item = &'a str>, get: impl Fn(&str) -> Option<String>) -> Vec<(String, i64)> {

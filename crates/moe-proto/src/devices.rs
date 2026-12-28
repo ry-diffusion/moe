@@ -69,6 +69,9 @@ pub struct Peers {
     /// What the one that answers runs on, as [`Peer::kind`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub here: Option<String>,
+    /// What the computers that run tasks are called, by what the tasks know each by, where the two differ (card MOE-1415).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub names: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

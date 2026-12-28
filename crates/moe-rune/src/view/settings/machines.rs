@@ -442,7 +442,8 @@ pub(super) fn sheet(s: &State, k: &Kit) -> Option<Sheet> {
 fn fields(s: &State, k: &Kit, from: Option<&MachineAddress>) -> Sheet {
     let i = &s.i18n;
     let start = form::machine(from.map(|m| m.name.as_str()));
-    let (name, address) = from.map_or(("", ""), |m| (&m.name, &m.address));
+    let name = from.map_or_else(String::new, |m| machines::called(s, &m.name));
+    let (name, address) = (name.as_str(), from.map_or("", |m| &m.address));
     let at = |field: &str| format!("{start}{field}");
     let blank = |field: &str, had: &str| s.settings.now(&at(field), had).trim().is_empty();
     let leaves = |c: &Command| matches!(c, Command::EditMachines { .. });
@@ -474,7 +475,7 @@ fn fields(s: &State, k: &Kit, from: Option<&MachineAddress>) -> Sheet {
         }),
     ];
     let (title, back) = match from {
-        Some(m) => (m.name.clone(), format!("set-edit-machine-{}", m.name)),
+        Some(m) => (name.to_string(), format!("set-edit-machine-{}", m.name)),
         None => (i.t("set-machines-add"), "set-machines-add".into()),
     };
     Sheet {

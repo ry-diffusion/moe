@@ -144,6 +144,22 @@ fn central_1378_two_computers_of_an_account_open_each_other() {
     until("the desk opens the laptop", || projects(&desk).is_some_and(|p| p == ["/laptop"]));
     until("the laptop opens the desk", || projects(&laptop).is_some_and(|p| p == ["/desk"]));
 
+    // Card MOE-1415: named on one of them, it is that in the account and on the other.
+    {
+        use moe_host::run_task::remote;
+        std::fs::create_dir_all(remote::hosts_path().with_file_name("task-host-names")).unwrap();
+        std::fs::write(remote::hosts_path(), "oficina = \"ana@example.com\"\n").unwrap();
+        let host = others(&desk)[0].name.clone();
+        std::fs::write(remote::hosts_path().with_file_name("task-host-names").join("oficina"), &host).unwrap();
+        let m = |name: &str| moe_proto::MachineAddress { name: name.into(), address: "ana@example.com".into() };
+        let edit = Command::EditMachines { edit: moe_proto::MachineEdit::Edit { from: m("oficina"), to: m("Oficina SP") } };
+        assert_eq!(admin::answer(&desk.remote, &Actor::Local, &edit), Ok(Reply::Ack));
+        let account = server.says("GET", "/api/me");
+        assert!(account.contains("Oficina SP") && account.contains(&format!("\"host\":\"{host}\"")), "{account}");
+        until("a computer of the account hears it", || others(&desk).iter().chain(&others(&laptop)).any(|p| p.name == "Oficina SP"));
+        std::fs::remove_file(remote::hosts_path()).unwrap();
+    }
+
     // Railway stops it for a moment at each new version.
     server.stop();
     until("the line fell", || !desk.remote.through().unwrap().linked);

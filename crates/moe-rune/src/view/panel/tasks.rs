@@ -277,9 +277,16 @@ fn task(s: &State, k: &Kit, t: &ProjectTask) -> El {
         let run = small(k, "task-run", i.t("task-run"), |b| {
             b.variant(ButtonVariant::Submit).on_press(does::run)
         });
-        let where_ =
-            t.on.clone()
-                .map(|m| look::hint(k, i.ta("task-on", &[("machine", m.into())]), false));
+        let where_ = t.on.clone().map(|m| {
+            look::hint(
+                k,
+                i.ta(
+                    "task-on",
+                    &[("machine", crate::machines::called(s, &m).into())],
+                ),
+                false,
+            )
+        });
         look::boxed(
             k,
             args.into_iter()

@@ -319,12 +319,16 @@ pub fn save_machine(s: &mut State, now: f64, from: Option<MachineAddress>) {
         let now = s.settings.now(&format!("{start}{name}"), had);
         now.trim().to_string()
     };
+    let name = from.as_ref();
+    let name = name.map_or_else(String::new, |m| crate::machines::called(s, &m.name));
     let to = MachineAddress {
-        name: field("name", had(|m| &m.name)),
+        name: field("name", &name),
         address: field("address", had(|m| &m.address)),
     };
-    // What comes next is there: whether it answers, and what it lacks.
-    let part = format!("set-limits-{}", to.name);
+    // What comes next is there: whether it answers, and what it lacks. What it is known by does not change with its name.
+    let place = from.as_ref().map(|m| m.name.clone());
+    let place = place.unwrap_or_else(|| moe_core::machines::place_of(&to.name));
+    let part = format!("set-limits-{place}");
     s.settings.machines.open.insert(part);
     let edit = match from {
         Some(from) => MachineEdit::Edit { from, to },

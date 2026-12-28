@@ -68,7 +68,12 @@ pub fn answer(remote: &std::sync::Arc<Remote>, by: &Actor, cmd: &Command) -> Res
             Err(EnableError::AlreadyOn) if remote.addr().is_some() => Ok(Reply::Ack),
             Err(e) => Err(not_enabled(e)),
         },
-        Command::ListPeers => Ok(Peers { peers: remote.peers(by), here: Some(crate::links::kind_here().into()) }.into()),
+        Command::ListPeers => {
+            use moe_host::run_task::remote::{called, places};
+            let names = places().unwrap_or_default().into_keys().map(|place| (called(&place), place));
+            let names = names.filter(|(name, place)| name != place).map(|(name, place)| (place, name)).collect();
+            Ok(Peers { peers: remote.peers(by), here: Some(crate::links::kind_here().into()), names }.into())
+        }
         Command::OfferThrough { machine: None } => {
             remote.withdraw();
             Ok(Reply::Ack)

@@ -926,6 +926,55 @@ fn the_search_finds_a_page_by_what_is_in_it() {
     assert!(get(&rt, "set-search-none").is_some());
 }
 
+/// Card MOE-1415: a machine is named as people write a name, and has it everywhere; what the tasks know it by is not shown.
+#[test]
+fn a_machine_has_the_name_the_person_gives_it_everywhere() {
+    let host = TestHost::new(Scenario::Ready);
+    host.tasks_at("oficina");
+    let mut state = window(vec![host.named("a")]);
+    let other = host.clone();
+    state.goes_through(Box::new(move |_| other.named("").connect));
+    let mut rt = app(state).headless_runtime((1200.0, 2400.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    rt.update(|s, tx| {
+        moe_rune::settings::form::open(s, tx.clock(), Some(Page::Devices));
+        moe_rune::fixture::settings::unfolds(s);
+    });
+    run(&mut rt, 0.5);
+    click(&mut rt, "set-edit-machine-oficina");
+    rt.update(|s, _| s.settings.put("machine-oficina/name", "Oficina SP"));
+    run(&mut rt, 0.3);
+    host.calls("oficina", "Oficina SP");
+    click(&mut rt, "set-save-machine-oficina/");
+    let wrote = host.wrote();
+    let Some(Command::EditMachines {
+        edit: MachineEdit::Edit { from, to },
+    }) = wrote.last()
+    else {
+        panic!("{wrote:?}");
+    };
+    assert_eq!(
+        (from.name.as_str(), to.name.as_str()),
+        ("oficina", "Oficina SP")
+    );
+    run(&mut rt, 1.0);
+    let whole = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        let all = all.iter().flat_map(|e| [e.text.clone(), e.label.clone()]);
+        all.flatten().collect::<Vec<_>>().join("\n")
+    };
+    assert!(whole(&rt).contains("Oficina SP"), "in the settings");
+    rt.update(|s, tx| moe_rune::settings::form::open(s, tx.clock(), None));
+    click(&mut rt, "set-back");
+    click(&mut rt, "session-s0");
+    run(&mut rt, 0.5);
+    click(&mut rt, "composer-machine");
+    run(&mut rt, 0.5);
+    let said = whole(&rt);
+    assert!(said.contains("tarefas em Oficina SP"), "{said}");
+    assert!(!said.lines().any(|l| l == "oficina"), "{said}");
+}
+
 #[test]
 fn the_machine_menu_of_the_box_leads_to_the_settings() {
     let (a, b) = (

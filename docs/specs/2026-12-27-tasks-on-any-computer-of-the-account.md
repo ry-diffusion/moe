@@ -9,7 +9,7 @@ A person's computers are in two lists. One is of their account: a Moe that signe
 ## What it does
 
 - Every other computer of the account can run the tasks and the tests of a project, with nothing to type and no key of `ssh`: it is chosen where the project says where its tasks run.
-- A computer has one name everywhere. The one the person typed for its address wins over the one it calls itself.
+- A computer has one name everywhere (asked for on 2026-12-28, cards MOE-1411 and MOE-1415). The person writes it as they like, on the page of the devices or in their account, and the account keeps it: every device and every Moe of theirs shows it. Until they do, it is the one of the list of this computer, or else what the computer calls itself. The tasks, the limits and the place of each project know it by another one, short and with no spaces, which does not change with it (`on=devbox`). Of a machine in no account the name is kept on this computer.
 - The menu under the box has two parts, of the same computers (asked for on 2026-12-28, card MOE-1411). "Session owner" is the one whose agent the conversation is: it stays where it began, and another computer opens its own conversations. "Tasks and builds" is where the builds and the tests of the whole project run; with agents at work in it, the change is asked about first, as in the settings of the project.
 - The task goes as it does today: the working tree by git, the command there, what it leaves back. Only what carries it is another: a stream of Moe's own line, of the kind `exec`.
 - A computer with an address in `task-hosts.toml` keeps it. That way is direct, and the line of the account goes through the server: slower for what a build brings back, and paid by the gigabyte.

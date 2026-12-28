@@ -591,7 +591,7 @@ fn replies() -> Vec<Reply> {
         Reply::PairingCode(PairingCode { code: s("AAAAA-BBBBB"), uri: s("moe-pair://127.0.0.1:50000/#AAAAA-BBBBB"), address: s("127.0.0.1:50000"), scope: s("read"), expires_at: 1_780_000_120 }),
         Reply::DeviceHistory(DeviceHistory { actions: vec![DeviceAction { at: 1_780_000_000, action: s("send"), result: s("ok"), device_id: Some(s("d-1")), device: Some(s("Phone")), target: Some(s("session:a1b2c3")) }] }),
         Reply::Connections(Connections { connections: vec![ConnectionInfo { address: s("moe.example.com:443"), token: true }] }),
-        Reply::Peers(Peers { peers: vec![Peer { id: s("d-1"), name: s("Laptop"), since: 1_780_000_000, away: false, kind: None }], here: None }),
+        Reply::Peers(Peers { peers: vec![Peer { id: s("d-1"), name: s("Laptop"), since: 1_780_000_000, away: false, kind: None }], here: None, names: [(s("devbox"), s("Devbox SP"))].into() }),
         Reply::Machines(Machines {
             machines: vec![MachineInfo { name: s("box"), address: s("ana@example.com"), slots: [(s("/work/demo"), 2)].into() }],
             problem: Some(s("line 3 cannot be read")),

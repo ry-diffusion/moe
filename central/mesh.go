@@ -220,6 +220,51 @@ func (s *Server) dropMachine(w http.ResponseWriter, r *http.Request, mine sessio
 	return done(w)
 }
 
+// nameMachine gives a machine of the account a name, which each of its Moes is told and shows from then on. What it calls itself is kept beside it:
+// that is what another machine knows it by.
+func (s *Server) nameMachine(account, id, name string) error {
+	there, err := s.run("UPDATE machines SET host = CASE host WHEN '' THEN name ELSE host END, name = ? WHERE id = ? AND account = ?", name, id, account)
+	if err != nil || !there {
+		return or(err, no{http.StatusNotFound, "gone"})
+	}
+	s.tell(account)
+	return nil
+}
+
+// name: a Moe says the name its person gave to a machine of their account, itself too.
+func (s *Server) name(w http.ResponseWriter, r *http.Request) error {
+	mine, err := s.machine(r)
+	if err != nil {
+		return err
+	}
+	c, err := s.accept(w, r)
+	if err != nil {
+		return nil
+	}
+	defer c.CloseNow()
+	hello, cancel := context.WithTimeout(r.Context(), answerIn)
+	defer cancel()
+	c.SetReadLimit(4 << 10)
+	var is struct {
+		Name string `json:"name"`
+	}
+	if _, b, err := c.Read(hello); err != nil || json.Unmarshal(b, &is) != nil {
+		return nil
+	}
+	if is.Name = clean(is.Name); is.Name == "" {
+		c.Close(websocket.StatusPolicyViolation, "a name")
+		return nil
+	}
+	if err := s.nameMachine(mine.account, r.PathValue("id"), is.Name); err != nil {
+		c.Close(websocket.StatusPolicyViolation, "gone")
+		return nil
+	}
+	if write(c, []byte("{}")) == nil {
+		c.Close(websocket.StatusNormalClosure, "")
+	}
+	return nil
+}
+
 // machine is the Moe that asks, by its token.
 func (s *Server) machine(r *http.Request) (machine, error) {
 	var is machine
@@ -237,15 +282,17 @@ func (s *Server) machine(r *http.Request) (machine, error) {
 type peer struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
-	Kind  string `json:"kind"`
-	On    bool   `json:"on"`
+	// Host is what it calls itself, whatever its name is here.
+	Host string `json:"host"`
+	Kind string `json:"kind"`
+	On   bool   `json:"on"`
 	// Here is said to a machine of itself.
 	Here bool  `json:"here,omitempty"`
 	At   int64 `json:"at"`
 }
 
 func (s *Server) machines(account string) ([]peer, error) {
-	list, err := all(s, "SELECT id, name, kind, seen FROM machines WHERE account = ? ORDER BY name, made", func(r *sql.Rows, p *peer) error { return r.Scan(&p.ID, &p.Label, &p.Kind, &p.At) }, account)
+	list, err := all(s, "SELECT id, name, CASE host WHEN '' THEN name ELSE host END, kind, seen FROM machines WHERE account = ? ORDER BY name, made", func(r *sql.Rows, p *peer) error { return r.Scan(&p.ID, &p.Label, &p.Host, &p.Kind, &p.At) }, account)
 	for i := range list {
 		list[i].On = s.mesh.on(list[i].ID)
 	}

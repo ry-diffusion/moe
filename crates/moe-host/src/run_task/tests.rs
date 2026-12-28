@@ -684,11 +684,24 @@ fn a_computer_in_both_lists_is_there_once_with_the_address_the_person_gave() {
     std::fs::create_dir_all(dir.join("task-host-names")).unwrap();
     std::fs::write(remote::hosts_path(), "oficina = \"user@example.com\"\n").unwrap();
     std::fs::write(dir.join("task-host-names/oficina"), "moe-probe\nVps-1.local\n").unwrap();
-    remote::set_of_account(vec![("vps-1".into(), "x1".into()), ("mac".into(), "x2".into())]);
+    let of = |id: &str, host: &str| remote::OfAccount { id: id.into(), host: host.into(), name: host.into() };
+    remote::set_of_account(vec![of("x1", "vps-1"), of("x2", "mac")]);
     let all = remote::places();
-    assert_eq!(["vps-1", "VPS-1.local", "mac"].map(remote::called), ["oficina", "oficina", "mac"], "one name for each, everywhere");
+    let names = || (["oficina", "mac"].map(remote::called), ["x1", "x2"].map(|id| remote::title_of(id).unwrap()));
+    assert_eq!(names(), (["oficina", "mac"].map(String::from), ["oficina", "mac"].map(String::from)), "one name for each, everywhere");
+    // Card MOE-1415: the person gives each a name, and the tasks go on knowing them as before.
+    remote::renamed("x1", "Devbox SP");
+    remote::renamed("x2", "Mac da Ana");
+    assert_eq!(names(), (["Devbox SP", "Mac da Ana"].map(String::from), ["Devbox SP", "Mac da Ana"].map(String::from)));
+    assert_eq!(remote::places().unwrap(), *all.as_ref().unwrap());
     remote::set_of_account(vec![]);
     let alone = remote::places();
+    // In no account the name is of this computer.
+    assert_eq!(remote::called("oficina"), "oficina");
+    remote::call("oficina", "Devbox do João").unwrap();
+    assert_eq!(remote::called("oficina"), "Devbox do João");
+    assert!(remote::call("../x", "y").is_err());
+    std::fs::remove_dir_all(dir.join("task-host-labels")).unwrap();
     std::fs::remove_file(remote::hosts_path()).unwrap();
     assert_eq!(all.unwrap().into_iter().collect::<Vec<_>>(), [("mac".into(), remote::target_of("x2")), ("oficina".into(), "user@example.com".into())]);
     assert_eq!(alone.unwrap().len(), 1, "out of the account");
@@ -703,7 +716,7 @@ fn what_a_machine_calls_itself_is_learnt_once_and_joins_the_two_lists() {
     let called = String::from_utf8(std::process::Command::new("hostname").output().unwrap().stdout).unwrap().trim().to_string();
     std::fs::create_dir_all(crate::settings::data_dir()).unwrap();
     std::fs::write(remote::hosts_path(), "box = \"user@example.com\"\n").unwrap();
-    remote::set_of_account(vec![(called.clone(), "x1".into())]);
+    remote::set_of_account(vec![remote::OfAccount { id: "x1".into(), host: called.clone(), name: called.clone() }]);
     let before = remote::places().unwrap().len();
     remote::learn_name("box", "user@example.com");
     let after = remote::places().unwrap();

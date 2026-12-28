@@ -50,21 +50,43 @@ fn carrier(ssh: &str, target: &str) -> String {
     format!("{} task-line", quote(&me.display().to_string()))
 }
 
-/// The other computers of the account: what each is called, and its id.
-static OF_ACCOUNT: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+/// Another computer of the account. What it calls itself is what the tasks know it by; its name is that too, until its person gives it another
+/// (card MOE-1415).
+#[derive(Clone, Debug)]
+pub struct OfAccount {
+    pub id: String,
+    pub host: String,
+    pub name: String,
+}
+
+static OF_ACCOUNT: std::sync::Mutex<Vec<OfAccount>> = std::sync::Mutex::new(Vec::new());
+
+fn of_account() -> std::sync::MutexGuard<'static, Vec<OfAccount>> {
+    OF_ACCOUNT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// The line of the account says who is on it.
-pub fn set_of_account(all: Vec<(String, String)>) {
-    *OF_ACCOUNT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = all;
+pub fn set_of_account(all: Vec<OfAccount>) {
+    *of_account() = all;
+}
+
+/// The account took this name for it. The line says so too, a moment later.
+pub fn renamed(id: &str, name: &str) {
+    of_account().iter_mut().filter(|of| of.id == id).for_each(|of| name.clone_into(&mut of.name));
+}
+
+/// The one of the account that is this place of [`places`].
+pub fn in_account(place: &str) -> Option<OfAccount> {
+    let host = host_name(place).unwrap_or_else(|| plain(place));
+    of_account().iter().find(|of| plain(&of.host) == host).cloned()
 }
 
 /// Everywhere a task may be told to run: the user's list, and the computers of their account that are in it by no other name.
 pub fn places() -> Result<Hosts, String> {
     let mut all = hosts()?;
-    let of = OF_ACCOUNT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let same: Vec<String> = all.keys().filter_map(|name| host_name(name)).collect();
-    for (name, id) in of.iter().filter(|(name, _)| !same.contains(&plain(name))) {
-        all.entry(name.clone()).or_insert_with(|| target_of(id));
+    for of in of_account().iter().filter(|of| !same.contains(&plain(&of.host))) {
+        all.entry(of.host.clone()).or_insert_with(|| target_of(&of.id));
     }
     Ok(all)
 }
@@ -85,10 +107,38 @@ fn host_name(name: &str) -> Option<String> {
     kept.lines().map(plain).rfind(|n| !n.is_empty())
 }
 
-/// What a computer of the account is called here: by the name the person gave it in the list, if they did, as in all that is said of tasks.
-pub fn called(name: &str) -> String {
-    let given = hosts().unwrap_or_default().into_keys().find(|of| host_name(of).is_some_and(|host| host == plain(name)));
-    given.unwrap_or_else(|| name.to_string())
+/// What a computer of the account is called, wherever it is shown: the name its person gave it, or else the one it has in the list of this computer.
+pub fn title(of: &OfAccount) -> String {
+    if of.name != of.host {
+        return of.name.clone();
+    }
+    let listed = hosts().unwrap_or_default().into_keys().find(|name| host_name(name).is_some_and(|host| host == plain(&of.host)));
+    listed.unwrap_or_else(|| of.name.clone())
+}
+
+pub fn title_of(id: &str) -> Option<String> {
+    let of = of_account().iter().find(|of| of.id == id).cloned();
+    of.map(|of| title(&of))
+}
+
+/// Where the names are of the machines of the list that are in no account.
+fn labels() -> PathBuf {
+    crate::settings::data_dir().join("task-host-labels")
+}
+
+/// The name of a place of [`places`], for people. What runs there goes on knowing it by the place.
+pub fn called(place: &str) -> String {
+    let kept = || std::fs::read_to_string(labels().join(place)).ok().map(|name| name.trim().to_string()).filter(|name| !name.is_empty());
+    in_account(place).map(|of| title(&of)).or_else(kept).unwrap_or_else(|| place.to_string())
+}
+
+/// Names a machine of the list that is in no account.
+pub fn call(place: &str, name: &str) -> std::io::Result<()> {
+    if place.contains(['/', '\\']) || place.starts_with('.') {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    std::fs::create_dir_all(labels())?;
+    std::fs::write(labels().join(place), name)
 }
 
 /// After a task ran on it: asks once what it calls itself.

@@ -42,7 +42,7 @@ fn the_list_of_machines_is_read_and_changed_one_line_at_a_time() {
     assert!(l.machines.is_empty() && l.problem.is_none() && l.max_slots >= 1 && l.this_computer.cores >= 1 && l.this_computer.max_heavy_slots >= l.this_computer.heavy_slots, "{l:?}");
     r.ok(add("box", "ana@example.com"));
     r.refused(add("box", "other.example.com"), ErrorCode::Conflict, Reason::NameTaken);
-    for bad in ["", "local", "a b", "-x"] {
+    for bad in ["", "local", " \u{7} ", "-x"] {
         r.refused(add(bad, "ana@example.com"), ErrorCode::BadRequest, Reason::NameInvalid);
     }
     for bad in ["", "-oProxyCommand=touch${IFS}x", "a b", "x;touch y", "$(id)", "a\nb = \"c\""] {
@@ -50,20 +50,26 @@ fn the_list_of_machines_is_read_and_changed_one_line_at_a_time() {
     }
     let edit = |from, to| Command::EditMachines { edit: MachineEdit::Edit { from, to } };
     r.refused(edit(m("box", "stale.example.com"), m("box", "b.example.com")), ErrorCode::Conflict, Reason::FileChanged);
-    r.ok(edit(m("box", "ana@example.com"), m("big-box", "b.example.com")));
+    // Card MOE-1415: a name is written as people write it, and what the tasks and the projects know the machine by stays.
+    r.ok(edit(m("box", "ana@example.com"), m("  Caixa   São Paulo ", "b.example.com")));
+    r.ok(add("Outra Caixa João", "c.example.com"));
     let l = list(&mut r).machines;
-    assert_eq!(l.iter().map(|m| (m.name.as_str(), m.address.as_str())).collect::<Vec<_>>(), [("big-box", "b.example.com")]);
+    assert_eq!(l.iter().map(|m| (m.name.as_str(), m.address.as_str())).collect::<Vec<_>>(), [("box", "b.example.com"), ("outra-caixa-joao", "c.example.com")]);
+    let Ok(Reply::Peers(peers)) = r.ask(Command::ListPeers) else { panic!() };
+    let names = [("box", "Caixa São Paulo"), ("outra-caixa-joao", "Outra Caixa João")];
+    assert_eq!(peers.names, names.map(|(place, name)| (place.to_string(), name.to_string())).into());
+    r.ok(Command::EditMachines { edit: MachineEdit::Remove { machine: m("outra-caixa-joao", "c.example.com") } });
 
     let slots = |project: &str, machine: &str, slots| Command::SetMachineSlots { project: project.into(), machine: machine.into(), slots };
-    r.ok(slots("/work/demo", "big-box", 2));
+    r.ok(slots("/work/demo", "box", 2));
     assert_eq!(list(&mut r).machines[0].slots["/work/demo"], 2);
     for n in [0, 1000] {
-        r.refused(slots("/work/demo", "big-box", n), ErrorCode::BadRequest, Reason::LimitInvalid);
+        r.refused(slots("/work/demo", "box", n), ErrorCode::BadRequest, Reason::LimitInvalid);
     }
-    r.refused(slots("/nowhere", "big-box", 2), ErrorCode::NotFound, Reason::ProjectNotFound);
-    r.refused(slots("/work/demo", "box", 2), ErrorCode::NotFound, Reason::MachineNotFound);
+    r.refused(slots("/nowhere", "box", 2), ErrorCode::NotFound, Reason::ProjectNotFound);
+    r.refused(slots("/work/demo", "big-box", 2), ErrorCode::NotFound, Reason::MachineNotFound);
 
-    r.ok(Command::EditMachines { edit: MachineEdit::Remove { machine: m("big-box", "b.example.com") } });
+    r.ok(Command::EditMachines { edit: MachineEdit::Remove { machine: m("box", "b.example.com") } });
     assert!(list(&mut r).machines.is_empty());
     // A file someone broke by hand is told and left alone.
     let path = moe_host::run_task::remote::hosts_path();

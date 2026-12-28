@@ -826,6 +826,8 @@ struct Inner {
     /// The pull requests every session waits for.
     watches: Vec<Watch>,
     peers: Vec<Peer>,
+    /// What the machines are called.
+    names: std::collections::BTreeMap<String, String>,
     /// The last thing an agent asked, and where.
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
@@ -929,6 +931,7 @@ impl TestHost {
             composer: kinds::composer(scenario == Scenario::Asleep),
             machine: None,
             peers: Vec::new(),
+            names: std::collections::BTreeMap::new(),
             watches: if scenario == Scenario::Cards {
                 vec![Watch {
                     id: "w1".into(),
@@ -1105,7 +1108,12 @@ impl TestHost {
         self
     }
 
-    /// The tasks of its projects run on this machine.
+    /// The person gave the machine that the tasks know as `place` this name.
+    pub fn calls(&self, place: &str, name: &str) {
+        self.with(|h| h.names.insert(place.into(), name.into()));
+    }
+
+    /// The tasks of the projects run on this machine.
     pub fn tasks_at(&self, machine: &str) {
         self.with(|h| h.machine = Some(machine.into()));
     }
@@ -1267,6 +1275,7 @@ impl Inner {
             Command::ListPeers => Ok(Peers {
                 peers: self.peers.clone(),
                 here: Some("server".into()),
+                names: self.names.clone(),
             }
             .into()),
             Command::GetComposer { .. } => Ok(Composer {
