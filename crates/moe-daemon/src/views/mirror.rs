@@ -380,6 +380,9 @@ mod tests {
             } else if body == ANEW {
                 lock(&self.did).push("anew".into());
                 String::new()
+            } else if body.contains("moeMirror?.pick(") {
+                lock(&self.did).push(body.into());
+                String::new()
             } else if body.contains("moeMirror?.at(7,") {
                 "150.5 40".into()
             } else {
@@ -528,13 +531,14 @@ mod tests {
     fn who_may_touch_the_page_chooses_from_its_lists() {
         let (page, views, no, key) = shared();
         let mut ana = comes(&views, &key);
-        let ran = || lock(&page.ran).values().any(|body| body.contains("pick(7, 2)"));
+        page.did();
         views.share(no, true, ViewMode::Turns, None).unwrap();
         ana.picks(7, 2);
-        assert!(!ran(), "it is not their turn");
+        assert!(!page.did().iter().any(|d| d.contains("pick")), "it is not their turn");
         views.share(no, true, ViewMode::Together, None).unwrap();
         ana.picks(7, 2);
-        assert!(ran() && views.list()[0].driver == moe_proto::ViewDriver::Person);
+        assert_eq!(page.did(), ["globalThis.moeMirror?.pick(7, 2)"]);
+        assert_eq!(views.list()[0].driver, moe_proto::ViewDriver::Person);
     }
 
     #[test]
