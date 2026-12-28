@@ -185,7 +185,8 @@ fn log(s: &State, k: &Kit) -> Option<El> {
             .color(k.c.text_base)
             .wrap()
             .w_full()
-            .selectable(true);
+            .selectable(true)
+            .selection_color(k.selection());
         let words = log_box(k, "output-text".into(), WHOLE_H, words);
         col().w_full().children(cut).child(words)
     });

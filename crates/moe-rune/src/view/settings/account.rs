@@ -305,7 +305,11 @@ fn given(s: &State, k: &Kit, of: Option<&str>) -> Option<El> {
     });
     let whole = col().w_full().gap(SP_2).items_center().role("status");
     let whole = whole
-        .child(look::code(k, &format!("{a}-{b}")).selectable(true))
+        .child(
+            look::code(k, &format!("{a}-{b}"))
+                .selectable(true)
+                .selection_color(k.selection()),
+        )
         .child(faint(k, says))
         .child(ends([copy, shut]));
     Some(whole)

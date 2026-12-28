@@ -213,7 +213,8 @@ pub fn line(k: &Kit, key: String, is: Sort, said: &str, side: Option<El>) -> El 
                 .min_w(0.0)
                 .shrink()
                 .py((GLYPH_MD - LEAD_SM) / 2.0)
-                .selectable(true),
+                .selectable(true)
+                .selection_color(k.selection()),
         )
 }
 

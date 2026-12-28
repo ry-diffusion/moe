@@ -544,6 +544,7 @@ pub fn diff(k: &Kit, path: String, gone: &[&str], come: &[&str]) -> El {
                 .px(SP_3)
                 .fill(ink.alpha(0.10))
                 .selectable(true)
+                .selection_color(k.selection())
         };
         lines.iter().map(one).collect::<Vec<_>>()
     };
@@ -741,7 +742,8 @@ pub fn trouble(
                         .color(k.c.text_muted)
                         .wrap()
                         .wrap_anywhere()
-                        .selectable(true),
+                        .selectable(true)
+                        .selection_color(k.selection()),
                 )
                 .children(notes),
         )
@@ -1453,7 +1455,8 @@ pub fn patch(k: &Kit, said: &str) -> El {
             .wrap()
             .w_full()
             .px(SP_2)
-            .selectable(true);
+            .selectable(true)
+            .selection_color(k.selection());
         match ink {
             Some(ink) => words.color(ink).fill(ink.alpha(0.08)),
             None => words.color(k.c.text_base),

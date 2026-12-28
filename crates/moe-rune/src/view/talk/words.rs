@@ -103,7 +103,9 @@ pub(super) fn markdown(t: Talk<'_>, k: &Kit, key: String, said: &str, live: bool
 /// A person's words, as they were typed, with the same chips.
 pub(super) fn typed(k: &Kit, known: &Known, said: &str) -> El {
     let named = cards::links(&known.cards, known.project.as_deref(), said);
-    let words = text(said.to_string()).selectable(true);
+    let words = text(said.to_string())
+        .selectable(true)
+        .selection_color(k.selection());
     let words = named.into_iter().fold(words, |words, (at, id)| {
         let card = &known.cards[&id];
         let link = Link::new(at.clone(), cards::target(id)).help(card.title.clone());

@@ -1,6 +1,9 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; overscroll-behavior: none; }
 /* The caret is drawn by the interface: the phone's own would be a blue mark at the corner, where the field it writes in is. */
 textarea, input { caret-color: transparent; }
+/* The menu over a text that was picked is of the page (`showMenu` of Rune), made for a pointer: under a finger its lines are as high as one, and a
+   phone has no keys to name. */
+@media (pointer: coarse) { [data-rune-menu] [role^=menuitem] { min-height: 44px; padding: 0 20px !important; font-size: 16px; } [data-rune-menu] [role^=menuitem] > [aria-hidden] { display: none; } }
 /* An iPhone starts an installed page shorter than the screen by the strip of the clock, draws nothing under that, and gives it the whole screen
    only while the page is as tall as the screen (WebKit 301108). So this holds always: a rule that ends when it worked takes the screen back. */
 @media (display-mode: standalone), (display-mode: fullscreen) { html { height: min(100lvh, 100% + env(safe-area-inset-top)); } }

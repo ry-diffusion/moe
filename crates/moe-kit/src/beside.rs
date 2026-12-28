@@ -769,7 +769,10 @@ pub fn about(k: &Kit, said: String) -> El {
 
 pub fn plain(k: &Kit, said: String) -> El {
     let said = text(said).font(k.ty.ui).color(k.c.text_base);
-    said.selectable(true).wrap().w_full()
+    said.selectable(true)
+        .selection_color(k.selection())
+        .wrap()
+        .w_full()
 }
 
 pub fn code(k: &Kit, key: String, fenced: &str) -> El {
@@ -928,6 +931,7 @@ pub fn facts(k: &Kit, all: Vec<(String, String, bool)>) -> El {
                     .font(font)
                     .color(k.c.text_base)
                     .selectable(true)
+                    .selection_color(k.selection())
                     .wrap()
                     .grow(1.0)
                     .shrink(),

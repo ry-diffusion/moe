@@ -66,7 +66,8 @@ pub fn permission(
             .wrap()
             .wrap_anywhere()
             .w_full()
-            .selectable(true);
+            .selectable(true)
+            .selection_color(k.selection());
         col()
             .key("ask-body")
             .w_full()

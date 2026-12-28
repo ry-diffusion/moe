@@ -726,7 +726,8 @@ fn a_piece_of_a_message_is_picked_with_the_mouse_and_with_a_held_finger() {
                 rt.touch(1, TouchPhase::Ended, x + 8.0, line, 10.8);
                 run(&mut rt, 0.2);
                 let ends = rt.touch_selection_snapshot().expect("its ends");
-                assert!(ends.can_copy && ends.end.is_some(), "{ends:?}");
+                let shown = ends.start.visible && ends.end.is_some_and(|e| e.visible);
+                assert!(ends.can_copy && shown, "{ends:?}");
                 rt.selected_text()
             } else {
                 rt.pointer_move(x + 2.0, line);
