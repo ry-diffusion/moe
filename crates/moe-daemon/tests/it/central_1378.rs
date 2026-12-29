@@ -436,7 +436,7 @@ fn central_1379_stays_for_a_look() {
         let act = move |act| drop(views.command(&Command::ActOnView { view: no, act }, moe_daemon::policy::Scope::Control));
         std::thread::spawn(move || {
             mine.say(Viewer::Room(room), true);
-            for n in 0.. {
+            for n in 0..u32::MAX {
                 match n % 10 {
                     2 if sizes => act(ViewAct::Size(Some((1920, 1080)))),
                     4 if sizes => act(ViewAct::Size(Some((1280, 960)))),
