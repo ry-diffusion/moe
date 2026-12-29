@@ -242,6 +242,21 @@ fn a_run_survives_its_agent_and_becomes_a_terminal_tab_and_cancel_stops_it() {
     assert!(std::fs::read_to_string(&ended.log).unwrap().contains("started"));
 }
 
+/// Card MOE-1426: what a test left behind held its output for 15 hours, and with it the slots of every project.
+#[cfg(unix)]
+#[test]
+fn a_run_ends_with_its_command_though_something_it_left_holds_the_output() {
+    let p = project("leaves", "[[task]]\nname = \"leaves\"\ncmd = \"set -m; sleep 300 & echo $! > left; echo said; exit 3\"\nqueue = \"other\"\n");
+    let r = start(&ask(&p, "leaves", ""), &[]).unwrap();
+    let ended = wait_for(&r, "the end", |x| x.state.ended());
+    let left: u32 = std::fs::read_to_string(p.join("left")).unwrap().trim().parse().unwrap();
+    assert!(alive(left), "it is still there");
+    let _ = std::process::Command::new("kill").args(["-KILL", &left.to_string()]).status();
+    assert_eq!((ended.state, ended.exit), (State::Failed, Some(3)));
+    let log = std::fs::read_to_string(&ended.log).unwrap();
+    assert!(log.contains("\nsaid\n") && log.contains("left something running") && log.trim_end().ends_with("# exit 3"), "{log}");
+}
+
 #[cfg(unix)]
 #[test]
 fn the_runner_is_detached_in_a_session_of_its_own() {

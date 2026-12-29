@@ -21,6 +21,9 @@ use super::{cancel_path, read_record, write_record};
 use crate::saved_views;
 use crate::task_queue::{self, Hold, Priority, Queue, Refusal};
 
+/// How long the output of a command is waited for once it ended, when something it left running holds it open.
+const LEFT_OPEN: Duration = Duration::from_secs(3);
+
 /// Starts `exe task-run <record>` detached: a new session, no terminal, stdio to /dev/null. The child is not waited for.
 pub fn spawn_detached(exe: &Path, record: &Path, env: &[(String, String)]) -> std::io::Result<u32> {
     let mut c = std::process::Command::new(exe);
@@ -301,7 +304,8 @@ fn run(r: &mut Record, also: Option<&Path>) -> i32 {
     let pgid = child.id();
     let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
     let mut out = child.stdout.take();
-    let reader = std::thread::Builder::new().name("moe-task-read".into()).spawn(move || {
+    let reads = std::thread::Builder::new().name("moe-task-read".into());
+    let reads = reads.spawn(move || {
         let mut buf = [0u8; 16 * 1024];
         if let Some(o) = out.as_mut() {
             while let Ok(n) = o.read(&mut buf) {
@@ -311,6 +315,9 @@ fn run(r: &mut Record, also: Option<&Path>) -> i32 {
             }
         }
     });
+    if let Err(e) = reads {
+        tracing::error!(id = %r.id, error = %e, "no thread to read what a run says");
+    }
     let started = Instant::now();
     let mut throttle = Throttle::default();
     let mut carry: Vec<u8> = Vec::new();
@@ -347,15 +354,23 @@ fn run(r: &mut Record, also: Option<&Path>) -> i32 {
         }
         std::thread::sleep(Duration::from_millis(40));
     };
-    if let Ok(r) = reader {
-        let _ = r.join();
-    }
-    while let Ok(chunk) = rx.try_recv() {
-        carry.extend_from_slice(&chunk);
+    // What it said comes until its output closes. A process that it left running may hold that open for hours, and with it the run's slots
+    // (MOE-1426): then what came until now is all.
+    let until = Instant::now() + LEFT_OPEN;
+    let mut closed = false;
+    while !closed && Instant::now() < until {
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(chunk) => carry.extend_from_slice(&chunk),
+            Err(e) => closed = e == std::sync::mpsc::RecvTimeoutError::Disconnected,
+        }
     }
     write_lines(&mut parser, &mut log, &String::from_utf8_lossy(&carry));
     if let Some(rest) = parser.finish() {
         let _ = writeln!(log, "{rest}");
+    }
+    if !closed {
+        let _ = writeln!(log, "# the command ended and left something running, which still holds its output");
+        tracing::warn!(id = %r.id, "a run left something running that holds its output");
     }
     r.progress = Some(parser.progress().clone());
     let code = status.and_then(|s| s.code());
