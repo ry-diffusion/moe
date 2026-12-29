@@ -170,6 +170,9 @@ impl Side {
                 }
                 .into()
             }
+            Command::GetBlastRadius { .. } if !self.blast => {
+                return Some(Err(no(Reason::BlastOff)));
+            }
             Command::GetBlastRadius { .. } => BlastReport {
                 nodes: vec![ImpactNode {
                     path: "src/loja/vitrine.rs".into(),

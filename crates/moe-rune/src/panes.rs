@@ -191,6 +191,12 @@ impl Panes {
         self.changes_at = Some(now);
     }
 
+    /// The radius was turned on or off: one refused before that may be given now, though the changes are the same.
+    pub(crate) fn look_at_blast(&mut self, now: f64) {
+        self.look_at_changes(now);
+        self.blast_old = true;
+    }
+
     /// The file of the tasks may be another now.
     pub(crate) fn look_at_tasks(&mut self, now: f64) {
         self.tasks_at = Some(now);

@@ -259,6 +259,20 @@ fn what_else_the_changes_touch_goes_to_the_box_as_a_question() {
     assert!(words.contains("src/loja/vitrine.rs"), "{words}");
 }
 
+/// Card MOE-1295: the changes are the same before and after, so they do not say that a radius refused in between can be asked for again.
+#[test]
+fn a_radius_refused_while_it_was_off_comes_once_it_is_on() {
+    let (mut b, host) = on(Scenario::Ready, "panel-changes");
+    let mut other = opened(&host, "panel-changes");
+    let turn = |b: &mut Bare, on| b.send(Event::Write(Command::SetBlastRadius { on }));
+    turn(&mut other, false);
+    b.act("changes-blast");
+    assert!(b.model.panes.blast.load.error().is_some());
+    turn(&mut b, true);
+    b.wait(0.1);
+    assert!(b.model.panes.blast.shown().is_some());
+}
+
 #[test]
 fn a_task_of_the_project_runs_and_one_that_asks_for_a_yes_asks() {
     let (mut b, host) = on(Scenario::Ready, "panel-tasks");

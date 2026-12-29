@@ -2667,8 +2667,8 @@ impl Model {
             }
             Command::StageChanges { .. }
             | Command::CommitChanges { .. }
-            | Command::PushChanges { .. }
-            | Command::SetBlastRadius { .. } => self.panes.look_at_changes(now),
+            | Command::PushChanges { .. } => self.panes.look_at_changes(now),
+            Command::SetBlastRadius { .. } => self.panes.look_at_blast(now),
             Command::SetProjectTasks { .. } => self.panes.look_at_tasks(now),
             Command::RunTask { .. } => self.tasks_at = Some(now),
             Command::RemoveSavedView { id, .. } => {
