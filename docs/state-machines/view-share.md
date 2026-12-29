@@ -1,6 +1,6 @@
 # A view that is shared by a link
 
-Cards MOE-1379, MOE-1390, MOE-1392, MOE-1406, MOE-1407, MOE-1408, MOE-1413 and MOE-1414, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
+Cards MOE-1379, MOE-1390, MOE-1392, MOE-1406, MOE-1407, MOE-1408, MOE-1412, MOE-1413 and MOE-1414, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
 
 It is kept in the memory of the Moe that has the view, and nowhere else.
 
@@ -101,6 +101,8 @@ What comes by the channel before `{"direct": true}` came by the line waits for i
 | in | silent for 90 seconds, or gone | outside | | their pointer goes; written in the log |
 
 The person is never kept waiting by a guest, and the page is always drawn for the person's room, whatever a guest's screen is, or for the size the person gave it (`ViewAct::Size`): a ratio and a resolution, which the next pages they look at are given too.
+
+When the page changes its size (`View::resized`), each pointer stays at the same part of it. The new size reaches a guest twice, with the pointers and with what is drawn, some frames apart: the pointers go by the first and the page by the second, or it goes back and forth while the person's window moves (MOE-1412).
 
 While the stream quality is open, the guest's browser says a number each second (`Said::Ping`) and is told the same one: that is the latency. The speed is what came in that second, by either way.
 

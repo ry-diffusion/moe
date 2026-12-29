@@ -446,7 +446,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         if let Some(room) = me.room.filter(|_| drives && engine.takes() && v.shape == ViewShape::Computer && v.fixed.is_none())
             && room != v.size
         {
-            v.size = room;
+            v.resized(room);
             engine.size(page, room);
         }
         recast(engine.as_ref(), page, v);
@@ -548,7 +548,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
                     }
                     _ => {}
                 }
-                view.size = size_of(view.shape, view.fixed);
+                view.resized(size_of(view.shape, view.fixed));
                 engine.size(page, view.size);
                 recast(engine, page, view);
             })?,
@@ -737,8 +737,8 @@ pub struct Looking {
     seen: u64,
     /// Their number, for one who came by the link.
     guest: Option<u8>,
-    /// It draws where the others point, and the last of it that it was told.
-    others: Option<u64>,
+    /// It draws where the others point, or needs the size of the page, and the last of it that it was told.
+    others: Option<Option<(u64, Size)>>,
     /// The page itself, for a guest whose browser draws it.
     copied: Option<mirror::Copied>,
 }
@@ -779,7 +779,7 @@ impl Looking {
             Viewer::Surface(room) => (self.room, self.pictures) = (Some(bounded(room)), false),
             Viewer::Input(input) if may => return self.touch(input),
             Viewer::Input(_) => return,
-            Viewer::Others => return self.others = Some(0),
+            Viewer::Others => return self.others = Some(None),
         }
         let (no, mine, views) = (self.no, self.mine(), self.views.clone());
         let work = move || {

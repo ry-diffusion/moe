@@ -229,6 +229,16 @@ fn person() -> String {
 }
 
 impl View {
+    /// The page has this size from now on, and whoever points in it points at the same part of it: their mouse rests where it was.
+    pub(super) fn resized(&mut self, size: Size) {
+        let by = |new: u32, old: u32| new as f32 / old.max(1) as f32;
+        let (x, y) = (by(size.width, self.size.width), by(size.height, self.size.height));
+        for at in self.share.iter_mut().flat_map(|s| s.points.values_mut()) {
+            *at = (at.0 * x, at.1 * y);
+        }
+        self.size = size;
+    }
+
     /// The person, or their agent, takes the page to `url`: a share is of one site, and ends when they leave it.
     pub(super) fn leaves_for(&mut self, url: &str) {
         self.share.take_if(|s| !s.has(url));
@@ -364,7 +374,7 @@ impl Views {
         let (no, views) = (view.no, self.me.upgrade().ok_or(ENDED)?);
         drop(state);
         self.changed();
-        Ok(Looking { views, no, id, room: None, pictures: false, seen: 0, guest: Some(n), others: Some(0), copied: None })
+        Ok(Looking { views, no, id, room: None, pictures: false, seen: 0, guest: Some(n), others: Some(None), copied: None })
     }
 }
 
@@ -411,7 +421,7 @@ impl Looking {
 
     /// Everything is news to them again.
     fn renews(&mut self) {
-        (self.seen, self.others, self.copied) = (0, Some(0), None);
+        (self.seen, self.others, self.copied) = (0, Some(None), None);
     }
 
     /// This guest asks for a turn, or hands on the one they have.
@@ -428,14 +438,15 @@ impl Looking {
         }
     }
 
-    /// Who else is in the view and where they point, when it is news to this viewer.
+    /// Who else is in the view and where they point, in a page of this size, when any of it is news to this viewer.
     fn others(&mut self) -> Option<(Size, Vec<Who>)> {
         let knew = self.others?;
         let state = lock(&self.views.state);
         let view = state.views.iter().find(|v| v.no == self.no)?;
         let version = view.share.as_ref().map_or(0, |s| s.version);
-        self.others = Some(version);
-        (version != knew).then(|| (view.size, view.share.as_ref().map(|s| s.who(self.guest)).unwrap_or_default()))
+        let now = Some((version, view.size));
+        self.others = Some(now);
+        (now != knew).then(|| (view.size, view.share.as_ref().map(|s| s.who(self.guest)).unwrap_or_default()))
     }
 
     /// The same as a packet of the stream.
@@ -872,6 +883,14 @@ mod tests {
         ana.say(down, true);
         mine.say(presses, true);
         assert_eq!(pages.did()[1], "Down { x: 30.0, y: 40.0 }");
+
+        // The page is half as wide: the mouse of each is at the same part of it, and both hear it though nobody moved (card MOE-1412).
+        who(&mut mine);
+        let was = lock(&views.state).views[0].size;
+        lock(&views.state).views[0].resized(Size { width: was.width / 2, ..was });
+        let (size, now) = mine.others().unwrap();
+        assert_eq!((size.width, now[0].at), (was.width / 2, Some((5.0, 20.0))));
+        assert_eq!(who(&mut mine), None);
 
         // The packet of the stream says that it is no picture.
         drop(ana);

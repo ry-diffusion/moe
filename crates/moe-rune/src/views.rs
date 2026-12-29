@@ -268,7 +268,9 @@ impl Views {
         let mut moved = false;
         if let Some(stream) = self.stream {
             let shared = |v: &ViewInfo| Some(v.view) == self.of && v.shared.is_some();
-            if !self.asked_who && self.list.iter().any(shared) {
+            // Over the engine's surface no picture says how large the page is, and this does.
+            let blind = self.surface.is_some();
+            if !self.asked_who && (blind || self.list.iter().any(shared)) {
                 self.asked_who = true;
                 self.say(&Viewer::Others);
             }
@@ -336,7 +338,7 @@ impl Views {
             drop(old);
         }
         (self.coming, self.next, self.got, self.said) = (None, None, Vec::new(), None);
-        (self.others, self.asked_who) = (Vec::new(), false);
+        (self.others, self.others_in, self.asked_who) = (Vec::new(), (0, 0), false);
         self.of = wanted;
         self.surface = None;
         self.asked = None;
@@ -414,10 +416,14 @@ impl Views {
 
     /// A point of the room, in points of the page: the picture fills the room as far as its shape goes.
     pub(crate) fn point(&self, x: f32, y: f32) -> (f32, f32) {
-        let (Some(room), Some(shown)) = (self.room, &self.shown) else {
+        let page = match (&self.surface, &self.shown) {
+            (Some(_), _) => Some(self.others_in).filter(|page| page.0 > 0),
+            (None, shown) => shown.as_ref().map(|s| s.page),
+        };
+        let (Some(room), Some(page)) = (self.room, page) else {
             return (x, y);
         };
-        moe_kit::beside::fitted((room.width, room.height), shown.page, (x, y))
+        moe_kit::beside::fitted((room.width, room.height), page, (x, y))
     }
 
     pub(crate) fn act(&self, s: &mut dyn Client, act: ViewAct) {
@@ -914,6 +920,14 @@ mod tests {
         views.follow(&mut client, None, None, Some(3));
         assert_eq!(asked(&client), 1);
         assert_eq!((&views.others, views.others_in), (&who, (200, 100)));
+        // Over the engine's surface that size is what the mouse is told in: here the page has room to its left and right.
+        views.room = Some(Size {
+            width: 400,
+            height: 100,
+            scale: 1.0,
+        });
+        views.surface = Some((3, NativeSurface::new()));
+        assert_eq!(views.point(150.0, 50.0), (50.0, 50.0));
         views.follow(&mut client, None, None, None);
         assert!(
             views.others.is_empty() && client.sent.contains(&Command::CloseStream { stream: 9 })

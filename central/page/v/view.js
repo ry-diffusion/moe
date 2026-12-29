@@ -42,6 +42,8 @@ let me = 0;
 let socket;
 /** The page's size in its own points, which is what a touch is said in. */
 let size = [0, 0];
+/** The one the pointers are said in. For some frames it is not the one of what is drawn, which comes another way. */
+let spoken = [0, 0];
 let others = [];
 let tries = 0;
 /** How everybody is in the view (`How`, shares.rs): all in one screen, taking turns in it, or each with the app itself. */
@@ -145,7 +147,8 @@ function told(said) {
   }
   if (said.who) {
     others = said.who;
-    size = said.size;
+    spoken = said.size;
+    if (!size[0]) size = spoken;
     becomes(said.how ?? how);
     fit();
     draw();
@@ -285,7 +288,7 @@ function place() {
     }
     e.lastChild.textContent = label(w);
     // On a whole point: where it stops between two, Safari draws it once more a little aside.
-    const [x, y] = [left - from.left + (w.at[0] / size[0]) * width, top - from.top + (w.at[1] / size[1]) * height].map(Math.round);
+    const [x, y] = [left - from.left + (w.at[0] / spoken[0]) * width, top - from.top + (w.at[1] / spoken[1]) * height].map(Math.round);
     e.style.transform = `translate(${x}px, ${y}px)`;
   }
   for (const e of [...points.children]) if (!here.has(e.id)) e.remove();

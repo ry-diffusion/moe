@@ -16,9 +16,9 @@ use moe_proto::{Command, Event, Peer, Reply};
 use sha2::Digest as _;
 
 use moe_daemon::views::{Engine, Source, Views};
-use moe_engine::wire::{Cast, Input, Size};
+use moe_engine::wire::{Cast, Input, Size, Viewer};
 use moe_host::central::Whose;
-use moe_proto::ViewKind;
+use moe_proto::{ViewAct, ViewKind, ViewShape};
 use tungstenite::Message;
 
 use crate::links_1293::{Moe, until};
@@ -426,6 +426,41 @@ fn central_1379_stays_for_a_look() {
     until("there is a way to it", || share().is_ok());
     std::fs::write(var("MOE_LINK"), views.list()[0].shared.clone().unwrap().link).unwrap();
     let end = Instant::now() + Duration::from_secs(var("MOE_STAY").parse().unwrap());
+    // With `MOE_OWNER` the person points in it too: their mouse goes down the page, rests, and goes up.
+    if let Ok(room) = std::env::var("MOE_OWNER") {
+        let (width, height) = room.split_once('x').unwrap();
+        let room = Size { width: width.parse().unwrap(), height: height.parse().unwrap(), scale: 2.0 };
+        let (mut mine, views) = (views.look(no).unwrap(), views.clone());
+        // With `MOE_SIZES` they also give the page one size after another, and the one of a phone.
+        let sizes = std::env::var_os("MOE_SIZES").is_some();
+        let act = move |act| drop(views.command(&Command::ActOnView { view: no, act }, moe_daemon::policy::Scope::Control));
+        std::thread::spawn(move || {
+            mine.say(Viewer::Room(room), true);
+            for n in 0.. {
+                match n % 10 {
+                    2 if sizes => act(ViewAct::Size(Some((1920, 1080)))),
+                    4 if sizes => act(ViewAct::Size(Some((1280, 960)))),
+                    6 if sizes => act(ViewAct::Shape(ViewShape::Phone)),
+                    8 if sizes => act(ViewAct::Shape(ViewShape::Computer)),
+                    9 if sizes => act(ViewAct::Size(None)),
+                    _ => {}
+                }
+                for step in 0..60 {
+                    let by = if n % 2 == 0 { step } else { 59 - step } as f32 / 59.0;
+                    mine.say(Viewer::Input(Input::Move { x: 200.0 + 500.0 * by, y: 150.0 + 300.0 * by }), true);
+                    std::thread::sleep(Duration::from_millis(8));
+                }
+                std::thread::sleep(Duration::from_millis(1000));
+                // With `MOE_PANEL` one opens in their window while the mouse rests, and closes: the page has another size in each frame of it.
+                for step in (0..=25).chain((0..25).rev()).filter(|_| std::env::var_os("MOE_PANEL").is_some()) {
+                    let by = |of: u32, most: u32| of - most * step / 25;
+                    mine.say(Viewer::Room(Size { width: by(room.width, 320), height: by(room.height, 90), ..room }), true);
+                    std::thread::sleep(Duration::from_millis(if step == 25 { 600 } else { 16 }));
+                }
+                std::thread::sleep(Duration::from_millis(1000));
+            }
+        });
+    }
     while Instant::now() < end {
         std::thread::sleep(Duration::from_secs(2));
         // The person hands the first turn on, two seconds after somebody asked for it.
