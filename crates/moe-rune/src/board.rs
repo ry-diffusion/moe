@@ -91,8 +91,6 @@ impl OpenCard {
 #[derive(Default)]
 pub struct Form {
     pub details: bool,
-    /// The lane of what was put aside is open.
-    pub paused_open: bool,
     /// The card in the place of what was on the screen.
     page: Option<i64>,
     /// What the project is set to is in the place of its cards: this part of it.
@@ -136,7 +134,6 @@ impl Form {
     pub(crate) fn of_another(&mut self) -> Self {
         Self {
             details: self.details,
-            paused_open: self.paused_open,
             columns: self.columns,
             only: self.only,
             turned: std::mem::take(&mut self.turned),
@@ -174,10 +171,7 @@ pub struct Edit {
 
 /// The parts of the list that draw no card.
 pub fn is_folded(s: &State, lane: Lane) -> bool {
-    match lane {
-        Lane::Paused => !s.board.paused_open,
-        _ => (lane == Lane::Done) != s.board.turned.contains(&lane),
-    }
+    (lane == Lane::Done) != s.board.turned.contains(&lane)
 }
 
 /// A request that became, or is becoming, cards.
@@ -263,7 +257,6 @@ pub(crate) fn set_up(s: &mut State, now: f64, project: &str) {
 pub(crate) fn fold(s: &mut State, lane: Lane) {
     let turned = &mut s.board.turned;
     match turned.iter().position(|l| *l == lane) {
-        _ if lane == Lane::Paused => s.board.paused_open = !s.board.paused_open,
         Some(at) => _ = turned.remove(at),
         None => turned.push(lane),
     }

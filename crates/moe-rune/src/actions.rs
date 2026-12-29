@@ -1111,7 +1111,7 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["paused-lane"],
         &[BOARD],
-        |s, _| s.board.paused_open = !s.board.paused_open,
+        |s, _| board::fold(s, Lane::Paused),
     ),
     act(
         "board-decisions",

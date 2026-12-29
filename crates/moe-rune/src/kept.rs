@@ -94,7 +94,7 @@ pub(crate) fn write(s: &State) -> String {
     let turned: Vec<&str> = s.board.turned.iter().map(|l| l.code()).collect();
     json!({
         "pages": pages, "folds": folds, "only": only, "turned": turned,
-        "columns": s.board.columns, "paused": s.board.paused_open,
+        "columns": s.board.columns,
         "side": !s.sidebar_hidden, "side_hub": s.side_in_hub,
         "relayed": s.views.relayed, "view_size": s.views.size,
     })
@@ -125,7 +125,6 @@ pub fn read(s: &mut State, kept: &str) {
     };
     s.board.turned = turned.filter_map(lane).collect();
     s.board.columns = v["columns"].as_bool().unwrap_or_default();
-    s.board.paused_open = v["paused"].as_bool().unwrap_or_default();
     s.sidebar_hidden = v["side"].as_bool() == Some(false);
     s.side_in_hub = v["side_hub"].as_bool().unwrap_or_default();
     s.views.relayed = v["relayed"].as_bool().unwrap_or_default();

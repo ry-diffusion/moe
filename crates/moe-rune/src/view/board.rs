@@ -385,7 +385,7 @@ fn lanes(s: &State, k: &Kit) -> El {
 fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
     let (lane, code) = (of.lane, of.lane.code());
     let folds = lane == Lane::Paused;
-    let folded = folds && !s.board.paused_open;
+    let folded = folds && board::is_folded(s, lane);
     let some = of.count > 0;
     let quiet = matches!(lane, Lane::Inbox | Lane::Paused | Lane::Done);
     let l = LaneLook {

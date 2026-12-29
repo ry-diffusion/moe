@@ -1,6 +1,7 @@
 //! Coming back to a page as it was left (MOE-1274), and the code in the search (MOE-1277).
 
 use moe_proto::{Event as HostEvent, ViewInfo};
+use moe_rune::actions::find;
 use moe_rune::app::{State, app};
 use moe_rune::board::Only;
 use moe_rune::files::Shelf;
@@ -76,6 +77,27 @@ fn each_project_comes_back_to_the_page_it_was_left_on_and_so_does_the_next_run()
         let rt = opened(|s| kept::read(s, broken));
         assert!(rt.state.pages.is_empty() && !rt.state.board.columns);
     }
+}
+
+#[test]
+fn what_is_paused_is_open_until_it_is_folded_and_then_stays_so() {
+    let columns = |kept: &str| {
+        let mut rt = opened(|s| {
+            kept::read(s, kept);
+            s.board.columns = true;
+        });
+        click(&mut rt, &format!("board-in-{A}"));
+        assert!(there(&rt, "paused-lane"));
+        rt
+    };
+    // What an earlier Moe wrote for everybody is not a choice.
+    let mut rt = columns(r#"{"paused":false,"turned":[]}"#);
+    assert!(there(&rt, "card-at-15"));
+    rt.update(|s, tx| find("board-paused").expect("it is there").press(s, tx));
+    run(&mut rt, 0.5);
+    assert!(!there(&rt, "card-at-15"));
+    let left = rt.state.seen().pages.expect("the list is there");
+    assert!(!there(&columns(&left), "card-at-15"));
 }
 
 #[test]

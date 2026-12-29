@@ -1087,7 +1087,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     p.starts("board-details");
     assert!(p.w.board.details);
     p.starts("board-paused");
-    assert!(p.w.board.paused_open);
+    assert!(moe_rune::board::is_folded(&p.w, Lane::Paused));
 
     p.w.board.at = Some(one);
     p.starts("card-open");
