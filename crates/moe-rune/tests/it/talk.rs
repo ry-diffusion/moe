@@ -51,6 +51,21 @@ fn says_none(rt: &Runtime<State>, all: &[&str]) {
     }
 }
 
+/// Card MOE-1429: what the agent wrote that a command is for names the thought before several of them, and what it is thinking about after.
+#[test]
+fn a_thought_and_the_activity_say_the_step_they_are_of() {
+    let rt = whole(Scenario::Thinking);
+    let step = "Ver o que há na vitrine";
+    let of = |key: &str| {
+        let all = rt.elements();
+        let inside = all.iter().filter(|e| e.path.contains(key));
+        inside.filter(|e| e.text.as_deref() == Some(step)).count()
+    };
+    assert_eq!((of("thought-4"), of("thinking")), (1, 1), "{}", dump(&rt));
+    // One with no step after it keeps its own first line.
+    says(&rt, &["Pensou por 4s", "Uma saudação."]);
+}
+
 #[test]
 fn tools_diffs_pictures_and_subagents_say_what_they_say_today() {
     let mut rt = whole(Scenario::Steps);
@@ -202,7 +217,7 @@ fn the_agent_at_work_says_so_and_with_reduce_motion_it_stands_still() {
         };
         host.emit(Event::ItemAppended {
             session_id: "s0".into(),
-            index: 4,
+            index: 7,
             item: words,
         });
         run(&mut rt, 1.0);
@@ -396,7 +411,7 @@ fn an_error_and_a_message_with_long_addresses_stay_in_the_column() {
     for (at, item) in all.into_iter().enumerate() {
         host.emit(Event::ItemAppended {
             session_id: "s0".into(),
-            index: 4 + at,
+            index: 7 + at,
             item,
         });
     }
@@ -419,7 +434,7 @@ fn a_picture_shows_when_it_is_decoded_with_nothing_else_changing() {
     let mut rt = opened(&host, ITEMS, 800.0);
     host.emit(Event::ItemAppended {
         session_id: "s0".into(),
-        index: 4,
+        index: 7,
         item: said("```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"900\"><circle cx=\"600\" cy=\"450\" r=\"400\" fill=\"red\"/></svg>\n```".into()),
     });
     let end = std::time::Instant::now() + std::time::Duration::from_secs(5);

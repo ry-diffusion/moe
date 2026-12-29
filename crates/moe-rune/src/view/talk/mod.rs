@@ -253,15 +253,46 @@ fn thinking(t: Talk<'_>) -> Option<El> {
             .font(k.ty.ui)
             .color(k.c.text_faint)
     });
+    let step = step_before(t, t.c.end()).filter(|_| !t.s.model.starts());
+    let step = step.map(|s| text(s.to_string()).font(k.ty.ui).color(k.c.text_faint));
     let line = row()
         .key("thinking")
         .role("status")
+        .w_full()
+        .min_w(0.0)
         .gap(SP_2)
         .items_center()
         .child(talk::thinking_mark(k))
-        .child(talk::shimmer(k, said, k.ty.ui, k.c.text_faint))
+        // Of the two, what gives way in a narrow window is the step.
+        .child(row().child(talk::shimmer(k, said, k.ty.ui, k.c.text_faint)))
+        .children(step.map(|s| s.truncate().min_w(0.0).shrink()))
         .children(time);
     Some(line)
+}
+
+/// What the agent last said it was doing in this turn, before the item `at`: what it thinks about now (card MOE-1429).
+fn step_before(t: Talk<'_>, at: usize) -> Option<&str> {
+    let before = t.c.items[..at.saturating_sub(t.c.base).min(t.c.items.len())].iter();
+    before
+        .rev()
+        // A note of Moe comes in the middle of a turn.
+        .take_while(|i| !matches!(i, Item::User { system: None, .. } | Item::TurnEnd { .. }))
+        .find_map(|i| match i {
+            Item::Tool(tool) => moe_core::steps::purpose(tool),
+            _ => None,
+        })
+}
+
+/// What the thought `at` led to: the first of the steps after it that says what it is for. One step alone says it in its own line, right
+/// below; several are folded in one that only counts them.
+fn step_after(t: Talk<'_>, at: usize) -> Option<&str> {
+    let after = t.c.items.get(at.saturating_sub(t.c.base) + 1..)?.iter();
+    let steps = after.map_while(|i| match i {
+        Item::Tool(tool) if !crate::talk::own_card(i) => Some(tool),
+        _ => None,
+    });
+    let folded = steps.clone().nth(1).is_some();
+    steps.filter(|_| folded).find_map(moe_core::steps::purpose)
 }
 
 fn text_of_verb(t: Talk<'_>) -> String {
@@ -296,7 +327,11 @@ fn thought(t: Talk<'_>, at: usize, item: &Item, said: &str, ms: u64) -> El {
             .to_string()
     };
     let words = if live && said.is_empty() {
-        vec![Word::Live(text_of_verb(t))]
+        let step = step_before(t, at).map(|s| Word::Long(s.to_string()));
+        [Word::Live(text_of_verb(t))]
+            .into_iter()
+            .chain(step)
+            .collect()
     } else if live {
         vec![Word::Live(first(true))]
     } else if open {
@@ -304,7 +339,7 @@ fn thought(t: Talk<'_>, at: usize, item: &Item, said: &str, ms: u64) -> El {
     } else {
         vec![
             Word::Quiet(say::thought_caption(t.i(), ms)),
-            Word::Long(first(false)),
+            Word::Long(step_after(t, at).map_or_else(|| first(false), str::to_string)),
         ]
     };
     let folds = (!said.is_empty()).then_some(open);

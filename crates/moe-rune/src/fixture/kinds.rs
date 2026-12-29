@@ -708,6 +708,25 @@ pub(super) fn thinking() -> Vec<Item> {
     ]
 }
 
+/// The same, after its first steps: the agent says what a command is for, which names the thought before it and what goes on after it (card
+/// MOE-1429).
+pub(super) fn thinking_after_steps() -> Vec<Item> {
+    let steps = vec![
+        Item::Thought {
+            text: "A vitrine vem primeiro.".into(),
+            at: 0,
+            ms: 3_000,
+        },
+        Item::Tool(Tool {
+            command: Some("ls -la vitrine && cat vitrine/ordem.txt".into()),
+            output: "mesa.png".into(),
+            ..tool("t0", "execute", "Ver o que há na vitrine", ToolStatus::Done)
+        }),
+        command("t1", "wc -l vitrine/ordem.txt", "3", ToolStatus::Done),
+    ];
+    [thinking(), steps].concat()
+}
+
 /// Two messages wait for the agent: one it will read in this turn, and one with a picture and no hurry.
 pub(super) fn queue() -> Vec<QueuedMessage> {
     let one = |id: u64, text: &str, steering| QueuedMessage {

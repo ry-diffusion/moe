@@ -36,6 +36,16 @@ pub fn verb_key(t: &Tool) -> Option<&'static str> {
     }
 }
 
+/// What a step is for, in the words the agent gave it: the description of a command, a script or a subagent. `None` when all there is to say of
+/// it is what it ran.
+pub fn purpose(t: &Tool) -> Option<&str> {
+    let ran = t.kind == "execute" && t.server.is_none();
+    let said = t.title.strip_prefix("Agent: ").or_else(|| ran.then_some(t.title.as_str()))?;
+    let said = said.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let itself = t.command.as_deref().is_some_and(|c| c.trim_start().starts_with(said));
+    (!itself && said != "Script").then_some(said)
+}
+
 /// The i18n key of a verb in a state: "doing" while it runs, "did" when done, "failed to" when it failed.
 pub fn verb_id(verb: &str, status: ToolStatus) -> String {
     match status {
@@ -264,4 +274,24 @@ pub fn changed_lines(d: &Diff) -> (Vec<&str>, Vec<&str>) {
     let gone = old.iter().filter(|l| !new.contains(l)).take(40).copied().collect();
     let come = new.iter().filter(|l| !old.contains(l)).take(60).copied().collect();
     (gone, come)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_is_for_what_the_agent_said_and_never_for_the_command_itself() {
+        let tool = |kind: &str, title: &str, command: Option<&str>| -> Tool {
+            let command = serde_json::json!(command);
+            serde_json::from_value(serde_json::json!({"id": "t", "title": title, "kind": kind, "status": "Done", "command": command, "output": "", "diffs": [], "images": []})).unwrap()
+        };
+        let of = |t: Tool| purpose(&t).map(str::to_string);
+        assert_eq!(of(tool("execute", "Read the docs\nand more", Some("cat docs/*.md"))).as_deref(), Some("Read the docs"));
+        assert_eq!(of(tool("other", "Agent: Look for the cause", None)).as_deref(), Some("Look for the cause"));
+        // No description came: the title is the command, or says nothing.
+        for (kind, title, command) in [("execute", "ls -la", Some("ls -la")), ("execute", "ls\ncat a", Some("ls\ncat a")), ("execute", "Script", Some("await x()")), ("read", "Read a.rs", None), ("execute", " ", None)] {
+            assert_eq!(of(tool(kind, title, command)), None, "{title}");
+        }
+    }
 }

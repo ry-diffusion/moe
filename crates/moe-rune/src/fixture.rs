@@ -151,11 +151,10 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Artifacts => kinds::artifacts(),
         Scenario::Views => kinds::views(),
         Scenario::PicturesNoAnswer => kinds::pictures(),
-        Scenario::Thinking
-        | Scenario::ThinkingLong
-        | Scenario::Queue
-        | Scenario::OldQueue
-        | Scenario::Broken => kinds::thinking(),
+        Scenario::Thinking => kinds::thinking_after_steps(),
+        Scenario::ThinkingLong | Scenario::Queue | Scenario::OldQueue | Scenario::Broken => {
+            kinds::thinking()
+        }
         Scenario::Permission => [kinds::thinking(), vec![kinds::wants_to_run()]].concat(),
         Scenario::Form => [kinds::thinking(), vec![kinds::asks_a_form()]].concat(),
         Scenario::Starting => kinds::thinking().drain(..3).collect(),
