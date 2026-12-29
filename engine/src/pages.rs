@@ -51,6 +51,11 @@ pub(crate) enum Step {
         body: String,
         again: bool,
     },
+    /// The page has its script: it goes to its first address, unless it was sent to another since.
+    Ready {
+        load: u64,
+        url: String,
+    },
     /// The answer of `Page.navigate` for this load.
     Navigate {
         load: u64,
@@ -465,7 +470,15 @@ fn open(id: u64, load: u64, url: &str, size: Size) {
         &json!({ "enabled": true }),
         None,
     );
-    navigate(id, url);
+    // In every frame, and out of sight of the page's own scripts. A page that goes before the answer comes does not have it.
+    let lists = json!({ "source": include_str!("lists.js"), "worldName": "moe-lists" });
+    let url = url.into();
+    cdp(
+        id,
+        "Page.addScriptToEvaluateOnNewDocument",
+        &lists,
+        Some(Step::Ready { load, url }),
+    );
 }
 
 fn navigate(page: u64, url: &str) {
@@ -606,6 +619,11 @@ fn step(page: u64, id: c_int, ok: bool, result: &Value) {
                 seq,
                 result["result"]["value"].as_str().unwrap_or_default(),
             );
+        }
+        Step::Ready { load, url } => {
+            if with(page, |p| p.load) == Some(load) {
+                navigate(page, &url);
+            }
         }
         Step::Navigate { load } => {
             if with(page, |p| p.load == load && p.nav.answered(result)) == Some(true) {
@@ -919,7 +937,7 @@ wrap_render_handler! {
         }
         fn on_accelerated_paint(&self, _b: Option<&mut Browser>, kind: PaintElementType, _dirty: Option<&[Rect]>, info: Option<&AcceleratedPaintInfo>) {
             let Some(info) = info else { return };
-            // The popup of a page (a `<select>`) is drawn for a person, over the frame.
+            // The popup of a page (a `<select>`) is drawn for a person, over the frame. An agent's page has it inside (lists.js).
             let popup = kind == PaintElementType::POPUP;
             if popup && !person::is() {
                 return;

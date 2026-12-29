@@ -434,6 +434,33 @@ fn an_agent_drives_a_page_with_real_input() {
     frames_follow(&page);
 }
 
+/// Card MOE-1409: the engine draws a list of its own outside the page, and no picture has it. An agent's page has it inside.
+#[test]
+#[ignore = "needs the engine installed in MOE_ENGINE_ROOT"]
+fn the_list_of_a_field_opens_inside_an_agents_page() {
+    let page = Page::open(&format!("http://127.0.0.1:{}/", site()));
+    let press = |x, y| {
+        for input in [Input::Down { x, y }, Input::Up { x, y }] {
+            page.engine.input(page.id, input);
+        }
+    };
+    let there = || page.run("return document.elementFromPoint(100, 150)?.localName ?? '';");
+    let field = || page.run("return s.outerHTML.split('>')[0] + s.getBoundingClientRect().width;");
+    let before = field();
+    assert_eq!(there(), "html");
+    // It may have loaded before it is ready for a press.
+    until("the pointer over the field", || {
+        page.engine.input(page.id, Input::Move { x: 100.0, y: 105.0 });
+        page.run("return String(s.matches(':hover'));") == "true"
+    });
+    press(100.0, 105.0);
+    until("the list", || there() == "option");
+    press(100.0, 150.0);
+    until("another choice", || page.run("return s.value;") != "um");
+    until("the list gone", || there() == "html");
+    until("the field as it was", || field() == before);
+}
+
 #[cfg(target_os = "macos")]
 fn looks(page: &Page) {
     let shot = std::env::var_os("MOE_ENGINE_FRAME");
