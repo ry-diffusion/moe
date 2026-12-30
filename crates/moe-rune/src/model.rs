@@ -57,6 +57,8 @@ pub const SEARCH_AFTER: f64 = 0.2;
 pub const UNDO_AFTER: f64 = 8.0;
 /// The runs of the open conversation are asked for again this long after the last answer, while one of them goes on. No event tells them.
 pub const TASKS_AFTER: f64 = 2.0;
+/// How long after an answer the map of the symbols is asked for again, while it is being made.
+pub const MAP_AFTER: f64 = 1.0;
 /// A tab the agent opened, and the end of one that only follows a task, show after this long.
 pub const TABS_AFTER: f64 = 3.0;
 /// The changes and the file of the tasks are looked at again this often while they are in sight.

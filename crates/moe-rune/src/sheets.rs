@@ -16,7 +16,7 @@ use rune::machine::Attempt;
 use crate::app::{State, Surface};
 use crate::board::{Section, refused, write};
 use crate::load::LoadError;
-use crate::model::{Event, Fetch, Model, Patience, Read, decode};
+use crate::model::{Event, Fetch, MAP_AFTER, Model, Patience, Read, decode};
 use crate::project;
 use crate::settings::Ask;
 use crate::writes::Pending;
@@ -26,8 +26,6 @@ pub const TEAM: [&str; 3] = ["orchestrator", "worker", "reviewer"];
 pub const COUNCIL: [&str; 3] = moe_core::council::ROLES;
 /// What ends the wait for a pull request.
 pub const TRIGGERS: [&str; 4] = ["checks_finished", "checks_failed", "review", "closed"];
-/// How long after an answer the map is asked for again, while it is being made.
-const MAP_AFTER: f64 = 1.0;
 /// The most workers of a project (`moe_host`).
 pub const PROJECT_MAX: u32 = 10;
 
