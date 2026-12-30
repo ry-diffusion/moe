@@ -63,7 +63,7 @@ Together and in turns, the guest's browser draws the page from what it is made o
 
 What is open over the page (`popover`) is no part of its document, so it is said apart (`hand`, page.js), and the copy opens and closes the same ones, in the same order; a window (`<dialog>`) comes with the page. The list of a field (`<select>`) is drawn by the engine and is not in the page at all: the guest's own browser shows one, and says what was chosen (`Said::Pick`), which who may press a key may do. A picture does not show that list yet.
 
-What is drawn in a canvas is no part of the document either: it goes as a picture of it alone (`draw`, page.js; card MOE-1395), and the copy, where no script runs, shows that in the place of the canvas.
+What is drawn in a canvas is no part of the document either: it goes as a picture of it alone (`draw`, page.js; [ADR 0211](../adr/0211-what-is-drawn-in-a-canvas-goes-to-a-guest-as-a-picture-of-th.md)), and the copy, where no script runs, shows that in the place of the canvas.
 
 | Canvas | Event | Next | Effect |
 |---|---|---|---|
