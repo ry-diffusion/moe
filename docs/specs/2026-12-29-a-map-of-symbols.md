@@ -1,6 +1,6 @@
 # A map of the symbols of a project
 
-Card: MOE-1444. The decision is [ADR 0210](../adr/), the trial before it is [in the logbook](../logbook/2026-12-29-codegraph-on-moe.md), and the states are in [code-map](../state-machines/code-map.md).
+Card: MOE-1444. The decision is [ADR 0210](../adr/0210-the-map-of-symbols-is-made-by-a-pinned-codegraph-for-the-per.md), the trial before it is [in the logbook](../logbook/2026-12-29-codegraph-on-moe.md), and the states are in [code-map](../state-machines/code-map.md).
 
 Status: built. The person asked for it on 2026-12-29, after the trial: to see how Dune shows it, do it in Moe and make that screen better.
 

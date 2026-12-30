@@ -776,7 +776,9 @@ fn a_site_is_a_view_of_this_window_alone() {
     let mut state = window(vec![host.named("a")]);
     let made = Rc::new(Made::default());
     state.browser.opens = Some(pages(&made));
-    let mut rt = app(state).headless_runtime(WINDOW, Env::new(false, 1.0));
+    // Tall enough for the tabs under every page of the project.
+    let tall = (WINDOW.0, WINDOW.1 + 200.0);
+    let mut rt = app(state).headless_runtime(tall, Env::new(false, 1.0));
     run(&mut rt, 0.5);
     let has = |rt: &Runtime<State>, key: &str| {
         let all = rt.elements();

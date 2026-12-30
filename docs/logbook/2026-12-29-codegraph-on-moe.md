@@ -1,6 +1,6 @@
 # Codegraph on Moe's own source
 
-Card MOE-1444. The person asked if Codegraph would help Moe, and then said yes to a trial. It led to [ADR 0210](../adr/) and to [the spec](../specs/2026-12-29-a-map-of-symbols.md).
+Card MOE-1444. The person asked if Codegraph would help Moe, and then said yes to a trial. It led to [ADR 0210](../adr/0210-the-map-of-symbols-is-made-by-a-pinned-codegraph-for-the-per.md) and to [the spec](../specs/2026-12-29-a-map-of-symbols.md).
 
 ## What was tried
 
