@@ -410,6 +410,7 @@ fn queue(ids: &[u64]) -> Composer {
         watches: vec![],
         branch: None,
         context: None,
+        script: None,
     }
 }
 

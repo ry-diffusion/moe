@@ -256,7 +256,7 @@ impl Host {
                 self.watcher_remove_of(&Owner::Session { key }, watch).map_err(|e| refuse(ErrorCode::NotFound, Reason::WatcherNotFound, e))?;
                 Ok(Reply::Ack)
             }
-            Command::SetSessionModel { session_id, agent, model, effort } => self.set_session_model(session_id, agent.as_deref(), model.as_ref(), effort.as_ref()),
+            Command::SetSessionModel { session_id, agent, model, effort, script } => self.set_session_model(session_id, agent.as_deref(), model.as_ref(), effort.as_ref(), *script),
             Command::SetPermMode { session_id, mode } => {
                 let sid = self.sid(session_id)?;
                 if !MODES.contains(&mode.as_str()) {
@@ -374,6 +374,7 @@ impl Host {
             watches: self.watchers_of_session(&s.key).into_iter().map(|w| Watch { id: w.id, target: w.target, state: w.state.into() }).collect(),
             branch: s.branch_name.clone(),
             context: Some(self.context_of(s)),
+            script: (s.agent == AgentKind::Claude).then(|| crate::script_only::of(&s.key, s.t.resume.is_none())),
         }
         .into())
     }
@@ -424,7 +425,7 @@ impl Host {
     }
 
     /// All of it is checked before anything changes.
-    fn set_session_model(&mut self, key: &str, to: Option<&str>, model: Option<&String>, effort: Option<&String>) -> Answer {
+    fn set_session_model(&mut self, key: &str, to: Option<&str>, model: Option<&String>, effort: Option<&String>, script: Option<bool>) -> Answer {
         let sid = self.sid(key)?;
         let Some(s) = self.session(sid) else { return Err(refuse(ErrorCode::NotFound, Reason::SessionNotFound, "no such session")) };
         let to = to.map(agent).transpose()?.filter(|a| *a != s.agent);
@@ -445,10 +446,22 @@ impl Host {
                 return Err(refuse(ErrorCode::BadRequest, Reason::EffortNotFound, "the model does not take this effort"));
             }
         }
+        if script.is_some() {
+            if to.unwrap_or(s.agent) != AgentKind::Claude {
+                return Err(refuse(ErrorCode::BadRequest, Reason::EngineUnknown, "only Claude has the script"));
+            }
+            // The agent stops to change its tools, and what it left running in the background would go with it.
+            if s.working() || s.idle_compacting || s.t.tasks_running() {
+                return Err(refuse(ErrorCode::Conflict, Reason::TurnRunning, "the agent is working; wait for it to finish"));
+            }
+        }
         if let Some(a) = to {
             self.set_session_agent(sid, a, models);
         }
         self.set_session_choice(sid, &model, &effort.cloned().or(old_effort));
+        if let Some(on) = script {
+            self.set_session_script(sid, on);
+        }
         self.save(sid);
         Ok(Reply::Ack)
     }

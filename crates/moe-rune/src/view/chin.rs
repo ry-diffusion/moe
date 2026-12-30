@@ -219,6 +219,7 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
             agent: agent.map(Into::into),
             model: model.map(Into::into),
             effort: effort.map(Into::into),
+            script: None,
         })
     };
     let mut all = Vec::new();

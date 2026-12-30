@@ -406,6 +406,22 @@ impl Host {
         }
         self.save(sid);
     }
+
+    /// Whether `script` is the only tool of this conversation of Claude (MOE-1472). Its idle agent stops, and the next message takes its
+    /// history up with the other tools.
+    pub fn set_session_script(&mut self, sid: u64, on: bool) {
+        let said = self.i18n.t(if on { "script-from-here" } else { "script-until-here" });
+        let Some(s) = self.session_mut(sid) else { return };
+        if crate::script_only::of(&s.key, s.t.resume.is_none()) == on {
+            return;
+        }
+        tracing::info!(sid, on, "the tools of a conversation change");
+        crate::script_only::keep(&s.key, on);
+        if !s.unstarted() {
+            s.t.items.push(moe_core::Item::Chapter { title: said });
+        }
+        self.halt_session(sid);
+    }
 }
 
 /// A new session as the Host will hold it (card #552): the shell builds it to show at once (`Opt::Insert`) and hands the same one

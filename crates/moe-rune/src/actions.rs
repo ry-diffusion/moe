@@ -469,6 +469,11 @@ const NOT_AT_WORK: Need = Need {
     why: "why-turn-running",
     shown: true,
 };
+const SCRIPT: Need = Need {
+    met: |s| script(s).is_some() && !(GROUP_CHAT.met)(s),
+    why: "act-only-claude",
+    shown: false,
+};
 const LIVE_RUN: Need = Need {
     met: |s| acts::run(s, true).is_some(),
     why: "act-no-live-run",
@@ -565,6 +570,11 @@ fn go(s: &mut State, tx: &mut Tx, down: bool) {
     }
 }
 
+/// Whether `script` is the only tool of the open conversation; `None` when its engine has none.
+fn script(s: &State) -> Option<bool> {
+    s.model.offers()?.script
+}
+
 /// Whose account the Host's computer is in.
 fn account(s: &State) -> Option<&moe_proto::AccountOf> {
     s.model.grouped()?.account.as_ref()
@@ -643,6 +653,7 @@ impl Action {
             "card-accept" => &icons::CHECK,
             "conversation-summary" => &icons::FILE_TEXT,
             "conversation-github" => &icons::GITHUB_LOGO,
+            "conversation-script" => &icons::CODE,
             "panel-hide" => &icons::MINUS,
             "panel-dock" => &icons::SIDEBAR_RIGHT,
             "panel-split" => &icons::PLUS,
@@ -1505,6 +1516,28 @@ pub static ACTIONS: &[Action] = &[
             }
         },
     )
+    .part(1),
+    act(
+        "conversation-script",
+        Group::Conversation,
+        "",
+        &["talk-more", "talk-script"],
+        &[CONVERSATION, SCRIPT, NOT_AT_WORK],
+        |s, tx| {
+            let to = script(s).map(|on| !on);
+            if let Some(session_id) = s.model.open.clone().filter(|_| to.is_some()) {
+                let set = Command::SetSessionModel {
+                    session_id,
+                    agent: None,
+                    model: None,
+                    effort: None,
+                    script: to,
+                };
+                s.send(tx.clock(), Event::Write(set));
+            }
+        },
+    )
+    .on(|s| script(s) == Some(true))
     .part(1),
     act(
         "panel-terminal",

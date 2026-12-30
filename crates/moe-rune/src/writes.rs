@@ -151,6 +151,9 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::CreateProject { .. } => "write-create-project",
         Command::AnswerPermission { .. } => "write-answer",
         Command::Cancel { .. } => "write-cancel",
+        Command::SetSessionModel {
+            script: Some(_), ..
+        } => "write-script",
         Command::SetSessionModel { .. } => "write-model",
         Command::SetPermMode { .. } => "write-mode",
         Command::MigrateSession { .. } => "write-migrate",

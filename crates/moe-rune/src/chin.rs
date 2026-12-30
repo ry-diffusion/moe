@@ -16,12 +16,16 @@ pub(crate) fn choose(cmd: &Command, of: &mut Composer) -> bool {
             agent,
             model,
             effort,
+            script,
             ..
         } => {
             // A model of one engine says nothing to another.
             if let Some(agent) = agent.as_ref().filter(|a| **a != of.agent) {
                 of.agent.clone_from(agent);
-                (of.model, of.effort) = (None, None);
+                (of.model, of.effort, of.script) = (None, None, None);
+            }
+            if script.is_some() {
+                of.script = *script;
             }
             if model.is_some() {
                 of.model.clone_from(model);

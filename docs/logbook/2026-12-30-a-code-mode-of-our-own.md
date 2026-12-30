@@ -66,3 +66,11 @@ Two more came from looking at the recordings:
 - That refusal would not have held: a rule for a whole connector (`mcp__name`) is Claude Code's own to apply, and it no longer sees the call. The script applies it now, and the ones with a `*` (`Hands::may`).
 
 Drawn from the recordings, each script counted as one more command in the caption of its group ("ran a command, used the board" when no command ran). It counts as its steps now (`step_counts`).
+
+## The same day, last: on for everybody, and for a conversation that exists
+
+The person asked for the script to be on from the start, and whether a conversation that exists can pass to it (MOE-1472). It was thought that its history, full of calls to tools that are gone, would make Claude call them again. Tried with the real Claude Code, on Opus and on Sonnet: a conversation that was told a secret word and used Write and Bash was resumed with only the script, asked for the word and for an edit, and then resumed with its own tools again.
+
+Both models edited through the script at the first try (two steps, no call to a tool that is gone) and wrote the right line. Opus said the word in that turn; Sonnet did the edit and told of its new tool without saying the word, and said it in the next turn, so it had it. Going back worked in both. Each turn took from 5 to 8 s.
+
+Not tried: a long conversation. The change drops the prompt cache, so its next message is read whole once.

@@ -188,6 +188,7 @@ fn scenario() {
         agent: None,
         model: model.clone(),
         effort: None,
+        script: None,
     }));
     p.taken("a mode and a model");
     let key = one.clone();

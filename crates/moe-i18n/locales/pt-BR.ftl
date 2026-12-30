@@ -1512,7 +1512,7 @@ task-note-cancelled = { $name } cancelada após { $time }
 set-run-task = Tarefas pelo run_task
 set-run-task-hint = Comandos pesados ou com efeito (lint, build, test, typecheck, bundle, migrações, deploy) rodam nas filas do Moe pelo run_task; rodar um deles direto no shell de um agente é recusado. Desligado: a ferramenta some, nada é recusado, as tarefas na fila são canceladas e os logs apagados. Um projeto pode sair com enforce = false no .moe/tasks.toml.
 set-script-only = Claude só com o script
-set-script-only-hint = Nas conversas novas, o Claude trabalha com uma ferramenta só, o script, e cada arquivo lido, edição e comando aparece como uma etapa. O Bash e as outras ferramentas dele somem, e os conectores da internet e da conta claude.ai não funcionam. As conversas que já existem ficam como estão.
+set-script-only-hint = Nas conversas novas, o Claude trabalha com uma ferramenta só, o script, e cada arquivo lido, edição e comando aparece como uma etapa. O Bash e as outras ferramentas dele somem, e os conectores da internet e da conta claude.ai não funcionam. Uma conversa que já existe muda pelo menu dela (⋯).
 
 # Ajustes → Máquinas (card #917): os computadores que rodam tasks por SSH
 set-machines-page = Máquinas
@@ -1724,7 +1724,8 @@ act-folder-code-help = Abre a pasta do projeto no Visual Studio Code.
 act-folder-cursor = Cursor
 act-folder-cursor-help = Abre a pasta do projeto no Cursor.
 act-starting = Uma conversa nova já está sendo aberta.
-act-only-one = Só dá para fazer com uma sessão de cada vez.
+act-only-claude = Só uma conversa com o Claude tem o script.
+act-only-one =Só dá para fazer com uma sessão de cada vez.
 act-not-working = O agente já está parado.
 act-archived = Já está arquivada.
 act-not-archived = Não está arquivada.
@@ -2014,6 +2015,13 @@ act-no-project = Abra uma conversa de um projeto primeiro.
 act-github-not-here = Isso só muda no computador onde o Moe roda.
 act-conversation-github = Issues no GitHub
 act-conversation-github-help = Leva as issues deste projeto para um repositório do GitHub, e mostra antes o que iria.
+act-conversation-script = Usar só o script
+act-conversation-script-help = O Claude troca as ferramentas dele pelo script, ou volta a elas, sem perder o histórico. A próxima mensagem relê a conversa inteira uma vez.
+script-from-here = Daqui em diante, o Claude usa só o script
+script-until-here = Daqui em diante, o Claude usa as ferramentas dele
+write-script-done = Ferramentas do Claude trocadas
+write-script-failed = As ferramentas do Claude não foram trocadas
+write-script-doing = Trocar as ferramentas do Claude.
 write-github-done = Issues no GitHub: salvo
 write-github-failed = As issues no GitHub não foram salvas
 write-github-doing = As escolhas do GitHub foram enviadas.

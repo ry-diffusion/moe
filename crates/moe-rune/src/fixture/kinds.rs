@@ -508,6 +508,7 @@ pub(super) fn composer(asleep: bool) -> Composer {
         watches: vec![],
         branch: Some("main".into()),
         context: Some(serde_json::from_str(CONTEXT).unwrap()),
+        script: Some(false),
     }
 }
 

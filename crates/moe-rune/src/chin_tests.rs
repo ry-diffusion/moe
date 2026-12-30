@@ -31,6 +31,7 @@ fn set_model(model: &str, effort: Option<&str>) -> Event {
         agent: None,
         model: Some(model.into()),
         effort: effort.map(Into::into),
+        script: None,
     })
 }
 

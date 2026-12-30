@@ -198,7 +198,7 @@ fn the_engine_of_a_stored_conversation_does_not_change() {
         s.t = Default::default();
         s.transcript_loaded = false;
     });
-    let set = Command::SetSessionModel { session_id: s("1150-stored-1"), agent: Some(s("codex")), model: None, effort: None };
+    let set = Command::SetSessionModel { session_id: s("1150-stored-1"), agent: Some(s("codex")), model: None, effort: None, script: None };
     r.refused(set, ErrorCode::Conflict, Reason::AlreadyStarted);
     assert_eq!((composer(&mut r, "1150-stored-1").agent, talked(&r)), (s("claude"), 2));
 }
@@ -225,7 +225,7 @@ fn the_queue_is_read_and_changed() {
 #[test]
 fn engine_model_effort_and_mode_of_one_session() {
     let mut r = rig("1150-mod", false);
-    let set = |agent: Option<&str>, model: Option<&str>, effort: Option<&str>| Command::SetSessionModel { session_id: s("1150-mod-1"), agent: agent.map(s), model: model.map(s), effort: effort.map(s) };
+    let set = |agent: Option<&str>, model: Option<&str>, effort: Option<&str>| Command::SetSessionModel { session_id: s("1150-mod-1"), agent: agent.map(s), model: model.map(s), effort: effort.map(s), script: None };
     let now = |r: &mut Rig| {
         let c = composer(r, "1150-mod-1");
         (c.agent, c.model, c.effort)
@@ -239,7 +239,7 @@ fn engine_model_effort_and_mode_of_one_session() {
     r.refused(set(None, Some("nope"), None), ErrorCode::NotFound, Reason::ModelNotFound);
     r.refused(set(None, None, Some("high")), ErrorCode::BadRequest, Reason::EffortNotFound);
     r.refused(set(Some("nope"), None, None), ErrorCode::BadRequest, Reason::EngineUnknown);
-    r.refused(Command::SetSessionModel { session_id: s("nobody"), agent: None, model: None, effort: None }, NOBODY.0, NOBODY.1);
+    r.refused(Command::SetSessionModel { session_id: s("nobody"), agent: None, model: None, effort: None, script: None }, NOBODY.0, NOBODY.1);
     r.ok(set(Some("codex"), None, None));
     assert_eq!(now(&mut r), (s("codex"), None, None));
     first(&r, |s| s.t.usage.turns = 1);
@@ -251,6 +251,43 @@ fn engine_model_effort_and_mode_of_one_session() {
     assert_eq!(composer(&mut r, "1150-mod-2").perm_mode, "default", "only this session");
     r.refused(mode("1150-mod-1", "yolo"), ErrorCode::BadRequest, Reason::ModeNotFound);
     r.refused(mode("nobody", "plan"), NOBODY.0, NOBODY.1);
+}
+
+/// MOE-1472: one that began with Claude's own tools goes on with only the script, and back, with its history and what it resumes.
+#[test]
+fn a_conversation_that_exists_passes_to_the_script_and_back() {
+    let mut r = rig("1472-scr", false);
+    let set = |on| Command::SetSessionModel { session_id: s("1472-scr-1"), agent: None, model: None, effort: None, script: Some(on) };
+    let said = |r: &Rig| {
+        r.host(|h| {
+            let s = one(h);
+            let lines = s.t.items.iter().filter(|i| matches!(i, Item::Chapter { .. })).count();
+            (s.t.items.len(), lines, s.t.resume.clone())
+        })
+    };
+    let script = |r: &mut Rig| composer(r, "1472-scr-1").script;
+    first(&r, |s| {
+        s.t.resume = Some("tok".into());
+        s.t.usage.turns = 1;
+        s.running = true;
+    });
+    let (all, lines, _) = said(&r);
+    assert_eq!((script(&mut r), lines), (Some(false), 0));
+    r.refused(set(true), ErrorCode::Conflict, Reason::TurnRunning);
+    first(&r, |s| {
+        s.running = false;
+        s.acp_id = Some("acp".into());
+    });
+    r.ok(set(true));
+    assert_eq!((script(&mut r), said(&r)), (Some(true), (all + 1, 1, Some("tok".into()))));
+    assert!(r.host(|h| one(h).acp_id.is_none()), "the agent of before stopped");
+    r.ok(set(true));
+    assert_eq!(said(&r).1, 1, "it is there already");
+    r.ok(set(false));
+    assert_eq!((script(&mut r), said(&r)), (Some(false), (all + 2, 2, Some("tok".into()))));
+    first(&r, |s| s.agent = moe_acp::AgentKind::Codex);
+    assert_eq!(script(&mut r), None);
+    r.refused(set(true), ErrorCode::BadRequest, Reason::EngineUnknown);
 }
 
 /// A session made after the discovery has only the placeholder until its agent connects: it is offered, and takes, what was discovered.
@@ -267,7 +304,7 @@ fn a_session_that_never_connected_picks_among_the_discovered_models() {
     let c = composer(&mut r, "1150-disc-1");
     let codex = c.engines.iter().find(|e| e.agent == "codex").unwrap();
     assert_eq!(codex.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gpt-x"]);
-    let set = |model: &str| Command::SetSessionModel { session_id: s("1150-disc-1"), agent: None, model: Some(s(model)), effort: Some(s("high")) };
+    let set = |model: &str| Command::SetSessionModel { session_id: s("1150-disc-1"), agent: None, model: Some(s(model)), effort: Some(s("high")), script: None };
     r.ok(set("gpt-x"));
     assert_eq!(composer(&mut r, "1150-disc-1").model.as_deref(), Some("gpt-x"));
     r.refused(set("nope"), ErrorCode::NotFound, Reason::ModelNotFound);

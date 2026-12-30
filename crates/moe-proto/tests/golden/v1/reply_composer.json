@@ -81,6 +81,7 @@
           "text": "Then the lints"
         }
       ],
+      "script": true,
       "suggestion": "Run the tests",
       "unstarted": false,
       "watches": [

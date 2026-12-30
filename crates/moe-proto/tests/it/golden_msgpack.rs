@@ -29,8 +29,12 @@ fn check(name: &str, bytes: &[u8], debug: &str) {
     fs::create_dir_all(dir()).unwrap();
     let (bin, snap) = (dir().join(format!("{name}.msgpack")), dir().join(format!("{name}.debug")));
     if bless() {
-        fs::write(&bin, bytes).unwrap();
-        fs::write(&snap, format!("{debug}\n")).unwrap();
+        // Only what changed: to write over all of them again takes the disk a minute.
+        for (file, new) in [(&bin, bytes), (&snap, format!("{debug}\n").as_bytes())] {
+            if !fs::read(file).is_ok_and(|old| old == new) {
+                fs::write(file, new).unwrap();
+            }
+        }
     }
     let want = fs::read(&bin).unwrap_or_else(|e| panic!("missing fixture {}: {e} (run with MOE_PROTO_BLESS=1)", bin.display()));
     assert_eq!(bytes, want, "wire bytes of {name} changed: review the fixture diff, bump the protocol if it is breaking");

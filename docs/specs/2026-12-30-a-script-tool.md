@@ -1,6 +1,6 @@
 # A script tool, so each step of an agent has a name
 
-Card: MOE-1466. The trials behind it are [in the logbook](../logbook/2026-12-30-a-code-mode-of-our-own.md); how it is built is in [ADR 0213](../adr/0213-the-adapter-serves-script-to-claude-as-its-only-tool.md).
+Cards: MOE-1466, MOE-1472. The trials behind it are [in the logbook](../logbook/2026-12-30-a-code-mode-of-our-own.md); how it is built is in [ADR 0213](../adr/0213-the-adapter-serves-script-to-claude-as-its-only-tool.md).
 
 Status: agreed on 2026-12-30, with one change to what was proposed: `script` is not one more tool beside Bash, it is the only one.
 
@@ -31,7 +31,8 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 - A step obeys the permission mode of the conversation, one by one. A file of the project is read freely. In plan mode an edit is refused. Where a Bash or an edit would ask, the script waits for the answer. What the person's Claude settings refuse stays refused.
 - Stop ends the script and what `$` started. A task of the queue goes on, as it does today.
 - The person can write while a script runs: the script answers at once, goes on with a number, and `result(number)` gives what it gave.
-- The setting "Claude with only the script" turns it on for new conversations. One that exists keeps the tools it began with, on or off.
+- New conversations have it from the start, unless the setting "Claude with only the script" is off (MOE-1472; it was off at first).
+- One that exists keeps the tools it began with until the person says otherwise in its own menu, "Use only the script". It keeps its history, a line in the conversation says where the tools changed, and the same button takes it back. Not while the agent works, nor while something of its own runs in the background.
 
 ## What it does not do
 
@@ -46,6 +47,7 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 - A script of six functions shows six steps, in order, while it runs.
 - A script that never ends stops with the turn, and leaves no process.
 - In each permission mode, what asks and what is refused is what the tool alone would do.
+- A conversation that used Bash and Edit goes on with only the script and remembers what was said before, and back.
 
 ## Still open
 

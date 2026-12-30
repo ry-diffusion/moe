@@ -3,6 +3,7 @@
     "agent": "codex",
     "effort": "high",
     "model": "some-model",
+    "script": true,
     "session_id": "a1b2c3"
   },
   "id": "c-1",

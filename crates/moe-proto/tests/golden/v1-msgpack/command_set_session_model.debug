@@ -16,5 +16,8 @@ CommandFrame {
         effort: Some(
             "high",
         ),
+        script: Some(
+            true,
+        ),
     },
 }

@@ -119,6 +119,9 @@ Envelope {
                         secs: 754,
                     },
                 ),
+                script: Some(
+                    true,
+                ),
             },
         ),
     },

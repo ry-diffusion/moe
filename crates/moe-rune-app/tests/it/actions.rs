@@ -426,6 +426,8 @@ fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
         let mut all = w.model.digests.values();
         all.any(|d| d.shown().is_some())
     });
+    p.until("what it offers", |w| w.model.about.is_some());
+    p.does("conversation-script");
     p.starts("conversation-github");
     p.until("the board on GitHub", |w| {
         w.model.github.load.shown().is_some()

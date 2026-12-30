@@ -104,14 +104,15 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
 
 #[test]
 fn a_conversation_keeps_the_tools_it_began_with() {
+    use moe_host::script_only::{keep, of};
     let mut r = rig("1466-script", false);
-    let of = moe_host::script_only::of;
-    assert!(!of("antiga", true), "off until somebody turns it on");
-    r.ok(set(Preference::ScriptOnly(true)));
-    assert!(of("nova", true) && !of("antiga", false));
+    assert!(prefs(&mut r).script_only && of("nova", true), "on until somebody turns it off");
+    assert!(!of("antiga", false), "one from before it");
+    keep("nova", true);
     r.ok(set(Preference::ScriptOnly(false)));
     assert!(of("nova", false) && !of("outra", true));
-    assert!(!of("nova", true) && !of("nova", false), "it began again");
+    r.ok(set(Preference::ScriptOnly(true)));
+    assert!(!of("antiga", false) && of("outra", true));
 }
 
 #[test]

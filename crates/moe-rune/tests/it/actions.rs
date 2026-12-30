@@ -169,7 +169,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         _ => {}
     }
     let mut rt = open(window(vec![host.named("a"), host.named("b")]));
-    if of_item {
+    if of_item || id == "conversation-script" {
         // Its agent rests.
         rt.click("session-s1");
         run(&mut rt, 1.0);
@@ -188,7 +188,8 @@ fn ready_for(id: &str) -> Runtime<State> {
         "tasks-",
     ];
     // A bot is called beside a project (ADR 0198).
-    if (of_open.iter().any(|p| id.starts_with(p)) && id != "session-open") || id == "chat-bot" {
+    let apart = ["session-open", "conversation-script"].contains(&id);
+    if (of_open.iter().any(|p| id.starts_with(p)) && !apart) || id == "chat-bot" {
         rt.click("session-s0");
         run(&mut rt, 1.0);
     }
@@ -690,6 +691,36 @@ fn a_board_goes_on_github_only_over_the_dry_run_of_the_same_choices() {
     rt.click("github-preview");
     run(&mut rt, 0.5);
     assert_eq!(host.wrote().len(), before);
+}
+
+/// MOE-1472: the menu of a conversation of Claude has the script, on or off, and not while the agent works.
+#[test]
+fn a_conversation_passes_to_the_script_from_its_menu() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(window(vec![host.named("a")]));
+    let menu = |rt: &mut Runtime<State>, row: &str| {
+        rt.click(row);
+        run(rt, 1.0);
+        rt.click("talk-more");
+        run(rt, 0.5);
+        get(rt, "talk-script").unwrap()
+    };
+    assert!(menu(&mut rt, "session-s0").disabled, "it works");
+    rt.state.surface = None;
+    run(&mut rt, 0.5);
+    for on in [true, false] {
+        assert!(!menu(&mut rt, "session-s1").disabled);
+        rt.click("talk-script");
+        run(&mut rt, 0.5);
+        let set = Command::SetSessionModel {
+            session_id: "s1".into(),
+            agent: None,
+            model: None,
+            effort: None,
+            script: Some(on),
+        };
+        assert_eq!(host.wrote().last(), Some(&set));
+    }
 }
 
 #[test]

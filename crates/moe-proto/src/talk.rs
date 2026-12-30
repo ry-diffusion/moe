@@ -143,6 +143,9 @@ pub struct Composer {
     /// How much of the model's window the conversation takes; `None` until the agent says it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextUse>,
+    /// Whether `script` is its only tool; `None` for an engine that has none. Additive in v1 (MOE-1472).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<bool>,
 }
 
 /// Tokens in the context window, of the ones that fit (`size` is 0 until the agent says it), and what else the panel of the ring shows.

@@ -615,6 +615,9 @@ pub enum Command {
         model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// Whether `script` is the only tool of Claude, from the next message on; refused while it works. Additive in v1 (MOE-1472).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script: Option<bool>,
     },
     /// The permission mode of this session only; what already waits is answered by it.
     SetPermMode { session_id: String, mode: String },
