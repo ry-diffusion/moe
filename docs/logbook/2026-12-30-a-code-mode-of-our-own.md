@@ -71,6 +71,10 @@ Drawn from the recordings, each script counted as one more command in the captio
 
 The person asked for the script to be on from the start, and whether a conversation that exists can pass to it (MOE-1472). It was thought that its history, full of calls to tools that are gone, would make Claude call them again. Tried with the real Claude Code, on Opus and on Sonnet: a conversation that was told a secret word and used Write and Bash was resumed with only the script, asked for the word and for an edit, and then resumed with its own tools again.
 
-Both models edited through the script at the first try (two steps, no call to a tool that is gone) and wrote the right line. Opus said the word in that turn; Sonnet did the edit and told of its new tool without saying the word, and said it in the next turn, so it had it. Going back worked in both. Each turn took from 5 to 8 s.
+Both models said the word, edited through the script at the first try (two steps, no call to a tool that is gone) and wrote the right line. Going back worked in both. Each turn took from 5 to 8 s.
 
-Not tried: a long conversation. The change drops the prompt cache, so its next message is read whole once.
+Then with a history full of the old tools: 27 different calls of Bash and Read, one by one, before the change. Both wrote a file with the word and the names of three files they had seen, and counted its lines, by the script and with no failure, in 6 and 7 s.
+
+The first run of the trial had called Sonnet wrong once. It looked for the word in the first 260 letters of the answer, and Sonnet said it after them. A check has to read the whole answer.
+
+Not tried: a conversation of many hours. The change drops the prompt cache, so its next message is read whole once.
