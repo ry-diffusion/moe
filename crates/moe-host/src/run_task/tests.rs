@@ -1187,8 +1187,9 @@ fn the_views_of_the_tests_of_a_run_are_in_its_project_wherever_it_ran() {
         let done = wait_for(&r, "the end", |x| x.state.ended());
         let log = std::fs::read_to_string(&done.log).unwrap_or_default();
         assert_eq!((done.state, done.exit, done.remote()), (State::Failed, Some(1), on), "{log}");
-        let moe = if on.is_some() { "daemon browser hi" } else { "bin-run/moe" };
-        assert!(log.contains(moe), "`moe browser` is there: {log}");
+        // Where these tests are themselves a run on a host, the `moe` of that host may come before the one of `bin-run`.
+        let moe = if on.is_some() { "daemon browser hi" } else { "/moe" };
+        assert!(log.lines().any(|l| l.ends_with(moe)), "`moe browser` is there: {log}");
         let there = home.join(remote::views(&done.id));
         assert!(!there.exists(), "nothing stays on the other machine");
         h.test_call("events", move |host| host.run_task_events(vec![Event::State { record: done, message: None }])).unwrap();
