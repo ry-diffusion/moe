@@ -1,5 +1,7 @@
-//! Whether `script` is the only tool of a conversation of Claude (MOE-1466). The setting decides for a new one, which keeps it until the
-//! person changes that one (MOE-1472). One from before the script passes to it with its next message (MOE-1479).
+//! Whether a conversation of Claude or Codex works only by `script` (MOE-1466, MOE-1480). The setting decides for a new one, which keeps it
+//! until the person changes that one (MOE-1472). One from before the script passes to it with its next message (MOE-1479).
+
+use moe_acp::AgentKind;
 
 use crate::store;
 
@@ -12,6 +14,11 @@ pub fn enabled() -> bool {
 pub fn set_enabled(on: bool) {
     tracing::info!(on, "script_only setting");
     store::set_setting("script only", SETTING, if on { "on" } else { "off" });
+}
+
+/// The agents Moe's own adapter runs: the script is there.
+pub fn has(agent: AgentKind) -> bool {
+    matches!(agent, AgentKind::Claude | AgentKind::Codex)
 }
 
 /// What was kept for the conversation of `session_key`.

@@ -1,9 +1,10 @@
 //! `script`, the only tool of a conversation (MOE-1466): JavaScript whose functions are what the agent may do. Each function called is a step
 //! of the conversation, so the person sees what a shell line would hide.
 //!
-//! The adapter itself serves it to Claude, by the protocol of the Agent SDK for tools of the host (`mcp_message`): here are the
-//! conversation's steps, its permissions and its Stop.
+//! The adapter itself serves it, where the conversation's steps, its permissions and its Stop are: to Claude by the protocol of the Agent
+//! SDK for tools of the host (`mcp_message`), to Codex as a server it starts, by a socket ([`door`]).
 
+mod door;
 mod engine;
 mod hands;
 mod servers;
@@ -15,15 +16,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+pub use door::relay;
+use moe_acp::AgentKind;
 use moe_core::permrules::{PermRule, Verdict};
 use serde_json::{Map, Value, json};
 use servers::Server;
 
-/// The server's name for Claude, and the tool's: `mcp__moe__script`.
+/// The server's name for the agent, and the tool's: `mcp__moe__script`.
 pub(crate) const SERVER: &str = "moe";
 pub(crate) const TOOL: &str = "mcp__moe__script";
 
-type Entry = (String, String, Vec<String>, Vec<(String, String)>);
+pub(crate) type Entry = (String, String, Vec<String>, Vec<(String, String)>);
 type Answered = Box<dyn FnOnce(Option<String>, &Value) + Send>;
 
 /// A server whose tools are functions of the script.
@@ -49,11 +52,12 @@ impl Slot {
 
 /// What a script can reach.
 pub(crate) struct World {
+    pub agent: AgentKind,
     /// The conversation's folder, links followed.
     pub cwd: PathBuf,
     /// Whether tasks of the project and edits by hand are refused in a shell.
     pub guard: bool,
-    /// The refusals of the person's Claude settings, which hold for the built-in tools only.
+    /// What the person's own settings of the agent refuse, which would hold for its built-in tools only.
     pub denied: Vec<PermRule>,
     pub mode: Arc<Mutex<Option<String>>>,
     /// The tools allowed for the whole conversation.
@@ -134,6 +138,25 @@ fn denied(files: &[PathBuf]) -> Vec<PermRule> {
     files.iter().map(|f| read(f)).flat_map(|v| v["permissions"]["deny"].as_array().cloned().unwrap_or_default()).filter_map(|r| rule(r.as_str()?)).collect()
 }
 
+/// The commands Codex's own rules forbid, of the person and of the project: `prefix_rule(pattern = ["git", ["push", "pull"]], decision =
+/// "forbidden")` is `Bash(git push*)` and `Bash(git pull*)`.
+fn forbidden(dirs: &[PathBuf]) -> Vec<PermRule> {
+    let files = dirs.iter().filter_map(|d| std::fs::read_dir(d.join("rules")).ok()).flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "rules"));
+    let text: String = files.filter_map(|f| std::fs::read_to_string(f).ok()).flat_map(|t| t.lines().filter(|l| !l.trim_start().starts_with('#')).map(|l| format!("{l}\n")).collect::<Vec<_>>()).collect();
+    let pattern = |rule: &str| {
+        let words = &rule[rule.find("pattern")?..];
+        serde_json::Deserializer::from_str(&words[words.find('[')?..]).into_iter::<Vec<Value>>().next()?.ok()
+    };
+    let lines = |words: Vec<Value>| {
+        words.into_iter().fold(vec![String::new()], |all, word| {
+            let any = if let Value::Array(any) = word { any } else { vec![word] };
+            all.iter().flat_map(|line| any.iter().filter_map(Value::as_str).map(move |w| format!("{line} {w}"))).collect()
+        })
+    };
+    let rule = |line: String| PermRule { verdict: Verdict::Deny, tool: "Bash".into(), pattern: Some(format!("{}*", line.trim())), project: None }.cleaned();
+    text.split("prefix_rule(").skip(1).filter(|r| r.contains("\"forbidden\"")).filter_map(pattern).flat_map(lines).filter_map(rule).collect()
+}
+
 /// Adds the person's own servers for this folder to `servers`, as Claude would start them: theirs, the folder's and, of the project's
 /// `.mcp.json`, the ones they approved. `mine` is their `.claude.json`.
 pub(crate) fn connectors(servers: &mut Map<String, Value>, cwd: &Path, mine: &Path, settings: &Path) {
@@ -155,7 +178,7 @@ pub(crate) fn connectors(servers: &mut Map<String, Value>, cwd: &Path, mine: &Pa
     }
 }
 
-/// A server of a Claude config. One on the network has no command, and is not for the script yet.
+/// A server of a config of Claude or Codex. One on the network has no command, and is not for the script yet.
 /// shortcut: a `${VAR}` in it stays as it is; expand it when somebody has one.
 pub(crate) fn entry((name, def): (&String, &Value)) -> Option<Entry> {
     let word = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
@@ -164,7 +187,7 @@ pub(crate) fn entry((name, def): (&String, &Value)) -> Option<Entry> {
     Some((name.clone(), def["command"].as_str()?.to_string(), args, env))
 }
 
-/// Who gets what a script gives: Claude, or whoever asks for it later by its number.
+/// Who gets what a script gives: the agent, or whoever asks for it later by its number.
 enum Reply {
     Now(Box<dyn FnOnce(Value) + Send>),
     Left(u32),
@@ -182,16 +205,24 @@ pub(crate) struct Scripts {
     running: Arc<Mutex<HashMap<String, Run>>>,
     /// The calls Claude asked about.
     asked: Mutex<HashSet<String>>,
+    /// The socket of [`Scripts::listen`].
+    door: OnceLock<PathBuf>,
 }
 
 impl Scripts {
     /// `servers`: each one, and whether it is Moe's own.
-    pub fn new(cwd: &Path, servers: Vec<(Entry, bool)>, guard: bool, mode: Arc<Mutex<Option<String>>>, always: Arc<Mutex<HashSet<String>>>, up: Box<dyn Fn(Value) + Send + Sync>, ask: Box<dyn Fn(Value, Value, Answered) + Send + Sync>) -> Self {
-        let denied = denied(&[settings(), cwd.join(".claude/settings.json"), cwd.join(".claude/settings.local.json")]);
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(agent: AgentKind, cwd: &Path, servers: Vec<(Entry, bool)>, guard: bool, mode: Arc<Mutex<Option<String>>>, always: Arc<Mutex<HashSet<String>>>, up: Box<dyn Fn(Value) + Send + Sync>, ask: Box<dyn Fn(Value, Value, Answered) + Send + Sync>) -> Self {
+        let denied = if agent == AgentKind::Codex {
+            let own = std::env::var_os("CODEX_HOME").map_or_else(|| moe_acp::home_dir().join(".codex"), PathBuf::from);
+            forbidden(&[own, cwd.join(".codex")])
+        } else {
+            denied(&[settings(), cwd.join(".claude/settings.json"), cwd.join(".claude/settings.local.json")])
+        };
         let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-        tracing::info!(cwd = %cwd.display(), denied = denied.len(), servers = servers.len(), "script is the only tool of this conversation");
+        tracing::info!(cwd = %cwd.display(), denied = denied.len(), servers = servers.len(), ?agent, "this conversation works by scripts");
         let servers = servers.into_iter().map(|(e, own)| Slot::new(e, own)).collect();
-        Self { world: Arc::new(World { cwd, guard, denied, mode, always, up, ask, servers, left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default() }
+        Self { world: Arc::new(World { agent, cwd, guard, denied, mode, always, up, ask, servers, left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
     }
 
     /// Claude asked whether the call `id` may go on: it may, and its steps ask for themselves.
@@ -205,7 +236,7 @@ impl Scripts {
         self.world.commands.lock().unwrap_or_else(PoisonError::into_inner).iter().for_each(|c| c.kill());
     }
 
-    /// The person wrote. Claude reads nothing until its call is answered, so the scripts that run answer now, and go on without it.
+    /// The person wrote. The agent reads nothing until its call is answered, so the scripts that run answer now, and go on without it.
     pub fn let_go(&self) {
         for run in self.running.lock().unwrap_or_else(PoisonError::into_inner).values() {
             let mut reply = run.reply.lock().unwrap_or_else(PoisonError::into_inner);
@@ -216,18 +247,19 @@ impl Scripts {
             let n = left.len() as u32 + 1;
             left.insert(n, None);
             drop(left);
-            tracing::info!(n, "a script goes on while Claude reads the person");
+            tracing::info!(n, "a script goes on while the agent reads the person");
             if let Reply::Now(answer) = std::mem::replace(&mut *reply, Reply::Left(n)) {
                 answer(said(&format!("[The person wrote to you while this script runs: read it first. The script goes on by itself as number {n}. When you need what it gives, wait for it in another script: await result({n})]"), false));
             }
         }
     }
 
-    /// A message of the MCP protocol from Claude. `answer` gets the reply, on another thread; a notification has none.
-    pub fn on(&self, msg: &Value, answer: impl FnOnce(Value) + Send + 'static) {
+    /// A message of the MCP protocol from the agent. `from`: which of its connections, as each numbers its own requests. `answer` gets the
+    /// reply, on another thread; a notification has none.
+    pub fn on(&self, from: u32, msg: &Value, answer: impl FnOnce(Value) + Send + 'static) {
         let Some(id) = msg.get("id").cloned() else {
             if msg["method"] == "notifications/cancelled"
-                && let Some(r) = self.running.lock().unwrap_or_else(PoisonError::into_inner).get(&msg["params"]["requestId"].to_string())
+                && let Some(r) = self.running.lock().unwrap_or_else(PoisonError::into_inner).get(&format!("{from}:{}", msg["params"]["requestId"]))
             {
                 r.stop.store(true, Ordering::Relaxed);
             }
@@ -236,7 +268,7 @@ impl Scripts {
         let world = self.world.clone();
         let method = msg["method"].as_str().unwrap_or_default().to_string();
         let params = msg["params"].clone();
-        let key = id.to_string();
+        let key = format!("{from}:{id}");
         let answer = move |r: Result<Value, String>| {
             answer(match r {
                 Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
@@ -244,7 +276,12 @@ impl Scripts {
             });
         };
         let work: Box<dyn FnOnce() + Send> = if method == "tools/call" {
-            let call = params["_meta"]["claudecode/toolUseId"].as_str().map_or_else(|| format!("script-{key}"), str::to_string);
+            let codex = params["_meta"]["callId"].as_str();
+            let call = params["_meta"]["claudecode/toolUseId"].as_str().or(codex).map_or_else(|| format!("script-{key}"), str::to_string);
+            if codex.is_some() {
+                // Codex tells of the call by its own way, which may be later than the first step.
+                (self.world.up)(told(&json!(call), &params["arguments"]));
+            }
             let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner).remove(&call);
             let (stop, reply) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Reply::Now(Box::new(move |r| answer(Ok(r)))))));
             self.running.lock().unwrap_or_else(PoisonError::into_inner).insert(key.clone(), Run { stop: stop.clone(), reply: reply.clone() });
@@ -291,12 +328,20 @@ impl Scripts {
 impl Drop for Scripts {
     fn drop(&mut self) {
         self.stop();
+        if let Some(door) = self.door.get() {
+            let _ = std::fs::remove_file(door);
+        }
     }
 }
 
 /// The person's own Claude settings.
 pub(crate) fn settings() -> PathBuf {
     config_dir().join("settings.json")
+}
+
+/// The step of a script itself, as it starts.
+pub(crate) fn told(id: &Value, arguments: &Value) -> Value {
+    crate::claude::tool_call(&Value::Null, &json!({"id": id, "name": TOOL, "input": arguments}))
 }
 
 fn said(text: &str, failed: bool) -> Value {
@@ -306,14 +351,21 @@ fn said(text: &str, failed: bool) -> Value {
 /// What the servers say of themselves; how to change files is in the tool's own words.
 fn instructions(world: &World) -> String {
     let said = world.own().iter().map(|s| s.instructions.as_str()).filter(|i| !i.is_empty()).collect::<Vec<_>>().join("\n\n");
-    format!("`script` is your only tool: there is no Bash, Read, Edit or Write. Where a text says to call a tool of Moe such as board_move, call moe.board_move({{…}}) in a script; mcp__figcraft__export is figcraft.export({{…}}).\n\n{said}")
+    let only = if world.agent == AgentKind::Codex { "`script` is how you work: there is no shell and no apply_patch" } else { "`script` is your only tool: there is no Bash, Read, Edit or Write" };
+    format!("{only}. Where a text says to call a tool of Moe such as board_move, call moe.board_move({{…}}) in a script; mcp__figcraft__export is figcraft.export({{…}}).\n\n{said}")
 }
 
 fn tool(world: &World) -> Value {
     let tasks = moe_core::tasks::names(&moe_core::tasks::load::project_tasks(&world.cwd).tasks).join(", ");
     let known = world.own().iter().flat_map(|s| s.signatures()).collect::<Vec<_>>().join("\n");
     let others = world.servers.iter().filter(|s| !s.own).map(|s| s.entry.0.as_str()).collect::<Vec<_>>().join(", ");
-    let words = include_str!("tool.md").replace("{tasks}", if tasks.is_empty() { "none" } else { &tasks }).replace("{others}", if others.is_empty() { "none" } else { &others }).replace("{known}", &known);
+    // Codex looks on the web by itself, and is told where its skills are.
+    let (only, web, skills) = if world.agent == AgentKind::Codex {
+        ("You have no shell and no apply_patch: this is how you read, change and run things.", "", "")
+    } else {
+        ("It is your only tool.", include_str!("web.md"), " The skills the person names are in ~/.claude/skills/<name>/SKILL.md.")
+    };
+    let words = include_str!("tool.md").replace("{only}", only).replace("{web}", web).replace("{skills}", skills).replace("{tasks}", if tasks.is_empty() { "none" } else { &tasks }).replace("{others}", if others.is_empty() { "none" } else { &others }).replace("{known}", &known);
     json!({
         "name": "script",
         "description": words.trim_end(),

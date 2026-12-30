@@ -374,7 +374,7 @@ impl Host {
             watches: self.watchers_of_session(&s.key).into_iter().map(|w| Watch { id: w.id, target: w.target, state: w.state.into() }).collect(),
             branch: s.branch_name.clone(),
             context: Some(self.context_of(s)),
-            script: (s.agent == AgentKind::Claude).then(|| crate::script_only::of(&s.key, s.t.resume.is_none())),
+            script: crate::script_only::has(s.agent).then(|| crate::script_only::of(&s.key, s.t.resume.is_none())),
         }
         .into())
     }
@@ -447,8 +447,8 @@ impl Host {
             }
         }
         if let Some(on) = script {
-            if to.unwrap_or(s.agent) != AgentKind::Claude {
-                return Err(refuse(ErrorCode::BadRequest, Reason::EngineUnknown, "only Claude has the script"));
+            if !crate::script_only::has(to.unwrap_or(s.agent)) {
+                return Err(refuse(ErrorCode::BadRequest, Reason::EngineUnknown, "only Claude and Codex have the script"));
             }
             // The agent stops to change its tools.
             if s.working() || s.idle_compacting {

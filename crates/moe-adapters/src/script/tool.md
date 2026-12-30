@@ -1,4 +1,4 @@
-Runs JavaScript to work on the project. It is your only tool. Do the related steps in one script, and return or print only what you need to read: the last expression is the answer. Top-level await works. Nothing is kept from one script to the next, and there is no require, process, fetch or fs.
+Runs JavaScript to work on the project. {only} Do the related steps in one script, and return or print only what you need to read: the last expression is the answer. Top-level await works. Nothing is kept from one script to the next, and there is no require, process, fetch or fs.
 
 Prefer the named functions over $: the person sees each one as a step (read, searched, edited, with its diff), and they need no quoting.
 
@@ -11,8 +11,7 @@ $`command ${arg}`                                            // shell, for what 
 moe.run("task", "args?", {on?})                              // a task of the project, in its queue, on the machine `on` when given: {tasks}
 show(path)                                                   // a picture: you see it with the answer
 ask({question, options: [{label, description}], multiSelect?}, ...)   // asks the person, gives {question: answer}; only for what you cannot decide
-web("question")                                              // looks on the web and gives an answer with its sources, in some seconds; for the text of an address you know, $`curl -sL ${url}`
-sleep(ms), print(...values), help("moe.board_move")          // help: the words and the schema of a tool of the lists below
+{web}sleep(ms), print(...values), help("moe.board_move")          // help: the words and the schema of a tool of the lists below
 
 All of them are async, but for print. $ and moe.run give a task: await it, .text(), .nothrow() gives {exitCode, output}, .cwd(dir), .env({}), .timeout(ms), .stop(), or read it as it goes:
   for await (const line of moe.run("build").output()) if (line.includes("error")) { print(line); break }   // leaving the loop stops it
@@ -24,7 +23,7 @@ Example:
   ({files: new Set(uses.map(u => u.path)).size, tests: moe.run("test").nothrow()})
 
 A script has 10 minutes, and what $ started ends with it. If the person writes to you while one runs, it answers at once and goes on with a number: await result(number) in a later script gives what it gave. For something longer, start it with moe.run_task({name, args}) and end your turn (Moe tells you when it ends); a server that has to stay goes in moe.run_in_terminal.
-Text with backslashes or ${ is safest in String.raw`...` or a quoted string. The skills the person names are in ~/.claude/skills/<name>/SKILL.md.
+Text with backslashes or ${ is safest in String.raw`...` or a quoted string.{skills}
 
 The person's own connectors, which start when you use them: {others}. help("name") lists what one does; then name.tool({...}).
 

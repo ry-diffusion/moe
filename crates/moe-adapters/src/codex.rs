@@ -7,11 +7,12 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::script::{self, Entry, Scripts};
 use crate::{Acp, AdapterError, Backend, Choice, Done, Result, permission_options};
 
 type Reply = Box<dyn FnOnce(std::result::Result<Value, String>) + Send>;
@@ -31,6 +32,10 @@ pub struct Codex {
     models: Mutex<Value>,
     /// Skill name → SKILL.md path from skills/list: a picked "/name" must go out as a skill input.
     skills: Mutex<HashMap<String, String>>,
+    /// Its scripts, when it works by them and has no shell nor apply_patch (MOE-1480).
+    script: OnceLock<Arc<Scripts>>,
+    /// The permission mode, for the steps of a script.
+    mode: Arc<Mutex<Option<String>>>,
 }
 
 impl Codex {
@@ -87,6 +92,8 @@ impl Codex {
             choice: Mutex::new(choice.clone()),
             models: Mutex::new(Value::Null),
             skills: Mutex::new(HashMap::new()),
+            script: OnceLock::new(),
+            mode: Arc::new(Mutex::new(choice.permission_mode.clone())),
         });
         let weak = Arc::downgrade(&me);
         let weak_end = Arc::downgrade(&me);
@@ -115,9 +122,11 @@ impl Codex {
             },
         );
 
-        me.call("initialize", json!({"clientInfo": {"name": "moe", "title": "Moe", "version": moe_core::version::short()}}))?;
+        // `environments` is one of its experimental fields.
+        let capabilities = choice.script.then(|| json!({"experimentalApi": true}));
+        me.call("initialize", json!({"clientInfo": {"name": "moe", "title": "Moe", "version": moe_core::version::short()}, "capabilities": capabilities}))?;
         me.send(&json!({"jsonrpc": "2.0", "method": "initialized"}));
-        let config = thread_config(mcp);
+        let config = if choice.script { me.open_scripts(&acp_for_resume, &sid_for_resume, cwd, mcp)? } else { thread_config(mcp) };
         let bypass = choice.permission_mode.as_deref() == Some("bypassPermissions");
         let (approval, sandbox) = if bypass { ("never", "danger-full-access") } else { ("on-request", "workspace-write") };
         let t = match &choice.resume {
@@ -125,7 +134,13 @@ impl Codex {
                 tracing::info!(thread = %id, approval, sandbox, "resuming codex thread");
                 me.call("thread/resume", json!({"threadId": id, "cwd": cwd, "approvalPolicy": approval, "sandbox": sandbox, "config": config}))?
             }
-            None => me.call("thread/start", json!({"cwd": cwd, "approvalPolicy": approval, "sandbox": sandbox, "config": config}))?,
+            None => {
+                let mut params = json!({"cwd": cwd, "approvalPolicy": approval, "sandbox": sandbox, "config": config});
+                if choice.script {
+                    params["environments"] = json!([]);
+                }
+                me.call("thread/start", params)?
+            }
         };
         let thread = t["thread"]["id"].as_str().ok_or(AdapterError::Backend("thread/start returned no thread id".into()))?.to_string();
         tracing::info!(%thread, "codex thread ready");
@@ -148,6 +163,22 @@ impl Codex {
         }
         ask_skills(&me, acp_for_resume, sid_for_resume, false);
         Ok(me)
+    }
+
+    /// Opens the scripts of the conversation, and gives the thread's config with them.
+    fn open_scripts(&self, acp: &Acp, sid: &str, cwd: &Path, mcp: &[Entry]) -> Result<Value> {
+        let own = self.call("config/read", json!({"cwd": cwd, "includeLayers": false})).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "codex config/read failed; the person's servers stay with codex");
+            Value::Null
+        });
+        let theirs = handed(&own["config"], mcp);
+        let exe = moe_acp::app_exe::current().map_err(|e| AdapterError::Backend(e.to_string()))?;
+        let servers = mcp.iter().map(|m| (m.clone(), true)).chain(theirs.iter().map(|e| (e.clone(), false))).collect();
+        let (up, ask) = ((acp.clone(), sid.to_string()), (acp.clone(), sid.to_string()));
+        let scripts = Arc::new(Scripts::new(moe_acp::AgentKind::Codex, cwd, servers, moe_core::tasks::load::guard_on(), self.mode.clone(), Arc::default(), Box::new(move |u| up.0.update(&up.1, u)), Box::new(move |call, options, then| ask.0.ask_permission(&ask.1, call, options, then))));
+        let door = scripts.listen(&moe_acp::hold::run_dir().join("scripts"))?;
+        let _ = self.script.set(scripts);
+        Ok(script_config(&theirs, &exe, &door))
     }
 
     fn finish(&self, r: std::result::Result<Value, String>) {
@@ -182,8 +213,13 @@ impl Backend for Codex {
         if let Some(e) = c.effort {
             params["effort"] = json!(e);
         }
+        if self.script.get().is_some() {
+            // No environment: with none, codex has neither a shell nor apply_patch, whatever the thread began with.
+            params["environments"] = json!([]);
+        }
         // Moe's "bypass" mode: no approval prompts and full sandbox access (network, localhost, fs).
         if let Some(m) = c.permission_mode {
+            *self.mode.lock().unwrap() = Some(m.clone());
             let bypass = m == "bypassPermissions";
             params["approvalPolicy"] = json!(if bypass { "never" } else { "on-request" });
             params["sandboxPolicy"] = if bypass {
@@ -220,14 +256,29 @@ impl Backend for Codex {
         };
         let thread = self.thread.lock().unwrap().clone();
         tracing::info!(%turn, "codex turn/steer");
+        // It reads the message once its script answers. A notice of Moe waits: most of them are of what the script itself follows.
+        let notice = blocks.first().is_some_and(|b| b["text"].as_str().is_some_and(|t| t.starts_with("[moe] ")));
+        let scripts = self.script.get().filter(|_| !notice).cloned();
         // A turn that already ended answers with an error; the client then queues the message.
-        self.request("turn/steer", steer_params(&thread, &turn, blocks, &self.skills.lock().unwrap()), reply);
+        self.request(
+            "turn/steer",
+            steer_params(&thread, &turn, blocks, &self.skills.lock().unwrap()),
+            Box::new(move |r| {
+                if let Some(s) = scripts.filter(|_| r.is_ok()) {
+                    s.let_go();
+                }
+                reply(r);
+            }),
+        );
     }
 
     fn cancel(&self) {
         *self.cancelled.lock().unwrap() = true;
         let (thread, turn) = (self.thread.lock().unwrap().clone(), self.turn.lock().unwrap().clone());
         tracing::info!(?turn, "interrupting codex");
+        if let Some(s) = self.script.get() {
+            s.stop();
+        }
         if let Some(turn) = turn {
             self.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Box::new(|_| {}));
         }
@@ -355,6 +406,21 @@ fn thread_config(mcp: &[(String, String, Vec<String>, Vec<(String, String)>)]) -
         })
         .collect();
     json!({"mcp_servers": servers, "features": {"hooks": false}})
+}
+
+/// The person's own servers, of codex's `config`, that a script reaches as its connectors. One on the network stays with codex, and so does
+/// one of which they set more than how to start it: a script would not keep to that.
+fn handed(config: &Value, mcp: &[Entry]) -> Vec<Entry> {
+    let more = |d: &Value| ["cwd", "enabled_tools", "disabled_tools", "tools"].iter().any(|k| !(d[k].is_null() || d[k].as_object().is_some_and(serde_json::Map::is_empty)));
+    config["mcp_servers"].as_object().into_iter().flatten().filter(|(name, d)| d["enabled"] != false && !more(d) && !mcp.iter().any(|m| m.0 == **name)).filter_map(script::entry).collect()
+}
+
+/// The config of a thread that works by scripts: no shell, the servers `theirs` off, and one server, `exe` as the way to the door. It has a day
+/// for a call: a script has its own limit, and one that asks waits for the person.
+fn script_config(theirs: &[Entry], exe: &Path, door: &Path) -> Value {
+    let mut servers: serde_json::Map<String, Value> = theirs.iter().map(|e| (e.0.clone(), json!({"command": e.1, "enabled": false}))).collect();
+    servers.insert(script::SERVER.into(), json!({"command": exe, "args": ["acp", "script", door], "required": true, "startup_timeout_sec": 60, "tool_timeout_sec": 86400, "default_tools_approval_mode": "approve"}));
+    json!({"mcp_servers": servers, "features": {"hooks": false, "shell_tool": false, "unified_exec": false, "view_image": false}})
 }
 
 /// model/list (or `~/.codex/models_cache.json`) → `{currentModelId, availableModels: [{modelId, name, efforts}]}`.
@@ -701,6 +767,10 @@ impl Translate {
                 };
                 self.up(json!({"sessionUpdate": kind, "toolCallId": id, "title": format!("Edit {title}"), "kind": "edit", "status": status, "content": [{"type": "content", "content": {"type": "text", "text": text}}]}));
             }
+            "mcpToolCall" if it["server"] == script::SERVER && it["tool"] == "script" => {
+                let error = &it["error"]["message"];
+                self.up(if completed { crate::claude::tool_result(&it["id"], !error.is_null() || it["status"] == "failed", if error.is_null() { &it["result"]["content"] } else { error }) } else { script::told(&it["id"], &it["arguments"]) });
+            }
             "mcpToolCall" | "dynamicToolCall" => {
                 let server = it["server"].as_str().or(it["namespace"].as_str()).unwrap_or("tool");
                 let title = crate::mcp_label(server, it["tool"].as_str().unwrap_or_default(), None);
@@ -869,6 +939,27 @@ mod tests {
         assert_eq!(c["mcp_servers"]["moe"], json!({"command": "/bin/moe", "args": ["mcp"], "env": {"MOE_SESSION": "3"}}));
     }
 
+    /// MOE-1480: by scripts it has no shell, one server, and the person's own are the script's, but for the ones they set more of.
+    #[test]
+    fn a_thread_that_works_by_scripts_has_one_server_and_no_shell() {
+        let config = json!({"mcp_servers": {
+            "quadro": {"command": "bb", "args": ["mcp"], "env": {"K": "v"}, "enabled": true, "cwd": null, "enabled_tools": null, "tools": {}},
+            "da-rede": {"url": "https://x.dev/mcp"},
+            "desligado": {"command": "off", "enabled": false},
+            "contido": {"command": "c", "disabled_tools": ["apagar"]},
+            "moe": {"command": "outro"},
+        }});
+        let moe: Entry = ("moe".into(), "/bin/moe".into(), vec!["mcp".into()], vec![]);
+        let theirs = handed(&config, std::slice::from_ref(&moe));
+        assert_eq!(theirs, [("quadro".into(), "bb".into(), vec!["mcp".into()], vec![("K".into(), "v".into())])]);
+        let c = script_config(&theirs, Path::new("/bin/moe"), Path::new("/run/7-1"));
+        assert_eq!((&c["features"]["shell_tool"], &c["features"]["unified_exec"], &c["features"]["hooks"]), (&json!(false), &json!(false), &json!(false)));
+        let servers = c["mcp_servers"].as_object().unwrap();
+        assert_eq!((servers.len(), &servers["quadro"]), (2, &json!({"command": "bb", "enabled": false})), "its keys are not sent back");
+        assert_eq!((&servers["moe"]["args"], &servers["moe"]["required"]), (&json!(["acp", "script", "/run/7-1"]), &json!(true)));
+        assert_eq!(handed(&Value::Null, &[]), []);
+    }
+
     fn codex_cmd(mut child: Child) -> Arc<Codex> {
         let stdin = child.stdin.take().unwrap();
         Arc::new(Codex {
@@ -884,6 +975,8 @@ mod tests {
             choice: Mutex::new(Choice::default()),
             models: Mutex::new(Value::Null),
             skills: Mutex::new(HashMap::new()),
+            script: OnceLock::new(),
+            mode: Arc::default(),
         })
     }
 

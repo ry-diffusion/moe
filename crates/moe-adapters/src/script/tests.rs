@@ -25,6 +25,7 @@ fn trial_with(mode: &str, says: &'static str, servers: Vec<Slot>) -> Trial {
     let (told, asked): (Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<Value>>>) = Default::default();
     let (t, a) = (told.clone(), asked.clone());
     let world = World {
+        agent: AgentKind::Claude,
         cwd: std::fs::canonicalize(&*dir).unwrap(),
         guard: false,
         denied: vec![],
@@ -205,6 +206,84 @@ fn the_refusals_of_claudes_settings_hold() {
     assert_eq!(t.says("(await grep('KEY')).length"), "0", "a search does not read it either");
 }
 
+/// MOE-1480: what Codex's own rules forbid stays forbidden once it has no shell of its own.
+#[test]
+fn what_codexs_rules_forbid_is_forbidden_in_a_script() {
+    let mut t = trial("bypassPermissions", "allow");
+    std::fs::create_dir_all(t.dir.join("rules")).unwrap();
+    let rules = r#"
+prefix_rule(pattern=["ls"], decision="allow")
+# prefix_rule(pattern=["echo"], decision="forbidden")
+prefix_rule(
+    pattern = ["git", ["push", "pull"]],
+    decision = "forbidden",
+    match = [["git", "push", "origin"]],
+)
+prefix_rule(pattern=["rm", "-rf"], decision="forbidden", justification="ask me")
+"#;
+    std::fs::write(t.dir.join("rules/default.rules"), rules).unwrap();
+    std::fs::write(t.dir.join("rules/notes.txt"), r#"prefix_rule(pattern=["echo"], decision="forbidden")"#).unwrap();
+    let found = forbidden(&[t.dir.to_path_buf(), t.dir.join("nowhere")]);
+    assert_eq!(found.iter().filter_map(|r| r.pattern.as_deref()).collect::<Vec<_>>(), ["git push*", "git pull*", "rm -rf*"]);
+    Arc::get_mut(&mut t.world).unwrap().denied = found;
+    for no in ["git push origin main", "cd src && git pull", "rm -rf src"] {
+        assert!(t.fails(&format!("await $`{no}`")).contains("denies this"), "{no}");
+    }
+    assert_eq!(t.says("await $`echo oi`"), "oi");
+}
+
+/// MOE-1480: Codex reaches the scripts by a socket, where two of its connections may use the same number for a call.
+#[test]
+fn an_agent_that_starts_its_servers_reaches_the_scripts_by_the_door() {
+    use std::io::Write as _;
+    let t = trial("bypassPermissions", "allow");
+    let s = Arc::new(scripts(&t));
+    let dir = moe_tmp::TempPath::dir("door");
+    let door = s.listen(&dir).unwrap();
+    let connect = || {
+        let conn = moe_acp::UnixStream::connect(&door).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        (conn.try_clone().unwrap(), std::io::BufReader::new(conn))
+    };
+    let (mut one, mut from_one) = connect();
+    let (mut two, mut from_two) = connect();
+    let call = |id: &str, code: &str| json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "script", "arguments": {"code": code, "description": "Ler"}, "_meta": {"callId": id}}});
+    writeln!(one, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
+    writeln!(one, "{}", call("exec-a", "await sleep(300); await file('src/a.rs').text(); 'um'")).unwrap();
+    writeln!(two, "{}", call("exec-b", "'dois'")).unwrap();
+    let next = |from: &mut dyn std::io::BufRead| {
+        let mut line = String::new();
+        from.read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()["result"]["content"][0]["text"].clone()
+    };
+    assert_eq!((next(&mut from_two), next(&mut from_one)), (json!("dois"), json!("um")), "each has its own answer, and a notification none");
+    let told = t.told.lock().unwrap();
+    let of_one: Vec<&str> = told.iter().filter_map(|u| u["toolCallId"].as_str()).filter(|id| id.starts_with("exec-a")).collect();
+    assert!(of_one.len() > 1 && of_one[0] == "exec-a", "the call is told before its first step: {of_one:?}");
+    drop(told);
+    writeln!(one, "{}", call("exec-c", "await sleep(60000)")).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    writeln!(two, "{}", json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(s.running.lock().unwrap().len(), 1, "another connection does not cancel it");
+    writeln!(one, "{}", json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})).unwrap();
+    assert_eq!(next(&mut from_one), json!("ERROR the person stopped it"));
+    drop(s);
+    assert!(!door.exists());
+}
+
+#[test]
+fn each_agent_is_told_what_it_has() {
+    let mut t = trial("default", "allow");
+    let words = |t: &Trial| (tool(&t.world)["description"].as_str().unwrap().to_string(), instructions(&t.world));
+    let (tool_, says) = words(&t);
+    assert!(tool_.contains("It is your only tool.") && tool_.contains("\nweb(\"question\")") && tool_.contains("~/.claude/skills") && says.contains("no Bash"));
+    Arc::get_mut(&mut t.world).unwrap().agent = AgentKind::Codex;
+    let (tool_, says) = words(&t);
+    assert!(tool_.contains("no apply_patch") && !tool_.contains("\nweb(") && !tool_.contains(".claude") && says.contains("no apply_patch"));
+    assert!(!tool_.contains("{only}") && tool_.contains("\nsleep(ms)"));
+}
+
 #[test]
 fn a_refused_connector_is_refused_in_a_script_too() {
     let slot = |name: &str| Slot::new((name.into(), "no-such-program".into(), vec![], vec![]), false);
@@ -255,12 +334,17 @@ fn nothing_a_script_started_outlives_it() {
     assert!(!t.dir.join("tarde").exists() && !t.dir.join("tarde2").exists());
 }
 
+/// The scripts of a trial, as an adapter has them.
+fn scripts(t: &Trial) -> Scripts {
+    Scripts { world: t.world.clone(), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_stop_ends_the_commands_before_it_returns() {
     let t = trial("bypassPermissions", "allow");
-    let s = Scripts { world: t.world.clone(), running: Arc::default(), asked: Mutex::default() };
-    s.on(&json!({"id": 1, "method": "tools/call", "params": {"arguments": {"code": "await $`echo $$ > pid; sleep 60`"}}}), |_| ());
+    let s = scripts(&t);
+    s.on(0, &json!({"id": 1, "method": "tools/call", "params": {"arguments": {"code": "await $`echo $$ > pid; sleep 60`"}}}), |_| ());
     let pid = (0..200).find_map(|_| {
         std::thread::sleep(Duration::from_millis(20));
         std::fs::read_to_string(t.dir.join("pid")).ok().filter(|p| p.ends_with('\n'))
@@ -413,11 +497,11 @@ fn the_persons_connectors_are_the_ones_claude_would_start() {
 #[test]
 fn a_script_goes_on_when_the_person_writes_and_gives_its_result_later() {
     let t = trial("bypassPermissions", "allow");
-    let s = Scripts { world: t.world.clone(), running: Arc::default(), asked: Mutex::default() };
+    let s = scripts(&t);
     let (tx, rx) = std::sync::mpsc::channel();
     let call = |id: u64, code: &str| {
         let tx = tx.clone();
-        s.on(&json!({"id": id, "method": "tools/call", "params": {"arguments": {"code": code}}}), move |r| tx.send(r["result"].clone()).unwrap());
+        s.on(0, &json!({"id": id, "method": "tools/call", "params": {"arguments": {"code": code}}}), move |r| tx.send(r["result"].clone()).unwrap());
     };
     let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
     call(1, "await sleep(400); await write('depois', 'x'); 'pronto'");

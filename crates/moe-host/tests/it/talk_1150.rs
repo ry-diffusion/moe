@@ -311,6 +311,9 @@ fn a_conversation_that_exists_passes_to_the_script_and_back() {
     first(&r, |s| s.running = false);
 
     first(&r, |s| s.agent = moe_acp::AgentKind::Codex);
+    r.ok(set(false));
+    assert_eq!(script(&mut r), Some(false), "Codex has it too (MOE-1480)");
+    first(&r, |s| s.agent = moe_acp::AgentKind::Agy);
     assert_eq!(script(&mut r), None);
     r.refused(set(true), ErrorCode::BadRequest, Reason::EngineUnknown);
 }
@@ -340,7 +343,8 @@ fn a_conversation_from_before_passes_to_the_script_with_its_next_message() {
     assert_eq!(send("1479-a-1", |_| {}), (Some(true), vec![true, false]), "the line, and then the message");
     let left = |s: &mut moe_host::session::Session| s.t.apply(&serde_json::json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"tasks": [{"id": "t", "title": "a server"}]}}}}));
     assert_eq!(send("1479-b-1", left), (None, vec![false]));
-    assert_eq!(send("1479-c-1", |s| s.agent = moe_acp::AgentKind::Codex), (None, vec![false]));
+    assert_eq!(send("1479-c-1", |s| s.agent = moe_acp::AgentKind::Codex), (Some(true), vec![true, false]), "Codex too (MOE-1480)");
+    assert_eq!(send("1480-c-1", |s| s.agent = moe_acp::AgentKind::Agy), (None, vec![false]));
     moe_host::script_only::keep("1479-d-1", false);
     assert_eq!(send("1479-d-1", |s| s.agent = moe_acp::AgentKind::Claude), (Some(false), vec![false]));
     moe_host::script_only::set_enabled(false);

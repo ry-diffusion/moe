@@ -246,7 +246,7 @@ impl Host {
         let signature_project = worktree_project.clone().unwrap_or_else(|| cwd.clone());
         let attribution = crate::attribution::effective(Some(&signature_project)).to_meta();
         let Some(Edited::Meta(m)) = self.edit(sid, SessionEdit::ConnectMeta) else { return };
-        let script = agent == AgentKind::Claude && crate::script_only::of(&m.key, m.resume.is_none());
+        let script = crate::script_only::has(agent) && crate::script_only::of(&m.key, m.resume.is_none());
         if script {
             crate::script_only::keep(&m.key, true);
         }

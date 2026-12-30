@@ -73,7 +73,7 @@ pub struct Choice {
     pub keep_mcp: Vec<String>,
     /// What the agent may sign commits and PRs with (card #496). Absent means none, never the agent's own signature.
     pub attribution: moe_acp::Attribution,
-    /// Claude has one tool only, `script` (MOE-1466). Holds from the start of the conversation.
+    /// The agent works by one tool, `script` (MOE-1466, MOE-1480). Holds while it runs.
     pub script: bool,
 }
 
@@ -267,6 +267,7 @@ pub fn serve(kind: &str) -> Result<()> {
 }
 
 pub use moe_core::text::display_command;
+pub use script::relay;
 
 /// `@/abs/path` for a `file://` link (what Claude and Codex both resolve as a path mention); any other
 /// URI is mentioned as is. Quoted when the path has a space, so the mention stays one token.

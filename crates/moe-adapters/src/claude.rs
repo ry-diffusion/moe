@@ -344,7 +344,7 @@ impl Claude {
         let always = Arc::new(Mutex::new(HashSet::new()));
         let script = choice.script.then(|| {
             let (up, ask) = ((acp.clone(), sid.clone()), (acp.clone(), sid.clone()));
-            Scripts::new(cwd, reached, guard, mode.clone(), always.clone(), Box::new(move |u| up.0.update(&up.1, u)), Box::new(move |call, options, then| ask.0.ask_permission(&ask.1, call, options, then)))
+            Scripts::new(moe_acp::AgentKind::Claude, cwd, reached, guard, mode.clone(), always.clone(), Box::new(move |u| up.0.update(&up.1, u)), Box::new(move |call, options, then| ask.0.ask_permission(&ask.1, call, options, then)))
         });
         let me = Arc::new(Claude { script, mode, model: Mutex::new(choice.model.clone()), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
 
@@ -766,12 +766,28 @@ pub(crate) fn result_content(c: &Value) -> Vec<Value> {
             .iter()
             .filter_map(|b| match b["type"].as_str() {
                 Some("text") => Some(json!({"type": "content", "content": {"type": "text", "text": b["text"]}})),
+                // A server's own picture has no `source`.
+                Some("image") if b["source"].is_null() => Some(json!({"type": "content", "content": {"type": "image", "mimeType": b["mimeType"], "data": b["data"]}})),
                 Some("image") => Some(json!({"type": "content", "content": {"type": "image", "mimeType": b["source"]["media_type"], "data": b["source"]["data"]}})),
                 _ => None,
             })
             .collect(),
         _ => vec![],
     }
+}
+
+/// ACP `tool_call_update` of a call that ended.
+pub(crate) fn tool_result(id: &Value, failed: bool, said: &Value) -> Value {
+    let mut u = json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": if failed { "failed" } else { "completed" }});
+    let content = result_content(said);
+    // Keep the diff the call showed; only add output for non-edits.
+    if !content.is_empty() {
+        u["rawOutput"] = json!({"output": content.iter().filter_map(|c| c["content"]["text"].as_str()).collect::<Vec<_>>().join("\n")});
+        if content.iter().any(|c| c["content"]["type"] == "image") || failed {
+            u["content"] = json!(content);
+        }
+    }
+    u
 }
 
 /// Extracts a short, single-line summary of a subagent tool call's input (path, command, query…).
@@ -963,17 +979,7 @@ impl Translate {
                     }
                 }
                 for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
-                    let failed = b["is_error"].as_bool().unwrap_or(false);
-                    let mut u = json!({"sessionUpdate": "tool_call_update", "toolCallId": b["tool_use_id"], "status": if failed { "failed" } else { "completed" }});
-                    let content = result_content(&b["content"]);
-                    // Keep the diff the call showed; only add output for non-edits.
-                    if !content.is_empty() {
-                        u["rawOutput"] = json!({"output": content.iter().filter_map(|c| c["content"]["text"].as_str()).collect::<Vec<_>>().join("\n")});
-                        if content.iter().any(|c| c["content"]["type"] == "image") || failed {
-                            u["content"] = json!(content);
-                        }
-                    }
-                    self.up(u);
+                    self.up(tool_result(&b["tool_use_id"], b["is_error"] == true, &b["content"]));
                 }
             }
             "result" => {
@@ -1136,7 +1142,7 @@ impl Translate {
             && let Some(s) = &me.script
         {
             let weak = Arc::downgrade(me);
-            return s.on(&req["message"], move |said| {
+            return s.on(0, &req["message"], move |said| {
                 if let Some(me) = weak.upgrade() {
                     write_line(&me.stdin, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {"mcp_response": said}}}));
                 }

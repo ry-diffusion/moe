@@ -226,7 +226,7 @@ impl Hands {
         // `mcp__name` is every tool of that server, and `mcp__name__get_*` some of them.
         let of_server = || self.world.denied.iter().find(|r| r.tool.starts_with("mcp__") && (glob(&r.tool, name) || glob(&format!("{}__*", r.tool), name)));
         if let Some(r) = std::iter::once(name).chain(also).find_map(|n| decide(&self.world.denied, "", &cwd, n, target.as_deref()).filter(|r| r.verdict == Verdict::Deny)).or_else(of_server) {
-            return Err(format!("a rule of the person's Claude settings denies this: {}", r.label()));
+            return Err(format!("a rule of the person's settings denies this: {}", r.label()));
         }
         let mode = self.world.mode.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if free(mode.as_deref(), self.asked, what)? {

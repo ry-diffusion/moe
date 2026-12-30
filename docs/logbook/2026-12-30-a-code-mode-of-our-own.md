@@ -88,3 +88,22 @@ Before writing "it stops" in that question, it was tried with the real Claude Co
 Still so: when the agent dies by itself, what it left has lost its parent already, and nothing finds it.
 
 The person then asked for the script in every conversation (MOE-1479, ADR 0215). One from before passes with its next message, which is when its history is read again anyway if its agent had stopped.
+
+## The same night: Codex too
+
+Codex 0.180 has no switch for "only this tool" (MOE-1480). Tried with the real one, by `codex app-server`:
+
+| Way | What happened |
+|---|---|
+| `dynamicTools`, a tool the client answers | works, but only in `thread/start`: a conversation that exists cannot be given one |
+| `shell_tool` and `unified_exec` off | no shell; `apply_patch` is still there |
+| `environments: []` in each turn | no shell and no `apply_patch`: "No execution environment is selected for this turn" |
+| a server of MCP given in the thread's config | works in a new conversation and in one that is resumed |
+
+So the script is a server for Codex, which starts it itself. The process it starts only carries lines to a socket of the adapter, where the steps, the permissions and the Stop already were.
+
+Then six cases by Moe's adapter, with a configuration of Codex made for the trial and none of the person's connectors: all six right at the first try. It fixed a sum, ran the tests by the queue and moved a card; a conversation that began with its own tools said its secret word and went on by the script; in the mode that asks, the edit was asked about, `git push` was refused by a rule of Codex, and `touch` by the person; a message in the middle of `sleep 25` was answered in 1.5 s and the result came later; Stop took 0.1 s and left no process; it saw a picture.
+
+Learned on the way: what is given to Codex with `-c` does not reach a thread that has a config of its own, so a trial cannot turn connectors off that way. It needs a `CODEX_HOME` of its own.
+
+**A drawing that failed when the computer was busy.** The release before this one stopped on `every_state_is_drawn_talk`: two pointers were missing from one picture, in one theme. The made-up page behind them was decoded on another thread, and with three builds at once it was not there at the third second. It is waited for now.

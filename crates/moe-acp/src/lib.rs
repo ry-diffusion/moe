@@ -19,11 +19,11 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use futures::channel::{mpsc, oneshot};
-use platform::UnixStream;
+pub use platform::UnixStream;
 use serde_json::{Value, json};
 
 pub use attribution::Attribution;
-pub use platform::{configure_background_command, home_dir, search_path, which};
+pub use platform::{UnixListener, configure_background_command, home_dir, restrict_dir_permissions, search_path, which};
 #[cfg(unix)]
 pub use platform::{ProcessGroup, configure_child, run_in_process_group, run_in_process_group_observed, run_in_process_group_with_input};
 #[cfg(target_os = "macos")]

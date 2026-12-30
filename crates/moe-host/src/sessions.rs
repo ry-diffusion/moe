@@ -407,19 +407,19 @@ impl Host {
         self.save(sid);
     }
 
-    /// A conversation of Claude from before the script passes to it with its next message, unless the person chose its tools or something
+    /// A conversation from before the script passes to it with its next message, unless the person chose its tools or something
     /// of its agent still runs (MOE-1479).
     pub fn pass_to_script(&mut self, sid: u64) {
         let passes = self.session(sid).is_some_and(|s| {
             let rests = !s.working() && !s.idle_compacting && !s.t.tasks_running();
-            rests && s.agent == AgentKind::Claude && s.t.resume.is_some() && crate::script_only::enabled() && crate::script_only::kept(&s.key).is_none()
+            rests && crate::script_only::has(s.agent) && s.t.resume.is_some() && crate::script_only::enabled() && crate::script_only::kept(&s.key).is_none()
         });
         if passes {
             self.set_session_script(sid, true);
         }
     }
 
-    /// Whether `script` is the only tool of this conversation of Claude (MOE-1472). Its idle agent stops, with what it left in the
+    /// Whether this conversation works only by `script` (MOE-1472). Its idle agent stops, with what it left in the
     /// background, and the next message takes its history up with the other tools.
     pub fn set_session_script(&mut self, sid: u64, on: bool) {
         let left = self.session(sid).map_or_default(|s| s.t.running_titles().join(", "));
