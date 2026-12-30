@@ -105,7 +105,8 @@ fn who_uses_what_and_how_sure_it_is() {
     };
     let (all, kinds) = names("", None);
     assert_eq!((all[0].as_str(), all.len()), ("price", 8), "what is used the most is first, and no file is there");
-    assert_eq!(kinds, [(SymbolKind::Function, 3), (SymbolKind::Method, 2), (SymbolKind::Struct, 1), (SymbolKind::Enum, 1), (SymbolKind::Value, 1)]);
+    assert_eq!(kinds, [(SymbolKind::Function, 3), (SymbolKind::Method, 2), (SymbolKind::Struct, 1), (SymbolKind::Enum, 1), (SymbolKind::Constant, 1)]);
+    assert_eq!(serde_json::to_string(&SymbolKind::Constant).unwrap(), "\"value\"", "what goes out has the name it had");
     assert_eq!(names(" PRICE ", None).0, ["price", "prices_add_up"]);
     assert_eq!(names("cart", Some(SymbolKind::Method)), (vec!["Cart::close".into(), "Cart::pay".into()], vec![(SymbolKind::Method, 2), (SymbolKind::Struct, 1)]));
     assert_eq!(names("main.rs tax", None).0, ["TAX"], "a word may be of the file");

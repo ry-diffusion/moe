@@ -67,7 +67,7 @@ fn kind(word: &str, name: &str) -> Option<SymbolKind> {
         "trait" => SymbolKind::Trait,
         "interface" => SymbolKind::Interface,
         "type_alias" => SymbolKind::Type,
-        "constant" | "variable" if name != "_" => SymbolKind::Value,
+        "constant" | "variable" if name != "_" => SymbolKind::Constant,
         "file" => SymbolKind::File,
         _ => return None,
     })

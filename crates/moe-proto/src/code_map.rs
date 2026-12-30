@@ -59,8 +59,9 @@ pub enum SymbolKind {
     Trait,
     Interface,
     Type,
-    /// A constant, or what is kept outside of every function.
-    Value,
+    /// Or what is kept outside of every function.
+    #[serde(rename = "value")]
+    Constant,
     /// Only who uses: what a file does outside of all it has with a name.
     File,
 }

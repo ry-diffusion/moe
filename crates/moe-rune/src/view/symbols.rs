@@ -147,7 +147,7 @@ fn kind_slug(kind: SymbolKind) -> &'static str {
         SymbolKind::Trait => "trait",
         SymbolKind::Interface => "interface",
         SymbolKind::Type => "type",
-        SymbolKind::Value => "value",
+        SymbolKind::Constant => "value",
         SymbolKind::File => "file",
     }
 }
