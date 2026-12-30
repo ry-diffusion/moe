@@ -325,11 +325,17 @@ fn the_guard_hook_and_the_shims_refuse_only_declared_tasks_of_a_guarded_agent() 
     assert_eq!(guard::hook_answer(&input, false), None, "not an agent Moe marked (a runner, the user's shell)");
     let free = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git status && cargo fmt"}, "cwd": p});
     assert_eq!(guard::hook_answer(&free, true), None);
+    // MOE-1467: a file of the project edited through the shell goes to Edit, under the same two switches.
+    let by_hand = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "sed -i '' s/a/b/ .moe/tasks.toml"}, "cwd": p});
+    let a = guard::hook_answer(&by_hand, true).unwrap();
+    assert!(a["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("DO NOT EDIT FILES THROUGH THE SHELL (.moe/tasks.toml). Use Edit"));
+    assert_eq!(guard::hook_answer(&by_hand, false), None);
     assert!(guard::shim_refusal(&p, "cargo", &["test".into(), "--lib".into()], true).is_some_and(|m| m.contains("args: \"--lib\"")));
     assert_eq!(guard::shim_refusal(&p, "cargo", &["metadata".into()], true), None);
     // enforce = false: the project switched the refusal off.
     std::fs::write(p.join(".moe/tasks.toml"), "enforce = false\n[[task]]\nname = \"test_This\"\ncmd = \"cargo test ${args}\"\n").unwrap();
     assert_eq!(guard::hook_answer(&input, true), None);
+    assert_eq!(guard::hook_answer(&by_hand, true), None);
 }
 
 #[test]

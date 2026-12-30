@@ -282,6 +282,9 @@ pub fn tools() -> Value {
 /// `why` and `at` of a step of `view_save`.
 pub const TOOLS_API: &str = "2.5.0";
 
+/// First in the instructions (MOE-1467): the Bash guard refuses what this asks not to do (`moe_core::tasks::by_hand`).
+const EDITING: &str = "Change files with your editing tools (Edit and Write, or apply_patch), never through the shell (sed -i, perl -pi, cat > file, a script that writes): the person follows your work by its diffs. For several changes, send several edits in one message. Use the shell only for the same change over many files.";
+
 /// One JSON-RPC message of the stdio server → the line to answer with (`None` for a notification,
 /// which has no id). `call(tool, args)` forwards a tool call to the app: `Ok(text)` or `Err(text)`
 /// (shown as an `isError` result). `from` is what `session_id: "self"` stands for.
@@ -293,7 +296,7 @@ pub fn handle_rpc(msg: &Value, from: Option<&str>, call: &mut dyn FnMut(&str, Va
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "moe", "version": moe_db::version::short()},
             "_meta": {"moe/api": TOOLS_API},
-            "instructions": format!("{}\n\n{}\n\n{}", "Moe sessions: start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling.", moe_core::agent_page::LOOK, moe_core::docs::RULES)
+            "instructions": format!("{}\n\n{}\n\n{}\n\n{}", EDITING, "Moe sessions: start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling.", moe_core::agent_page::LOOK, moe_core::docs::RULES)
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": listed_tools(std::env::var("MOE_RUN_TASK").is_ok_and(|v| v == "1"))}),
@@ -471,6 +474,7 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["version"], moe_db::version::short(), "the app's version, not Cargo's 0.0.0");
         let told = init["result"]["instructions"].as_str().unwrap();
         assert!(told.contains("open it with browser_open") && told.contains("docs/adr"), "when to look at a page, and where what lasts goes");
+        assert!(told.starts_with("Change files with your editing tools"), "MOE-1467: the person follows the diffs");
         assert_eq!(init["result"]["_meta"]["moe/api"], "2.5.0", "ADR 0016: the answers' card codes broke 1.x");
         assert_eq!(init["result"]["protocolVersion"], "x");
         assert_eq!(handle_rpc(&json!({"id": 3, "method": "ping"}), None, &mut call).unwrap()["result"], json!({}));

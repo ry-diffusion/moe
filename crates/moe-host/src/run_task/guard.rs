@@ -2,6 +2,7 @@
 //!
 //! - `moe task-guard`: Claude Code's `PreToolUse` hook for `Bash`. Hooks run in every permission mode, bypass included, so the model
 //!   gets the refusal even when no permission is asked. It reads the hook's JSON on stdin and answers `deny` with the refusal text.
+//!   It also refuses a file of the project edited by hand in the shell (MOE-1467, [`moe_core::tasks::by_hand`]).
 //! - `moe tool-shim <program> <args>`: what the `npm`, `pnpm`, `yarn` and `bun` shims run (the `cargo` shim checks the same before it
 //!   queues, see [`crate::cargo_shim`]). The shims are first on the agent's PATH, so Codex and AGY in any mode, and a command hidden
 //!   in a script, are refused too: the message goes to stderr and the exit code is 2.
@@ -11,7 +12,7 @@
 use std::io::Read as _;
 use std::path::Path;
 
-use moe_core::tasks::load::{guard_on, refusal_in};
+use moe_core::tasks::load::{by_hand_refusal, guard_on, refusal_in};
 
 /// The programs that get a shim besides `cargo`.
 pub const SHIMMED: &[&str] = &["npm", "pnpm", "yarn", "bun"];
@@ -23,7 +24,7 @@ pub fn hook_answer(input: &serde_json::Value, guard: bool) -> Option<serde_json:
     }
     let line = input["tool_input"]["command"].as_str()?;
     let cwd = input["cwd"].as_str().map(std::path::PathBuf::from).or_else(|| std::env::current_dir().ok())?;
-    let reason = refusal_in(&cwd, line, guard)?;
+    let reason = refusal_in(&cwd, line, guard).or_else(|| by_hand_refusal(&cwd, line, guard))?;
     Some(serde_json::json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
 }
 

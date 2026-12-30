@@ -6,6 +6,18 @@
 /// The simple commands `line` runs, in order, each as its words (quotes removed). Commands inside `$(…)`, backticks and
 /// `sh -c '…'` are included too.
 pub fn commands(line: &str) -> Vec<Vec<String>> {
+    runs(line).into_iter().map(|r| r.words).collect()
+}
+
+/// A simple command: its words, and the files its output goes to (`> file`, `>> file`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Run {
+    pub words: Vec<String>,
+    pub into: Vec<String>,
+}
+
+/// [`commands`], each with the files it writes by a redirection.
+pub fn runs(line: &str) -> Vec<Run> {
     let mut out = Vec::new();
     collect(line, &mut out, 0);
     out
@@ -14,7 +26,7 @@ pub fn commands(line: &str) -> Vec<Vec<String>> {
 /// How deep `sh -c` / `$(…)` may nest before the rest is ignored.
 const MAX_DEPTH: usize = 8;
 
-fn collect(line: &str, out: &mut Vec<Vec<String>>, depth: usize) {
+fn collect(line: &str, out: &mut Vec<Run>, depth: usize) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -22,7 +34,7 @@ fn collect(line: &str, out: &mut Vec<Vec<String>>, depth: usize) {
     for inner in nested {
         collect(&inner, out, depth + 1);
     }
-    for words in segments {
+    for Run { words, into } in segments {
         let words = strip_prefixes(words);
         if words.is_empty() {
             continue;
@@ -35,7 +47,7 @@ fn collect(line: &str, out: &mut Vec<Vec<String>>, depth: usize) {
             collect(script, out, depth + 1);
             continue;
         }
-        out.push(words);
+        out.push(Run { words, into });
     }
 }
 
@@ -114,32 +126,33 @@ fn is_assignment(w: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit())
 }
 
-/// One pass over `line`: the simple commands at this level (words), and the text of every `$(…)`, backtick and `(…)` group to read
+/// One pass over `line`: the simple commands at this level, and the text of every `$(…)`, backtick and `(…)` group to read
 /// on its own.
-fn split(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
-    let mut segments: Vec<Vec<String>> = Vec::new();
+fn split(line: &str) -> (Vec<Run>, Vec<String>) {
+    let mut segments: Vec<Run> = Vec::new();
     let mut nested: Vec<String> = Vec::new();
-    let mut words: Vec<String> = Vec::new();
+    let mut words = Run::default();
     let mut word = String::new();
     let mut in_word = false;
-    // The next word is the target of a redirection (`> file`, `2> err`): not part of the command.
-    let mut redirect_target = false;
+    // The next word is the target of a redirection (`> file`, `2> err`): not part of the command. `Some(true)`: the output goes there.
+    let mut redirect_target: Option<bool> = None;
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
-    let end_word = |word: &mut String, in_word: &mut bool, words: &mut Vec<String>, redirect_target: &mut bool| {
+    let end_word = |word: &mut String, in_word: &mut bool, run: &mut Run, redirect_target: &mut Option<bool>| {
         if *in_word {
-            if *redirect_target {
-                *redirect_target = false;
-            } else {
-                words.push(std::mem::take(word));
+            match redirect_target.take() {
+                Some(true) => run.into.push(std::mem::take(word)),
+                Some(false) => {}
+                None => run.words.push(std::mem::take(word)),
             }
             word.clear();
             *in_word = false;
         }
     };
-    let end_segment = |words: &mut Vec<String>, segments: &mut Vec<Vec<String>>| {
-        if !words.is_empty() {
-            segments.push(std::mem::take(words));
+    let end_segment = |run: &mut Run, segments: &mut Vec<Run>| {
+        let run = std::mem::take(run);
+        if !run.words.is_empty() {
+            segments.push(run);
         }
     };
     while i < chars.len() {
@@ -226,7 +239,7 @@ fn split(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
                 // `&>file` and `>&2` are redirections, not separators.
                 if c == '&' && chars.get(i + 1) == Some(&'>') {
                     end_word(&mut word, &mut in_word, &mut words, &mut redirect_target);
-                    redirect_target = true;
+                    redirect_target = Some(true);
                     i += 2;
                     if chars.get(i) == Some(&'>') {
                         i += 1;
@@ -243,7 +256,9 @@ fn split(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
             }
             '>' | '<' => {
                 // `2>&1`, `>file`, `> file`, `<<EOF`: the descriptor digits are part of the redirection, and so is its target.
+                let mut output = c == '>';
                 if in_word && word.chars().all(|d| d.is_ascii_digit()) {
+                    output &= word == "1";
                     word.clear();
                     in_word = false;
                 } else {
@@ -261,7 +276,7 @@ fn split(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
                     }
                     continue;
                 }
-                redirect_target = true;
+                redirect_target = Some(output);
             }
             c if c.is_whitespace() => {
                 end_word(&mut word, &mut in_word, &mut words, &mut redirect_target);
@@ -280,7 +295,7 @@ fn split(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
 }
 
 /// The text up to the `)` that closes the one before `start`, and the index after it (quotes respected).
-fn balanced(chars: &[char], start: usize) -> (String, usize) {
+pub(super) fn balanced(chars: &[char], start: usize) -> (String, usize) {
     let mut depth = 1;
     let mut i = start;
     let mut quote: Option<char> = None;
