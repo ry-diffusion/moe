@@ -25,7 +25,7 @@ pub(super) fn maps() -> Vec<(String, MapState)> {
 const MANY: u32 = 60;
 
 fn symbols() -> Vec<CodeSymbol> {
-    use SymbolKind::{Enum, Function, Method, Struct, Trait, Value};
+    use SymbolKind::{Constant, Enum, Function, Method, Struct, Trait};
     let all = [
         ("Item", Struct, "src/loja/item.rs", 5, MANY),
         ("Pedido", Struct, "src/loja/pedido.rs", 8, 6),
@@ -34,7 +34,7 @@ fn symbols() -> Vec<CodeSymbol> {
         ("Pedido::fechar", Method, "src/loja/pedido.rs", 41, 3),
         ("vitrine", Function, "src/loja/vitrine.rs", 12, 2),
         ("Preco", Trait, "src/loja/item.rs", 30, 2),
-        ("DESCONTO_MAXIMO", Value, "src/loja.rs", 20, 1),
+        ("DESCONTO_MAXIMO", Constant, "src/loja.rs", 20, 1),
         ("com_frete", Function, "src/loja/entrega.rs", 3, 0),
         (
             "Vitrine::itens_que_estao_em_promocao_nesta_semana",
