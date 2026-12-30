@@ -3,7 +3,7 @@
 
 use rune::{
     Align, Beat, Color, Easing, El, Icon, Image, LoopSpec, ScrollSpec, Sequence, Span, SurfaceFit,
-    TextStyle, col, el, icon, row, text,
+    TextStyle, col, el, icon, rich, row, text,
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle};
 
@@ -11,6 +11,7 @@ use crate::button::pressable;
 use crate::check::CUT;
 use crate::containers;
 use crate::controls::{Tone, ink};
+use crate::diff::Inked;
 use crate::icons;
 use crate::motion::{fade, moves};
 use crate::values::*;
@@ -532,13 +533,14 @@ pub fn brought(k: &Kit, parts: Vec<El>) -> El {
     boxed(k).clip_rounded(RAD_MD).children(parts)
 }
 
-/// One changed file: its path and the lines that left and came.
+/// One changed file: its path and the lines that left and came, in the colours of its language.
 pub fn diff(k: &Kit, path: String, gone: &[&str], come: &[&str]) -> El {
     let lines = |sign: char, lines: &[&str], ink: Color| {
-        let one = |l: &&str| {
-            text(format!("{sign} {l}"))
+        let inked = Inked::new(k, &path, lines.iter().copied());
+        let one = |(n, l): (usize, &&str)| {
+            rich(format!("{sign} {l}"), inked.spans(n, 2, ink))
                 .font(k.ty.mono)
-                .color(ink)
+                .color(k.c.text_base)
                 .wrap()
                 .w_full()
                 .px(SP_3)
@@ -546,8 +548,10 @@ pub fn diff(k: &Kit, path: String, gone: &[&str], come: &[&str]) -> El {
                 .selectable(true)
                 .selection_color(k.selection())
         };
-        lines.iter().map(one).collect::<Vec<_>>()
+        lines.iter().enumerate().map(one).collect::<Vec<_>>()
     };
+    let gone = lines('-', gone, k.c.danger.fg);
+    let come = lines('+', come, k.c.success.fg);
     let path = text(path)
         .font(k.ty.mono)
         .color(k.c.text_faint)
@@ -558,8 +562,8 @@ pub fn diff(k: &Kit, path: String, gone: &[&str], come: &[&str]) -> El {
         .w_full()
         .border_sides([LINE, 0.0, 0.0, 0.0], k.c.border_muted)
         .child(path)
-        .children(lines('-', gone, k.c.danger.fg))
-        .children(lines('+', come, k.c.success.fg))
+        .children(gone)
+        .children(come)
 }
 
 /// One call of a subagent.

@@ -106,7 +106,7 @@ async function open(path, name, door) {
   // Without it everything works, and starts slower.
   navigator.serviceWorker?.register("/sw.js").catch(() => {});
   await init({ module_or_path: "/assets/__WASM__" });
-  start((location.protocol === "https:" ? "wss://" : "ws://") + location.host + path, "/assets/__MERMAID__", name, door, door && sessionStorage.opens === "account");
+  start((location.protocol === "https:" ? "wss://" : "ws://") + location.host + path, "/assets/__MERMAID__", "/assets/__COLOURS__", name, door, door && sessionStorage.opens === "account");
   if (door) sessionStorage.removeItem("opens");
   document.getElementById("wait").remove();
   const now = performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname).filter((p) => p.startsWith("/assets/"));

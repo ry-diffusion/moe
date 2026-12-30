@@ -874,14 +874,17 @@ fn composed(s: &mut State, ime: &rune::Ime, tx: &mut Tx) -> bool {
     crate::views::composed(s, ime) || crate::browser::composed(s, ime) || term::composed(s, ime, tx)
 }
 
-/// In a page the diagrams are drawn by a module of their own, which is at this address.
-pub fn diagrams_from(url: &str) {
-    rune_kit::mermaid::set_web_mermaid_url(url);
+/// In a page the diagrams are drawn and the code is coloured by two modules of their own, which are at these addresses.
+pub fn drawn_by(diagrams: &str, colours: &str) {
+    rune_kit::mermaid::set_web_mermaid_url(diagrams);
+    rune_kit::syntax::set_web_highlights_url(colours);
 }
 
 fn setup(s: &mut State, waker: Waker) {
     let came = waker.clone();
     rune_kit::mermaid::set_web_waker(move || came());
+    let came = waker.clone();
+    rune_kit::syntax::set_web_waker(move || came());
     s.decoder = Some(ImageCache::new(waker.clone()));
     s.waker = Some(waker);
 }

@@ -9,7 +9,7 @@ use moe_kit::board::chip;
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::controls::Tone;
-use moe_kit::diff::{self as look, Sort};
+use moe_kit::diff::{self as look, Inked, Sort};
 use moe_kit::{DECISION_LINES, IC_MD, LEAD_SM, LIST_DETAIL_W, SP_3, bar_h, icons};
 use moe_proto::{ChangedFile, Changes, Command};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col};
@@ -268,6 +268,10 @@ fn diff_head(s: &State, k: &Kit, named: bool) -> El {
     col().w_full().children(trouble).child(head).children(cut)
 }
 
+/// How many lines are coloured at once: only the ones in sight are drawn, and each asks for its block, which is kept.
+/// shortcut: a comment or a text that crosses two blocks loses its colour in the second, colour the file when it comes if that shows.
+const INKED: usize = 64;
+
 /// A line, with the box or the comment under it.
 fn line(s: &State, k: &Kit, n: usize) -> El {
     let panes = &s.model.panes;
@@ -305,7 +309,20 @@ fn line(s: &State, k: &Kit, n: usize) -> El {
         }
     });
     let words = place.as_deref().unwrap_or(&l.text);
-    let drawn = look::line(k, format!("diff-line-{n}"), is, words, add);
+    let inked = l.commentable().then(|| {
+        let near = panes.lines[n - n % INKED..].iter().take(INKED);
+        let code = |l: &'_ DLine| {
+            if l.commentable() {
+                l.text.get(1..).unwrap_or_default().to_string()
+            } else {
+                String::new()
+            }
+        };
+        let near: Vec<String> = near.map(code).collect();
+        Inked::new(k, file, near.iter().map(String::as_str))
+    });
+    let inked = inked.as_ref().map(|all| (all, n % INKED));
+    let drawn = look::line(k, format!("diff-line-{n}"), is, words, inked, add);
     let under = can.then(|| written(s, k, n, file, l)).flatten();
     col().w_full().child(drawn).children(under.map(look::under))
 }

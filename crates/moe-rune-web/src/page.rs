@@ -63,17 +63,18 @@ fn door(asks: js_sys::Function) -> moe_rune::account::Door {
 }
 
 /// Fills the page with the interface, reading the daemon at `url` (`wss://host/v1`). `diagrams`: where the module that draws them is, which comes
-/// only when there is one to draw. `name_said`: of the computer, when the address is not its own (the central server's, card MOE-1378). There `asks`
+/// only when there is one to draw, and `colours`: the same for the one that colours code. `name_said`: of the computer, when the address is not its own (the central server's, card MOE-1378). There `asks`
 /// is the way to the account, whose page is the first one shown when the person comes `back` from another site to it.
 #[wasm_bindgen]
 pub fn start(
     url: String,
     diagrams: String,
+    colours: String,
     name_said: Option<String>,
     asks: Option<js_sys::Function>,
     back: Option<bool>,
 ) {
-    moe_rune::app::diagrams_from(&diagrams);
+    moe_rune::app::drawn_by(&diagrams, &colours);
     // `dev` of `dev.example.com`; an address of numbers is said whole.
     let host = url.split('/').nth(2).unwrap_or("Moe");
     let first = host.split(['.', ':']).next().unwrap_or(host);

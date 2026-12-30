@@ -1,7 +1,10 @@
 //! The changes of a folder (`moe-ui`, `changes.rs`): the branch, a changed file, the lines of its diff and what is written about one of them.
 
-use rune::{Color, El, col, el, icon, row, text};
+use std::rc::Rc;
+
+use rune::{Color, El, Span, col, el, icon, rich, row, text};
 use rune_kit::Kit;
+use rune_kit::syntax::{Highlight, Highlighter, SyntaxTheme, lang_for_path};
 
 use crate::button::pressable;
 use crate::icons;
@@ -182,14 +185,61 @@ pub enum Sort {
     Other,
 }
 
-/// One line of a diff. `side` is what can be done to it, which is there while the pointer or the keyboard is on the line.
-pub fn line(k: &Kit, key: String, is: Sort, said: &str, side: Option<El>) -> El {
+/// Lines of a file with the colours of its language (MOE-1468). A file of no known language has its words in one colour.
+pub struct Inked {
+    theme: SyntaxTheme,
+    marks: Rc<[Highlight]>,
+    /// Where each line begins, and where the last one ends.
+    starts: Vec<usize>,
+}
+
+impl Inked {
+    pub fn new<'a>(k: &Kit, path: &str, lines: impl Iterator<Item = &'a str>) -> Self {
+        let (mut code, mut starts) = (String::new(), vec![0]);
+        for l in lines {
+            code.push_str(l);
+            code.push('\n');
+            starts.push(code.len());
+        }
+        Self {
+            theme: SyntaxTheme::from_kit(k),
+            marks: Highlighter::builtin().highlight(lang_for_path(path), &code),
+            starts,
+        }
+    }
+
+    /// The colours of line `n` when it is drawn after a sign of `lead` bytes, which is in `ink`.
+    pub fn spans(&self, n: usize, lead: usize, ink: Color) -> Vec<Span> {
+        let (from, to) = (self.starts[n], self.starts[n + 1] - 1);
+        let mut spans = vec![Span::new(0, lead).color(ink)];
+        for (at, paint) in self.marks.iter() {
+            if at.start < to && at.end > from {
+                let (start, end) = (at.start.max(from) - from, at.end.min(to) - from);
+                spans.push(Span::new(lead + start, lead + end).color(self.theme.paint(*paint)));
+            }
+        }
+        spans
+    }
+}
+
+/// One line of a diff. `inked` has the colours of its code and which of its lines this is; `side` is what can be done to it, which is
+/// there while the pointer or the keyboard is on the line.
+pub fn line(
+    k: &Kit,
+    key: String,
+    is: Sort,
+    said: &str,
+    inked: Option<(&Inked, usize)>,
+    side: Option<El>,
+) -> El {
     let (ink, fill) = match is {
         Sort::Added => (k.c.success.fg, Some(k.c.success.fg.alpha(ACT_LINE))),
         Sort::Removed => (k.c.danger.fg, Some(k.c.danger.fg.alpha(ACT_LINE))),
         Sort::Place => (k.c.text_faint, None),
         Sort::Other => (k.c.text_muted, None),
     };
+    let spans = inked.map(|(all, n)| all.spans(n, 1, ink));
+    let ink = if spans.is_some() { k.c.text_base } else { ink };
     // An empty line is as high as the others.
     let words = if said.is_empty() { " " } else { said };
     // As high as the button, so a line that has one is not higher than the others.
@@ -205,7 +255,7 @@ pub fn line(k: &Kit, key: String, is: Sort, said: &str, side: Option<El>) -> El 
         .hover_group()
         .child(slot)
         .child(
-            text(words.to_string())
+            rich(words.to_string(), spans.unwrap_or_default())
                 .font(crate::talk::mono_small(k))
                 .color(ink)
                 .wrap()
@@ -398,4 +448,42 @@ pub fn said(k: &Kit, name: String, end: El) -> El {
         )
         .child(end)
         .help(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use rune_kit::syntax::Syntax;
+
+    use super::*;
+
+    /// MOE-1468: each line has the colours of its language after its sign, and a comment of two lines is one in both.
+    #[test]
+    fn the_lines_of_a_diff_have_the_colours_of_their_language() {
+        let k = crate::kit(true, crate::motion::Moves::default());
+        let (sign, theme) = (k.c.success.fg, SyntaxTheme::from_kit(&k));
+        let lines = ["/* são", "dois */ let x = \"oi\";", ""];
+        let has = |path: &str, n: usize| -> Vec<(String, Color)> {
+            let inked = Inked::new(&k, path, lines.into_iter());
+            let drawn = format!("+{}", lines[n]);
+            let part = |s: &Span| {
+                let said = drawn[s.start as usize..s.end as usize].trim();
+                (said.to_string(), s.color.unwrap())
+            };
+            inked.spans(n, 1, sign).iter().map(part).collect()
+        };
+        assert_eq!(has("a.rs", 0)[0], ("+".to_string(), sign));
+        let comment = theme.color(Syntax::Comment);
+        assert!(has("a.rs", 0).contains(&("/* são".to_string(), comment)));
+        let second = has("a.rs", 1);
+        assert!(
+            second.contains(&("dois */".to_string(), comment)),
+            "{second:?}"
+        );
+        assert!(
+            second.contains(&("let".to_string(), theme.color(Syntax::Keyword))),
+            "{second:?}"
+        );
+        assert_eq!(has("a.rs", 2).len(), 1);
+        assert_eq!(has("a.txt", 1).len(), 1, "a file of no known language");
+    }
 }
