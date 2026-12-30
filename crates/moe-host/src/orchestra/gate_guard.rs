@@ -186,8 +186,9 @@ mod tests {
         c.args(["-c", &script]).process_group(0);
         let mut child = c.spawn().unwrap();
         // The shell may exec the subshell; wait until the table shows it.
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while card_gate_pids(&process_table(), card).is_empty() && std::time::Instant::now() < until {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while card_gate_pids(&process_table(), card).is_empty() {
+            assert!(std::time::Instant::now() < until, "the shell is not in the table");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         cancel_card(card);
