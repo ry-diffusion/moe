@@ -193,7 +193,7 @@
     known[server] = tools ? Object.fromEntries(tools.map(t => [t, call(t)])) : new Proxy({}, {get: (o, t) => t in o ? o[t] : typeof t === 'string' && t !== 'then' && t !== 'toJSON' ? call(t) : undefined})
   }
   known.moe ??= {}
-  known.moe.run = (name, args = '') => new Task(`moe.run(${name})`, id => wait('task', id, name, args))
+  known.moe.run = (name, args = '', {on} = {}) => new Task(`moe.run(${name})`, id => wait('task', id, name, args, on))
 
   const settle = async v => {
     v = await v

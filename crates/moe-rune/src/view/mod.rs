@@ -470,6 +470,7 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::EditorMissing) => s.i18n.t("why-design-editor"),
         Some(Reason::NotThroughAnother) => s.i18n.t("why-design-through"),
         Some(Reason::TurnRunning) => s.i18n.t("why-turn-running"),
+        Some(Reason::WorkInBackground) => s.i18n.t("why-in-background"),
         Some(Reason::CheckpointMissing) => s.i18n.t("why-no-checkpoint"),
         // Which file and why is only in what the Host says.
         Some(Reason::FilesNotRestored) => {

@@ -8,7 +8,7 @@ grep(textOrRegExp, {glob?}): {path, line, text}[]            // JavaScript RegEx
 edit(path, old, new, {all?})                                 // or edit(path, [[old, new], ...]); old is text or a RegExp; throws and changes nothing when old is missing, or repeated without all
 write(path, text)                                            // a new file; an existing one is changed with edit
 $`command ${arg}`                                            // shell, for what has no function here (git, curl, ls); arguments are quoted for you
-moe.run("task", "args?")                                     // a task of the project, in its queue: {tasks}
+moe.run("task", "args?", {on?})                              // a task of the project, in its queue, on the machine `on` when given: {tasks}
 show(path)                                                   // a picture: you see it with the answer
 ask({question, options: [{label, description}], multiSelect?}, ...)   // asks the person, gives {question: answer}; only for what you cannot decide
 web("question")                                              // looks on the web and gives an answer with its sources, in some seconds; for the text of an address you know, $`curl -sL ${url}`
@@ -16,6 +16,7 @@ sleep(ms), print(...values), help("moe.board_move")          // help: the words 
 
 All of them are async, but for print. $ and moe.run give a task: await it, .text(), .nothrow() gives {exitCode, output}, .cwd(dir), .env({}), .timeout(ms), .stop(), or read it as it goes:
   for await (const line of moe.run("build").output()) if (line.includes("error")) { print(line); break }   // leaving the loop stops it
+Awaiting them is the wait: several at once are await Promise.all([moe.run(…), moe.run(…)]). Never read a log in a loop to see whether something ended.
 
 Example:
   const uses = await grep(/\bretryPolicy\b/, {glob: "src/**/*.ts"});

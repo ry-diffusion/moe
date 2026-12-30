@@ -19,5 +19,6 @@ CommandFrame {
         script: Some(
             true,
         ),
+        stop: true,
     },
 }

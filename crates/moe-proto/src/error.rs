@@ -140,6 +140,8 @@ pub enum Reason {
     MessageNotFound,
     /// The agent is working: wait for the turn to end.
     TurnRunning,
+    /// The agent rests, but would take with it what it left in the background: one name a line, in `message`.
+    WorkInBackground,
     /// The message has no saved copy of the files.
     CheckpointMissing,
     /// The files could not all go back; the conversation was not touched. Git's words are in `message`.

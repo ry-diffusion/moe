@@ -130,6 +130,11 @@ impl Transcript {
         self.awake = None;
     }
 
+    /// What each of them that runs is called, in one line.
+    pub fn running_titles(&self) -> Vec<&str> {
+        self.tasks.iter().filter(|t| t.status == TaskStatus::Running).map(|t| t.title.lines().next().unwrap_or(&t.id)).collect()
+    }
+
     pub fn tasks_running(&self) -> bool {
         self.tasks.iter().any(|t| t.status == TaskStatus::Running)
     }

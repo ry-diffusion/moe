@@ -198,7 +198,7 @@ fn the_engine_of_a_stored_conversation_does_not_change() {
         s.t = Default::default();
         s.transcript_loaded = false;
     });
-    let set = Command::SetSessionModel { session_id: s("1150-stored-1"), agent: Some(s("codex")), model: None, effort: None, script: None };
+    let set = Command::SetSessionModel { session_id: s("1150-stored-1"), agent: Some(s("codex")), model: None, effort: None, script: None, stop: false };
     r.refused(set, ErrorCode::Conflict, Reason::AlreadyStarted);
     assert_eq!((composer(&mut r, "1150-stored-1").agent, talked(&r)), (s("claude"), 2));
 }
@@ -225,7 +225,7 @@ fn the_queue_is_read_and_changed() {
 #[test]
 fn engine_model_effort_and_mode_of_one_session() {
     let mut r = rig("1150-mod", false);
-    let set = |agent: Option<&str>, model: Option<&str>, effort: Option<&str>| Command::SetSessionModel { session_id: s("1150-mod-1"), agent: agent.map(s), model: model.map(s), effort: effort.map(s), script: None };
+    let set = |agent: Option<&str>, model: Option<&str>, effort: Option<&str>| Command::SetSessionModel { session_id: s("1150-mod-1"), agent: agent.map(s), model: model.map(s), effort: effort.map(s), script: None, stop: false };
     let now = |r: &mut Rig| {
         let c = composer(r, "1150-mod-1");
         (c.agent, c.model, c.effort)
@@ -239,7 +239,7 @@ fn engine_model_effort_and_mode_of_one_session() {
     r.refused(set(None, Some("nope"), None), ErrorCode::NotFound, Reason::ModelNotFound);
     r.refused(set(None, None, Some("high")), ErrorCode::BadRequest, Reason::EffortNotFound);
     r.refused(set(Some("nope"), None, None), ErrorCode::BadRequest, Reason::EngineUnknown);
-    r.refused(Command::SetSessionModel { session_id: s("nobody"), agent: None, model: None, effort: None, script: None }, NOBODY.0, NOBODY.1);
+    r.refused(Command::SetSessionModel { session_id: s("nobody"), agent: None, model: None, effort: None, script: None, stop: false }, NOBODY.0, NOBODY.1);
     r.ok(set(Some("codex"), None, None));
     assert_eq!(now(&mut r), (s("codex"), None, None));
     first(&r, |s| s.t.usage.turns = 1);
@@ -257,7 +257,8 @@ fn engine_model_effort_and_mode_of_one_session() {
 #[test]
 fn a_conversation_that_exists_passes_to_the_script_and_back() {
     let mut r = rig("1472-scr", false);
-    let set = |on| Command::SetSessionModel { session_id: s("1472-scr-1"), agent: None, model: None, effort: None, script: Some(on) };
+    let change = |on, stop| Command::SetSessionModel { session_id: s("1472-scr-1"), agent: None, model: None, effort: None, script: Some(on), stop };
+    let set = |on| change(on, false);
     let said = |r: &Rig| {
         r.host(|h| {
             let s = one(h);
@@ -285,9 +286,66 @@ fn a_conversation_that_exists_passes_to_the_script_and_back() {
     assert_eq!(said(&r).1, 1, "it is there already");
     r.ok(set(false));
     assert_eq!((script(&mut r), said(&r)), (Some(false), (all + 2, 2, Some("tok".into()))));
+
+    // MOE-1475: what it left in the background is named first, and stops only after a yes.
+    first(&r, |s| {
+        s.preamble = Some("rules".into());
+        let live = serde_json::json!([{"id": "t1", "title": "wait for the CI"}, {"id": "t2", "title": "a server\nof tests"}]);
+        s.t.apply(&serde_json::json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"tasks": live}}}}));
+    });
+    let refused = r.ask(set(true)).unwrap_err();
+    assert_eq!((refused.reason, refused.message.as_str()), (Some(Reason::WorkInBackground), "wait for the CI\na server"));
+    assert_eq!((script(&mut r), said(&r).1), (Some(false), 2), "nothing changed");
+    r.ok(set(false));
+    assert!(r.host(|h| one(h).t.tasks_running()), "nothing to change, nothing to stop");
+    r.ok(change(true, true));
+    assert_eq!((script(&mut r), said(&r).1), (Some(true), 3));
+    r.host(|h| {
+        let s = one(h);
+        assert!(!s.t.tasks_running());
+        assert!(matches!(s.t.items.last(), Some(Item::Chapter { title }) if title.contains("wait for the CI, a server")));
+        assert!(s.preamble.as_deref().is_some_and(|p| p.starts_with("rules\n\n[Moe]") && p.contains("wait for the CI, a server")), "the agent is told");
+    });
+    first(&r, |s| s.running = true);
+    r.refused(change(false, true), ErrorCode::Conflict, Reason::TurnRunning);
+    first(&r, |s| s.running = false);
+
     first(&r, |s| s.agent = moe_acp::AgentKind::Codex);
     assert_eq!(script(&mut r), None);
     r.refused(set(true), ErrorCode::BadRequest, Reason::EngineUnknown);
+}
+
+/// MOE-1479: a conversation from before the script passes to it with its next message, and not while something of its agent runs, nor when the
+/// person chose for it or turned the script off.
+#[test]
+fn a_conversation_from_before_passes_to_the_script_with_its_next_message() {
+    let r = rig("1479-scr", false);
+    r.host(|h| h.agent_command = Some(moe_host::host::AgentCommand { bin: "/bin/cat".into(), args: vec![] }));
+    let send = |key: &'static str, before: fn(&mut moe_host::session::Session)| {
+        r.host(move |h| {
+            let s = one(h);
+            s.key = key.into();
+            s.t = moe_core::Transcript::default();
+            s.t.resume = Some("tok".into());
+            s.t.usage.turns = 1;
+            before(s);
+            let sid = s.id;
+            h.send_prompt(sid, "go on".into(), vec![], vec![], None);
+            let s = one(h);
+            let said: Vec<bool> = s.t.items.iter().map(|i| matches!(i, Item::Chapter { .. })).collect();
+            s.halt_agent();
+            (moe_host::script_only::kept(key), said)
+        })
+    };
+    assert_eq!(send("1479-a-1", |_| {}), (Some(true), vec![true, false]), "the line, and then the message");
+    let left = |s: &mut moe_host::session::Session| s.t.apply(&serde_json::json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"tasks": [{"id": "t", "title": "a server"}]}}}}));
+    assert_eq!(send("1479-b-1", left), (None, vec![false]));
+    assert_eq!(send("1479-c-1", |s| s.agent = moe_acp::AgentKind::Codex), (None, vec![false]));
+    moe_host::script_only::keep("1479-d-1", false);
+    assert_eq!(send("1479-d-1", |s| s.agent = moe_acp::AgentKind::Claude), (Some(false), vec![false]));
+    moe_host::script_only::set_enabled(false);
+    assert_eq!(send("1479-e-1", |_| {}), (None, vec![false]));
+    moe_host::script_only::set_enabled(true);
 }
 
 /// A session made after the discovery has only the placeholder until its agent connects: it is offered, and takes, what was discovered.
@@ -304,7 +362,7 @@ fn a_session_that_never_connected_picks_among_the_discovered_models() {
     let c = composer(&mut r, "1150-disc-1");
     let codex = c.engines.iter().find(|e| e.agent == "codex").unwrap();
     assert_eq!(codex.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gpt-x"]);
-    let set = |model: &str| Command::SetSessionModel { session_id: s("1150-disc-1"), agent: None, model: Some(s(model)), effort: Some(s("high")), script: None };
+    let set = |model: &str| Command::SetSessionModel { session_id: s("1150-disc-1"), agent: None, model: Some(s(model)), effort: Some(s("high")), script: None, stop: false };
     r.ok(set("gpt-x"));
     assert_eq!(composer(&mut r, "1150-disc-1").model.as_deref(), Some("gpt-x"));
     r.refused(set("nope"), ErrorCode::NotFound, Reason::ModelNotFound);

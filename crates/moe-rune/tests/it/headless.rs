@@ -366,6 +366,11 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "Trocar o orquestrador? + vai para as arquivadas",
         ),
+        (
+            "stops",
+            "3",
+            "Parar o que está em segundo plano? + • Servidor de testes na porta 4000 + stops-yes",
+        ),
         ("selection", "3", "2 selecionados"),
         ("renaming", "3", "rename"),
         ("archived", "3", "Arquivada"),

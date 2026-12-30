@@ -684,6 +684,23 @@ pub(crate) fn asks(s: &mut State, surface: crate::app::Surface, of: &[usize]) {
     s.surface = Some(surface);
 }
 
+/// What an agent left running in the background.
+const LEFT: &str = "Esperar a verificação do GitHub\nServidor de testes na porta 4000";
+
+/// The question before that stops.
+pub(crate) fn stops(s: &mut State) {
+    let command = Command::SetSessionModel {
+        session_id: session_key(0),
+        agent: None,
+        model: None,
+        effort: None,
+        script: Some(true),
+        stop: false,
+    };
+    s.stops = Some((command, LEFT.into()));
+    s.surface = Some(crate::app::Surface::Stops);
+}
+
 fn reconnecting() -> Link {
     Link::Reconnecting {
         attempt: 3,
@@ -1671,6 +1688,13 @@ fn refusal(cmd: &Command) -> ProtoError {
             (ErrorCode::NotFound, Reason::CheckpointMissing)
         }
         Command::RetryMessage { .. } => (ErrorCode::Conflict, Reason::TurnRunning),
+        Command::SetSessionModel {
+            script: Some(_),
+            stop: false,
+            ..
+        } => {
+            return ProtoError::because(ErrorCode::Conflict, Reason::WorkInBackground, LEFT);
+        }
         Command::ForkSessionAt { .. }
         | Command::EditMessage { .. }
         | Command::RewindSession { .. } => (ErrorCode::NotFound, Reason::MessageNotFound),

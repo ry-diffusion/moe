@@ -757,8 +757,9 @@ $null = [Console]::In.ReadLine()
             let secs = 1000 + std::process::id() % 5000;
             let server = {
                 let (sock, dir) = (sock.clone(), dir.to_path_buf());
-                // `trap '' TERM`: the grandchild ignores SIGTERM, as under a runner that does.
-                let (prog, args) = shell_inline(&format!(r#"trap '' TERM; echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"n":1}}}}'; sleep {secs} & read l"#));
+                // `trap '' TERM`: the grandchild ignores SIGTERM, as under a runner that does. The second leads a group of its own, as what
+                // Claude leaves in the background (MOE-1475).
+                let (prog, args) = shell_inline(&format!(r#"trap '' TERM; echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"n":1}}}}'; sleep {secs} & perl -e 'setpgrp(0, 0); exec @ARGV' sleep {secs} & read l"#));
                 std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
             };
             while !alive_at(&sock) {
@@ -766,17 +767,17 @@ $null = [Console]::In.ReadLine()
             }
             let (c, mut rx) = Client::attach(&sock, 0).unwrap();
             assert!(matches!(next(&mut rx), Event::Update(v) if v["n"] == 1));
-            let grandchild = || std::process::Command::new("pgrep").args(["-f", &format!("sleep {secs}")]).output().unwrap().status.success();
+            let grandchildren = || String::from_utf8(std::process::Command::new("pgrep").args(["-f", &format!("^sleep {secs}")]).output().unwrap().stdout).unwrap().lines().count();
             let t = Instant::now();
-            while !grandchild() {
-                assert!(t.elapsed() < Duration::from_secs(20), "the agent's grandchild never started");
+            while grandchildren() < 2 {
+                assert!(t.elapsed() < Duration::from_secs(20), "the agent's grandchildren never started");
                 std::thread::sleep(Duration::from_millis(20));
             }
             c.terminate();
             drop(c);
             let t = Instant::now();
-            while grandchild() || !server.is_finished() {
-                assert!(t.elapsed() < Duration::from_secs(20), "grandchild or holder survived the kill");
+            while grandchildren() > 0 || !server.is_finished() {
+                assert!(t.elapsed() < Duration::from_secs(20), "a grandchild or the holder survived the kill");
                 std::thread::sleep(Duration::from_millis(20));
             }
             assert!(!sock.exists());

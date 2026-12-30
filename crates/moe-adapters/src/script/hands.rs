@@ -21,6 +21,8 @@ use crate::claude::tool_call;
 
 /// Reads of one script that are a step each; the others are counted in one.
 const READS: usize = 40;
+/// The letters of a file the person sees in the step that read it.
+const SHOWN: usize = 8000;
 /// What a command may print: more is a mistake, and all of it is in memory.
 const OUTPUT: u64 = 32 << 20;
 /// What the person sees of a command's output: its end.
@@ -93,11 +95,20 @@ pub(super) struct Hands {
     pub images: Arc<Mutex<Vec<Value>>>,
     steps: Cell<usize>,
     reads: Cell<usize>,
+    /// The reads since the last step of another kind, by what each asked: the same one again is the same step.
+    again: RefCell<HashMap<String, String>>,
     live: RefCell<HashMap<u32, Live>>,
 }
 
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
+}
+
+/// The first [`SHOWN`] letters of `text`, in whole lines, and how many lines more it has.
+fn start(text: &str) -> String {
+    let Some((cut, _)) = text.char_indices().nth(SHOWN) else { return text.to_string() };
+    let end = text[..cut].rfind('\n').unwrap_or(cut);
+    format!("{}\n… +{}", &text[..end], text[end..].trim_start_matches('\n').lines().count())
 }
 
 fn content(text: &str) -> Value {
@@ -119,6 +130,7 @@ impl Hands {
             images: Arc::default(),
             steps: Cell::new(0),
             reads: Cell::new(0),
+            again: RefCell::default(),
             live: RefCell::default(),
         }
     }
@@ -181,6 +193,9 @@ impl Hands {
     // ---- steps ----------------------------------------------------------------------------------------------------------------
 
     fn step(&self, name: &str, input: &Value) -> String {
+        if name != "Read" {
+            self.again.borrow_mut().clear();
+        }
         self.steps.set(self.steps.get() + 1);
         let id = format!("{}/{}", self.call, self.steps.get());
         (self.world.up)(tool_call(&Value::Null, &json!({"id": id, "name": name, "input": input})));
@@ -309,8 +324,14 @@ impl Hands {
                 input["limit"] = json!((to + 1).saturating_sub(from));
             }
         }
-        self.reads.set(self.reads.get() + 1);
-        let id = if self.reads.get() > READS && inside { None } else { Some(self.step("Read", &input)) };
+        let asks = input.to_string();
+        let again = self.again.borrow().get(&asks).cloned();
+        let id = again.or_else(|| {
+            self.reads.set(self.reads.get() + 1);
+            let id = (self.reads.get() <= READS || !inside).then(|| self.step("Read", &input))?;
+            self.again.borrow_mut().insert(asks, id.clone());
+            Some(id)
+        });
         let said = self.may(id.as_deref().unwrap_or_default(), "Read", &input, What::Read(inside)).and_then(|()| std::fs::read(&full).map_err(|e| format!("{path}: {e}"))).map(|b| String::from_utf8_lossy(&b).into_owned()).map(|all| match from {
             None => all,
             Some(from) => {
@@ -319,7 +340,11 @@ impl Hands {
             }
         });
         if let Some(id) = id {
-            self.ended(&id, &said.as_ref().map(|t| format!("{} lines", t.lines().count())).map_err(Clone::clone));
+            match &said {
+                // As content, which takes the place of what the same step had.
+                Ok(t) => (self.world.up)(json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed", "content": content(&start(t))})),
+                Err(e) => self.ended(&id, &Err(e.clone())),
+            }
         }
         said
     }
@@ -542,7 +567,10 @@ impl Hands {
                 })?;
             }
             "task" => {
-                let args = json!({"name": a[1], "args": a[2].as_str().unwrap_or_default()});
+                let mut args = json!({"name": a[1], "args": a[2].as_str().unwrap_or_default()});
+                if a[3].is_string() {
+                    args["on"] = a[3].clone();
+                }
                 let step = self.allowed("moe", "run_task", &args)?;
                 let (run, world, came, stop) = (Arc::new(Mutex::new(None)), self.world.clone(), self.came.clone(), self.stop.clone());
                 let task = a[0].as_u64().unwrap_or_default() as u32;

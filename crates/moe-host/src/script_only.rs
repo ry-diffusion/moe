@@ -1,5 +1,5 @@
 //! Whether `script` is the only tool of a conversation of Claude (MOE-1466). The setting decides for a new one, which keeps it until the
-//! person changes that one (MOE-1472).
+//! person changes that one (MOE-1472). One from before the script passes to it with its next message (MOE-1479).
 
 use crate::store;
 
@@ -14,9 +14,14 @@ pub fn set_enabled(on: bool) {
     store::set_setting("script only", SETTING, if on { "on" } else { "off" });
 }
 
+/// What was kept for the conversation of `session_key`.
+pub fn kept(session_key: &str) -> Option<bool> {
+    store::setting(&format!("{SETTING}:{session_key}")).map(|kept| kept == "on")
+}
+
 /// For the conversation of `session_key`. `fresh`: it has nothing to resume. One that has, and of which nothing was kept, is from before.
 pub fn of(session_key: &str, fresh: bool) -> bool {
-    store::setting(&format!("{SETTING}:{session_key}")).map_or_else(|| fresh && enabled(), |kept| kept == "on")
+    kept(session_key).unwrap_or_else(|| fresh && enabled())
 }
 
 /// Keeps it for this conversation, whatever the setting says later.

@@ -32,7 +32,7 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 - Stop ends the script and what `$` started. A task of the queue goes on, as it does today.
 - The person can write while a script runs: the script answers at once, goes on with a number, and `result(number)` gives what it gave.
 - New conversations have it from the start, unless the setting "Claude with only the script" is off (MOE-1472; it was off at first).
-- One that exists keeps the tools it began with until the person says otherwise in its own menu, "Use only the script". It keeps its history, a line in the conversation says where the tools changed, and the same button takes it back. Not while the agent works, nor while something of its own runs in the background.
+- One that exists passes to the script with its next message, unless something its agent left still runs in the background (MOE-1479). It keeps its history, and a line in the conversation says where the tools changed. "Use only the script", in its own menu, changes that one at once, or takes it back, and what the person chose there stays. Not while the agent works. When it left something running in the background, Moe names it and asks first, because the change stops it (MOE-1475).
 
 ## What it does not do
 

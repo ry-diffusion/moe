@@ -263,7 +263,7 @@ fn commands() -> Vec<Command> {
         Command::CancelTask { session_id: s("a1b2c3"), task: s("t-9") },
         Command::CancelWatch { session_id: s("a1b2c3"), watch: s("w-1") },
         Command::ActOnQueued { session_id: s("a1b2c3"), message: 1_780_000_000_000_001, action: QueuedAction::SendNow },
-        Command::SetSessionModel { session_id: s("a1b2c3"), agent: Some(s("codex")), model: Some(s("some-model")), effort: Some(s("high")), script: Some(true) },
+        Command::SetSessionModel { session_id: s("a1b2c3"), agent: Some(s("codex")), model: Some(s("some-model")), effort: Some(s("high")), script: Some(true), stop: true },
         Command::SetPermMode { session_id: s("a1b2c3"), mode: s("plan") },
         Command::ClearSession { session_id: s("a1b2c3") },
         Command::RememberRule { session_id: s("a1b2c3"), rule: s("Use tabs.") },
@@ -681,7 +681,7 @@ fn the_short_forms_of_the_panel_commands_match_their_fixtures() {
 #[test]
 fn the_short_forms_of_the_conversation_commands_match_their_fixtures() {
     golden("command_open_artifact_newest", &cmd(Command::OpenArtifact { session_id: s("a1b2c3"), artifact: s("report"), version: None }));
-    golden("command_set_session_model_effort", &cmd(Command::SetSessionModel { session_id: s("a1b2c3"), agent: None, model: None, effort: Some(s("high")), script: None }));
+    golden("command_set_session_model_effort", &cmd(Command::SetSessionModel { session_id: s("a1b2c3"), agent: None, model: None, effort: Some(s("high")), script: None, stop: false }));
     golden("command_set_task_place_here", &cmd(Command::SetTaskPlace { project: s("/work/demo"), machine: None }));
     golden("command_migrate_session_agent", &cmd(Command::MigrateSession { session_id: s("a1b2c3"), agent: s("codex"), account: None, model: None }));
     golden("event_error_files_not_restored", &ev(Event::Error { id: Some(RequestId(1)), error: ProtoError::because(ErrorCode::Conflict, Reason::FilesNotRestored, "src/a.rs: permission denied") }));

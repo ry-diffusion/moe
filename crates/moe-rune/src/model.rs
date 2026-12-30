@@ -884,6 +884,8 @@ pub enum Effect {
     Keep(Picture, Result<Vec<u8>, String>),
     /// What a plugin asks this window for, after one of its buttons.
     Plugin(PluginEffect),
+    /// This change would stop what is named here, one a line: the person says whether it does.
+    Stops(Command, String),
     /// What is on screen changed.
     Redraw,
 }
@@ -2492,6 +2494,9 @@ impl Model {
             } = &command
             {
                 self.boxes.kept = Some(*message);
+            }
+            if error.reason == Some(Reason::WorkInBackground) {
+                return Effects::one(Effect::Stops(command, error.message));
             }
             self.tell(write, None, what, End::Refused(error));
             if settings::changes_refused(&command) {

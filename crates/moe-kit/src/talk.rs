@@ -345,7 +345,8 @@ fn word(k: &Kit, w: Word) -> El {
             .items_center()
             .min_w(0.0)
             .shrink()
-            .child(word(k, *verb))
+            // Only what follows the verb gives room: a live one, alone in its line, does too.
+            .child(row().child(word(k, *verb)))
             .child(word(k, *what)),
         Word::Added(n) => count(format!("+{n}"), c.success.fg),
         Word::Removed(n) => count(format!("−{n}"), c.danger.fg),

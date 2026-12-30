@@ -78,3 +78,13 @@ Then with a history full of the old tools: 27 different calls of Bash and Read, 
 The first run of the trial had called Sonnet wrong once. It looked for the word in the first 260 letters of the answer, and Sonnet said it after them. A check has to read the whole answer.
 
 Not tried: a conversation of many hours. The change drops the prompt cache, so its next message is read whole once.
+
+## The same evening: what runs in the background, and every conversation
+
+The person pressed the change and it was refused, because this agent waited for a CI in the background: "the agent is working", which was not true to what they saw (MOE-1475). Moe names what would stop now and asks.
+
+Before writing "it stops" in that question, it was tried with the real Claude Code: `sleep 3174` left by Bash in the background, and the adapter closed. **The command stayed alive.** Claude starts each of these in a process group of its own, and Moe ends an agent by the group of the agent. So every stop of a conversation, for months, marked these tasks as stopped and left them running with no parent. An agent is ended now with every process below it (`ProcessGroup::kill_tree`), and the test of the holder has one that leads its own group.
+
+Still so: when the agent dies by itself, what it left has lost its parent already, and nothing finds it.
+
+The person then asked for the script in every conversation (MOE-1479, ADR 0215). One from before passes with its next message, which is when its history is read again anyway if its agent had stopped.

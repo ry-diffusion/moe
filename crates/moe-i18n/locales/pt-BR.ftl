@@ -1512,7 +1512,7 @@ task-note-cancelled = { $name } cancelada após { $time }
 set-run-task = Tarefas pelo run_task
 set-run-task-hint = Comandos pesados ou com efeito (lint, build, test, typecheck, bundle, migrações, deploy) rodam nas filas do Moe pelo run_task; rodar um deles direto no shell de um agente é recusado. Desligado: a ferramenta some, nada é recusado, as tarefas na fila são canceladas e os logs apagados. Um projeto pode sair com enforce = false no .moe/tasks.toml.
 set-script-only = Claude só com o script
-set-script-only-hint = Nas conversas novas, o Claude trabalha com uma ferramenta só, o script, e cada arquivo lido, edição e comando aparece como uma etapa. O Bash e as outras ferramentas dele somem, e os conectores da internet e da conta claude.ai não funcionam. Uma conversa que já existe muda pelo menu dela (⋯).
+set-script-only-hint = O Claude trabalha com uma ferramenta só, o script, e cada arquivo lido, edição e comando aparece como uma etapa. O Bash e as outras ferramentas dele somem, e os conectores da internet e da conta claude.ai não funcionam. Uma conversa que já existe passa para o script na próxima mensagem, e o menu dela (⋯) muda só aquela.
 
 # Ajustes → Máquinas (card #917): os computadores que rodam tasks por SSH
 set-machines-page = Máquinas
@@ -1738,6 +1738,9 @@ ask-delete-lost = { $n ->
     [one] A conversa inteira e os anexos dela são apagados para sempre, e o agente para. Não dá para desfazer. Para só tirar da lista, arquive.
    *[other] As conversas inteiras e os anexos delas são apagados para sempre, e os agentes param. Não dá para desfazer. Para só tirar da lista, arquive.
     }
+ask-stops = Parar o que está em segundo plano?
+ask-stops-lost = O Claude deixou isto rodando, e para junto com a troca de ferramentas:
+ask-stops-yes = Parar e trocar
 ask-replace = Trocar o orquestrador?
 ask-replace-lost = Este projeto já tem um: “{ $old }”. Ele para e vai para as arquivadas, e “{ $new }” fica no lugar.
 ask-replace-yes = Trocar
@@ -2019,6 +2022,7 @@ act-conversation-script = Usar só o script
 act-conversation-script-help = O Claude troca as ferramentas dele pelo script, ou volta a elas, sem perder o histórico. A próxima mensagem relê a conversa inteira uma vez.
 script-from-here = Daqui em diante, o Claude usa só o script
 script-until-here = Daqui em diante, o Claude usa as ferramentas dele
+script-stopped = { $said }. Parou: { $what }
 write-script-done = Ferramentas do Claude trocadas
 write-script-failed = As ferramentas do Claude não foram trocadas
 write-script-doing = Trocar as ferramentas do Claude.
@@ -2104,6 +2108,7 @@ write-picture-copy-failed = A imagem não foi copiada
 write-picture-copy-doing = Copiar a imagem.
 why-message-gone = Essa mensagem não está mais na conversa.
 why-turn-running = O agente está trabalhando. Espere ele terminar ou pare o turno.
+why-in-background = O Claude deixou algo rodando em segundo plano, que pararia com a troca. Tente de novo pelo menu da conversa.
 why-no-checkpoint = Não há cópia dos arquivos desta mensagem. Nada mudou; dá para voltar só a conversa.
 why-artifact-gone = Esse artefato não existe mais.
 why-artifact-kind = Só páginas HTML e desenhos SVG abrem no navegador.

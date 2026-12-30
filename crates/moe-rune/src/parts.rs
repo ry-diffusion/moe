@@ -39,6 +39,8 @@ const OTHERS: &[Part] = &[
     Part::new("delete-yes"),
     Part::new("replace-no"),
     Part::new("replace-yes"),
+    Part::new("stops-no"),
+    Part::new("stops-yes"),
     Part::new("remove-project-no"),
     Part::new("remove-project-yes"),
     Part::new("project-cancel"),

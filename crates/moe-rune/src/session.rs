@@ -137,6 +137,29 @@ pub(crate) fn replace(s: &mut State, tx: &mut Tx) {
     s.surface = None;
 }
 
+/// The Host asks before this change stops something. With another conversation or another question on screen by now, it is only told.
+pub(crate) fn would_stop(s: &mut State, now: f64, command: Command, what: String) {
+    let here = writes::about(&command).first() == s.model.open.as_ref();
+    if here && s.surface.is_none() {
+        s.stops = Some((command, what));
+        s.surface = Some(Surface::Stops);
+    } else {
+        let why = s.i18n.t("why-in-background");
+        s.send(now, Event::Failed("write-script", why));
+    }
+}
+
+/// What the question before it says yes to.
+pub(crate) fn stop_and_change(s: &mut State, tx: &mut Tx) {
+    s.surface = None;
+    if let Some((mut command, _)) = s.stops.clone() {
+        if let Command::SetSessionModel { stop, .. } = &mut command {
+            *stop = true;
+        }
+        write(s, tx, command);
+    }
+}
+
 pub(crate) fn open_folder(s: &mut State, tx: &Tx, app: Option<String>) {
     if let Some(session_id) = s.model.open.clone() {
         write(s, tx, Command::OpenFolder { session_id, app });

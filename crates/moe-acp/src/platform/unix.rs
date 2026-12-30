@@ -414,12 +414,40 @@ impl ProcessGroup {
         if child.try_wait().ok().flatten().is_some() {
             return;
         }
+        let below = below(child.id());
         kill_group(child.id());
         let _ = child.kill();
+        for pid in below {
+            kill_group(pid);
+            kill_one(pid);
+        }
     }
 
     pub fn kill_descendants_after_exit(&self, pid: u32) {
         kill_group(pid);
+    }
+}
+
+/// Every process that descends from `pid`. What Claude leaves in the background leads a group of its own, so the agent's group alone
+/// missed it, and it went on with nobody to hear of it (MOE-1475).
+fn below(pid: u32) -> Vec<u32> {
+    let Ok(out) = Command::new("/bin/ps").args(["-axo", "pid=,ppid="]).output() else { return Vec::new() };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let all: Vec<(u32, u32)> = text.lines().filter_map(|l| l.trim().split_once(' ')).filter_map(|(pid, of)| Some((pid.parse().ok()?, of.trim().parse().ok()?))).collect();
+    let mut found = vec![pid];
+    let mut at = 0;
+    while let Some(&of) = found.get(at) {
+        found.extend(all.iter().filter(|p| p.1 == of && p.0 != of).map(|p| p.0));
+        at += 1;
+    }
+    found.split_off(1)
+}
+
+#[allow(unsafe_code)]
+fn kill_one(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: a plain libc call with no pointers.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
     }
 }
 

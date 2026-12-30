@@ -112,6 +112,8 @@ pub enum Surface {
     /// The question before sessions are deleted, and before an orchestrator takes the place of another.
     Delete,
     Replace,
+    /// The question before what the agent left in the background stops with a change of its tools.
+    Stops,
     /// The menu of a project, and the one of a group.
     Project,
     Group,
@@ -187,6 +189,7 @@ impl Surface {
             self,
             Surface::Step(_)
                 | Surface::Rewind(_)
+                | Surface::Stops
                 | Surface::CommitBase
                 | Surface::RunTask
                 | Surface::CloseTab
@@ -232,6 +235,8 @@ pub struct State {
     pub(crate) anchor: Option<String>,
     /// The sessions the menu of a row or the question that is open is about, and where the menu is.
     pub(crate) about: Vec<String>,
+    /// What the Host did not do before a yes, and what would stop with it.
+    pub(crate) stops: Option<(Command, String)>,
     pub(crate) menu_at: (f32, f32),
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
@@ -446,6 +451,7 @@ impl State {
             picked: Vec::new(),
             anchor: None,
             about: Vec::new(),
+            stops: None,
             menu_at: (0.0, 0.0),
             asked: Asked::default(),
             board: board::Form::default(),
@@ -750,6 +756,10 @@ impl State {
                 }
                 Effect::Copy(words) => self.copying = Some(words),
                 Effect::Plugin(effect) => plugins::does(self, now, effect),
+                Effect::Stops(command, what) => {
+                    crate::session::would_stop(self, now, command, what);
+                    redraw = true;
+                }
                 Effect::Reach(row) => self.reach = Some(row),
                 Effect::Keep(file, bytes) => acts::came(self, now, &file, bytes),
                 Effect::OpenHost => {
@@ -1012,6 +1022,9 @@ pub fn app(state: State) -> App<State> {
             }),
             ("replace", |s| {
                 fixture::act(s, true, |s, _| fixture::asks(s, Surface::Replace, &[2]));
+            }),
+            ("stops", |s| {
+                fixture::act(s, true, |s, _| fixture::stops(s));
             }),
             ("selection", |s| {
                 fixture::act(s, true, |s, _| {

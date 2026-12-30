@@ -718,8 +718,40 @@ fn a_conversation_passes_to_the_script_from_its_menu() {
             model: None,
             effort: None,
             script: Some(on),
+            stop: false,
         };
         assert_eq!(host.wrote().last(), Some(&set));
+    }
+}
+
+/// MOE-1475: what the agent left in the background is named before it stops, and only a yes stops it.
+#[test]
+fn what_runs_in_the_background_is_asked_about_before_the_tools_change() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(window(vec![host.named("a")]));
+    rt.click("session-s1");
+    run(&mut rt, 1.0);
+    let stops = |host: &TestHost| {
+        let of = |c: &Command| match c {
+            Command::SetSessionModel { stop, .. } => Some(*stop),
+            _ => None,
+        };
+        host.wrote().iter().filter_map(of).collect::<Vec<_>>()
+    };
+    for (key, sent) in [
+        ("stops-no", vec![false]),
+        ("stops-yes", vec![false, false, true]),
+    ] {
+        host.set(Scenario::Refuses);
+        rt.click("talk-more");
+        run(&mut rt, 0.5);
+        rt.click("talk-script");
+        run(&mut rt, 1.0);
+        assert_eq!(rt.state.surface, Some(Surface::Stops));
+        host.set(Scenario::Ready);
+        rt.click(key);
+        run(&mut rt, 1.0);
+        assert_eq!((rt.state.surface, stops(&host)), (None, sent));
     }
 }
 

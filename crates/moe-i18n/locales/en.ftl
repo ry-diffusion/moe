@@ -1506,7 +1506,7 @@ task-note-cancelled = { $name } cancelled after { $time }
 set-run-task = Tasks through run_task
 set-run-task-hint = Heavy or side-effecting commands (lint, build, test, typecheck, bundle, migrations, deploy) run in Moe's queues through run_task; running one directly in an agent's shell is refused. Off: the tool is gone, nothing is refused, queued tasks are cancelled and their logs removed. A project can opt out with enforce = false in .moe/tasks.toml.
 set-script-only = Claude with only the script
-set-script-only-hint = In new conversations, Claude works with a single tool, the script, and each file read, edit and command shows as a step. Bash and its other tools are gone, and connectors on the internet or of the claude.ai account do not work. A conversation that already exists changes in its own menu (⋯).
+set-script-only-hint = Claude works with a single tool, the script, and each file read, edit and command shows as a step. Bash and its other tools are gone, and connectors on the internet or of the claude.ai account do not work. A conversation that already exists passes to the script with its next message, and its own menu (⋯) changes only that one.
 
 # Settings → Machines (card #917): the computers that run tasks over SSH
 set-machines-page = Machines
@@ -1732,6 +1732,9 @@ ask-delete-lost = { $n ->
     [one] The whole conversation and its attachments are deleted for good, and the agent stops. It cannot be undone. To only take it off the list, archive it.
    *[other] The whole conversations and their attachments are deleted for good, and the agents stop. It cannot be undone. To only take them off the list, archive them.
     }
+ask-stops = Stop what runs in the background?
+ask-stops-lost = Claude left this running, and it stops when its tools change:
+ask-stops-yes = Stop and change
 ask-replace = Replace the orchestrator?
 ask-replace-lost = This project already has one: “{ $old }”. It stops and is archived, and “{ $new }” takes its place.
 ask-replace-yes = Replace
@@ -2013,6 +2016,7 @@ act-conversation-script = Use only the script
 act-conversation-script-help = Claude trades its own tools for the script, or goes back to them, and keeps its history. The next message reads the whole conversation again, once.
 script-from-here = From here on, Claude uses only the script
 script-until-here = From here on, Claude uses its own tools
+script-stopped = { $said }. Stopped: { $what }
 write-script-done = Claude's tools changed
 write-script-failed = Claude's tools were not changed
 write-script-doing = Change Claude's tools.
@@ -2098,6 +2102,7 @@ write-picture-copy-failed = The picture was not copied
 write-picture-copy-doing = Copy the picture.
 why-message-gone = That message is no longer in the conversation.
 why-turn-running = The agent is working. Wait for it to finish, or stop the turn.
+why-in-background = Claude left something running in the background, and it would stop with the change. Try again from the menu of the conversation.
 why-no-checkpoint = There is no saved copy of the files for this message. Nothing changed; you can still take only the conversation back.
 why-artifact-gone = That artifact no longer exists.
 why-artifact-kind = Only HTML pages and SVG drawings open in the browser.

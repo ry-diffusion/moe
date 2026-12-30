@@ -4,7 +4,8 @@
     "effort": "high",
     "model": "some-model",
     "script": true,
-    "session_id": "a1b2c3"
+    "session_id": "a1b2c3",
+    "stop": true
   },
   "id": "c-1",
   "type": "set_session_model",

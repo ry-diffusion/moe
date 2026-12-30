@@ -256,7 +256,7 @@ impl Host {
                 self.watcher_remove_of(&Owner::Session { key }, watch).map_err(|e| refuse(ErrorCode::NotFound, Reason::WatcherNotFound, e))?;
                 Ok(Reply::Ack)
             }
-            Command::SetSessionModel { session_id, agent, model, effort, script } => self.set_session_model(session_id, agent.as_deref(), model.as_ref(), effort.as_ref(), *script),
+            Command::SetSessionModel { session_id, agent, model, effort, script, stop } => self.set_session_model(session_id, agent.as_deref(), model.as_ref(), effort.as_ref(), *script, *stop),
             Command::SetPermMode { session_id, mode } => {
                 let sid = self.sid(session_id)?;
                 if !MODES.contains(&mode.as_str()) {
@@ -425,7 +425,7 @@ impl Host {
     }
 
     /// All of it is checked before anything changes.
-    fn set_session_model(&mut self, key: &str, to: Option<&str>, model: Option<&String>, effort: Option<&String>, script: Option<bool>) -> Answer {
+    fn set_session_model(&mut self, key: &str, to: Option<&str>, model: Option<&String>, effort: Option<&String>, script: Option<bool>, stop: bool) -> Answer {
         let sid = self.sid(key)?;
         let Some(s) = self.session(sid) else { return Err(refuse(ErrorCode::NotFound, Reason::SessionNotFound, "no such session")) };
         let to = to.map(agent).transpose()?.filter(|a| *a != s.agent);
@@ -446,13 +446,17 @@ impl Host {
                 return Err(refuse(ErrorCode::BadRequest, Reason::EffortNotFound, "the model does not take this effort"));
             }
         }
-        if script.is_some() {
+        if let Some(on) = script {
             if to.unwrap_or(s.agent) != AgentKind::Claude {
                 return Err(refuse(ErrorCode::BadRequest, Reason::EngineUnknown, "only Claude has the script"));
             }
-            // The agent stops to change its tools, and what it left running in the background would go with it.
-            if s.working() || s.idle_compacting || s.t.tasks_running() {
+            // The agent stops to change its tools.
+            if s.working() || s.idle_compacting {
                 return Err(refuse(ErrorCode::Conflict, Reason::TurnRunning, "the agent is working; wait for it to finish"));
+            }
+            let left = s.t.running_titles();
+            if !stop && !left.is_empty() && crate::script_only::of(&s.key, s.t.resume.is_none()) != on {
+                return Err(refuse(ErrorCode::Conflict, Reason::WorkInBackground, left.join("\n")));
             }
         }
         if let Some(a) = to {

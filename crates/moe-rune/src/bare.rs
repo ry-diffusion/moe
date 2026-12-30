@@ -135,6 +135,7 @@ impl Bare {
         self.0.update(|s, tx| match open {
             Some(Surface::Delete) => session::delete(s, tx),
             Some(Surface::Replace) => session::replace(s, tx),
+            Some(Surface::Stops) => session::stop_and_change(s, tx),
             Some(Surface::RemoveProject) => project::remove(s, tx.clock()),
             Some(Surface::EditProject) => project::save(s, tx.clock()),
             Some(Surface::NameGroup) => project::save_group(s, tx.clock()),

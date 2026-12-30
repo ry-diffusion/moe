@@ -41,6 +41,7 @@ impl Host {
             self.persist_pending();
             return;
         }
+        self.pass_to_script(sid);
         let designs_text = prompt_text_with_designs(&text, &images);
         let Some(built) = self.build_prompt(sid, text, images, files, system.as_deref(), designs_text) else { return };
         self.prompt_built(sid, built);

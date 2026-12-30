@@ -188,6 +188,26 @@ pub(super) fn questions(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f
         let back = s.at_row.clone().unwrap_or("talk-more".into());
         question(s, k, layer, window, ask, !these.is_empty(), back);
     }
+    let what = s.stops.as_ref().map_or("", |(_, what)| what);
+    let lines = what.lines().map(|l| format!("\n• {l}"));
+    let ask = Ask {
+        surface: Surface::Stops,
+        key: "stops",
+        title: i.t("ask-stops"),
+        lost: i.t("ask-stops-lost") + &lines.collect::<String>(),
+        yes: i.t("ask-stops-yes"),
+        act: session::stop_and_change,
+        danger: true,
+    };
+    question(
+        s,
+        k,
+        layer,
+        window,
+        ask,
+        s.stops.is_some(),
+        "talk-more".into(),
+    );
 }
 
 /// One of them, open while its surface is and there is what it is about. `back` has the focus again when it closes.

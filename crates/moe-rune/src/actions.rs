@@ -1532,6 +1532,7 @@ pub static ACTIONS: &[Action] = &[
                     model: None,
                     effort: None,
                     script: to,
+                    stop: false,
                 };
                 s.send(tx.clock(), Event::Write(set));
             }

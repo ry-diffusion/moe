@@ -407,19 +407,40 @@ impl Host {
         self.save(sid);
     }
 
-    /// Whether `script` is the only tool of this conversation of Claude (MOE-1472). Its idle agent stops, and the next message takes its
-    /// history up with the other tools.
+    /// A conversation of Claude from before the script passes to it with its next message, unless the person chose its tools or something
+    /// of its agent still runs (MOE-1479).
+    pub fn pass_to_script(&mut self, sid: u64) {
+        let passes = self.session(sid).is_some_and(|s| {
+            let rests = !s.working() && !s.idle_compacting && !s.t.tasks_running();
+            rests && s.agent == AgentKind::Claude && s.t.resume.is_some() && crate::script_only::enabled() && crate::script_only::kept(&s.key).is_none()
+        });
+        if passes {
+            self.set_session_script(sid, true);
+        }
+    }
+
+    /// Whether `script` is the only tool of this conversation of Claude (MOE-1472). Its idle agent stops, with what it left in the
+    /// background, and the next message takes its history up with the other tools.
     pub fn set_session_script(&mut self, sid: u64, on: bool) {
-        let said = self.i18n.t(if on { "script-from-here" } else { "script-until-here" });
+        let left = self.session(sid).map_or_default(|s| s.t.running_titles().join(", "));
+        let mut said = self.i18n.t(if on { "script-from-here" } else { "script-until-here" });
+        if !left.is_empty() {
+            said = self.i18n.ta("script-stopped", &[("said", said.into()), ("what", left.clone().into())]);
+        }
         let Some(s) = self.session_mut(sid) else { return };
         if crate::script_only::of(&s.key, s.t.resume.is_none()) == on {
             return;
         }
-        tracing::info!(sid, on, "the tools of a conversation change");
+        tracing::info!(sid, on, stops = !left.is_empty(), "the tools of a conversation change");
         crate::script_only::keep(&s.key, on);
         if !s.unstarted() {
             s.t.items.push(moe_core::Item::Chapter { title: said });
         }
+        if !left.is_empty() {
+            let before = s.preamble.take().map_or_default(|p| p + "\n\n");
+            s.preamble = Some(format!("{before}[Moe] The user changed your tools, and what you had running in the background stopped with it: {left}. No notice of it will come; start it again if it is still needed."));
+        }
+        s.t.agent_exited();
         self.halt_session(sid);
     }
 }

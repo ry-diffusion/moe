@@ -301,9 +301,30 @@ fn a_question_is_answered_by_the_person() {
 #[test]
 fn many_reads_are_not_many_steps() {
     let t = trial("bypassPermissions", "allow");
-    t.says("for (let i = 0; i < 60; i++) await file('src/a.rs').text()");
+    for i in 0..60 {
+        std::fs::write(t.dir.join(format!("{i}.txt")), "oi").unwrap();
+    }
+    t.says("for (let i = 0; i < 60; i++) await file(i + '.txt').text()");
     let steps = t.steps();
     assert_eq!((steps.len(), steps[40].0.as_str()), (41, "Read 20 more files"));
+}
+
+/// MOE-1481: a step of reading has what was read, and the same file read again is the same step until something else happens.
+#[test]
+fn a_read_shows_its_text_and_the_same_one_again_is_the_same_step() {
+    let t = trial("bypassPermissions", "allow");
+    std::fs::write(t.dir.join("log.txt"), "linha ç\n".repeat(2000)).unwrap();
+    t.says(
+        "for (let i = 0; i < 50; i++) { await file('src/a.rs').text(); await file('log.txt').text() }
+         await edit('src/a.rs', 'um()', 'one()', {all: true});
+         await file('src/a.rs').text()",
+    );
+    let titles: Vec<String> = t.steps().into_iter().map(|s| s.0).collect();
+    assert_eq!(titles, ["Read src/a.rs", "Read log.txt", "Edit src/a.rs", "Read src/a.rs"]);
+    let told = t.told.lock().unwrap();
+    let shown: Vec<&str> = told.iter().filter_map(|u| u["content"][0]["content"]["text"].as_str()).collect();
+    assert_eq!((shown[0], shown[shown.len() - 1]), ("fn um() {}\nfn dois() { um() }\n", "fn one() {}\nfn dois() { one() }\n"));
+    assert!(shown[1].starts_with("linha ç\nlinha ç\n") && shown[1].ends_with("linha ç\n… +1000"), "{}", &shown[1][shown[1].len() - 40..]);
 }
 
 #[test]
@@ -325,7 +346,7 @@ while read -r line; do
     *'"tools/list"'*) r='{"tools":[{"name":"lista","description":"Lista tudo","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}}},{"name":"falha"},{"name":"run_task"}]}' ;;
     *cancel*) echo x > "$1/cancelado"; r='{"content":[{"type":"text","text":"ok"}]}' ;;
     *'"falha"'*) r='{"content":[{"type":"text","text":"deu errado"}],"isError":true}' ;;
-    *'"run_task"'*) printf '$ x\n# cwd: y\n# run_task abc `build` (z)\num\n' > "$log"; (sleep 0.5; printf 'dois\n\n# exit 2\n' >> "$log") & r='{"content":[{"type":"text","text":"run_task abc `build` accepted\nlog: '"$log"'"}]}' ;;
+    *'"run_task"'*) echo "$line" >> "$1/pedidos"; printf '$ x\n# cwd: y\n# run_task abc `build` (z)\num\n' > "$log"; (sleep 0.5; printf 'dois\n\n# exit 2\n' >> "$log") & r='{"content":[{"type":"text","text":"run_task abc `build` accepted\nlog: '"$log"'"}]}' ;;
     *'"tools/call"'*) r='{"content":[{"type":"text","text":"{\"a\":[1,2]}"}]}' ;;
     *) continue ;;
   esac
@@ -344,9 +365,11 @@ fn the_tools_of_moe_are_functions_and_a_task_is_followed_to_its_end() {
     assert_eq!(t.says("(await moe.lista({q: 'x'})).a[1]"), "2");
     assert!(t.fails("await moe.falha()").contains("deu errado"));
     assert!(t.says("help('moe.lista')").contains("Lista tudo"));
-    assert_eq!(t.says("const r = await moe.run('build', '-p x').nothrow(); [r.exitCode, r.output]"), r#"[2,"um\ndois\n"]"#);
+    assert_eq!(t.says("const r = await moe.run('build', '-p x', {on: 'outra'}).nothrow(); [r.exitCode, r.output]"), r#"[2,"um\ndois\n"]"#);
     assert_eq!(t.says("for await (const l of moe.run('build')) { if (l === 'um') break } await sleep(300); 'parou'"), "parou");
     assert!(logs.join("cancelado").exists(), "leaving the loop cancels the run");
+    let asked: Vec<bool> = std::fs::read_to_string(logs.join("pedidos")).unwrap().lines().map(|l| l.contains(r#""on":"outra""#)).collect();
+    assert_eq!(asked, [true, false], "the machine is asked for only when the script names one");
     let titles: Vec<String> = t.steps().into_iter().map(|s| s.0).collect();
     assert_eq!(titles[..3], ["moe: lista", "moe: falha", "moe: run task"], "as the tools alone");
     assert!(instructions(&t.world).ends_with("Fala do servidor."));

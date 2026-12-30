@@ -456,7 +456,7 @@ fn talk_control(session: &str) -> Vec<Command> {
         Command::CancelTask { session_id: id(), task: "none".into() },
         Command::CancelWatch { session_id: id(), watch: "none".into() },
         Command::ActOnQueued { session_id: id(), message: 1, action: moe_proto::QueuedAction::Remove },
-        Command::SetSessionModel { session_id: id(), agent: None, model: Some("opus".into()), effort: None, script: Some(true) },
+        Command::SetSessionModel { session_id: id(), agent: None, model: Some("opus".into()), effort: None, script: Some(true), stop: false },
         Command::SetPermMode { session_id: id(), mode: "plan".into() },
         Command::ClearSession { session_id: id() },
         Command::SendSuggestion { session_id: id(), index: 0 },

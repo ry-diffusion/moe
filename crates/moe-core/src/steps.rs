@@ -234,6 +234,12 @@ pub struct StepLabel {
     pub what: String,
 }
 
+/// A file from outside of the session's folder, by its folder and its name: a row cuts the end of a long path, which is what tells it apart.
+fn by_its_end(path: &str) -> String {
+    let parts: Vec<&str> = path.split('/').collect();
+    if path.starts_with('/') && parts.len() > 4 { format!("…/{}", parts[parts.len() - 2..].join("/")) } else { path.to_string() }
+}
+
 /// [`StepLabel`] of `t`; `base` is the session's folder, which is taken out of the paths.
 pub fn step_label(i: &I18n, t: &Tool, base: &str) -> StepLabel {
     let text = tool_text(i, t, base);
@@ -242,7 +248,8 @@ pub fn step_label(i: &I18n, t: &Tool, base: &str) -> StepLabel {
         _ if t.server.is_some() => text,
         _ if let Some(d) = agent => one_line(d),
         // "Read a.rs", "Grep x", "Fetch url", "Search q": the first word is the old verb; the subject is what is left.
-        "read" | "edit" | "search" | "fetch" => text.split_once(' ').map_or(text.as_str(), |(_, r)| r).to_string(),
+        "read" | "edit" => by_its_end(text.split_once(' ').map_or(text.as_str(), |(_, r)| r)),
+        "search" | "fetch" => text.split_once(' ').map_or(text.as_str(), |(_, r)| r).to_string(),
         _ => text,
     };
     StepLabel { verb: verb_key(t).map(|v| i.t(&verb_id(v, t.status))), what }
@@ -279,6 +286,14 @@ pub fn changed_lines(d: &Diff) -> (Vec<&str>, Vec<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_path_from_outside_is_told_by_its_end() {
+        assert_eq!(by_its_end("/var/folders/y8/T/tasks/moe-1/ab12-nextest.txt"), "…/moe-1/ab12-nextest.txt");
+        for same in ["/tmp/a.txt", "crates/moe-core/src/transcript/tools.rs", "a.rs (1-40)"] {
+            assert_eq!(by_its_end(same), same);
+        }
+    }
 
     #[test]
     fn a_step_is_for_what_the_agent_said_and_never_for_the_command_itself() {

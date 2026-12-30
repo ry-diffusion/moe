@@ -189,6 +189,7 @@ fn scenario() {
         model: model.clone(),
         effort: None,
         script: None,
+        stop: false,
     }));
     p.taken("a mode and a model");
     let key = one.clone();

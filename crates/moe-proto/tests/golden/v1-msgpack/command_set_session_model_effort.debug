@@ -13,5 +13,6 @@ CommandFrame {
             "high",
         ),
         script: None,
+        stop: false,
     },
 }
