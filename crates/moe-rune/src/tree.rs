@@ -69,6 +69,7 @@ impl Tool {
         Tool::Pane(Pane::Changes),
         Tool::Pane(Pane::Tasks),
         Tool::Shelf(Shelf::Source),
+        Tool::Shelf(Shelf::Symbols),
         Tool::Shelf(Shelf::Trees),
         Tool::Pane(Pane::Terminal),
     ];

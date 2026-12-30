@@ -45,26 +45,37 @@ pub(super) fn page(
         words(name, k.c.text_base),
     ];
     if let Some(path) = &s.files.path {
+        let open = match shelf {
+            Shelf::Symbols => super::symbols::title(s, path),
+            _ => files::title(path),
+        };
         said.push(words("/".into(), k.c.text_faint));
-        said.push(words(files::title(path), k.c.text_base).shrink());
+        said.push(words(open, k.c.text_base).shrink());
     }
     let shut = i.t("act-close");
     let close = IconButton::new(&icons::X)
         .label(shut.clone())
-        .on_press(|s: &mut State| _ = files::leave(s));
+        .on_press(|s: &mut State| {
+            // It closes what is open, however the person came to it: the way back is another button.
+            s.files.from = None;
+            files::leave(s);
+        });
     let close = quiet_icon(k, "files-close", close).help(shut);
     let close = (width(k) != Width::Compact).then_some(close);
     let bar = bar_of(s, k, layer, said, close.into_iter().collect());
-    if matches!(shelf, Shelf::Trees | Shelf::Servers) {
-        let read = Read::Trees(of.into());
-        let words = ("trees-failed", "files-wait");
-        let all = if shelf == Shelf::Servers {
-            servers(s, k, of)
-        } else {
-            of_read(s, k, Some(&s.model.sheets.trees), words, read, |all| {
-                trees(s, k, of, &all.worktrees)
-            })
-        };
+    let alone = match shelf {
+        Shelf::Servers => Some(servers(s, k, of)),
+        Shelf::Trees => {
+            let read = Read::Trees(of.into());
+            let words = ("trees-failed", "files-wait");
+            let asked = Some(&s.model.sheets.trees);
+            let draw = |all: &moe_proto::Worktrees| trees(s, k, of, &all.worktrees);
+            Some(of_read(s, k, asked, words, read, draw))
+        }
+        Shelf::Symbols => super::symbols::before(s, k, of),
+        _ => None,
+    };
+    if let Some(all) = alone {
         let column = col().w_full().max_w(TALK_W).child(all);
         let page = col()
             .w_full()
@@ -77,11 +88,16 @@ pub(super) fn page(
         let page = page.key("trees").grow(1.0).min_h(0.0);
         return framed(s, k, "files", bar, page.scroll(ScrollSpec::default()));
     }
+    let names = shelf == Shelf::Symbols;
     let asked = Some(&s.model.sheets.files);
     let read = Read::Files(of.into());
-    let list = of_read(s, k, asked, ("files-failed", "files-wait"), read, |all| {
-        list(s, k, shelf, all)
-    });
+    let list = if names {
+        super::symbols::list(s, k, of)
+    } else {
+        of_read(s, k, asked, ("files-failed", "files-wait"), read, |all| {
+            list(s, k, shelf, all)
+        })
+    };
     let scrolls = |key: &str, e: El| {
         let e = e.key(key.to_string()).h_full().min_h(0.0);
         e.scroll(ScrollSpec::default())
@@ -96,9 +112,14 @@ pub(super) fn page(
             .pb(SP_2)
             .child(list),
     );
-    let file = s.files.path.as_deref().map(|path| file(s, k, of, path));
+    let file = s.files.path.as_deref().map(|path| match names {
+        true => super::symbols::symbol(s, k, of, path),
+        false => file(s, k, of, path),
+    });
     let file = file.map(|e| {
-        let column = col().w_full().max_w(TALK_W).child(e);
+        let back = super::symbols::back(s, k);
+        let column = col().w_full().max_w(TALK_W).gap(SP_2);
+        let column = column.children(back).child(e);
         let page = col().grow(1.0).shrink().min_w(0.0).px(SP_5);
         let page = page.pt(bar_h(k) + SP_2).scroll_margin(bar_h(k)).pb(SP_4);
         scrolls("files-file", page.items_center().child(column))
@@ -107,6 +128,10 @@ pub(super) fn page(
         (true, file) => {
             let list = list.w(ISSUE_SIDE);
             let none = || {
+                if names {
+                    let pick = super::symbols::nothing(s, k);
+                    return col().grow(1.0).h_full().justify_center().child(pick);
+                }
                 let all = asked.and_then(|f| f.load.shown());
                 let there = all.is_none_or(|all| {
                     let mut all = all.files.iter();

@@ -54,6 +54,11 @@ const TILE: f32 = 80.0;
 const TILES: usize = 10;
 const TRACK_H: f32 = SP_3;
 
+/// How much of it is done, for [`progress`].
+pub fn share(done: u64, of: u64) -> f32 {
+    (done as f64 / of.max(1) as f64) as f32
+}
+
 /// `None` is "how much is unknown". The bar waves while it goes on and is straight when it is done, or always with Reduce Motion.
 pub fn progress(k: &Kit, label: &str, value: Option<f32>) -> El {
     let done = value.is_some_and(|v| v >= 1.0);

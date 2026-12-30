@@ -2,7 +2,7 @@
 //! downstream callers across the repository, and flags high-risk mutations (schemas, auth,
 //! new dependencies, env/config edits, or weakened test assertions).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -31,6 +31,42 @@ pub struct ImpactNode {
     pub symbols: Vec<String>,
     pub callers: Vec<String>,
     pub risks: Vec<RiskFlag>,
+    /// What was changed in it and who uses each, when the project has a map of its symbols. Then `callers` has only their files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub touched: Vec<Touched>,
+}
+
+/// A symbol that was changed.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Touched {
+    /// Its name in the map.
+    pub id: String,
+    /// With what it is of: `Host::send_queued`.
+    pub name: String,
+    /// The ones that were changed too are not here. For sure first, then the tests, then the ones that may be of something else.
+    pub users: Vec<User>,
+    /// How many more there are than `users` has.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub more: u32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if signature
+fn is_none(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Who uses a symbol.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct User {
+    pub name: String,
+    pub path: String,
+    /// From 1: where it uses it.
+    pub line: u32,
+    /// Only the name is the same: it may be of something else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -39,6 +75,9 @@ pub struct BlastReport {
     pub total_callers: usize,
     pub risk_level: RiskLevel,
     pub summary_flags: Vec<RiskFlag>,
+    /// Who uses what comes from the map of the symbols, not from words that are the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mapped: bool,
 }
 
 impl BlastReport {
@@ -56,6 +95,12 @@ impl BlastReport {
                 format!("called by: {}", n.callers.join(", "))
             };
             lines.push(format!("- {}{} (+{}/-{}) -> {callers}", n.path, syms, n.added, n.removed));
+            for t in n.touched.iter().filter(|t| !t.users.is_empty()).take(12) {
+                let users: Vec<_> = t.users.iter().take(12).map(|u| format!("{} ({}:{}){}", u.name, u.path, u.line, if u.maybe { ", maybe" } else { "" })).collect();
+                let more = t.more as usize + t.users.len() - users.len();
+                let more = if more == 0 { String::new() } else { format!("; {more} more") };
+                lines.push(format!("  - `{}` is used by {}{more}", t.name, users.join("; ")));
+            }
         }
         lines.push("Verify every caller handles updated behavior/types cleanly and no risk flags introduce regressions.".into());
         lines.join("\n")
@@ -281,8 +326,9 @@ pub fn find_callers<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
             continue;
         }
         let Ok(content) = std::fs::read_to_string(&full_path) else { continue };
+        let words: HashSet<&str> = content.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
         for (changed_path, needles) in &needles_by_changed {
-            if needles.iter().any(|needle| content.contains(needle.as_str())) {
+            if needles.iter().any(|needle| words.contains(needle.as_str())) {
                 let entry = callers.entry(changed_path.clone()).or_default();
                 if entry.len() < 12 && !entry.contains(&rel) {
                     entry.push(rel.clone());
@@ -295,10 +341,89 @@ pub fn find_callers<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
 
 /// Runs full blast-radius analysis combining diff symbols, external callers, and risk flags.
 pub fn analyze_blast_radius(repo_dir: &Path, files: &[(String, u64, u64)], unified_diff: &str) -> BlastReport {
-    let sections = split_diff_sections(unified_diff);
     let symbols_by_file = extract_diff_symbols(unified_diff);
     let changed_set: HashSet<String> = files.iter().map(|(f, _, _)| f.replace('\\', "/")).collect();
     let callers_by_file = find_callers(repo_dir, &changed_set, &symbols_by_file, 1500);
+    report(files, unified_diff, &symbols_by_file, &callers_by_file, None)
+}
+
+/// The same, with who uses what as the map of the symbols has it, by the file that was changed.
+pub fn mapped_blast_radius(files: &[(String, u64, u64)], unified_diff: &str, touched: HashMap<String, Vec<Touched>>) -> BlastReport {
+    let symbols = touched.iter().map(|(f, all)| (f.clone(), all.iter().map(|t| t.name.clone()).collect())).collect();
+    let callers = touched.iter().map(|(f, all)| {
+        // A test that breaks says so by itself.
+        let mut of: Vec<String> = all.iter().flat_map(|t| &t.users).filter(|u| !u.maybe && !u.test && u.path != *f).map(|u| u.path.clone()).collect();
+        of.sort_unstable();
+        of.dedup();
+        (f.clone(), of)
+    });
+    let callers = callers.collect();
+    report(files, unified_diff, &symbols, &callers, Some(touched))
+}
+
+/// What a diff changes of a file, as it is on one side of it. Lines are from 1.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Side {
+    lines: Vec<u32>,
+    /// Between this line and the one before it something is only on the other side.
+    gaps: Vec<u32>,
+}
+
+impl Side {
+    /// Which of these, each from its first line to its last, were changed: of the ones that have a line inside, the smallest. What comes
+    /// right before one of them or after it is not of it.
+    pub fn innermost(&self, spans: &[(u32, u32)]) -> BTreeSet<usize> {
+        let of = |line: u32, inside: u32| {
+            let all = spans.iter().enumerate().filter(|(_, (start, end))| (start + inside..=*end).contains(&line));
+            all.min_by_key(|(_, (start, end))| end - start).map(|(n, _)| n)
+        };
+        self.lines.iter().filter_map(|l| of(*l, 0)).chain(self.gaps.iter().filter_map(|g| of(*g, 1))).collect()
+    }
+}
+
+/// What a diff changes, by file: before it and after it.
+pub fn changed_lines(unified_diff: &str) -> HashMap<String, [Side; 2]> {
+    let of = |section: &str| {
+        let mut sides = [Side::default(), Side::default()];
+        // The next line of each side, once a piece of it began.
+        let mut at: Option<[u32; 2]> = None;
+        for l in section.lines() {
+            if let Some((was, is)) = l.strip_prefix("@@ -").and_then(|l| l.split_once(" +")) {
+                let start = |s: &str| s.split([',', ' ']).next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                at = Some([start(was), start(is)]);
+                continue;
+            }
+            let Some(at) = &mut at else { continue };
+            let has = match l.as_bytes().first() {
+                Some(b'-') => [true, false],
+                Some(b'+') => [false, true],
+                Some(b' ') => [true, true],
+                _ => continue,
+            };
+            for n in 0..2 {
+                match has {
+                    [true, true] => {}
+                    _ if has[n] => sides[n].lines.push(at[n]),
+                    _ => sides[n].gaps.push(at[n]),
+                }
+            }
+            (at[0], at[1]) = (at[0] + u32::from(has[0]), at[1] + u32::from(has[1]));
+        }
+        sides
+    };
+    split_diff_sections(unified_diff).into_iter().map(|(path, section)| (path, of(&section))).collect()
+}
+
+fn report(
+    files: &[(String, u64, u64)],
+    unified_diff: &str,
+    symbols_by_file: &HashMap<String, Vec<String>>,
+    callers_by_file: &HashMap<String, Vec<String>>,
+    touched: Option<HashMap<String, Vec<Touched>>>,
+) -> BlastReport {
+    let sections = split_diff_sections(unified_diff);
+    let mapped = touched.is_some();
+    let mut touched = touched.unwrap_or_default();
 
     let mut summary_flags = Vec::new();
     let mut nodes = Vec::with_capacity(files.len());
@@ -318,7 +443,8 @@ pub fn analyze_blast_radius(repo_dir: &Path, files: &[(String, u64, u64)], unifi
                 summary_flags.push(rf);
             }
         }
-        nodes.push(ImpactNode { path: norm, added: *added, removed: *removed, symbols, callers, risks });
+        let touched = touched.remove(&norm).unwrap_or_default();
+        nodes.push(ImpactNode { path: norm, added: *added, removed: *removed, symbols, callers, risks, touched });
     }
     summary_flags.sort();
     // Put highest-impact nodes (most callers / risks / churn) first.
@@ -339,7 +465,7 @@ pub fn analyze_blast_radius(repo_dir: &Path, files: &[(String, u64, u64)], unifi
         RiskLevel::Low
     };
 
-    BlastReport { nodes, total_callers, risk_level, summary_flags }
+    BlastReport { nodes, total_callers, risk_level, summary_flags, mapped }
 }
 
 #[cfg(test)]
@@ -376,6 +502,57 @@ diff --git a/migrations/001.sql b/migrations/001.sql
 
         let sql_flags = detect_risk_flags("migrations/001.sql", "CREATE TABLE tokens(id INT);");
         assert!(sql_flags.contains(&RiskFlag::MigrationOrSchema));
+    }
+
+    #[test]
+    fn a_change_is_of_what_it_is_inside_of() {
+        let diff = "\
+diff --git a/src/a.rs b/src/a.rs
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,6 +1,9 @@
+ fn one() {
+-    1
++    2
+ }
++fn new() {
++    0
++}
+ fn two() {
+     2
+ }
+@@ -20,3 +23,2 @@ fn far() {
+     a();
+-    b();
+ }
+";
+        let [was, is] = &changed_lines(diff)["src/a.rs"];
+        // `one`, `two`, which only has a new neighbour, `far`, and what holds them all.
+        assert_eq!(was.innermost(&[(1, 3), (4, 6), (19, 22), (1, 40)]), BTreeSet::from([0, 2, 3]));
+        assert_eq!(is.innermost(&[(1, 3), (4, 6), (7, 9), (22, 24)]), BTreeSet::from([0, 1, 3]));
+    }
+
+    #[test]
+    fn the_map_says_who_uses_what_was_changed_and_a_test_is_no_risk() {
+        let user = |path: &str, maybe, test| User { name: "x".into(), path: path.into(), line: 3, maybe, test };
+        let users = vec![user("src/b.rs", false, false), user("src/b.rs", false, false), user("src/c.rs", true, false), user("tests/d.rs", false, true), user("src/a.rs", false, false)];
+        let touched = HashMap::from([("src/a.rs".to_string(), vec![Touched { id: "1".into(), name: "A::go".into(), users, more: 2 }])]);
+        let r = mapped_blast_radius(&[("src/a.rs".to_string(), 1, 1)], "", touched);
+        assert_eq!((r.mapped, r.total_callers, r.risk_level), (true, 1, RiskLevel::Low));
+        assert_eq!((r.nodes[0].symbols.as_slice(), r.nodes[0].callers.as_slice()), (&["A::go".to_string()][..], &["src/b.rs".to_string()][..]));
+        let told = r.audit_prompt();
+        assert!(told.contains("`A::go` is used by x (src/b.rs:3); ") && told.contains("x (src/c.rs:3), maybe; ") && told.ends_with("regressions.") && told.contains("; 2 more\n"), "{told}");
+    }
+
+    #[test]
+    fn a_name_inside_of_another_word_is_no_use_of_it() {
+        let dir = moe_tmp::TempPath::new("moe-blast-word", "");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.rs"), "fn fold() {}\n").unwrap();
+        std::fs::write(dir.join("b.rs"), "fn b() { fold() }\n").unwrap();
+        std::fs::write(dir.join("c.rs"), "fn c() { folder(); unfold() }\n").unwrap();
+        let diff = "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n+fn fold() {}\n";
+        assert_eq!(analyze_blast_radius(&dir, &[("a.rs".to_string(), 1, 1)], diff).nodes[0].callers, ["b.rs"]);
     }
 
     #[test]

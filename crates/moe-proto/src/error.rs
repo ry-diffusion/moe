@@ -240,6 +240,8 @@ pub enum Reason {
     PermissionNotFound,
     /// Not one of the files the list gives.
     FileNotListed,
+    /// The map of the project has no such symbol now, or there is no map.
+    SymbolGone,
     /// Somebody changed the file after it was opened.
     FileChanged,
     /// The file is too big to edit here.

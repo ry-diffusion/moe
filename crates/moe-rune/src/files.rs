@@ -1,7 +1,8 @@
 //! The files of a project on its pages: the documents by what they are, the skills and the source. Each is a shelf: a folder of the project
 //! that is walked, with one file open beside it. What they look like is in `view/files.rs`.
 
-use rune::TextEdit;
+use moe_proto::SymbolKind;
+use rune::{TextEdit, Tx};
 
 use crate::app::State;
 use crate::model::{Event, Read};
@@ -14,6 +15,8 @@ pub enum Shelf {
     Logbook,
     Machines,
     Source,
+    /// The names in its source, and who uses each. The file that is open is one of them, by its id in the map.
+    Symbols,
     Skills,
     /// The copies of the project, and who works in each.
     Trees,
@@ -38,6 +41,7 @@ impl Shelf {
             Shelf::Logbook => "logbook",
             Shelf::Machines => "state-machines",
             Shelf::Source => "source",
+            Shelf::Symbols => "symbols",
             Shelf::Skills => "skills",
             Shelf::Trees => "worktrees",
             Shelf::Servers => "mcp",
@@ -46,7 +50,13 @@ impl Shelf {
 
     /// The one with this slug.
     pub fn of(slug: &str) -> Option<Self> {
-        let others = [Shelf::Source, Shelf::Skills, Shelf::Trees, Shelf::Servers];
+        let others = [
+            Shelf::Source,
+            Shelf::Symbols,
+            Shelf::Skills,
+            Shelf::Trees,
+            Shelf::Servers,
+        ];
         let mut all = Shelf::DOCS.iter().copied().chain(others);
         all.find(|s| s.slug() == slug)
     }
@@ -59,7 +69,7 @@ impl Shelf {
             Shelf::Plans => "docs/plans/",
             Shelf::Logbook => "docs/logbook/",
             Shelf::Machines => "docs/state-machines/",
-            Shelf::Source | Shelf::Trees | Shelf::Servers => "",
+            Shelf::Source | Shelf::Symbols | Shelf::Trees | Shelf::Servers => "",
             Shelf::Skills => ".moe/skills/",
         }
     }
@@ -81,6 +91,19 @@ pub struct Files {
     /// The line of it that was looked for, from 1: it is drawn from a little before it.
     pub line: Option<usize>,
     pub query: TextEdit,
+    /// Of the symbols, only the ones of this kind.
+    pub kind: Option<SymbolKind>,
+    /// All of who uses it is shown, and not only the first of them.
+    pub whole: bool,
+    /// What was here when something on it was followed: from one symbol to another, or to its source.
+    pub from: Option<Box<Files>>,
+}
+
+impl Files {
+    /// How many times [`leave`] goes back to what was here before.
+    pub(crate) fn followed(&self) -> usize {
+        std::iter::successors(self.from.as_deref(), |f| f.from.as_deref()).count()
+    }
 }
 
 /// One line of a folder.
@@ -165,9 +188,19 @@ pub(crate) fn open(s: &mut State, now: f64, shelf: Shelf) {
             Some(talk) => Read::Digest(talk.session_id.clone()),
             None => return,
         },
+        Shelf::Symbols => Read::CodeMap(project, String::new(), None),
         _ => Read::Files(project),
     };
     s.send(now, Event::Again(read));
+}
+
+/// The same, from a conversation: its project is the one on the screen from then on.
+pub(crate) fn open_here(s: &mut State, now: f64, shelf: Shelf) {
+    let of = s.model.project_here();
+    if of.is_some() && s.model.focused() != of.as_deref() {
+        s.send(now, Event::Focus(of));
+    }
+    open(s, now, shelf);
 }
 
 /// The conversation of the project where something happened last: what its agent says of the servers is the newest there is.
@@ -186,12 +219,53 @@ pub(crate) fn enter(s: &mut State, folder: String) {
 pub(crate) fn read(s: &mut State, now: f64, path: String) {
     if let Some(project) = s.model.focused().map(String::from) {
         (s.files.path, s.files.line) = (Some(path.clone()), None);
-        s.send(now, Event::Again(Read::Source(project, path)));
+        (s.files.from, s.files.whole) = (None, false);
+        let read = match s.files.shelf {
+            Some(Shelf::Symbols) => Read::Symbol(project, path),
+            _ => Read::Source(project, path),
+        };
+        s.send(now, Event::Again(read));
     }
 }
 
-/// The file closes, or the shelf when none is open. Whether there was one.
+/// Goes from the symbol that is open to another one, and [`leave`] comes back.
+pub(crate) fn follow(s: &mut State, now: f64, id: String) {
+    let from = std::mem::take(&mut s.files);
+    s.files = Files {
+        shelf: from.shelf,
+        query: from.query.clone(),
+        kind: from.kind,
+        ..Files::default()
+    };
+    read(s, now, id);
+    s.files.from = Some(Box::new(from));
+}
+
+/// Shows this line of the source, and [`leave`] comes back.
+pub(crate) fn source(s: &mut State, now: f64, path: String, line: u32) {
+    let from = std::mem::take(&mut s.files);
+    open_here(s, now, Shelf::Source);
+    read(s, now, path);
+    s.files.line = usize::try_from(line).ok();
+    s.files.from = from.shelf.is_some().then(|| Box::new(from));
+}
+
+/// Other words or another kind are looked for in the map.
+pub(crate) fn look(s: &mut State, tx: &mut Tx) {
+    let words = s.files.query.text.trim().to_string();
+    s.send(tx.clock(), Event::LookInMap(words, s.files.kind));
+}
+
+/// Back to what was here before; or else the file closes, or the shelf when none is open. Whether there was one.
 pub(crate) fn leave(s: &mut State) -> bool {
+    if let Some(mut from) = s.files.from.take() {
+        // The list beside it is the one that is there now.
+        if from.shelf == s.files.shelf {
+            (from.query, from.kind) = (std::mem::take(&mut s.files.query), s.files.kind);
+        }
+        s.files = *from;
+        return true;
+    }
     s.files.path.take().is_some() || s.files.shelf.take().is_some()
 }
 

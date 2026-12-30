@@ -47,6 +47,7 @@ mod settings;
 mod sheets;
 mod sidebar;
 mod slow_io;
+mod symbols;
 mod talk;
 mod team;
 mod views;
@@ -533,6 +534,7 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::FileChanged) => s.i18n.t("why-file-changed"),
         Some(Reason::FileTooLarge) => s.i18n.t("why-file-large"),
         Some(Reason::FileNotListed) => s.i18n.t("why-file-gone"),
+        Some(Reason::SymbolGone) => s.i18n.t("why-symbol-gone"),
         Some(Reason::FileUnreadable) => s.i18n.t("why-file-unreadable"),
         Some(Reason::PermissionNotFound) => s.i18n.t("why-permission-gone"),
         Some(Reason::ValueInvalid) => s.i18n.t("why-value"),
@@ -655,6 +657,8 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Trees(_)
         | Read::Source(..)
         | Read::Symbols(..)
+        | Read::CodeMap(..)
+        | Read::Symbol(..)
         | Read::Rules(_)
         | Read::Machines
         | Read::Engines

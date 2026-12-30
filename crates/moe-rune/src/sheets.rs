@@ -2,12 +2,13 @@
 //! the tab of the decisions; and the move of all the sessions of a project to another engine. What was read for them, what is typed, and the
 //! commands. What they look like is in `view/sheets.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use moe_proto::{
-    BoardSettings, Command, CouncilDecisionView, CouncilDecisions, CouncilPick, Engine, Engines,
-    MachineWorkers, MachineWorkersList, Markdown, MigrateScope, ProjectFiles, ProjectRules, Reply,
-    SettingsValues, TeamPick, WatcherView, Watchers, Worktrees,
+    BoardSettings, CodeMap, Command, CouncilDecisionView, CouncilDecisions, CouncilPick, Engine,
+    Engines, MachineWorkers, MachineWorkersList, MapState, Markdown, MigrateScope, ProjectFiles,
+    ProjectRules, Reply, SettingsValues, SymbolKind, SymbolUses, TeamPick, WatcherView, Watchers,
+    Worktrees,
 };
 use rune::TextEdit;
 use rune::machine::Attempt;
@@ -25,6 +26,8 @@ pub const TEAM: [&str; 3] = ["orchestrator", "worker", "reviewer"];
 pub const COUNCIL: [&str; 3] = moe_core::council::ROLES;
 /// What ends the wait for a pull request.
 pub const TRIGGERS: [&str; 4] = ["checks_finished", "checks_failed", "review", "closed"];
+/// How long after an answer the map is asked for again, while it is being made.
+const MAP_AFTER: f64 = 1.0;
 /// The most workers of a project (`moe_host`).
 pub const PROJECT_MAX: u32 = 10;
 
@@ -37,6 +40,13 @@ pub struct Sheets {
     pub rules: Fetch<String>,
     pub files: Fetch<ProjectFiles>,
     pub trees: Fetch<Worktrees>,
+    /// The map of the symbols, with what was looked for in it.
+    pub map: Fetch<CodeMap>,
+    looked: (String, Option<SymbolKind>),
+    /// When it is asked for again: other words were typed, or it is still being made.
+    pub(crate) map_at: Option<f64>,
+    /// The symbols that were opened, by their ids: going back shows what was there.
+    pub symbols: HashMap<String, Fetch<SymbolUses>>,
     pub file: Option<(String, Fetch<String>)>,
     /// These two are of the Host, whatever the project.
     pub machines: Fetch<Vec<MachineWorkers>>,
@@ -80,6 +90,16 @@ impl Sheets {
             Read::Files(p) => {
                 self.about(p);
                 self.files.begin(attempt, now, quiet);
+            }
+            Read::CodeMap(p, words, kind) => {
+                self.about(p);
+                (self.looked, self.map_at) = ((words.clone(), *kind), None);
+                self.map.begin(attempt, now, quiet);
+            }
+            Read::Symbol(p, id) => {
+                self.about(p);
+                let one = self.symbols.entry(id.clone()).or_default();
+                one.begin(attempt, now, quiet);
             }
             Read::Source(p, path) => {
                 self.about(p);
@@ -129,6 +149,15 @@ impl Sheets {
                 let all = answer.and_then(decode::<Worktrees>);
                 self.trees.load.finish(attempt, all)
             }
+            Read::CodeMap(..) => {
+                let map = answer.and_then(decode::<CodeMap>);
+                self.map.load.finish(attempt, map)
+            }
+            Read::Symbol(_, id) => {
+                let one = answer.and_then(decode::<SymbolUses>);
+                let to = self.symbols.get_mut(id);
+                to.is_some_and(|f| f.load.finish(attempt, one))
+            }
             Read::Files(_) => {
                 let all = answer.and_then(decode::<ProjectFiles>);
                 self.files.load.finish(attempt, all)
@@ -146,6 +175,11 @@ impl Sheets {
         let project = self.watchers.tick(now) | self.council.tick(now) | self.rules.tick(now);
         let files = self.files.tick(now)
             | self.trees.tick(now)
+            | self.map.tick(now)
+            | self
+                .symbols
+                .values_mut()
+                .fold(false, |is, f| is | f.tick(now))
             | self.file.as_mut().is_some_and(|f| f.1.tick(now));
         project | files | self.machines.tick(now) | self.engines.tick(now)
     }
@@ -157,6 +191,11 @@ impl Sheets {
             self.rules.due(),
             self.files.due(),
             self.trees.due(),
+            self.map.due(),
+            self.symbols
+                .values()
+                .filter_map(Fetch::due)
+                .min_by(f64::total_cmp),
             self.file.as_ref().and_then(|f| f.1.due()),
             self.machines.due(),
             self.engines.due(),
@@ -169,6 +208,11 @@ impl Sheets {
         let of = self.of.clone().unwrap_or_default();
         let file = self.file.as_ref().filter(|f| f.1.load.is_offline());
         let file = file.map(|f| Read::Source(of.clone(), f.0.clone()));
+        let symbols = self.symbols.iter().filter(|(_, f)| f.load.is_offline());
+        let symbols: Vec<_> = symbols
+            .map(|(id, _)| Read::Symbol(of.clone(), id.clone()))
+            .collect();
+        let map = self.map.load.is_offline().then(|| self.map_of(of.clone()));
         let all = [
             (self.files.load.is_offline(), Read::Files(of.clone())),
             (self.trees.load.is_offline(), Read::Trees(of.clone())),
@@ -179,7 +223,35 @@ impl Sheets {
             (self.rules.load.is_offline(), Read::Rules(of)),
         ];
         let lost = all.into_iter().filter(|(lost, _)| *lost);
-        lost.map(|(_, read)| read).chain(file).collect()
+        lost.map(|(_, read)| read)
+            .chain(file)
+            .chain(symbols)
+            .chain(map)
+            .collect()
+    }
+
+    fn map_of(&self, project: String) -> Read {
+        Read::CodeMap(project, self.looked.0.clone(), self.looked.1)
+    }
+
+    /// Other words are looked for in the map, a moment after the last letter.
+    pub(crate) fn look(&mut self, words: String, kind: Option<SymbolKind>, at: f64) {
+        if self.looked != (words.clone(), kind) {
+            (self.looked, self.map_at) = ((words, kind), Some(at));
+        }
+    }
+
+    /// While the map is being made nothing tells how far it is, so it is asked for again.
+    pub(crate) fn map_came(&mut self, now: f64) {
+        let going = |m: &CodeMap| matches!(m.state, MapState::Getting { .. } | MapState::Reading);
+        if self.map.shown().is_some_and(going) {
+            self.map_at.get_or_insert(now + MAP_AFTER);
+        }
+    }
+
+    pub(crate) fn map_again(&self, now: f64) -> Option<Read> {
+        self.map_at.filter(|at| now >= *at)?;
+        self.of.clone().map(|of| self.map_of(of))
     }
 
     /// What the Host did, from its answer to the command.
@@ -200,6 +272,13 @@ impl Sheets {
                 vec![Read::Machines]
             }
             Command::WatchPr { project, .. } => vec![Read::Watchers(project.clone())],
+            Command::SetCodeMap { project, on } if self.of.as_ref() == Some(project) => {
+                // Of a map that is gone nothing is true any more.
+                if !on {
+                    self.symbols.clear();
+                }
+                vec![self.map_of(project.clone())]
+            }
             Command::PauseWatcher { .. } | Command::RemoveWatcher { .. } => again(Read::Watchers),
             Command::CouncilOverturn { decision } => {
                 self.overturned(*decision);

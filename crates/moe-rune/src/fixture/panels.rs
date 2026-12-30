@@ -27,6 +27,8 @@ pub(super) struct Side {
     files: Vec<ChangedFile>,
     branch: String,
     blast: bool,
+    /// There is a map of the symbols, so the impact says who uses what.
+    mapped: bool,
     tasks: String,
     /// What the added lines of each file call.
     calls: String,
@@ -70,6 +72,7 @@ impl Side {
             },
             branch: "vitrine".into(),
             blast: scenario != Scenario::PanelsEmpty,
+            mapped: scenario == Scenario::PanelsLong,
             empty,
             calls: "vitrine.item".into(),
             tasks: "[[task]]\nname = \"loja\"\ncmd = \"cargo run -p loja ${args}\"\n".into(),
@@ -181,8 +184,14 @@ impl Side {
                     symbols: vec!["vitrine".into()],
                     callers: vec!["src/main.rs".into(), "src/loja/pedido.rs".into()],
                     risks: vec![RiskFlag::EnvOrConfig],
+                    touched: if self.mapped {
+                        super::code_map::touched()
+                    } else {
+                        vec![]
+                    },
                 }],
-                total_callers: 2,
+                mapped: self.mapped,
+                total_callers: if self.mapped { 4 } else { 2 },
                 risk_level: RiskLevel::Medium,
                 summary_flags: vec![RiskFlag::EnvOrConfig],
             }

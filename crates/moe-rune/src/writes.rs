@@ -196,6 +196,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::OpenDesignFile { .. } => "write-design-open",
         Command::SaveDesignFile { .. } => "write-design-save",
         Command::SetBlastRadius { .. } => "write-blast",
+        Command::SetCodeMap { .. } => "write-code-map",
         Command::EndProcess { .. } => "write-process-end",
         Command::RemoveWorktree { .. } => "write-worktree",
         Command::RemoveSavedView { .. } => "write-view",

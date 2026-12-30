@@ -1,0 +1,42 @@
+# A map of the symbols of a project
+
+Card: MOE-1444. The decision is [ADR 0210](../adr/), the trial before it is [in the logbook](../logbook/2026-12-29-codegraph-on-moe.md), and the states are in [code-map](../state-machines/code-map.md).
+
+Status: built. The person asked for it on 2026-12-29, after the trial: to see how Dune shows it, do it in Moe and make that screen better.
+
+## The problem
+
+The person accepts changes that agents make. Before that they ask one thing: what else can this break? The impact panel answered with the files that have the same words as what changed. A short name is in dozens of files that have nothing to do with it, so the answer was read and then ignored.
+
+## What it does
+
+- A project may have a map of its symbols: its functions, methods, types and values, and who uses each. It is made only when the person asks, project by project.
+- **Símbolos** is a page of the project, under Código. It lists the symbols, the most used first, and looks for a name or a file, of one kind or of all.
+- A symbol says who uses it before anything else, in this order: who uses it for sure, who may use it (only the name is the same), the tests, and what it uses itself. Each goes to its own page or to its line in the source, and back.
+- With a map, the impact panel goes by symbol: each name that changed, with who uses it and was not changed too. The files that use it for sure and are not tests make the risk. Without a map it goes on comparing words, says so, and has the way to the map.
+- The report that goes to a reviewer, and the consequences of a card, are made from the same map.
+
+What each state says and offers:
+
+| State | What the person reads | What they can do |
+|---|---|---|
+| Off | what it is for, that a program is downloaded once, how much disk it takes, that the code does not leave the computer | make it |
+| Downloading, reading | how far it is, and that the page can be left | cancel |
+| Failed | what went wrong, in words, and what to look at | try again |
+| Not for this computer | that there is no version tried on this system | |
+| Ready | the names | look for one, open one, delete the map |
+| Ready, behind the files | the same, with a line that says so | |
+
+## What it does not do
+
+- Agents are not given the map as a tool: the trial says why.
+- No drawing of the whole project as a graph. Dune lists too; with thousands of names a drawing does not answer "who uses this".
+- No path from one symbol to another, and no users of users. One step at a time, with a way back.
+- A worktree has no map of its own. What changed in it is looked for in the map of the project, by line where the file is the same and by name where it is not.
+- Uses inside of macros, and the ones put together at run time, may be missing. The page of a symbol says so.
+
+## How anybody checks it
+
+- The tests `code_map` of `moe-host`, `blast_radius` of `moe-core` and `symbols` of `moe-rune`.
+- With the network, the ignored test `the_real_program_makes_a_map` of `moe-host`: it downloads the program and makes a real map.
+- The scenes `source-symbols`, `source-symbol`, `source-symbol-many`, `source-map-off`, `source-map-getting`, `source-map-failed`, `source-map-none`, `changes-blast` and `changes-impact` of `moe-rune-fixture`.

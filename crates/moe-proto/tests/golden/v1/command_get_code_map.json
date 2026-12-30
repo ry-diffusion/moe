@@ -1,0 +1,10 @@
+{
+  "data": {
+    "kind": "function",
+    "project": "/work/demo",
+    "query": "price"
+  },
+  "id": "c-1",
+  "type": "get_code_map",
+  "v": 1
+}

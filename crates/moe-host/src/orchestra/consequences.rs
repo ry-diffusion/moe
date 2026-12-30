@@ -381,7 +381,8 @@ pub fn compute(j: &Job) -> Result<Computed, String> {
                 Some((path.to_string(), add.parse().unwrap_or(0), del.parse().unwrap_or(0)))
             })
             .collect();
-        input.blast = Some(moe_core::blast_radius::analyze_blast_radius(&dir, &files, &diff).audit_prompt());
+        let left = git(&j.project, &["merge-base", &rev.base, &rev.head]).unwrap_or_else(|_| rev.base.clone());
+        input.blast = Some(crate::changes::of_diff(&j.project, &dir, &files, &diff, Some(&left)).audit_prompt());
         input.diff = Some(short(&diff, DIFF_CHARS));
     }
     let prompt = cq::build_prompt(&input);

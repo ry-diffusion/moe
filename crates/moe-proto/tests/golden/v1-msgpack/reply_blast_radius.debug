@@ -24,6 +24,22 @@ Envelope {
                         risks: [
                             TestsWeakened,
                         ],
+                        touched: [
+                            Touched {
+                                id: "function:1a2b",
+                                name: "parse",
+                                users: [
+                                    User {
+                                        name: "load",
+                                        path: "src/b.rs",
+                                        line: 8,
+                                        maybe: true,
+                                        test: true,
+                                    },
+                                ],
+                                more: 3,
+                            },
+                        ],
                     },
                 ],
                 total_callers: 1,
@@ -31,6 +47,7 @@ Envelope {
                 summary_flags: [
                     TestsWeakened,
                 ],
+                mapped: true,
             },
         ),
     },

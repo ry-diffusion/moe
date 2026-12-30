@@ -17,8 +17,8 @@ use moe_proto::{
     ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError,
     PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response, SavedStep,
     SavedSteps, SavedView, SavedViews, SearchHit, SearchHits, SessionDigest, SessionInfo,
-    SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply, TermOpened,
-    TranscriptPage, ViewInfo, Watch,
+    SessionStarted, SessionStatus, SessionsReply, StartState, SymbolKind, TaskOutput, TasksReply,
+    TermOpened, TranscriptPage, ViewInfo, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -156,6 +156,10 @@ pub enum Read {
     Source(String, String),
     /// What is declared in the source of this project with these letters.
     Symbols(String, String),
+    /// The map of its symbols: how it is, and the ones with these words, of this kind when one is said.
+    CodeMap(String, String, Option<SymbolKind>),
+    /// One of them by its id, with who uses it.
+    Symbol(String, String),
     /// The rules of this project, as they are written.
     Rules(String),
     /// The workers of each machine.
@@ -292,6 +296,15 @@ impl Read {
             Read::Symbols(project, query) => Command::FindSymbols {
                 project: project.clone(),
                 query: query.clone(),
+            },
+            Read::CodeMap(project, query, kind) => Command::GetCodeMap {
+                project: project.clone(),
+                query: query.clone(),
+                kind: *kind,
+            },
+            Read::Symbol(project, id) => Command::GetSymbol {
+                project: project.clone(),
+                id: id.clone(),
             },
             Read::Rules(project) => Command::GetProjectRules {
                 project: project.clone(),
@@ -753,6 +766,8 @@ pub enum Event {
     Find(String),
     /// What is typed in the search of the open conversation, after each letter. Empty when it closes.
     FindHere(String),
+    /// What is looked for in the map of the symbols, after each letter, and of what kind.
+    LookInMap(String, Option<SymbolKind>),
     /// To the next place with those words, or back to the one before.
     Step(bool),
     /// The person is about to be asked whether the conversation goes back to this message: whether its files were kept is read again.
@@ -1213,6 +1228,7 @@ impl Model {
             self.cards.due().filter(|_| self.board.is_some()),
             self.settings.due(),
             self.sheets.due(),
+            self.sheets.map_at.filter(|_| !self.cut_off()),
             self.frames.as_ref().and_then(|f| f.1.due()),
             self.card.as_ref().and_then(|c| c.full.due()),
             self.card.as_ref().and_then(|c| c.log.due()),
@@ -1363,6 +1379,8 @@ impl Model {
             | Read::Files(_)
             | Read::Trees(_)
             | Read::Source(..)
+            | Read::CodeMap(..)
+            | Read::Symbol(..)
             | Read::Rules(_)
             | Read::Machines
             | Read::Engines => self.sheets.begin(&read, attempt, now),
@@ -2170,9 +2188,15 @@ impl Model {
             | Read::Files(_)
             | Read::Trees(_)
             | Read::Source(..)
+            | Read::Symbol(..)
             | Read::Rules(_)
             | Read::Machines
             | Read::Engines => self.sheets.finish(&read, attempt, answer),
+            Read::CodeMap(..) => {
+                let came = self.sheets.finish(&read, attempt, answer);
+                self.sheets.map_came(now);
+                came
+            }
             Read::SavedViews(_) => {
                 let views = answer.and_then(decode::<SavedViews>).map(|v| v.views);
                 self.saved.all.load.finish(attempt, views)
@@ -3251,6 +3275,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             });
             Effects::one(Effect::Redraw)
         }
+        Event::LookInMap(words, kind) => {
+            m.sheets.look(words, kind, now + SEARCH_AFTER);
+            Effects::none()
+        }
         Event::FindHere(words) => {
             let words = words.trim().to_string();
             if m.found.as_ref().map_or("", |f| &f.words) == words {
@@ -3497,6 +3525,9 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects.extend(m.ask_peers(now));
             if machines {
                 effects.extend(m.ask(now, Read::Machines));
+            }
+            if let Some(read) = m.sheets.map_again(now).filter(|_| !m.cut_off()) {
+                effects.extend(m.ask(now, read));
             }
             if let Some(words) = words {
                 let code = m.search.as_ref().and_then(|s| s.code.as_ref());

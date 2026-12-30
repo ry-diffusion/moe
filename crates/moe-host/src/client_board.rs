@@ -69,6 +69,9 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::ListProjectFiles { .. }
             | Command::GetProjectFile { .. }
             | Command::FindSymbols { .. }
+            | Command::GetCodeMap { .. }
+            | Command::GetSymbol { .. }
+            | Command::SetCodeMap { .. }
             | Command::ListWorktrees { .. }
             | Command::ListSavedViews { .. }
             | Command::GetSavedView { .. }
@@ -370,6 +373,20 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
         Command::FindSymbols { project, query } => {
             let dir = on(h, move |h| h.listed(&project)).await?;
             Ok(smol::unblock(move || crate::project_files::symbols(&dir, &query)).await.into())
+        }
+        Command::GetCodeMap { project, query, kind } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            Ok(smol::unblock(move || crate::code_map::read(&dir, &query, kind)).await.into())
+        }
+        Command::GetSymbol { project, id } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let found = smol::unblock(move || crate::code_map::symbol(&dir, &id)).await;
+            found.map(Into::into).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::SymbolGone, "the map of this project has no such symbol now"))
+        }
+        Command::SetCodeMap { project, on: want } => {
+            let (dir, projects) = on(h, move |h| Ok((h.listed(&project)?, h.projects.clone()))).await?;
+            let done = smol::unblock(move || if want { crate::code_map::start(&dir) } else { crate::code_map::remove(&dir, &projects) }).await;
+            done.map(|()| Reply::Ack).map_err(|e| refuse(ErrorCode::NotAvailable, Reason::SystemFailed, e.to_string()))
         }
         Command::GetProjectFile { project, path } => {
             use crate::project_files::NoFile;

@@ -5,13 +5,13 @@ use moe_core::machines::{ProjectLoad, Usage};
 use moe_proto::{
     Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
-    FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, ModelOpt,
+    FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, MapState, Markdown, ModelOpt,
     PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, SavedStep, SavedSteps,
     SavedView, SavedViews, StartState, SymbolAt, Symbols, WatcherView, Watchers, Worktree,
     Worktrees,
 };
 
-use super::{PROJECTS, Scenario, ago, cards};
+use super::{PROJECTS, Scenario, ago, cards, code_map};
 
 /// The bundle that is made here.
 pub const BUNDLE: i64 = 60;
@@ -261,6 +261,7 @@ pub(super) struct Sheets {
     council: Vec<CouncilDecisionView>,
     rules: String,
     views: Vec<SavedView>,
+    maps: Vec<(String, MapState)>,
 }
 
 /// A command that reads something of a sheet.
@@ -274,6 +275,8 @@ pub(super) fn is_of_sheets(cmd: &Command) -> bool {
             | Command::ListProjectFiles { .. }
             | Command::GetProjectFile { .. }
             | Command::FindSymbols { .. }
+            | Command::GetCodeMap { .. }
+            | Command::GetSymbol { .. }
             | Command::ListWorktrees { .. }
             | Command::ListSavedViews { .. }
             | Command::GetSavedView { .. }
@@ -301,6 +304,7 @@ pub(super) fn is_setting(cmd: &Command) -> bool {
             | Command::RemoveWatcher { .. }
             | Command::RemoveSavedView { .. }
             | Command::CouncilOverturn { .. }
+            | Command::SetCodeMap { .. }
     )
 }
 
@@ -353,6 +357,7 @@ impl Sheets {
             ],
             rules: "gates = \"cargo test\"\nmin_free_gb = 5\n".into(),
             views: saved_views(),
+            maps: code_map::maps(),
         };
         if !empty {
             return sheets;
@@ -367,7 +372,13 @@ impl Sheets {
             council: vec![],
             rules: String::new(),
             views: sheets.views,
+            maps: sheets.maps,
         }
+    }
+
+    pub(super) fn map_is(&mut self, project: &str, state: MapState) {
+        let its = self.maps.iter_mut().find(|m| m.0 == project);
+        its.expect("a made-up project").1 = state;
     }
 
     pub(super) fn run(&mut self, all: &[(&str, bool)]) {
@@ -438,6 +449,16 @@ impl Sheets {
                 }
                 .into()
             }
+            Command::GetCodeMap {
+                project,
+                query,
+                kind,
+            } => {
+                let its = self.maps.iter().find(|m| m.0 == *project);
+                let state = its.map_or(&MapState::Off, |m| &m.1);
+                code_map::map(state, query, *kind).into()
+            }
+            Command::GetSymbol { id, .. } => code_map::symbol(id)?,
             Command::GetProjectFile { path, .. } => {
                 let markdown = if path.starts_with("docs/state-machines/") {
                     "# Um pedido\n\nUm pedido está em um estado por vez.\n\n| Estado | Evento | Vai para | O que mais acontece |\n|---|---|---|---|\n| aberto | o pagamento entra | pago | a loja é avisada |\n| aberto | passam 3 dias | cancelado | o estoque volta |\n| pago | a loja separa | enviado | o cliente recebe o código |\n| pago, enviado | o cliente desiste | devolvido | |\n| enviado | chega na casa | entregue | |\n| entregue | há defeito | devolvido | |\n| qualquer | alguém comenta | qualquer | |\n\n## O que não encaixa\n\n- Um pagamento repetido é devolvido.\n"
@@ -515,6 +536,17 @@ impl Sheets {
                 one.state = if *paused { "paused" } else { "watching" }.into();
             }
             Command::RemoveWatcher { id } => self.watchers.retain(|w| w.id != *id),
+            Command::SetCodeMap { project, on } => {
+                let state = if *on {
+                    MapState::Getting {
+                        done: 23_000_000,
+                        of: 61_000_000,
+                    }
+                } else {
+                    MapState::Off
+                };
+                self.map_is(project, state);
+            }
             Command::RemoveSavedView { id, .. } => self.views.retain(|v| v.id != *id),
             Command::CouncilOverturn { decision } => {
                 let mut all = self.council.iter_mut();

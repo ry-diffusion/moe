@@ -23,6 +23,7 @@ mod settings;
 mod sheets;
 mod sidebar;
 mod swipe;
+mod symbols;
 mod talk;
 mod ui;
 mod values;

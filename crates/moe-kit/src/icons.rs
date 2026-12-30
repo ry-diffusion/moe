@@ -57,6 +57,7 @@ phosphor! {
     GIT_FORK "git-fork",
     GIT_MERGE "git-merge",
     GLOBE_SIMPLE "globe-simple",
+    GRAPH "graph",
     HARD_DRIVES "hard-drives",
     HOUSE "house",
     LAPTOP "laptop",

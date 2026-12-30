@@ -24,6 +24,7 @@ use crate::talk::Mark;
 mod app;
 pub mod beside;
 pub mod board;
+mod code_map;
 pub(crate) mod kinds;
 mod panels;
 pub mod settings;
@@ -1017,6 +1018,11 @@ impl TestHost {
             let peer = h.peers.iter_mut().find(|p| p.id == id);
             peer.expect("it was on the line").away = away;
         });
+    }
+
+    /// The map of the symbols of this project is so from now on.
+    pub fn map_is(&self, project: &str, state: moe_proto::MapState) {
+        self.with(|h| h.sheets.map_is(project, state));
     }
 
     pub fn named(&self, name: &str) -> Connection {

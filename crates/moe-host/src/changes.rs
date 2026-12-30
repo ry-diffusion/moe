@@ -72,12 +72,23 @@ pub fn new_file_diff(cwd: &Path, file: &str) -> String {
     git_out(cwd, &["diff", "--no-index", "--", "/dev/null", file])
 }
 
-/// Who else the changes of `cwd` touch.
-pub fn blast_radius(cwd: &Path, files: &Files) -> BlastReport {
+/// Who else the changes of `cwd`, the top of a checkout of `project`, touch: as the map of its symbols has it, or by the words when there is none.
+pub fn blast_radius(project: &Path, cwd: &Path, files: &Files) -> BlastReport {
     let mut diff = git_out(cwd, &["diff", "HEAD"]);
     // `git diff HEAD` skips untracked files: add them as all-added diffs.
     for f in git_out(cwd, &["ls-files", "--others", "--exclude-standard"]).lines() {
         diff.push_str(&new_file_diff(cwd, f));
     }
-    moe_core::blast_radius::analyze_blast_radius(cwd, files, &diff)
+    // The map is of the project's own checkout, as it is now. Any other one is looked at from where it left.
+    let left = (top(project).as_deref() != Some(cwd)).then(|| git_out(cwd, &["rev-parse", "HEAD"]).trim().to_string());
+    of_diff(project, cwd, files, &diff, left.as_deref())
+}
+
+/// The same, for a diff that is there already. `left`: the revision it starts from, when it is not of the project's own checkout.
+pub fn of_diff(project: &Path, cwd: &Path, files: &Files, diff: &str, left: Option<&str>) -> BlastReport {
+    use moe_core::blast_radius::{analyze_blast_radius, mapped_blast_radius};
+    match crate::code_map::touched(project, diff, left) {
+        Some(touched) => mapped_blast_radius(files, diff, touched),
+        None => analyze_blast_radius(cwd, files, diff),
+    }
 }

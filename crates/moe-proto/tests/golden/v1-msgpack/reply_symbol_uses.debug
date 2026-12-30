@@ -1,0 +1,61 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: SymbolUses(
+            SymbolUses {
+                symbol: CodeSymbol {
+                    id: "function:1a2b",
+                    name: "price",
+                    kind: Function,
+                    path: "src/lib.rs",
+                    line: 12,
+                    users: 1,
+                },
+                signature: Some(
+                    "(cart: &Cart) -> u64",
+                ),
+                about: Some(
+                    "What the cart costs.",
+                ),
+                used_by: [
+                    SymbolUse {
+                        symbol: CodeSymbol {
+                            id: "function:1a2b",
+                            name: "pay",
+                            kind: Function,
+                            path: "src/lib.rs",
+                            line: 12,
+                            users: 0,
+                        },
+                        line: 31,
+                        maybe: false,
+                        test: true,
+                    },
+                ],
+                uses: [
+                    SymbolUse {
+                        symbol: CodeSymbol {
+                            id: "function:1a2b",
+                            name: "Cart::sum",
+                            kind: Function,
+                            path: "src/lib.rs",
+                            line: 12,
+                            users: 2,
+                        },
+                        line: 13,
+                        maybe: true,
+                        test: false,
+                    },
+                ],
+                more: true,
+            },
+        ),
+    },
+}

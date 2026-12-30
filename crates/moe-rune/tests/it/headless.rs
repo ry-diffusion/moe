@@ -82,6 +82,7 @@ const EVERY_WAY: &[&str] = &[
     "changes-open",
     "changes-long",
     "changes-blast",
+    "changes-impact",
     "changes-base",
     "tasks",
     "tasks-ask",
@@ -589,6 +590,33 @@ fn every_state_is_drawn(of: &str) {
             "Diagramas + stateDiagram-v2 + O que não encaixa",
         ),
         ("source", "3", "folder-in-docs + files-search"),
+        (
+            "source-symbols",
+            "3",
+            "symbols-search + symbols-of-struct + symbol-total + 4 usam + sem uso + symbols-pick",
+        ),
+        (
+            "source-symbol",
+            "3",
+            "symbol-source + symbol-used-Pedido::fechar + Direto no arquivo + Talvez usem · 1 + Nos testes · 2 + symbol-uses-Item",
+        ),
+        ("source-symbol-many", "3", "Quem usa · 60 + Mostrar mais 35"),
+        ("source-map-off", "3", "map-make + 60 MB"),
+        (
+            "source-map-getting",
+            "3",
+            "map-stop + 23 de 61 MB + Cancelar",
+        ),
+        (
+            "source-map-failed",
+            "3",
+            "map-make + O download não terminou",
+        ),
+        (
+            "source-map-none",
+            "3",
+            "O mapa não funciona neste computador",
+        ),
         ("docs-empty", "3", "files-pick + docs/plans"),
         ("list", "3", "session-s0"),
         ("project", "3", "rail-list"),
@@ -656,6 +684,11 @@ fn every_state_is_drawn(of: &str) {
             "changes-blast",
             "3",
             "Risco médio + changes-audit + touched-src/loja/vitrine.rs",
+        ),
+        (
+            "changes-impact",
+            "3",
+            "4 outros arquivos + total é usado por + touched-total-src/main.rs:17 + E mais 3 (testes: 1, talvez: 1) + Ninguém mais usa: com_frete, DESCONTO_MAXIMO",
         ),
         (
             "changes-base",

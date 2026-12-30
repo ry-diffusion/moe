@@ -1,0 +1,51 @@
+{
+  "data": {
+    "data": {
+      "about": "What the cart costs.",
+      "more": true,
+      "signature": "(cart: &Cart) -> u64",
+      "symbol": {
+        "id": "function:1a2b",
+        "kind": "function",
+        "line": 12,
+        "name": "price",
+        "path": "src/lib.rs",
+        "users": 1
+      },
+      "used_by": [
+        {
+          "line": 31,
+          "symbol": {
+            "id": "function:1a2b",
+            "kind": "function",
+            "line": 12,
+            "name": "pay",
+            "path": "src/lib.rs",
+            "users": 0
+          },
+          "test": true
+        }
+      ],
+      "uses": [
+        {
+          "line": 13,
+          "maybe": true,
+          "symbol": {
+            "id": "function:1a2b",
+            "kind": "function",
+            "line": 12,
+            "name": "Cart::sum",
+            "path": "src/lib.rs",
+            "users": 2
+          }
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "symbol_uses"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

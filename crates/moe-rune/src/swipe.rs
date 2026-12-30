@@ -131,7 +131,9 @@ pub(crate) fn follow(s: &mut State, tx: &mut Tx) {
 
 /// Whether something on screen has to be scrolled to the side, so the fingers are for it.
 fn scrolls_aside(s: &State) -> bool {
-    let file = s.files.path.as_ref().is_some_and(|p| !p.ends_with(".md"));
+    let words = s.files.shelf == Some(crate::files::Shelf::Symbols);
+    let file = s.files.path.as_ref();
+    let file = !words && file.is_some_and(|p| !p.ends_with(".md"));
     let columns = s.model.board.is_some() && s.board.columns;
     let panes = panel::page(s).is_some() || panel::layout(s).is_some_and(|l| l.side_open());
     s.surface.is_some() || file || columns || panes

@@ -1380,6 +1380,53 @@ pub fn app(state: State) -> App<State> {
                     crate::files::read(s, now, "src/loja.rs".into());
                 });
             }),
+            ("source-symbols", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Symbols);
+                });
+            }),
+            ("source-symbol", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Symbols);
+                    crate::files::read(s, now, "total".into());
+                });
+            }),
+            ("source-symbol-many", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Symbols);
+                    crate::files::read(s, now, "Item".into());
+                });
+            }),
+            ("source-map-off", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-b".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Symbols);
+                });
+            }),
+            ("source-map-getting", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-b".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Symbols);
+                    let project = "/exemplo/proj-b".into();
+                    let made = moe_proto::Command::SetCodeMap { project, on: true };
+                    s.send(now, Event::Write(made));
+                });
+            }),
+            ("source-map-failed", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-c".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Symbols);
+                });
+            }),
+            ("source-map-none", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-d".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Symbols);
+                });
+            }),
             ("worktrees", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
@@ -1511,6 +1558,12 @@ pub fn app(state: State) -> App<State> {
             }),
             ("changes-blast", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes]);
+                    s.model.panes.blast_open = true;
+                });
+            }),
+            ("changes-impact", |s| {
+                fixture::talk(s, Scenario::PanelsLong, |s, now| {
                     fixture::shows_panes(s, now, &[Pane::Changes]);
                     s.model.panes.blast_open = true;
                 });

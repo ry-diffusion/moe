@@ -38,6 +38,8 @@ const RUNS_MAX: usize = 8_000;
 const FILES_MAX: usize = 3_000;
 const DIFF_MAX: usize = 512 * 1024;
 const NODES_MAX: usize = 500;
+/// Of all of them together: who uses what was changed.
+const USERS_MAX: usize = 3_000;
 /// Of each owner; its totals count all of them.
 const PROCESSES_MAX: usize = 300;
 
@@ -319,9 +321,15 @@ pub async fn panel_command(h: &HostHandle, cmd: &Command) -> Answer {
             .await?;
             smol::unblock(move || {
                 let top = at.top()?;
-                let mut report = changes::blast_radius(&top, &changes::read(&top).0);
+                let mut report = changes::blast_radius(&at.project, &top, &changes::read(&top).0);
                 // The worst come first, and the totals still count all of them.
                 report.nodes.truncate(NODES_MAX);
+                let mut left = USERS_MAX;
+                for t in report.nodes.iter_mut().flat_map(|n| &mut n.touched) {
+                    let cut = t.users.len().saturating_sub(left);
+                    t.users.truncate(left);
+                    (t.more, left) = (t.more + u32::try_from(cut).unwrap_or(u32::MAX), left - t.users.len());
+                }
                 Ok(report.into())
             })
             .await

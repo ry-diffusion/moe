@@ -20,6 +20,7 @@
 //! handler can serve both transports; `tests/it/mcp_sync.rs` keeps them in step.
 
 mod board;
+mod code_map;
 mod command;
 mod envelope;
 mod error;
@@ -46,6 +47,7 @@ mod version;
 pub mod wire;
 
 pub use board::*;
+pub use code_map::*;
 pub use command::{Command, ViewAct, ViewShape};
 pub use envelope::{CommandFrame, Envelope};
 pub use error::{ErrorCode, ProtoError, Reason, RequestId};

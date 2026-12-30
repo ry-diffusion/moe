@@ -236,6 +236,9 @@ fn commands() -> Vec<Command> {
         Command::ListProjectFiles { project: s("/work/demo") },
         Command::GetProjectFile { project: s("/work/demo"), path: s("docs/plan.md") },
         Command::FindSymbols { project: s("/work/demo"), query: s("price") },
+        Command::GetCodeMap { project: s("/work/demo"), query: s("price"), kind: Some(SymbolKind::Function) },
+        Command::GetSymbol { project: s("/work/demo"), id: s("function:1a2b") },
+        Command::SetCodeMap { project: s("/work/demo"), on: true },
         Command::ListWorktrees { project: s("/work/demo") },
         Command::ListSavedViews { project: s("/work/demo") },
         Command::GetSavedView { project: s("/work/demo"), id: 12 },
@@ -419,6 +422,10 @@ fn the_short_forms_of_the_settings_commands_match_their_fixtures() {
     golden("command_edit_accounts_sign_in", &cmd(Command::EditAccounts { edit: AccountEdit::SignIn { id: s("claude-2") } }));
 }
 
+fn code_symbol(name: &str, users: u32) -> CodeSymbol {
+    CodeSymbol { id: s("function:1a2b"), name: s(name), kind: SymbolKind::Function, path: s("src/lib.rs"), line: 12, users }
+}
+
 fn design_comment() -> DesignComment {
     DesignComment { id: 5, author: s("Ana"), text: s("Bigger"), created: 1_700_000_000, resolved: false, frame: Some(12), at: Some((40.5, 8.0)), replies: vec![DesignReply { author: s("Moe"), text: s("Done"), created: 1_700_000_100 }] }
 }
@@ -490,6 +497,8 @@ fn replies() -> Vec<Reply> {
         Reply::SavedViews(SavedViews { views: vec![SavedView { id: 12, session_id: s("abc"), title: s("Buy with a coupon"), by: s("Claude Code"), at: 1_780_000_000, ran: true, commit: s("3f2a1b9"), steps: 2, failed: 1, picture: Some("a".repeat(64)) }] }),
         Reply::SavedSteps(SavedSteps { steps: vec![SavedStep { label: s("Open the shop"), picture: Some("a".repeat(64)), ok: Some(true), ..SavedStep::default() }, SavedStep { label: s("Pay"), ok: Some(false), why: s("Expected: 90\nReceived: 100"), at: s("shop.spec.ts:14"), ms: Some(1200), ..SavedStep::default() }] }),
         Reply::Symbols(Symbols { symbols: vec![SymbolAt { path: s("src/lib.rs"), line: 12, text: s("pub fn price() -> u64 {") }], more: true }),
+        Reply::CodeMap(CodeMap { state: MapState::Ready { old: true }, symbols: vec![code_symbol("price", 7)], more: true, kinds: vec![(SymbolKind::Function, 12)] }),
+        Reply::SymbolUses(SymbolUses { symbol: code_symbol("price", 1), signature: Some(s("(cart: &Cart) -> u64")), about: Some(s("What the cart costs.")), used_by: vec![SymbolUse { symbol: code_symbol("pay", 0), line: 31, maybe: false, test: true }], uses: vec![SymbolUse { symbol: code_symbol("Cart::sum", 2), line: 13, maybe: true, test: false }], more: true }),
         Reply::Adrs(Adrs { adrs: vec![AdrInfo { number: 7, title: s("Use a flag"), status: s("accepted") }] }),
         Reply::Migrating(Migrating { sessions: vec![s("abc")] }),
         Reply::GithubStatus(GithubStatus { board: github_board(), synced_at: Some(1_780_000_000), problem: Some(s("no network")) }),
@@ -534,7 +543,7 @@ fn replies() -> Vec<Reply> {
         Reply::Changes(Changes { branch: s("fix/parser"), on_base: false, has_upstream: true, ahead: 1, behind: 0, site: Some(s("github")), files: vec![ChangedFile { path: s("src/a.rs"), added: 4, removed: 1, staged: true, untracked: false }], truncated: false, blast_radius: true }),
         Reply::FileDiff(FileDiff { path: s("src/a.rs"), text: s("@@ -1 +1 @@\n-a\n+b\n"), truncated: false }),
         Reply::PullRequestPage(PullRequestPage { url: s("https://github.com/owner/repo/compare/main...fix/parser?expand=1") }),
-        Reply::BlastRadius(BlastRadius { nodes: vec![moe_core::blast_radius::ImpactNode { path: s("src/a.rs"), added: 4, removed: 1, symbols: vec![s("parse")], callers: vec![s("src/b.rs")], risks: vec![moe_core::blast_radius::RiskFlag::TestsWeakened] }], total_callers: 1, risk_level: moe_core::blast_radius::RiskLevel::Medium, summary_flags: vec![moe_core::blast_radius::RiskFlag::TestsWeakened] }),
+        Reply::BlastRadius(BlastRadius { nodes: vec![moe_core::blast_radius::ImpactNode { path: s("src/a.rs"), added: 4, removed: 1, symbols: vec![s("parse")], callers: vec![s("src/b.rs")], risks: vec![moe_core::blast_radius::RiskFlag::TestsWeakened], touched: vec![moe_core::blast_radius::Touched { id: s("function:1a2b"), name: s("parse"), users: vec![moe_core::blast_radius::User { name: s("load"), path: s("src/b.rs"), line: 8, maybe: true, test: true }], more: 3 }] }], mapped: true, total_callers: 1, risk_level: moe_core::blast_radius::RiskLevel::Medium, summary_flags: vec![moe_core::blast_radius::RiskFlag::TestsWeakened] }),
         Reply::MachineUse(MachineUse { owners: vec![OwnerUse { kind: OwnerKind::Session, name: s("Fix auth"), session_id: Some(s("a1b2c3")), tab: None, project: Some(s("/work/demo")), cpu: 12.5, mem: 1_048_576, processes: vec![ProcessUse { pid: 4242, depth: 1, name: s("node"), label: s("node …/server.js"), cpu: 12.5, mem: 1_048_576, can_end: true }] }], worktrees: vec![WorktreeInfo { card: 7, code: s("DEMO-7"), project: s("/work/demo"), branch: s("moe/DEMO-7"), done: true }] }),
         Reply::DiskSizes(DiskSizes { worktrees: vec![WorktreeSize { card: 7, bytes: 1_048_576 }], builds: vec![BuildSize { dir: s("/work/demo/target"), project: s("/work/demo"), card: None, kind: s("project"), occupied: 2_097_152, freed: 1_048_576 }], builds_total: 2_097_152 }),
         Reply::ProcessEnded(ProcessEnded { ended: 2, of: 2 }),
@@ -806,6 +815,19 @@ fn replies_match_their_fixtures() {
     for r in replies() {
         let name = format!("reply_{}", r.kind());
         golden(&name, &ev(Event::Reply { id: RequestId(1), reply: r }));
+    }
+}
+
+/// Card MOE-1444: how a map is on its way, and what went wrong with one.
+#[test]
+fn a_map_of_symbols_says_how_it_is() {
+    for (state, wire) in [
+        (MapState::Getting { done: 1_048_576, of: 59_998_893 }, r#"{"is":"getting","done":1048576,"of":59998893}"#),
+        (MapState::Failed { why: MapFailure::Download }, r#"{"is":"failed","why":"download"}"#),
+        (MapState::Ready { old: false }, r#"{"is":"ready"}"#),
+    ] {
+        assert_eq!(serde_json::to_string(&state).unwrap(), wire);
+        assert_eq!(serde_json::from_str::<MapState>(wire).unwrap(), state);
     }
 }
 

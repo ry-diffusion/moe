@@ -9,6 +9,7 @@ use crate::board::{
     Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, GithubPreview,
     GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, SavedSteps, SavedViews, Symbols, Watchers, Worktrees,
 };
+use crate::code_map::{CodeMap, SymbolUses};
 use crate::devices::{Connections, DeviceHistory, PairingCode, Peers, RemoteAccess};
 use crate::group::{Group, ProjectCreated, ProjectPlan, ProjectSetup};
 use crate::machines::{MachineSetup, MachineTest, Machines, PluginCreated, Plugins};
@@ -60,6 +61,8 @@ pub enum Reply {
     Adrs(Adrs),
     ProjectFiles(ProjectFiles),
     Symbols(Symbols),
+    CodeMap(CodeMap),
+    SymbolUses(SymbolUses),
     Worktrees(Worktrees),
     SavedViews(SavedViews),
     SavedSteps(SavedSteps),
@@ -163,6 +166,8 @@ impl Reply {
         "adrs",
         "project_files",
         "symbols",
+        "code_map",
+        "symbol_uses",
         "worktrees",
         "saved_views",
         "saved_steps",
@@ -262,6 +267,8 @@ impl Reply {
             Reply::Adrs(_) => "adrs",
             Reply::ProjectFiles(_) => "project_files",
             Reply::Symbols(_) => "symbols",
+            Reply::CodeMap(_) => "code_map",
+            Reply::SymbolUses(_) => "symbol_uses",
             Reply::Worktrees(_) => "worktrees",
             Reply::SavedViews(_) => "saved_views",
             Reply::SavedSteps(_) => "saved_steps",
@@ -392,6 +399,8 @@ responses! {
     Adrs(Adrs) = "adrs",
     ProjectFiles(ProjectFiles) = "project_files",
     Symbols(Symbols) = "symbols",
+    CodeMap(CodeMap) = "code_map",
+    SymbolUses(SymbolUses) = "symbol_uses",
     Worktrees(Worktrees) = "worktrees",
     SavedViews(SavedViews) = "saved_views",
     SavedSteps(SavedSteps) = "saved_steps",

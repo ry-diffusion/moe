@@ -3,14 +3,14 @@
 
 use std::borrow::Cow;
 
-use moe_core::blast_radius::{BlastReport, RiskFlag, RiskLevel};
+use moe_core::blast_radius::{BlastReport, RiskFlag, RiskLevel, Touched, User};
 use moe_core::diff::{Comment, DLine, Kind};
 use moe_kit::board::chip;
 use moe_kit::button::{quiet_icon, small};
-use moe_kit::containers::empty;
+use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::controls::Tone;
 use moe_kit::diff::{self as look, Sort};
-use moe_kit::{DECISION_LINES, LEAD_SM, LIST_DETAIL_W, bar_h, icons};
+use moe_kit::{DECISION_LINES, IC_MD, LEAD_SM, LIST_DETAIL_W, SP_3, bar_h, icons};
 use moe_proto::{ChangedFile, Changes, Command};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col};
 use rune_kit::{ButtonVariant, IconButton, Kit, TextArea};
@@ -19,6 +19,7 @@ use super::{act, lacks};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::changes::{self as does, NOTE_FIELD};
+use crate::files::{self, Shelf};
 use crate::model::Read;
 use crate::panes::Ask;
 use crate::view::session::{Ask as Question, question};
@@ -398,11 +399,24 @@ fn report(s: &State, k: &Kit, r: &BlastReport) -> Vec<El> {
     };
     let risk = chip(k, None, i.t(risk), tone);
     let flags = std::iter::once(risk).chain(r.summary_flags.iter().map(flag));
-    let callers = if r.total_callers == 0 {
-        i.t("br-no-callers")
-    } else {
-        i.ta("br-callers", &[("n", r.total_callers.into())])
+    let callers = match (r.total_callers, r.mapped) {
+        (0, true) => i.t("br-no-users"),
+        (0, false) => i.t("br-no-callers"),
+        (n, true) => i.ta("br-users", &[("n", n.into())]),
+        (n, false) => i.ta("br-callers", &[("n", n.into())]),
     };
+    // Without a map it is only the words that are the same: that is said, with the way to know.
+    let guess = (!r.mapped).then(|| {
+        let make = small(k, "touched-map", i.t("br-map"), |b| {
+            b.on_press(|s: &mut State, tx: &mut Tx| {
+                files::open_here(s, tx.clock(), Shelf::Symbols);
+            })
+        });
+        [
+            look::hint(k, i.t("br-words"), false),
+            look::line_of(vec![make]),
+        ]
+    });
     let node = |n: &moe_core::blast_radius::ImpactNode| {
         let path = n.path.clone();
         let row = look::file(
@@ -414,6 +428,9 @@ fn report(s: &State, k: &Kit, r: &BlastReport) -> Vec<El> {
             look::counts(k, n.added, n.removed),
         );
         let row = row.on_press(move |s: &mut State| does::open_file(s, Some(path.clone())));
+        if r.mapped {
+            return col().w_full().child(row).children(mapped(s, k, &n.touched));
+        }
         let names = (!n.symbols.is_empty()).then(|| look::hint(k, n.symbols.join(", "), false));
         let calls = (!n.callers.is_empty()).then(|| look::hint(k, n.callers.join(", "), false));
         col().w_full().child(row).children(names).children(calls)
@@ -427,8 +444,84 @@ fn report(s: &State, k: &Kit, r: &BlastReport) -> Vec<El> {
     let mut all = vec![
         look::line_of(flags.collect()),
         look::hint(k, callers, false),
-        list,
     ];
+    all.extend(guess.into_iter().flatten());
+    all.push(list);
     all.extend(act(s, k, "changes-audit", false));
     all
 }
+
+/// Each name that was changed in a file, with who uses it and was not changed. The ones nobody else uses are in one line.
+fn mapped(s: &State, k: &Kit, all: &[Touched]) -> Vec<El> {
+    let i = &s.i18n;
+    let (used, free): (Vec<_>, Vec<_>) = all.iter().partition(|t| !t.users.is_empty());
+    let one = |t: &Touched| {
+        let sure = |u: &&User| !u.maybe && !u.test;
+        let shown: Vec<_> = t.users.iter().filter(sure).take(USERS).collect();
+        let rest = t.users.len() - shown.len() + t.more as usize;
+        let name = i.ta("br-used", &[("name", t.name.as_str().into())]);
+        let id = t.id.clone();
+        let title = ListRow {
+            title: name,
+            icon: Some(&icons::GRAPH),
+            ..ListRow::default()
+        };
+        let title = list_row(k, "touched", &format!("touched-{id}"), title);
+        let title = title.on_press(move |s: &mut State, tx: &mut Tx| {
+            files::open_here(s, tx.clock(), Shelf::Symbols);
+            files::read(s, tx.clock(), id.clone());
+        });
+        let user = |u: &&User| {
+            let at = format!("{}:{}", u.path, u.line);
+            // What a file does outside of all it has with a name has the name of the file.
+            let name = if u.name == u.path {
+                i.t("symbol-of-file")
+            } else {
+                u.name.clone()
+            };
+            let look = ListRow {
+                title: name,
+                detail: Some(at.clone()),
+                ..ListRow::default()
+            };
+            let (path, line) = (u.path.clone(), u.line.max(1));
+            let row = list_row(k, "touched", &format!("touched-{}-{at}", t.id), look);
+            row.help(at).on_press(move |s: &mut State, tx: &mut Tx| {
+                files::source(s, tx.clock(), path.clone(), line);
+            })
+        };
+        let rest = (rest > 0).then(|| {
+            let tests = t.users.iter().filter(|u| u.test && !u.maybe).count();
+            let maybe = t.users.iter().filter(|u| u.maybe).count();
+            let n = [
+                ("n", rest.into()),
+                ("tests", tests.into()),
+                ("maybe", maybe.into()),
+            ];
+            look::hint(k, i.ta("br-rest", &n), false)
+        });
+        col()
+            .w_full()
+            .child(title)
+            // Under the name, past its icon.
+            .child(
+                col()
+                    .w_full()
+                    .pl(IC_MD + SP_3)
+                    .children(shown.iter().map(user))
+                    .children(rest),
+            )
+    };
+    let free: Vec<_> = free.iter().map(|t| t.name.as_str()).collect();
+    let free = (!free.is_empty()).then(|| {
+        look::hint(
+            k,
+            i.ta("br-free", &[("names", free.join(", ").into())]),
+            false,
+        )
+    });
+    used.into_iter().map(one).chain(free).collect()
+}
+
+/// Of who uses one name, this many are here. The page of the name has them all.
+const USERS: usize = 5;

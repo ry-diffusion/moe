@@ -241,7 +241,7 @@ pub(crate) fn depth(s: &State) -> usize {
         s.views.page && s.views.inside(),
         s.board.settings.is_some(),
     ];
-    place + over.into_iter().filter(|is| *is).count()
+    place + over.into_iter().filter(|is| *is).count() + s.files.followed()
 }
 
 /// To what this page is in: the issues for an issue, the project for its issues and its conversations, the start for the rest.

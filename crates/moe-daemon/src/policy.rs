@@ -70,6 +70,9 @@ pub fn need(c: &Command) -> Need {
         | Command::ListProjectFiles { .. }
         | Command::GetProjectFile { .. }
         | Command::FindSymbols { .. }
+        // Card MOE-1444: names, and where they are, of the files a reader opens.
+        | Command::GetCodeMap { .. }
+        | Command::GetSymbol { .. }
         | Command::ListWorktrees { .. }
         // They are in the conversations, which a reader reads too.
         | Command::ListSavedViews { .. }
@@ -182,6 +185,8 @@ pub fn need(c: &Command) -> Need {
         | Command::EndProcess { .. }
         | Command::RemoveWorktree { .. }
         | Command::RemoveSavedView { .. }
+        // Card MOE-1444: a pinned program and what it writes of a listed project; who has no way to the computer turns it on too.
+        | Command::SetCodeMap { .. }
         | Command::GetDesign { .. }
         | Command::RenderDesign { .. }
         | Command::GetDesignLayers { .. }
@@ -335,6 +340,9 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ListProjectFiles { project }
         | Command::GetProjectFile { project, .. }
         | Command::FindSymbols { project, .. }
+        | Command::GetCodeMap { project, .. }
+        | Command::GetSymbol { project, .. }
+        | Command::SetCodeMap { project, .. }
         | Command::ListWorktrees { project }
         | Command::ListSavedViews { project }
         | Command::GetSavedView { project, .. }
@@ -434,6 +442,8 @@ mod tests {
             (Command::ListProjectFiles { project: project() }, "project:/work/demo"),
             (Command::GetProjectFile { project: project(), path: "docs/plan.md".into() }, "project:/work/demo"),
             (Command::FindSymbols { project: project(), query: "price".into() }, "project:/work/demo"),
+            (Command::GetCodeMap { project: project(), query: "price".into(), kind: None }, "project:/work/demo"),
+            (Command::GetSymbol { project: project(), id: "function:1".into() }, "project:/work/demo"),
             (Command::ListWorktrees { project: project() }, "project:/work/demo"),
             (Command::ListSavedViews { project: project() }, "project:/work/demo"),
             (Command::GetSavedView { project: project(), id: 7 }, "project:/work/demo"),
@@ -451,6 +461,7 @@ mod tests {
             (Command::StartCard { card: 7 }, "card:7"),
             (Command::QueueCard { card: 7, position: None }, "card:7"),
             (Command::StopCard { card: 7, reason: Some("SECRET".into()) }, "card:7"),
+            (Command::SetCodeMap { project: project(), on: true }, "project:/work/demo"),
         ];
         let host = [
             (Command::SetStartQueue { project: project(), on: true }, "project:/work/demo"),

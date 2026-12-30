@@ -1,0 +1,36 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: CodeMap(
+            CodeMap {
+                state: Ready {
+                    old: true,
+                },
+                symbols: [
+                    CodeSymbol {
+                        id: "function:1a2b",
+                        name: "price",
+                        kind: Function,
+                        path: "src/lib.rs",
+                        line: 12,
+                        users: 7,
+                    },
+                ],
+                more: true,
+                kinds: [
+                    (
+                        Function,
+                        12,
+                    ),
+                ],
+            },
+        ),
+    },
+}
