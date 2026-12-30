@@ -375,8 +375,8 @@ fn every_state_is_drawn(of: &str) {
         ("renaming", "3", "rename"),
         ("archived", "3", "Arquivada"),
         // Each kind of item, closed and open (their parts are in the tree only when they are on screen).
-        ("steps", "3", "tool-13"),
-        ("steps-open", "3", "output-11"),
+        ("steps", "3", "tool-16"),
+        ("steps-open", "3", "output-14"),
         ("cards", "3", "2º + Esperando exemplo/proj-a#7"),
         ("finding", "3", "1 / 2"),
         ("find-failed", "3", "A busca falhou + falha de exemplo"),
