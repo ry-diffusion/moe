@@ -213,8 +213,32 @@ fn try_write_line(w: &Mutex<ChildStdin>, v: &Value) -> std::io::Result<()> {
     writeln!(w, "{v}").and_then(|()| w.flush())
 }
 
+/// The MCPs of a session, in a file only this user reads (MOE-1445): their `env` has the session's token and the keys of the user's own
+/// servers, and what is in the arguments of a process anybody on the computer can list. Gone when dropped.
+struct McpFile(PathBuf);
+
+impl McpFile {
+    fn new(servers: &serde_json::Map<String, Value>) -> std::io::Result<Self> {
+        let file = Self(std::env::temp_dir().join(format!("moe-mcp-{}.json", uuid4())));
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(&file.0)?.write_all(json!({"mcpServers": servers}).to_string().as_bytes())?;
+        Ok(file)
+    }
+}
+
+impl Drop for McpFile {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_file(&self.0) {
+            tracing::warn!(error = %e, file = %self.0.display(), "the file of the MCPs stayed");
+        }
+    }
+}
+
 /// The arguments `claude` starts with: the stream-json protocol, Moe's MCPs, the lean flags and the user's choices.
-fn claude_args(servers: &serde_json::Map<String, Value>, choice: &Choice, guard_exe: Option<&Path>) -> Vec<String> {
+fn claude_args(mcp: Option<&Path>, choice: &Choice, guard_exe: Option<&Path>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--input-format",
@@ -245,8 +269,8 @@ fn claude_args(servers: &serde_json::Map<String, Value>, choice: &Choice, guard_
     if let Some(settings) = settings {
         args.extend(["--settings".into(), settings]);
     }
-    if !servers.is_empty() {
-        args.extend(["--mcp-config".into(), json!({"mcpServers": servers}).to_string()]);
+    if let Some(file) = mcp {
+        args.extend(["--mcp-config".into(), file.display().to_string()]);
     }
     if choice.lean {
         // Lean agent (ADR 0037): only the MCPs above, no skills/commands, and no user-level settings (plugins, hooks).
@@ -289,8 +313,9 @@ impl Claude {
         }
         let guard = moe_core::tasks::load::guard_on();
         let guard_exe = if guard { std::env::current_exe().ok() } else { None };
+        let mut mcp_file = if servers.is_empty() { None } else { Some(McpFile::new(&servers)?) };
         let mut cmd = Command::new(&bin);
-        cmd.args(claude_args(&servers, choice, guard_exe.as_deref())).current_dir(cwd).env("PATH", moe_acp::search_path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        cmd.args(claude_args(mcp_file.as_ref().map(|f| f.0.as_path()), choice, guard_exe.as_deref())).current_dir(cwd).env("PATH", moe_acp::search_path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         moe_acp::configure_background_command(&mut cmd);
         let mut child = cmd.spawn()?;
         tracing::info!(bin = %bin.display(), cwd = %cwd.display(), mcp = servers.len(), "claude started");
@@ -304,6 +329,8 @@ impl Claude {
         crate::read_lines(
             stdout,
             move |v| {
+                // Claude read it before it says anything.
+                mcp_file.take();
                 let Some(me) = weak.upgrade() else { return };
                 st.on(&me, &v);
             },
@@ -1159,7 +1186,7 @@ mod tests {
     use super::*;
 
     fn settings_of(a: moe_acp::Attribution, lean: bool) -> Option<Value> {
-        let args = claude_args(&serde_json::Map::new(), &Choice { lean, attribution: a, ..Choice::default() }, None);
+        let args = claude_args(None, &Choice { lean, attribution: a, ..Choice::default() }, None);
         let at = args.iter().position(|x| x == "--settings")?;
         Some(serde_json::from_str(&args[at + 1]).unwrap())
     }
@@ -1177,7 +1204,7 @@ mod tests {
             let custom = settings_of(Attribution::Custom { commit: "Co-Authored-By: Me <me@x>".into(), pr: "feito com Moe".into() }, lean).unwrap();
             assert_eq!(custom, json!({"attribution": {"commit": "Co-Authored-By: Me <me@x>", "pr": "feito com Moe"}, "includeCoAuthoredBy": false}));
             // The lean flags are still there next to it, and the default Choice signs nothing.
-            let args = claude_args(&serde_json::Map::new(), &Choice { lean, ..Choice::default() }, None);
+            let args = claude_args(None, &Choice { lean, ..Choice::default() }, None);
             assert_eq!(args.iter().any(|a| a == "--setting-sources"), lean);
             assert!(args.iter().any(|a| a == "--settings"));
         }
@@ -1188,7 +1215,7 @@ mod tests {
         let meta = json!({"_meta": {"moe": {"lean": true, "attribution": moe_acp::Attribution::Custom { commit: "c".into(), pr: "p".into() }.to_meta()}}});
         let c = Choice::from_meta(&meta);
         assert_eq!(c.attribution, moe_acp::Attribution::Custom { commit: "c".into(), pr: "p".into() });
-        assert!(claude_args(&serde_json::Map::new(), &c, None).contains(&"--settings".to_string()));
+        assert!(claude_args(None, &c, None).contains(&"--settings".to_string()));
         // A caller that sends no attribution (older host, bench) gets none, not the agent's signature.
         assert_eq!(Choice::from_meta(&json!({})).attribution, moe_acp::Attribution::None);
     }
@@ -1198,6 +1225,21 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(file), body).unwrap();
         d
+    }
+
+    /// MOE-1445: `ps` shows the arguments of a process to anybody.
+    #[test]
+    fn the_secrets_of_the_mcps_go_in_a_private_file_and_not_in_the_arguments() {
+        let servers = json!({"moe": {"command": "moe", "env": {"MOE_TOKEN": "s3cret"}}}).as_object().unwrap().clone();
+        let file = McpFile::new(&servers).unwrap();
+        let path = file.0.clone();
+        let args = claude_args(Some(&path), &Choice::default(), None);
+        assert!(args.windows(2).any(|a| a[0] == "--mcp-config" && Path::new(&a[1]) == path) && !args.concat().contains("s3cret"));
+        assert_eq!(mcp_servers_in(&path)["moe"]["env"]["MOE_TOKEN"], "s3cret");
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
+        drop(file);
+        assert!(!path.exists());
     }
 
     #[test]
@@ -1420,13 +1462,13 @@ mod tests {
     fn the_bash_hook_rides_in_the_settings_merged_with_the_signature() {
         let exe = std::path::Path::new("/Applications/Moe.app/Contents/MacOS/moe");
         let a = moe_acp::Attribution::Custom { commit: "Feito com Moe".into(), pr: "Feito com Moe".into() };
-        let args = claude_args(&serde_json::Map::new(), &Choice { attribution: a, ..Choice::default() }, Some(exe));
+        let args = claude_args(None, &Choice { attribution: a, ..Choice::default() }, Some(exe));
         let i = args.iter().position(|x| x == "--settings").expect("settings passed");
         let v: Value = serde_json::from_str(&args[i + 1]).unwrap();
         assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Bash");
         assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "/Applications/Moe.app/Contents/MacOS/moe task-guard");
         assert!(v.as_object().unwrap().len() > 1, "the signature setting is still there: {v}");
-        let off = claude_args(&serde_json::Map::new(), &Choice::default(), None);
+        let off = claude_args(None, &Choice::default(), None);
         assert!(off.iter().all(|x| !x.contains("task-guard")), "no hook while run_task is off");
     }
 
