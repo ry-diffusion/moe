@@ -14,7 +14,7 @@ use windows_sys::Win32::System::JobObjects::{
     TerminateJobObject,
 };
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
-use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+use windows_sys::Win32::System::Threading::{CREATE_NEW_CONSOLE, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -73,6 +73,11 @@ pub fn open_in_app(dir: &Path, app: Option<&str>) -> io::Result<()> {
             cmd.spawn().map(|_| ())
         }
     }
+}
+
+/// Runs a program in a console window of its own, with `var` set to `value` for it.
+pub fn run_in_terminal(exe: &str, args: &[&str], var: &str, value: &str) -> io::Result<()> {
+    Command::new(exe).args(args).env(var, value).creation_flags(CREATE_NEW_CONSOLE).spawn().map(|_| ())
 }
 
 pub fn installed_editors() -> Vec<&'static str> {

@@ -77,7 +77,7 @@ pub fn next_profile_in(base_dir: &Path, agent: AgentKind, existing: &[AgentProfi
     Some(AgentProfile { id, agent: code.to_string(), label, config_dir })
 }
 
-/// Opens macOS Terminal to run the CLI's native login flow inside `profile.config_dir`.
+/// Opens a terminal of this computer to run the CLI's native login flow inside `profile.config_dir`.
 pub fn launch_profile_login(profile: &AgentProfile) -> std::io::Result<()> {
     let _ = std::fs::create_dir_all(&profile.config_dir);
     let Some(kind) = profile.agent_kind() else {
@@ -87,20 +87,16 @@ pub fn launch_profile_login(profile: &AgentProfile) -> std::io::Result<()> {
         return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "agent does not support config dir profiles"));
     };
     let (bin, login_args) = match kind {
-        AgentKind::Claude => ("claude", "auth login"),
-        AgentKind::Codex => ("codex", "login"),
+        AgentKind::Claude => ("claude", &["auth", "login"][..]),
+        AgentKind::Codex => ("codex", &["login"][..]),
         AgentKind::Agy => return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "agy profiles unsupported")),
     };
     let exe = moe_acp::which(bin).map_or_else(|| bin.to_string(), |p| p.display().to_string());
-    let esc_sq = |s: &str| s.replace('\'', "'\\''");
-    let sh_cmd = format!("{var}='{}' '{}' {login_args}", esc_sq(&dir), esc_sq(&exe));
-    let apple_cmd = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
-    let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{apple_cmd}\"\nend tell");
     // Tests never open a window on the machine that runs them.
-    if !cfg!(any(test, feature = "test-support")) {
-        std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn()?;
+    if cfg!(any(test, feature = "test-support")) {
+        return Ok(());
     }
-    Ok(())
+    crate::platform::run_in_terminal(&exe, login_args, &var, &dir)
 }
 
 /// An engine on this computer: its program and who is signed in, on its default account and on each extra one (by profile id).

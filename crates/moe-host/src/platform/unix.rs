@@ -44,6 +44,31 @@ pub fn open_in_app(dir: &Path, app: Option<&str>) -> io::Result<()> {
     }
 }
 
+/// Runs a program in a window of the terminal, with `var` set to `value` for it.
+#[cfg(target_os = "macos")]
+pub fn run_in_terminal(exe: &str, args: &[&str], var: &str, value: &str) -> io::Result<()> {
+    let quoted = |s: &str| s.replace('\'', "'\\''");
+    let line = format!("{var}='{}' '{}' {}", quoted(value), quoted(exe), args.join(" "));
+    let line = line.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{line}\"\nend tell");
+    Command::new("/usr/bin/osascript").args(["-e", &script]).spawn().map(|_| ())
+}
+
+/// Runs a program in a window of the terminal, with `var` set to `value` for it.
+#[cfg(not(target_os = "macos"))]
+pub fn run_in_terminal(exe: &str, args: &[&str], var: &str, value: &str) -> io::Result<()> {
+    let none = |why: &str| io::Error::new(io::ErrorKind::NotFound, format!("{why}: run `{var}='{value}' {exe} {}` in a terminal of this computer", args.join(" ")));
+    if ["DISPLAY", "WAYLAND_DISPLAY"].iter().all(|v| std::env::var_os(v).is_none_or(|v| v.is_empty())) {
+        return Err(none("no window can be opened here"));
+    }
+    let own = std::env::var("TERMINAL").ok();
+    let known = [("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e"), ("xfce4-terminal", "-x"), ("kitty", "--"), ("xterm", "-e")];
+    let mut all = own.iter().map(|t| (t.as_str(), "-e")).chain(known);
+    let Some((term, flag)) = all.find_map(|(t, flag)| Some((moe_acp::which(t)?, flag))) else { return Err(none("no terminal was found")) };
+    // Some hand the work to a program that is already open, which has other variables: `env` sets this one.
+    Command::new(term).args([flag, "env", &format!("{var}={value}"), exe]).args(args).spawn().map(|_| ())
+}
+
 pub fn installed_editors() -> Vec<&'static str> {
     #[cfg(target_os = "macos")]
     {

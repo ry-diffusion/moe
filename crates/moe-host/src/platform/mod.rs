@@ -41,6 +41,17 @@ mod tests {
         assert_eq!(stdout, input);
     }
 
+    /// Where a window can be opened this would open one.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn with_no_window_the_command_of_the_sign_in_is_told() {
+        if ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty())) {
+            return;
+        }
+        let e = run_in_terminal("/bin/claude", &["auth", "login"], "CLAUDE_CONFIG_DIR", "/home/ana/dois").unwrap_err().to_string();
+        assert!(e.contains("`CLAUDE_CONFIG_DIR='/home/ana/dois' /bin/claude auth login`"), "{e}");
+    }
+
     /// A grandchild that leaves the process group keeps stdout open; a timeout must still return.
     #[cfg(unix)]
     #[test]
