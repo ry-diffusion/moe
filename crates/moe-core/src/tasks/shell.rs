@@ -14,6 +14,8 @@ pub fn commands(line: &str) -> Vec<Vec<String>> {
 pub struct Run {
     pub words: Vec<String>,
     pub into: Vec<String>,
+    /// It is in a `(…)`, a `$(…)` or backticks: a `cd` in there does not move the rest of the line.
+    pub sub: bool,
 }
 
 /// [`commands`], each with the files it writes by a redirection.
@@ -31,10 +33,12 @@ fn collect(line: &str, out: &mut Vec<Run>, depth: usize) {
         return;
     }
     let (segments, nested) = split(line);
+    let from = out.len();
     for inner in nested {
         collect(&inner, out, depth + 1);
     }
-    for Run { words, into } in segments {
+    out[from..].iter_mut().for_each(|r| r.sub = true);
+    for Run { words, into, .. } in segments {
         let words = strip_prefixes(words);
         if words.is_empty() {
             continue;
@@ -47,7 +51,7 @@ fn collect(line: &str, out: &mut Vec<Run>, depth: usize) {
             collect(script, out, depth + 1);
             continue;
         }
-        out.push(Run { words, into });
+        out.push(Run { words, into, sub: false });
     }
 }
 

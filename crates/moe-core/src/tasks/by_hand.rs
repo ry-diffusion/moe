@@ -28,7 +28,12 @@ pub fn find(line: &str, cwd: &Path, root: &Path) -> Option<ByHand> {
     let mut files = BTreeSet::new();
     let mut before = "";
     let runs = runs(&line);
+    // The ones of `(…)` and `$(…)` come first: the line itself starts again from where it runs.
+    let mut inner = runs.first().is_some_and(|r| r.sub);
     for r in &runs {
+        if inner && !r.sub {
+            (inner, place.dir) = (false, cwd.to_path_buf());
+        }
         let args = &r.words[1..];
         let typed: &[String] = match program(r) {
             "cd" => {
@@ -220,6 +225,7 @@ mod tests {
             ("cat <<EOF >> build.sh\noi\nEOF", "build.sh", false),
             ("mkdir -p src/n && cat > src/n/new.rs <<EOF\nfn x() {}\nEOF", "src/n/new.rs", true),
             ("echo oi >> build.sh", "build.sh", false),
+            ("cd src && sed -i '' s/a/b/ a.rs; cd .. && (cd crates && ls)", "src/a.rs", false),
             ("printf 'a' | tee -a build.sh", "build.sh", false),
             ("python3 - <<'E'\np = 'src/a.rs'\ns = open(p).read()\nopen(p, 'w').write(s.replace('a', 'b'))\nE", "src/a.rs", false),
             ("python3 -c \"import pathlib; p = pathlib.Path('build.sh'); p.write_text('x')\"", "build.sh", false),
