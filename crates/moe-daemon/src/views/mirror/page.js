@@ -2,7 +2,7 @@
 // the page after rrweb's recorder, in the world of Moe's own scripts: it sees the same document, and nothing of the page sees it.
 //
 // A message is a line: two digits for its head, and the rest in base64. The head is what it is (0 changes, 1 a file, 2 whether only a picture
-// shows this page), MORE when the next line goes on with it, and NEW when it is the first of a file, or of the whole page: no change before it is of
+// shows this page, 3 what is drawn in a canvas), MORE when the next line goes on with it, and NEW when it is the first of a file, or of the whole page: no change before it is of
 // any use then.
 const MORE = 0x80, NEW = 0x40;
 /** Of one line, before the base64: with it and what goes around it, it fits where it goes by (`shares::MESSAGE_MOST`, `host::ANSWER`). */
@@ -11,6 +11,8 @@ const FILE_MOST = 4 << 20, FILES_MOST = 40 << 20, FILE_WAIT = 3000;
 const LOOK = 200, ALONE = 15000, OFTEN = 2000;
 /** A picture this small is no reason to leave the page's own words. */
 const SMALL = 2500;
+/** Of a canvas: how often it is read, the most of it that is, and how long one in which nothing is drawn yet is waited for. */
+const DRAWN = 100, PIXELS = 2e6, BLANK = 1000;
 
 // One of before, of whom nobody has anything.
 globalThis.moeMirror?.stop();
@@ -29,6 +31,9 @@ let number = 0;
 let taken = Date.now();
 const files = new Map();
 const values = new WeakMap();
+const drawings = new WeakMap();
+/** How many times the page went whole: what was drawn before is not in the new copy. */
+let times = 0;
 
 const wait = (ms) => new Promise((go) => setTimeout(go, ms));
 const node = (id) => record.mirror.getNode(id);
@@ -127,7 +132,12 @@ async function send() {
     const bytes = await small(JSON.stringify(words));
     // Pieces of files stay: the ones that were sent are not asked for again.
     if (from >= 0) out = out.filter((line) => (parseInt(line.slice(0, 2), 16) & 0x3f) !== 0);
-    if (!picture) put(0, bytes, from >= 0 ? NEW : 0);
+    if (picture) continue;
+    put(0, bytes, from >= 0 ? NEW : 0);
+    if (from >= 0) {
+      times++;
+      setTimeout(draw);
+    }
   }
   busy = false;
 }
@@ -176,16 +186,79 @@ function bar() {
   return 0;
 }
 
+const seen = (e) => e.checkVisibility({ visibilityProperty: true });
+
+/** What is drawn in each canvas goes as a picture of it alone, when it is another than before: its document says none of it. */
+function draw() {
+  for (const e of document.querySelectorAll("canvas")) {
+    if (!drawings.has(e)) drawings.set(e, { since: picture === undefined ? 0 : Date.now(), next: 0 });
+    const its = drawings.get(e);
+    if (its.busy || Date.now() < its.next || its.flat === false || (its.flat && picture) || !e.width || !e.height || !seen(e)) continue;
+    const { top, bottom } = e.getBoundingClientRect();
+    // One that is far from what is on the screen is read when it comes near.
+    if (its.flat && (bottom < -innerHeight || top > 2 * innerHeight)) continue;
+    const from = performance.now();
+    const by = Math.min(1, Math.sqrt(PIXELS / (e.width * e.height)));
+    const [width, height] = [Math.ceil(e.width * by), Math.ceil(e.height * by)];
+    if (its.of?.width !== width || its.of.height !== height) its.of = new OffscreenCanvas(width, height);
+    const pen = its.of.getContext("2d", { willReadFrequently: true });
+    let sum = 0, any = 0;
+    try {
+      pen.clearRect(0, 0, width, height);
+      pen.drawImage(e, 0, 0, width, height);
+      for (const dot of new Uint32Array(pen.getImageData(0, 0, width, height).data.buffer)) {
+        sum = (Math.imul(sum, 31) + dot) | 0;
+        any |= dot;
+      }
+      // Only of one with something in it is it asked what draws there: on an empty one the question itself would decide it, for the page too.
+      if (any) its.flat ??= !!e.getContext("2d");
+    } catch {
+      // It has something of another site in it, or is drawn elsewhere.
+      its.flat = false;
+    }
+    const id = record.mirror.getId(e);
+    const same = its.sum === sum && its.times === times;
+    // A page is not slowed by who looks at it: a tenth of its time, and less while nothing changes.
+    its.next = Date.now() + (performance.now() - from) * (same ? 20 : 10);
+    if (!its.flat || same || picture !== false || !times || id < 0) continue;
+    [its.sum, its.times, its.busy] = [sum, times, true];
+    drawing(id, its, by).finally(() => { its.busy = false; });
+  }
+}
+
+async function drawing(id, its, by) {
+  for (const quality of [0.9, 0.6, 0.3]) {
+    const picture = await its.of.convertToBlob({ type: "image/webp", quality });
+    if (picture.size + 8 > PIECE) continue;
+    const all = new Uint8Array(8 + picture.size);
+    const head = new DataView(all.buffer);
+    head.setUint32(0, id);
+    head.setFloat32(4, by);
+    all.set(new Uint8Array(await picture.arrayBuffer()), 8);
+    return put(3, all, NEW);
+  }
+  its.flat = false;
+}
+
+/** Whether the copy has what is drawn there. An empty one is new, or the glass over another, or has what this world cannot read (WebGL). */
+function copied(e) {
+  const { flat, since } = drawings.get(e) ?? {};
+  if (flat !== undefined || Date.now() - since < BLANK) return flat ?? true;
+  for (let one = e; (one = one.previousElementSibling); ) if (drawings.get(one)?.flat) return true;
+  return false;
+}
+
 const state = (e) => e && `${e.type} ${e.checked} ${e.value}`;
 
 /** What a page can do that its document does not say, seen from this world: it is looked for. */
 function look() {
   // Nobody asks any more.
   if (Date.now() - taken > ALONE) return stop();
+  if (picture !== false) draw();
   const only = [...document.querySelectorAll("canvas, video, iframe, embed, object")].some((e) => {
     if (e.nodeName === "IFRAME" && e.contentDocument) return false;
     const { width, height } = e.getBoundingClientRect();
-    return width * height > SMALL && e.checkVisibility({ visibilityProperty: true });
+    return width * height > SMALL && seen(e) && !(e.nodeName === "CANVAS" && copied(e));
   });
   if (only !== picture) {
     const back = picture;
@@ -222,12 +295,14 @@ function whole() {
 look();
 const quit = record({ emit, recordAfter: "DOMContentLoaded", slimDOMOptions: "all", inlineStylesheet: true, sampling: { mousemove: false, mouseInteraction: false, scroll: 50 } });
 const again = setInterval(look, LOOK);
+const drawn = setInterval(() => picture || draw(), DRAWN);
 const moves = ["mouseover", "mousedown", "mouseup", "focusin", "focusout", "toggle"];
 // Once the page is done with it.
 const moved = () => setTimeout(hand);
 for (const one of moves) addEventListener(one, moved, true);
 function stop() {
   clearInterval(again);
+  clearInterval(drawn);
   for (const one of moves) removeEventListener(one, moved, true);
   quit?.();
   delete globalThis.moeMirror;

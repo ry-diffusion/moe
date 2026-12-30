@@ -1,7 +1,7 @@
 /** The copy of a shared page: what it is made of comes from the page itself (`crates/moe-daemon/src/views/mirror/page.js`) and this browser draws it. No
  * code of that page is in it, and nothing here can touch it: a hand goes to the page of who shares it, as it does with a picture. */
 
-const MORE = 0x80, NEW = 0x40;
+const MORE = 0x80, NEW = 0x40, KIND = 0x3f;
 
 let library;
 /** Only for who has something to draw: it is large. */
@@ -43,7 +43,7 @@ function readable(page, x, y) {
 /** Draws in `root`; `shown` is called with its width and height when a whole page is there, and when it has another size. */
 export function mirror(root, shown) {
   const files = new Map();
-  let parts = [[], []];
+  const parts = {};
   let line = Promise.resolve();
   let now, next, asked;
   let place = "";
@@ -59,7 +59,33 @@ export function mirror(root, shown) {
     if (was) setTimeout(() => URL.revokeObjectURL(was), 10000);
   }
 
+  /** What is drawn in a canvas of the page, which here is an empty one: no script runs in the copy, so it shows a picture in its place. */
+  async function drawing(bytes) {
+    const page = next ?? now;
+    if (!page) return;
+    const head = new DataView(bytes.buffer, bytes.byteOffset);
+    const [id, by] = [head.getUint32(0), head.getFloat32(4)];
+    const url = URL.createObjectURL(new Blob([bytes.subarray(8)], { type: "image/webp" }));
+    // Read before it takes the place of the last one, or there would be nothing in between.
+    const early = page.player.iframe.contentDocument.createElement("img");
+    early.src = url;
+    await early.decode();
+    const was = page.drawn.get(id);
+    page.drawn.set(id, { url, rule: `[moe-drawn="${id}"] { content: ${by < 1 ? `image-set(url("${url}") ${by}x)` : `url("${url}")`} !important }` });
+    page.looks.textContent = [...page.drawn.values()].map((d) => d.rule).join("\n");
+    draws(page);
+    if (was) setTimeout(() => URL.revokeObjectURL(was.url), 1000);
+  }
+
+  /** Each canvas is known by its number to the rules that show what is drawn in it. */
+  function draws(page) {
+    const its = page.player.iframe.contentDocument;
+    if (page.drawn.size && !page.looks.isConnected) its?.documentElement?.append(page.looks);
+    for (const id of page.drawn.keys()) page.player.getMirror().getNode(id)?.setAttribute?.("moe-drawn", id);
+  }
+
   const drop = (page) => {
+    for (const { url } of page?.drawn.values() ?? []) URL.revokeObjectURL(url);
     page?.player.destroy();
     page?.box.remove();
   };
@@ -71,7 +97,7 @@ export function mirror(root, shown) {
     box.style.transform = place;
     root.append(box);
     const player = new Replayer([], { root: box, liveMode: true, mouseTail: false, triggerFocus: false, useVirtualDom: false, showWarning: false, pauseAnimation: false, insertStyleRules: bars(bar) });
-    const page = (next = { player, box, ring: document.createElement("i"), from: performance.now(), began: Date.now() });
+    const page = (next = { player, box, ring: document.createElement("i"), drawn: new Map(), looks: document.createElement("style"), from: performance.now(), began: Date.now() });
     box.append(page.ring);
     player.on("resize", ({ width, height }) => {
       page.size = [width, height];
@@ -79,6 +105,9 @@ export function mirror(root, shown) {
     });
     player.on("fullsnapshot-rebuilded", async () => {
       await drawn();
+      // What is drawn in it comes right after it.
+      const empty = () => page.player.iframe.contentDocument.querySelector("canvas:not([moe-drawn])");
+      for (let n = 0; n < 10 && page === next && empty(); n++) await new Promise((go) => setTimeout(go, 50));
       if (page !== next) return;
       drop(now);
       [now, next] = [page, null];
@@ -114,6 +143,7 @@ export function mirror(root, shown) {
    * classes of a thing takes these away. */
   function holds(page) {
     page.asked = false;
+    draws(page);
     // A window that opens takes the keyboard to its first field, here too: what is typed is for the page itself, by the screen over the copy.
     if (document.activeElement === page.player.iframe) root.nextElementSibling.focus({ preventScroll: true });
     if (!page.hand) return;
@@ -161,16 +191,15 @@ export function mirror(root, shown) {
   return {
     get on() { return !!now; },
     take(head, bytes) {
-      const kind = head & 1;
-      if (head & NEW) parts[kind] = [];
-      const all = parts[kind];
+      const kind = head & KIND;
+      const all = (parts[kind] = (head & NEW ? null : parts[kind]) ?? []);
       all.push(bytes);
       const anew = (all.anew ||= !!(head & NEW));
       if (head & MORE) return;
       parts[kind] = [];
       line = line.then(async () => {
         const whole = new Uint8Array(await new Blob(all).arrayBuffer());
-        await (kind ? file(whole) : changes(whole, anew));
+        await [() => changes(whole, anew), () => file(whole), null, () => drawing(whole)][kind]?.();
       }).catch((e) => console.error(e));
     },
     /** Only a picture shows the page now. */

@@ -1,6 +1,6 @@
 //! The page itself for who comes by a link (card MOE-1392, ADR 0207), in the place of a picture of it. A script of Moe in the page says what it is
 //! made of and what changes in it (`mirror/page.js`), this keeps what a guest needs to catch up, and their browser draws it
-//! (`central/page/v/mirror.js`). A page that only a picture shows (a canvas, a video) says so, and then the pictures come as before.
+//! (`central/page/v/mirror.js`). A page that only a picture shows (a video, a drawing in three dimensions) says so, and then the pictures come as before.
 //!
 //! The page is not trusted: all of it is bytes for the guest's browser, bounded here, and that browser runs none of it.
 
@@ -25,12 +25,16 @@ const KIND: u8 = 0x3f;
 const CHANGES: u8 = 0;
 const FILE: u8 = 1;
 const PICTURE: u8 = 2;
+/// What is drawn in a canvas: four bytes of which one it is, and the picture.
+const DRAWING: u8 = 3;
 /// Fourth byte of a message to a guest: a picture begins with its length, which never has it.
 const MARK: u8 = 0x40;
 
 /// Of the files of one page and of what changed since it was last whole. `mirror/page.js` sends less of both.
 const FILES_MOST: usize = 48 << 20;
 const CHANGES_MOST: usize = 8 << 20;
+/// Of what is drawn in the canvases of a page: how many, and their bytes.
+const DRAWINGS_MOST: (usize, usize) = (256, 16 << 20);
 /// With more changes than this to catch up with, who comes is sent the page whole again.
 const LONG: usize = 1 << 20;
 /// The script waits a second for something to tell, and its longest work is a file.
@@ -52,6 +56,9 @@ struct Copy {
     /// Moves when the page comes whole: what was before it is of no use.
     whole: u64,
     changes: Vec<Message>,
+    /// The newest of each canvas, in the order they came, by its number in `drew`: one that was not sent yet is of no use after the next.
+    drawings: Vec<(u64, Message)>,
+    drew: u64,
     bytes: [usize; 2],
 }
 
@@ -61,6 +68,7 @@ impl Copy {
         (self.page, self.whole, self.bytes) = (self.page + 1, self.whole + 1, [0; 2]);
         self.files.clear();
         self.changes.clear();
+        self.drawings.clear();
     }
 
     /// Takes one line of what the page said; `false`: it is too much, or is no such thing.
@@ -76,12 +84,14 @@ impl Copy {
                 if !self.shows {
                     (self.whole, self.bytes[0]) = (self.whole + 1, 0);
                     self.changes.clear();
+                    self.drawings.clear();
                 }
             }
             CHANGES => {
                 if head & NEW != 0 {
                     (self.whole, self.bytes[0]) = (self.whole + 1, 0);
                     self.changes.clear();
+                    self.drawings.clear();
                 }
                 self.bytes[0] += all.len();
                 self.changes.push(Message::binary(all));
@@ -90,9 +100,26 @@ impl Copy {
                 self.bytes[1] += all.len();
                 self.files.push(Message::binary(all));
             }
+            DRAWING if all.len() > 8 => {
+                let new = Message::binary(all);
+                self.drawings.retain(|(_, old)| of_canvas(old) != of_canvas(&new));
+                self.drew += 1;
+                self.drawings.push((self.drew, new));
+                let bytes = |of: &[(u64, Message)]| of.iter().map(|(_, m)| m.len()).sum::<usize>();
+                while self.drawings.len() > DRAWINGS_MOST.0 || bytes(&self.drawings) > DRAWINGS_MOST.1 {
+                    self.drawings.remove(0);
+                }
+            }
             _ => return false,
         }
         self.bytes[0] <= CHANGES_MOST && self.bytes[1] <= FILES_MOST
+    }
+}
+
+fn of_canvas(m: &Message) -> Option<Vec<u8>> {
+    match m {
+        Message::Binary(all) => Some(all.get(4..8)?.to_vec()),
+        _ => None,
     }
 }
 
@@ -107,6 +134,7 @@ pub(super) struct Copied {
     files: usize,
     whole: u64,
     changes: usize,
+    drawn: u64,
     /// How far from where they pressed the thing they pressed is, until they let go.
     off: (f32, f32),
 }
@@ -128,7 +156,15 @@ impl Copied {
         let (from, at) = if self.files < copy.files.len() { (&copy.files, &mut self.files) } else { (&copy.changes, &mut self.changes) };
         let next = from.get(*at).cloned();
         *at += usize::from(next.is_some());
-        Ok(next)
+        if next.is_some() || self.changes == 0 {
+            return Ok(next);
+        }
+        // What is drawn in a page they have.
+        let new = copy.drawings.iter().find(|(n, _)| *n > self.drawn);
+        Ok(new.map(|(n, m)| {
+            self.drawn = *n;
+            m.clone()
+        }))
     }
 
     /// Whether they have a page to look at, or are being sent one.
@@ -504,6 +540,33 @@ mod tests {
             assert!(Instant::now() < until);
             std::thread::sleep(SOON);
         }
+    }
+
+    #[test]
+    fn a_guest_has_the_newest_of_each_drawing_after_the_page_it_is_in() {
+        let (page, views, _, key) = shared();
+        let mut ana = comes(&views, &key);
+        let drawing = |id: u8, what: &str| [&[0, 0, 0, id, 0x3f, 0x80, 0, 0], what.as_bytes()].concat();
+        let (one, two, late) = (drawing(1, "one"), drawing(2, "two"), drawing(1, "late"));
+        page.say(SITE, &[CAN, (CHANGES | NEW, b"whole"), (DRAWING | NEW, &one), (DRAWING | NEW, &two), (DRAWING | NEW, &late), (CHANGES, b"more")]);
+        let all = [(CHANGES | NEW, b"whole".to_vec()), (CHANGES, b"more".to_vec()), (DRAWING | NEW, two), (DRAWING | NEW, late.clone())];
+        assert_eq!(takes(&mut ana, 4), all);
+        let mut bia = comes(&views, &key);
+        assert_eq!(takes(&mut bia, 4), all, "who comes later has them too");
+        page.say(SITE, &[(DRAWING | NEW, &one)]);
+        assert_eq!(takes(&mut ana, 1), [(DRAWING | NEW, one.clone())]);
+        // Whole again: they are drawn again after it, and not before.
+        page.say(SITE, &[(DRAWING | NEW, &late), (CHANGES | NEW, b"again")]);
+        assert_eq!(takes(&mut ana, 1), [(CHANGES | NEW, b"again".to_vec())]);
+        page.say(SITE, &[(DRAWING | NEW, &one)]);
+        assert_eq!(takes(&mut ana, 1), [(DRAWING | NEW, one)]);
+
+        let mut copy = Copy::default();
+        assert!(!copy.hears("43AAAAAA=="), "a drawing says of which canvas it is, and has something in it");
+        for id in 0..=u32::try_from(DRAWINGS_MOST.0).unwrap() {
+            assert!(copy.hears(&format!("43{}", base64::engine::general_purpose::STANDARD.encode([&id.to_be_bytes()[..], b"what is drawn"].concat()))));
+        }
+        assert_eq!(copy.drawings.len(), DRAWINGS_MOST.0);
     }
 
     #[test]

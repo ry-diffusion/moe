@@ -51,7 +51,7 @@ Together and in turns, the guest's browser draws the page from what it is made o
 |---|---|---|---|
 | picture, at the start | the page said what it is made of | itself | the files it shows go first, then the page, then each change; the engine makes no more pictures when nobody else needs them |
 | itself | somebody else comes | itself | they get the files, the page as it last was whole, and what changed since; over 1 MB of changes it is made whole again |
-| itself | a canvas, a video or a frame of another site is on the page (`look`) | picture | the pictures come as before |
+| itself | a video, a frame of another site, or a canvas that cannot be read (`copied`, below) is on the page (`look`) | picture | the pictures come as before |
 | picture | it is gone | itself | the page comes whole |
 | itself | the page goes to another of its site | itself | what was there stays until the new one is drawn behind it |
 | itself | the page is of another site | itself | nothing of it goes out: the script says where it is, and so does the engine |
@@ -62,6 +62,20 @@ Together and in turns, the guest's browser draws the page from what it is made o
 | any | the mode is each, or nobody is left | none | 15 seconds later the script leaves the page |
 
 What is open over the page (`popover`) is no part of its document, so it is said apart (`hand`, page.js), and the copy opens and closes the same ones, in the same order; a window (`<dialog>`) comes with the page. The list of a field (`<select>`) is drawn by the engine and is not in the page at all: the guest's own browser shows one, and says what was chosen (`Said::Pick`), which who may press a key may do. A picture does not show that list yet.
+
+What is drawn in a canvas is no part of the document either: it goes as a picture of it alone (`draw`, page.js; card MOE-1395), and the copy, where no script runs, shows that in the place of the canvas.
+
+| Canvas | Event | Next | Effect |
+|---|---|---|---|
+| empty, and it was not there when the copy began | it is read, up to ten times a second | the same, for one second | the page stays itself |
+| empty | that second went by, or it was there at the start | cannot be read, until something is drawn | the whole page is a picture; not when one before it, in the same box, is drawn: it is the glass over it |
+| empty | something is drawn in it with the 2D tools | drawn | its picture goes, after the page it is in |
+| empty | something is drawn with others (WebGL), or it has a piece of another site in it | cannot be read | the whole page is a picture |
+| drawn | it is another than before | drawn | its picture goes. A guest who is behind gets the newest only |
+| drawn | it is far from what is on the screen | drawn | it is not read until it comes near |
+| drawn | the page is made whole again | drawn | its picture goes again, right after |
+
+An empty canvas is never asked what draws in it: the question would decide it for the page too. Reading takes at most a tenth of the time of the page.
 
 What is under the pointer, pressed or has the keyboard on the page is said apart too, and its rules (`:hover` and the like) are of classes in the copy, where nothing is under a pointer. The page is made whole again for a sheet that a script fills, at most every 2 seconds, so that the copy of before is on the screen first.
 
