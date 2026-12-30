@@ -10,6 +10,7 @@ const PT = {
   video: "Vídeo", videoWhy: "Use se alguma coisa aparecer errada.", light: "Vídeo econômico", lightWhy: "Gasta menos internet. A imagem perde nitidez.",
   speed: "Velocidade", still: "tela parada", delay: "Latência", more: "Avançado",
   access: "Conexão direta", accessTag: "Direct Access", accessWhy: "Desligada: tudo passa pelo servidor.", accessTries: "Tentando ligar direto…", accessOn: "Ligada: mais rápida, sem passar pelo servidor. Você e quem compartilhou podem ver o IP um do outro.", accessNot: "Esta rede não deixou. Está pelo servidor, e funciona igual.",
+  copy: "Copiar", copied: "Copiado.", notCopied: "Não deu para copiar. Tente Ctrl+C.",
   owner: "Dono", you: "Você", keys: "Teclado", screen: "Tela compartilhada", again: "Sem conexão. Tentando de novo…", back: "De volta.",
   ended: "Este convite acabou", endedWhy: "Quem compartilhou encerrou, ou passaram as 24 horas. Peça um link novo.",
   full: "A tela está cheia", fullWhy: "Já tem gente demais nela agora. Tente de novo daqui a pouco.", away: "O computador está desligado", awayWhy: "Quem compartilhou precisa estar com o Moe aberto. Tente de novo daqui a pouco.",
@@ -22,6 +23,7 @@ const EN = {
   video: "Video", videoWhy: "Use it if something looks wrong.", light: "Light video", lightWhy: "Uses less data. The picture is less sharp.",
   speed: "Speed", still: "nothing moves", delay: "Latency", more: "Advanced",
   access: "Direct connection", accessTag: "Direct Access", accessWhy: "Off: everything goes through the server.", accessTries: "Trying to connect directly…", accessOn: "On: faster, with no server between. You and whoever shared it can see the IP of each other.", accessNot: "This network did not allow it. It goes through the server, and works the same.",
+  copy: "Copy", copied: "Copied.", notCopied: "It could not be copied. Try Ctrl+C.",
   owner: "Owner", you: "You", keys: "Keyboard", screen: "Shared screen", again: "No connection. Trying again…", back: "Back again.",
   ended: "This invite is over", endedWhy: "Whoever shared it ended it, or its 24 hours went by. Ask for a new link.",
   full: "The screen is full", fullWhy: "There are too many people in it now. Try again in a while.", away: "The computer is off", awayWhy: "Whoever shared it has to have Moe open. Try again in a while.",
@@ -298,6 +300,7 @@ const pen = screen.getContext("2d");
 /** The page itself, drawn here under the screen, which still takes the hand. */
 const copy = mirror($("copy"), (its) => {
   size = its;
+  unpick();
   pen.clearRect(0, 0, screen.width, screen.height);
   wait.hidden = true;
   fit();
@@ -311,6 +314,7 @@ async function picture(data) {
     if (screen.width !== image.width || screen.height !== image.height) [screen.width, screen.height] = [image.width, image.height];
     pen.drawImage(image, 0, 0);
     copy.off();
+    unpick();
     image.close();
     wait.hidden = true;
     fit();
@@ -350,7 +354,11 @@ function at(e) {
 let next;
 /** The newest place, once for each frame of the screen. */
 function move(e) {
-  if (!next) requestAnimationFrame(() => { input({ Move: next }); next = null; });
+  if (!next) requestAnimationFrame(() => {
+    input({ Move: next });
+    screen.style.cursor = copy.reads(next) ? "text" : "";
+    next = null;
+  });
   next = at(e);
 }
 
@@ -391,26 +399,92 @@ function up(at) {
   list = null;
 }
 
+/** What is selected here, its words and where they end. Anybody may, who has no turn too: nothing of it goes to the page. */
+let picked;
+const take = $("take");
+function unpick() {
+  if (picked) copy.clears();
+  picked = null;
+  take.hidden = true;
+}
+/** The button that copies it, under the words, or over them where there is no room. */
+function offers() {
+  if (!picked) return;
+  const on = screen.getBoundingClientRect();
+  const by = on.width / size[0];
+  const [right, top, bottom] = [on.left + picked.box.right * by, on.top + picked.box.top * by, on.top + picked.box.bottom * by];
+  take.hidden = false;
+  const left = Math.max(8, Math.min(right - take.offsetWidth / 2, innerWidth - take.offsetWidth - 8));
+  const under = bottom + 8 + take.offsetHeight < innerHeight;
+  Object.assign(take.style, { left: `${left}px`, top: `${under ? bottom + 8 : Math.max(8, top - 8 - take.offsetHeight)}px` });
+}
+take.addEventListener("click", async () => {
+  tell(await navigator.clipboard.writeText(picked.words).then(() => T.copied, () => T.notCopied));
+  unpick();
+});
+document.addEventListener("copy", (e) => {
+  if (!picked) return;
+  e.clipboardData.setData("text/plain", picked.words);
+  e.preventDefault();
+  tell(T.copied);
+});
+
+/** A press on words that are to be read: until the hand is pulled or lifted it may be either. */
+let pull;
 let finger;
 screen.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
+  unpick();
   screen.setPointerCapture(e.pointerId);
   screen.focus({ preventScroll: true });
-  if (e.pointerType === "mouse") return down(at(e));
-  finger = { ...at(e), id: e.pointerId, far: false, from: [e.clientX, e.clientY] };
+  const here = at(e);
+  const from = [e.clientX, e.clientY];
+  if (e.pointerType === "mouse") {
+    if (!copy.reads(here)) return down(here);
+    pull = { at: here, from };
+    return;
+  }
+  const mine = (finger = { ...here, id: e.pointerId, far: false, from });
+  // One that stays on words selects them, as on any page.
+  if (copy.reads(here)) setTimeout(() => {
+    if (finger !== mine || mine.far) return;
+    mine.picks = true;
+    picked = copy.selects(here);
+  }, 500);
 });
 screen.addEventListener("pointermove", (e) => {
-  if (e.pointerType === "mouse") return move(e);
+  const far = (from) => Math.hypot(e.clientX - from[0], e.clientY - from[1]);
+  if (e.pointerType === "mouse") {
+    if (pull && !pull.far && far(pull.from) >= 4) {
+      pull.far = true;
+      copy.selects(pull.at, false);
+    }
+    if (pull?.far) picked = copy.selects(at(e), true);
+    return move(e);
+  }
   if (finger?.id !== e.pointerId) return;
+  if (finger.picks) {
+    if (far(finger.from) >= 8) picked = copy.selects(at(e), true);
+    return;
+  }
   // A finger that goes far enough scrolls, as on any page; one that stayed is a press.
-  if (!finger.far && Math.hypot(e.clientX - finger.from[0], e.clientY - finger.from[1]) < 8) return;
+  if (!finger.far && far(finger.from) < 8) return;
   const now = at(e);
   input({ Wheel: { ...now, dx: finger.x - now.x, dy: finger.y - now.y } });
   Object.assign(finger, now, { far: true });
 });
 const lift = (e) => {
-  if (e.pointerType === "mouse") return e.button === 0 && up(at(e));
-  if (finger?.id === e.pointerId && !finger.far && e.type === "pointerup") {
+  if (e.pointerType === "mouse") {
+    if (e.button !== 0) return;
+    const was = pull;
+    pull = null;
+    if (was?.far) return offers();
+    if (was) down(was.at);
+    return up(at(e));
+  }
+  if (finger?.id !== e.pointerId) return;
+  if (finger.picks) offers();
+  else if (!finger.far && e.type === "pointerup") {
     down(at(e));
     up(at(e));
   }
@@ -418,8 +492,15 @@ const lift = (e) => {
 };
 screen.addEventListener("pointerup", lift);
 screen.addEventListener("pointercancel", lift);
+screen.addEventListener("dblclick", (e) => {
+  if (!copy.reads(at(e))) return;
+  picked = copy.selects(at(e));
+  offers();
+});
 screen.addEventListener("wheel", (e) => {
   e.preventDefault();
+  // The words go with the page, and what is beside them would not.
+  take.hidden = true;
   const by = e.deltaMode === 1 ? 16 : 1;
   input({ Wheel: { ...at(e), dx: e.deltaX * by, dy: e.deltaY * by } });
 }, { passive: false });
@@ -455,6 +536,7 @@ keys.addEventListener("input", (e) => { if (!e.isComposing) typed(); });
 keys.addEventListener("compositionend", typed);
 
 type.textContent = T.keys;
+take.textContent = T.copy;
 screen.setAttribute("aria-label", T.screen);
 wait.setAttribute("aria-label", T.screen);
 screen.setAttribute("role", "application");

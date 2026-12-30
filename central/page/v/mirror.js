@@ -16,8 +16,29 @@ const load = () => (library ??= new Promise((go, no) => {
 const inflate = (bytes) => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
 const drawn = () => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go)));
 
-/** The scroll bars take of a box what they take on the page: its own may be of another system. The page's rules come after these. */
-const bars = (width) => [`::-webkit-scrollbar { width: ${width}px; height: ${width}px }`, ...(width ? ["::-webkit-scrollbar-thumb { background: #8888; border-radius: 9px; border: 3px solid transparent; background-clip: content-box }"] : [])];
+/** The scroll bars take of a box what they take on the page: its own may be of another system. What is selected is seen though the copy never has the
+ * keyboard. The page's rules come after these. */
+const bars = (width) => ["::selection { background: #ff7b5266 }", `::-webkit-scrollbar { width: ${width}px; height: ${width}px }`, ...(width ? ["::-webkit-scrollbar-thumb { background: #8888; border-radius: 9px; border: 3px solid transparent; background-clip: content-box }"] : [])];
+
+/** The letter of a page that is nearest to this place, as its text and how far into it. */
+function letter(page, x, y) {
+  const spot = page.caretPositionFromPoint?.(x, y);
+  if (spot) return [spot.offsetNode, spot.offset];
+  const at = page.caretRangeFromPoint?.(x, y);
+  return at && [at.startContainer, at.startOffset];
+}
+
+/** Whether these are words to read: right under this place, and not of something that is pressed, written in or dragged. */
+function readable(page, x, y) {
+  const [node] = letter(page, x, y) ?? [];
+  const e = node?.nodeType === 3 && node.parentElement;
+  if (!e || e.isContentEditable || e.closest("a[href], button, [draggable=true]")) return false;
+  const { cursor, userSelect, webkitUserSelect } = getComputedStyle(e);
+  if (!["auto", "text"].includes(cursor) || (userSelect ?? webkitUserSelect) === "none") return false;
+  const all = page.createRange();
+  all.selectNodeContents(node);
+  return [...all.getClientRects()].some((r) => x >= r.left - 2 && x <= r.right + 2 && y >= r.top && y <= r.bottom);
+}
 
 /** Draws in `root`; `shown` is called with its width and height when a whole page is there, and when it has another size. */
 export function mirror(root, shown) {
@@ -26,6 +47,8 @@ export function mirror(root, shown) {
   let line = Promise.resolve();
   let now, next, asked;
   let place = "";
+  /** Where the words that are selected begin. They are selected in this copy alone: the page does not know. */
+  let start;
 
   function file(bytes) {
     const from = 2 + new DataView(bytes.buffer, bytes.byteOffset).getUint16(0);
@@ -167,6 +190,32 @@ export function mirror(root, shown) {
       if (id < 0) return null;
       const all = [...e.options].map((o) => ({ words: o.label, of: o.parentNode.label, off: o.disabled || !!o.parentNode.disabled, hidden: o.hidden }));
       return { id, all, at: e.selectedIndex, box: e.getBoundingClientRect() };
+    },
+    /** Whether a hand that is pulled from here selects words. */
+    reads({ x, y }) {
+      const page = now?.player.iframe.contentDocument;
+      return !!page && readable(page, x, y);
+    },
+    /** Selects the word that is here; with `on` false begins at this letter, and with true goes on to it. What is selected, and the box of its last line. */
+    selects({ x, y }, on) {
+      const page = now?.player.iframe.contentDocument;
+      const to = page && letter(page, x, y);
+      if (!to) return null;
+      const all = page.getSelection();
+      if (on && start?.[0].isConnected) all.setBaseAndExtent(...start, ...to);
+      else {
+        const [node, n] = to;
+        const word = on === undefined && node.nodeType === 3 && new Intl.Segmenter(undefined, { granularity: "word" }).segment(node.data).containing(Math.min(n, node.length - 1));
+        start = word ? [node, word.index] : to;
+        all.setBaseAndExtent(...start, node, word ? word.index + word.segment.length : n);
+      }
+      const words = all.toString();
+      return words.trim() ? { words, box: [...all.getRangeAt(0).getClientRects()].at(-1) } : null;
+    },
+    /** Nothing is selected. */
+    clears() {
+      start = null;
+      now?.player.iframe.contentDocument.getSelection()?.empty();
     },
     /** What is at this place of the page, and where in it. */
     aim(x, y) {

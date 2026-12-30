@@ -67,6 +67,22 @@ What is under the pointer, pressed or has the keyboard on the page is said apart
 
 A press says which thing of the page it is on, and how far into it (`Said::On`): the letters of the guest's computer may be wider, so the thing may be elsewhere in the page of the person. No code of the page goes out, nor the value of a hidden field, nor its address; a password goes as its number of letters. What the page has and does not show (a closed menu, a tab) does go.
 
+### What a guest selects
+
+Card MOE-1443. Only where the page itself is drawn: a picture has no words. It is of that guest alone, and nothing of it goes to the page, so who has no turn may too.
+
+| State | Event | Next | Condition | Effect |
+|---|---|---|---|---|
+| nothing | the mouse is pressed on words that are to be read (`reads`, mirror.js) | either | not a link, a button, a field, something that is dragged, or words the page does not let be selected | nothing goes to the page yet |
+| nothing | it is pressed anywhere else | nothing | | the press goes to the page at once |
+| either | it is lifted where it was | nothing | | the press goes to the page, down and up |
+| either | it is pulled 4 points or more | selecting | | from the letter where it was pressed |
+| nothing | a finger stays half a second on words that are to be read | selecting | it did not move, which is a scroll | the word that is there |
+| nothing | two clicks on a word | selected | | both went to the page too |
+| selecting | it is lifted | selected | there are words | a button beside them copies them |
+| selected | the button, or Cmd/Ctrl+C | selected, or nothing after the button | | the words go to the clipboard of the guest |
+| selected | another press, a new page, or a picture in its place | nothing | | |
+
 ## The way to a guest
 
 "Direct Access" for the people. By the line of the central server, which every guest comes in by, or by a channel straight to this computer ([ADR 0208](../adr/0208-a-guest-of-a-shared-view-reaches-the-computer-over-webrtc-wh.md)): `direct::Line`, and `straight` in `central/page/v/direct.js`. The line stays open under the channel. Who may be in and what they may do does not change with it.
