@@ -366,12 +366,23 @@ impl Views {
         }
     }
 
-    /// One picture is decoded at a time, and the one before it is let go of when the next is ready, so that memory does not grow.
-    /// For the made-up Host: this picture of a view is here.
-    pub(crate) fn came(&mut self, view: u16, picture: Vec<u8>, page: (u16, u16)) {
-        (self.of, self.next) = (Some(view), Some((picture, page)));
+    /// For the made-up Host: this picture of a view is on screen. It waits for it, so that what is drawn at a given second does not depend on
+    /// how busy the computer is.
+    pub(crate) fn came(
+        &mut self,
+        decoder: &ImageCache,
+        view: u16,
+        picture: Vec<u8>,
+        page: (u16, u16),
+    ) {
+        let image = decoder.load(Arc::<[u8]>::from(picture));
+        while !image.is_ready() && image.error().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        (self.of, self.shown) = (Some(view), Some(Picture { view, image, page }));
     }
 
+    /// One picture is decoded at a time, and the one before it is let go of when the next is ready, so that memory does not grow.
     fn decode(&mut self, decoder: Option<&ImageCache>) -> bool {
         let Some(decoder) = decoder else { return false };
         let mut changed = false;

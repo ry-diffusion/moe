@@ -321,7 +321,10 @@ pub fn designs(s: &mut State) {
         s.send(now, crate::model::Event::Focus(Some(PROJECTS[0].into())));
         (s.views.page, s.views.open) = (true, Some(7));
         let page = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="1280" height="800" fill="#1e1e1e"/><rect width="280" height="800" fill="#2c2c2c"/><rect x="1040" width="240" height="800" fill="#2c2c2c"/><rect x="460" y="120" width="360" height="560" rx="8" fill="#f4f1ea"/></svg>"##;
-        s.views.came(7, drawing(page).bytes.to_vec(), (1280, 800));
+        if let Some(images) = &s.decoder {
+            let page = drawing(page).bytes.to_vec();
+            s.views.came(images, 7, page, (1280, 800));
+        }
     });
 }
 
@@ -350,7 +353,7 @@ pub fn looks(s: &mut State, open: Option<u16>) {
         let bytes = drawing(&page).bytes.to_vec();
         if open == Some(no) {
             // The way a picture of the stream comes.
-            s.views.came(no, bytes, (1280, 800));
+            s.views.came(images, no, bytes, (1280, 800));
         } else {
             s.views.thumbs.insert(no, images.load(bytes));
         }
