@@ -256,7 +256,9 @@ fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
     if let Some(input) = said::input_text(tool) {
         let (shown, _) = said::compact(&input, said::INPUT_LINES);
         let shown = match (&tool.command, t.info) {
-            (Some(_), Some(s)) => format!("~/…/{} $ {shown}", crate::tree::folder(&s.cwd)),
+            (Some(_), Some(s)) if !tool.is_script() => {
+                format!("~/…/{} $ {shown}", crate::tree::folder(&s.cwd))
+            }
             _ => shown,
         };
         parts.push(part_head(t, i.t("tool-input"), whole.take()));

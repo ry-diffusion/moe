@@ -90,7 +90,8 @@ fn tools_diffs_pictures_and_subagents_say_what_they_say_today() {
         &["Entrada", "Saída", "erro: não compila", "Achei dois"],
     );
     for part in [
-        "steps-1", "tool-1", "tool-4", "tool-6", "tool-8", "tool-11", "tool-13",
+        "steps-1", "tool-1", "tool-4", "tool-6", "tool-8", "tool-11", "steps-13", "tool-13",
+        "tool-14", "tool-16",
     ] {
         rt.click(part);
         run(&mut rt, 0.5);
@@ -100,6 +101,9 @@ fn tools_diffs_pictures_and_subagents_say_what_they_say_today() {
     says(&rt, &["Imagem 1"]);
     says(&rt, &["Grep", "Bash", "Achei dois lugares."]);
     says(&rt, &["erro: não compila", "Aguardando o resultado"]);
+    // A script is its code, with no line of a shell around it, and what it read is there (MOE-1483, MOE-1481).
+    says(&rt, &["const loja = await file(", "fn loja() {"]);
+    says_none(&rt, &["$ const"]);
     // Closed again, all of it goes.
     rt.click("tool-11");
     run(&mut rt, 0.5);

@@ -116,6 +116,11 @@ pub struct Tool {
 }
 
 impl Tool {
+    /// Its `command` is the code of a script (MOE-1466), and not a line of a shell.
+    pub fn is_script(&self) -> bool {
+        self.server.is_none() && self.name.as_deref() == Some("script")
+    }
+
     pub fn edits(&self) -> bool {
         matches!(self.kind.as_str(), "edit" | "delete" | "move") || !self.diffs.is_empty()
     }
@@ -283,7 +288,8 @@ pub(super) fn fill_tool(t: &mut Tool, u: &Value) {
     }
     if let Some(n) = u["_meta"]["moe"]["tool"].as_str() {
         t.name = Some(n.to_string());
-        t.input = u["rawInput"].as_object().map(|_| ToolInput::new(u["rawInput"].clone()));
+        // The code of a script is its `command` already.
+        t.input = u["rawInput"].as_object().filter(|_| !t.is_script()).map(|_| ToolInput::new(u["rawInput"].clone()));
     }
     normalize_mcp_tool(t, Some(&u["rawInput"]));
     let sub = &u["_meta"]["moe"]["subagent"];

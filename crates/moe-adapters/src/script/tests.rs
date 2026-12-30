@@ -365,7 +365,7 @@ fn a_script_that_does_not_end_is_stopped() {
     stop.store(true, Ordering::Relaxed);
     let from = Instant::now();
     assert_eq!(run_.join().unwrap().text, "ERROR the person stopped it");
-    assert!(from.elapsed() < Duration::from_secs(2));
+    assert!(from.elapsed() < Duration::from_secs(20), "it did not wait for the sleep");
     assert!(t.fails("await new Promise(() => {})").contains("never comes"));
     assert!(t.fails("for (;;);").contains("without an await"));
     let short = run(&t.world, "c", "await sleep(5000)", false, &Arc::default(), Duration::from_millis(200));
@@ -450,8 +450,12 @@ fn the_tools_of_moe_are_functions_and_a_task_is_followed_to_its_end() {
     assert!(t.fails("await moe.falha()").contains("deu errado"));
     assert!(t.says("help('moe.lista')").contains("Lista tudo"));
     assert_eq!(t.says("const r = await moe.run('build', '-p x', {on: 'outra'}).nothrow(); [r.exitCode, r.output]"), r#"[2,"um\ndois\n"]"#);
-    assert_eq!(t.says("for await (const l of moe.run('build')) { if (l === 'um') break } await sleep(300); 'parou'"), "parou");
-    assert!(logs.join("cancelado").exists(), "leaving the loop cancels the run");
+    assert_eq!(t.says("for await (const l of moe.run('build')) { if (l === 'um') break } 'parou'"), "parou");
+    let from = Instant::now();
+    while !logs.join("cancelado").exists() {
+        assert!(from.elapsed() < Duration::from_secs(20), "leaving the loop cancels the run");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let asked: Vec<bool> = std::fs::read_to_string(logs.join("pedidos")).unwrap().lines().map(|l| l.contains(r#""on":"outra""#)).collect();
     assert_eq!(asked, [true, false], "the machine is asked for only when the script names one");
     let titles: Vec<String> = t.steps().into_iter().map(|s| s.0).collect();

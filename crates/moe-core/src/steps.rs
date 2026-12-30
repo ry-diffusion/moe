@@ -196,7 +196,7 @@ pub fn lang_for(t: &Tool, text: &str, input: bool) -> String {
         return "diff".into();
     }
     if t.command.is_some() || t.kind == "execute" {
-        return if input { "bash".into() } else { String::new() };
+        return if input { if t.is_script() { "javascript" } else { "bash" }.into() } else { String::new() };
     }
     if t.server.is_some() || t.input.is_some() {
         let s = text.trim_start();
@@ -293,6 +293,18 @@ mod tests {
         for same in ["/tmp/a.txt", "crates/moe-core/src/transcript/tools.rs", "a.rs (1-40)"] {
             assert_eq!(by_its_end(same), same);
         }
+    }
+
+    /// MOE-1483: the code of a script is not a line of a shell, and is not kept twice.
+    #[test]
+    fn a_script_is_told_from_a_command() {
+        let mut t = crate::Transcript::default();
+        for (id, meta) in [("s", serde_json::json!({"moe": {"tool": "script"}})), ("c", serde_json::Value::Null)] {
+            t.apply(&serde_json::json!({"update": {"sessionUpdate": "tool_call", "toolCallId": id, "title": "See", "kind": "execute", "rawInput": {"command": "ls"}, "_meta": meta}}));
+            t.apply(&serde_json::json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed"}}));
+        }
+        let is: Vec<_> = t.items.iter().filter_map(|i| if let crate::Item::Tool(t) = i { Some((t.is_script(), lang_for(t, "ls", true), t.input.is_none())) } else { None }).collect();
+        assert_eq!(is, [(true, "javascript".into(), true), (false, "bash".into(), true)]);
     }
 
     #[test]

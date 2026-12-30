@@ -324,7 +324,18 @@ pub(super) fn steps() -> Vec<Item> {
         },
         asked("Rode os testes"),
         command("c1", "cargo test", "erro: não compila", Failed),
-        said("Falhou; de novo."),
+        said("Falhou; vejo onde."),
+        Item::Tool(Tool {
+            command: Some("const loja = await file('src/loja.rs').lines(1, 3);\nloja".into()),
+            name: Some("script".into()),
+            output: "use std::io;".into(),
+            ..tool("s1", "execute", "Ver o começo da loja", Done)
+        }),
+        Item::Tool(Tool {
+            output: "use std::io;\n\nfn loja() {".into(),
+            ..tool("s1/1", "read", "Read /exemplo/proj-a/src/loja.rs", Done)
+        }),
+        said("Agora vai."),
         command("c2", "cargo test --all", "", Running),
     ]
 }
