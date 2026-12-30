@@ -529,6 +529,11 @@ fn all(page: Page) -> Vec<One> {
             (&[], &["set-run-task"], set(Preference::RunTask(false))),
             (
                 &[],
+                &["set-script-only"],
+                set(Preference::ScriptOnly(true)),
+            ),
+            (
+                &[],
                 &["set-auto-continue"],
                 set(Preference::AutoContinue(true)),
             ),

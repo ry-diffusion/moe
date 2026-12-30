@@ -246,7 +246,8 @@ impl Host {
         let signature_project = worktree_project.clone().unwrap_or_else(|| cwd.clone());
         let attribution = crate::attribution::effective(Some(&signature_project)).to_meta();
         let Some(Edited::Meta(m)) = self.edit(sid, SessionEdit::ConnectMeta) else { return };
-        let meta = serde_json::json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution});
+        let script = agent == AgentKind::Claude && crate::script_only::of(&m.key, m.resume.is_none());
+        let meta = serde_json::json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution, "script": script});
         let key = m.key;
         let (tx, rx) = futures::channel::mpsc::unbounded::<Event>();
         let loaded = tx.clone();

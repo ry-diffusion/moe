@@ -24,6 +24,11 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
                 preference: Preference::RunTask(on),
             }
         }),
+        setting(s, k, "set-script-only", p.script_only, |on| {
+            Command::SetPreference {
+                preference: Preference::ScriptOnly(on),
+            }
+        }),
     ];
     let recovery = vec![
         setting(s, k, "set-auto-continue", p.auto_continue, |on| {

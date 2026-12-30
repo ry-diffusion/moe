@@ -60,6 +60,8 @@ pub enum Preference {
     SignaturePr(String),
     /// Off also cancels the runs under way and removes their logs.
     RunTask(bool),
+    /// `script` is the only tool of a new conversation of Claude (MOE-1466).
+    ScriptOnly(bool),
     AutoContinue(bool),
     IoWarning(bool),
     /// Refused: Moe opens no design tool (card MOE-1364). It is here because nothing leaves a version of the protocol.
@@ -105,6 +107,7 @@ pub struct Preferences {
     /// Only the projects with a mode of their own.
     pub project_signatures: BTreeMap<String, String>,
     pub run_task: bool,
+    pub script_only: bool,
     pub auto_continue: bool,
     pub io_warning: bool,
     /// Always false, as [`Preference::StartDesignTool`] is refused.

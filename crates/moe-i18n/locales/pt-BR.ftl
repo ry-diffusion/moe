@@ -1511,6 +1511,8 @@ task-note-failed = { $name } falhou em { $time }
 task-note-cancelled = { $name } cancelada após { $time }
 set-run-task = Tarefas pelo run_task
 set-run-task-hint = Comandos pesados ou com efeito (lint, build, test, typecheck, bundle, migrações, deploy) rodam nas filas do Moe pelo run_task; rodar um deles direto no shell de um agente é recusado. Desligado: a ferramenta some, nada é recusado, as tarefas na fila são canceladas e os logs apagados. Um projeto pode sair com enforce = false no .moe/tasks.toml.
+set-script-only = Claude só com o script
+set-script-only-hint = Nas conversas novas, o Claude trabalha com uma ferramenta só, o script, e cada arquivo lido, edição e comando aparece como uma etapa. O Bash e as outras ferramentas dele somem, e os conectores da internet e da conta claude.ai não funcionam. As conversas que já existem ficam como estão.
 
 # Ajustes → Máquinas (card #917): os computadores que rodam tasks por SSH
 set-machines-page = Máquinas

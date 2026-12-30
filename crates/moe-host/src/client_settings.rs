@@ -31,6 +31,7 @@ use crate::jobserver;
 use crate::orchestra::{self, gates, heavy, notices, picks};
 use crate::rule_files::{self, Saved};
 use crate::run_task;
+use crate::script_only;
 use crate::settings::{self, APPEARANCES, CHAT_STYLES, Settings, THINKING_DISPLAYS};
 
 /// The biggest rules file a client edits: its text, twice, inside a frame of the connection (ADR 0104).
@@ -277,6 +278,7 @@ async fn preferences(h: &HostHandle) -> Result<Preferences, ProtoError> {
         signature_pr,
         project_signatures: projects.iter().filter_map(|p| Some((of(p), attribution::project_override(p)?.code().to_string()))).collect(),
         run_task: run_task::enabled(),
+        script_only: script_only::enabled(),
         unbatched_projects: projects.iter().filter(|p| !notices::batching_enabled(p)).map(of).collect(),
         notice_minutes: u32::try_from(notices::batch_minutes()).unwrap_or(u32::MAX),
         ..live
@@ -369,6 +371,7 @@ fn in_the_file(p: &Preference) -> Result<Option<(&'static str, Value, Apply)>, P
         | Preference::SignatureCommit(_)
         | Preference::SignaturePr(_)
         | Preference::RunTask(_)
+        | Preference::ScriptOnly(_)
         | Preference::BatchNotices { .. }
         | Preference::NoticeMinutes(_)
         | Preference::HeavySlots(_)
@@ -436,6 +439,10 @@ async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError>
             if !on {
                 smol::unblock(run_task::disable_cleanup).await;
             }
+            Ok(())
+        }
+        Preference::ScriptOnly(on) => {
+            script_only::set_enabled(on);
             Ok(())
         }
         Preference::BatchNotices { project, on: join } => {

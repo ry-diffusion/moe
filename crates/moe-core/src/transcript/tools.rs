@@ -148,9 +148,14 @@ pub struct StepCount {
 /// "used a tool" and per-server buckets lose ties), at most 3 kinds, or 2 plus an "and N more steps"
 /// fold when there are more. File work counts distinct files, not calls (five edits of one file are one
 /// file edited). `failed` counts failed calls; the caption shows their total as a tail.
+/// A script (MOE-1466) is what its steps did, `<id>/1`, `<id>/2`…, and not one more command, unless it failed and they did not.
 pub fn step_counts(tools: &[&Tool]) -> (Vec<StepCount>, Option<StepCount>) {
     let mut parts: Vec<(StepCount, std::collections::HashSet<String>)> = vec![];
-    for t in tools {
+    for (i, t) in tools.iter().enumerate() {
+        let mut steps = tools[i + 1..].iter().take_while(|s| s.id.strip_prefix(t.id.as_str()).is_some_and(|r| r.starts_with('/'))).peekable();
+        if steps.peek().is_some() && (t.status != ToolStatus::Failed || steps.any(|s| s.status == ToolStatus::Failed)) {
+            continue;
+        }
         let created = !t.diffs.is_empty() && t.diffs.iter().all(|d| d.old.is_none());
         let work = match t.kind.as_str() {
             _ if let Some(s) = &t.server => StepWork::Server(s.clone()),

@@ -37,3 +37,32 @@ The trial: seven tasks on a copy of this repository, each with an automatic chec
 
 - Claude Code itself tells the model, in the mode without permissions, that it may edit through the shell. An instruction of ours loses to that; a refusal does not ([ADR 0212](../adr/0212-the-bash-guard-refuses-a-project-file-edited-by-hand-in-the-.md)).
 - `edit` with the old text exact and in one place only did not fail once in 80 uses. Claude's own Edit, which works the same way, failed 3 times in 934.
+
+## The same day, later: built in Moe, and with nothing beside it
+
+The person read the above and asked for `script` to be the only tool, with no Bash. It was built in the adapter ([ADR 0213](../adr/0213-the-adapter-serves-script-to-claude-as-its-only-tool.md)) and tried through it, with the real Claude Code, by `crates/moe-adapters/examples/serve.rs`.
+
+The seven tasks again, once in each model, and two more on Sonnet (a build read as it goes, and a plain talk): 16 runs. The check called 15 of them right, once an expected number of ours was corrected. The other one was read by hand and is right too: the check of the translation did not count a message with a plural. Opus took from 8 to 50 s, Sonnet from 6 to 25 s. No script broke. All the edits were steps with their diff.
+
+Then nine cases, on Sonnet, for what a task does not show:
+
+| Case | What happened |
+|---|---|
+| The mode that asks | Only the new file asked; the reads did not |
+| A refusal | Nothing was written, and Claude said so |
+| Plan mode | A plan, and no file changed |
+| The mode that accepts edits | The edit went on; the command asked |
+| A question to the person | The answer reached the script |
+| The person's connectors | Named from their Claude settings; one started when it was asked about |
+| The web | An answer with its source in 19 s |
+| The person writes in the middle | Answered at once; the script's result came later, by its number |
+| Stop | The turn ended in 0.1 s, **and the command stayed alive** |
+
+The last one was a real defect. A script saw the Stop at its next tenth of a second, and by then the adapter had closed with the conversation: `sleep 60` was left with no parent. Now the Stop itself ends the commands, before it returns (`Scripts::stop`). Tried again with the real Claude Code: nothing stays, and the other eight are as in the table.
+
+Two more came from looking at the recordings:
+
+- **A trial wrote in the person's real task board.** Two of the runs, which had their connectors and asked for nothing, followed the person's own instructions and registered their made-up work there. The two entries were marked as a mistake of the trial. The trial now refuses every connector of the person's.
+- That refusal would not have held: a rule for a whole connector (`mcp__name`) is Claude Code's own to apply, and it no longer sees the call. The script applies it now, and the ones with a `*` (`Hands::may`).
+
+Drawn from the recordings, each script counted as one more command in the caption of its group ("ran a command, used the board" when no command ran). It counts as its steps now (`step_counts`).

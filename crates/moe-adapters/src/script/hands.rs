@@ -1,0 +1,725 @@
+//! What a script does to the world. Each thing is a step of the conversation, with the look the agent's own tool has, and obeys the mode
+//! and the rules of permission.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::io::{BufRead as _, BufReader, Read, Seek as _};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use moe_acp::ProcessGroup;
+use moe_core::permrules::{Verdict, decide, glob};
+use serde_json::{Value, json};
+
+use super::World;
+use crate::claude::tool_call;
+
+/// Reads of one script that are a step each; the others are counted in one.
+const READS: usize = 40;
+/// What a command may print: more is a mistake, and all of it is in memory.
+const OUTPUT: u64 = 32 << 20;
+/// What the person sees of a command's output: its end.
+const SEEN: usize = 20_000;
+/// The biggest picture the model takes.
+const PICTURE: u64 = 3_700_000;
+const TICK: Duration = Duration::from_millis(100);
+
+/// What a step touches, for [`free`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum What {
+    /// A file, and whether it is in the project.
+    Read(bool),
+    Edit(bool),
+    Command,
+    Tool,
+}
+
+/// What the mode says of a step: true goes on, false asks the person. `asked`: Claude itself asked about this script (in `auto`, it judged
+/// it a risk).
+pub(super) fn free(mode: Option<&str>, asked: bool, what: What) -> Result<bool, &'static str> {
+    match (mode, what) {
+        (_, What::Read(true)) | (Some("bypassPermissions"), _) | (Some("acceptEdits"), What::Edit(true)) => Ok(true),
+        (Some("plan"), What::Edit(_)) => Err("the conversation is in plan mode: change no file. Tell the person the plan; they change the mode"),
+        (Some("auto"), _) => Ok(!asked),
+        _ => Ok(false),
+    }
+}
+
+/// A command in a shell, with all that it started.
+pub(super) struct Shell {
+    child: Mutex<Child>,
+    group: ProcessGroup,
+    pid: u32,
+    /// The script itself stopped it.
+    meant: AtomicBool,
+}
+
+impl Shell {
+    pub fn kill(&self) {
+        self.group.kill_tree(&mut self.child.lock().unwrap_or_else(PoisonError::into_inner));
+        self.group.kill_descendants_after_exit(self.pid);
+    }
+}
+
+/// Something started by a script that may still run.
+enum Live {
+    Command(Arc<Shell>),
+    /// A run of `run_task`, once it has an id. It goes on without the script.
+    Task(Arc<Mutex<Option<String>>>),
+}
+
+/// The way back to the script: `(id, json)`. As long as somebody holds one, something may still come.
+pub(super) type Came = Arc<SyncSender<(u32, String)>>;
+
+pub(super) struct Hands {
+    world: Arc<World>,
+    /// The `script` call; the steps are `<call>/1`, `<call>/2`…
+    call: String,
+    asked: bool,
+    pub stop: Arc<AtomicBool>,
+    pub came: Came,
+    /// When the script last got the word: only its own time counts as a loop.
+    pub turn: std::rc::Rc<Cell<Instant>>,
+    /// The end of its time. Waiting for the person does not count.
+    pub until: Cell<Instant>,
+    /// Questions open now.
+    pub questions: Arc<AtomicUsize>,
+    pub printed: RefCell<String>,
+    pub images: Arc<Mutex<Vec<Value>>>,
+    steps: Cell<usize>,
+    reads: Cell<usize>,
+    live: RefCell<HashMap<u32, Live>>,
+}
+
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+
+fn content(text: &str) -> Value {
+    json!([{"type": "content", "content": {"type": "text", "text": text}}])
+}
+
+impl Hands {
+    pub fn new(world: Arc<World>, call: String, asked: bool, stop: Arc<AtomicBool>, came: Came, limit: Duration) -> Self {
+        Self {
+            world,
+            call,
+            asked,
+            stop,
+            came,
+            turn: std::rc::Rc::new(Cell::new(Instant::now())),
+            until: Cell::new(Instant::now() + limit),
+            questions: Arc::default(),
+            printed: RefCell::default(),
+            images: Arc::default(),
+            steps: Cell::new(0),
+            reads: Cell::new(0),
+            live: RefCell::default(),
+        }
+    }
+
+    /// The servers' tools, by name: `{"moe": ["board_list", …]}`.
+    pub fn names(&self) -> String {
+        self.world.names()
+    }
+
+    /// `__now`: the answer, as the script reads it.
+    pub fn now(&self, name: &str, args: &str) -> String {
+        let args: Value = serde_json::from_str(args).unwrap_or_default();
+        let said = self.act(name, &args);
+        self.turn.set(Instant::now());
+        match said {
+            Ok(v) => json!({"ok": v}),
+            Err(e) => json!({"error": e}),
+        }
+        .to_string()
+    }
+
+    fn act(&self, name: &str, a: &Value) -> Result<Value, String> {
+        match name {
+            "print" => {
+                let mut out = self.printed.borrow_mut();
+                // Past the limit nobody reads it.
+                if out.len() < 4 * super::engine::ANSWER {
+                    out.push_str(text(&a[0]));
+                    out.push('\n');
+                }
+                Ok(Value::Null)
+            }
+            "files" => Ok(json!(self.files()?)),
+            "peek" => Ok(self.peek(text(&a[0])).map_or(Value::Null, Value::String)),
+            "exists" => Ok(json!(self.place(text(&a[0])).0.exists())),
+            "read" => self.read(text(&a[0]), a[1].as_u64(), a[2].as_u64()).map(Value::String),
+            "show" => self.show(text(&a[0])),
+            "globbed" => {
+                self.told("Glob", text(&a[0]), &format!("{} files", a[1]), a[2].as_array().into_iter().flatten().map(|f| text(f).to_string()));
+                Ok(Value::Null)
+            }
+            "grep" => Ok(self.grep(text(&a[0]), &a[1])),
+            "grepped" => {
+                self.found(text(&a[0]), a[1].as_u64().unwrap_or_default(), a[2].as_u64().unwrap_or_default(), a[3].as_array().map_or(&[], Vec::as_slice));
+                Ok(Value::Null)
+            }
+            "before" => Ok(json!(self.whole(text(&a[0]))?)),
+            "edit" => self.edit(text(&a[0]), text(&a[1]), text(&a[2]), &a[3]),
+            "write" => self.write(text(&a[0]), text(&a[1]), a[2] == true),
+            "spawn" => self.spawn(a[0].as_u64().unwrap_or_default() as u32, text(&a[1]), &a[2]),
+            "stop" => {
+                self.end(a[0].as_u64().unwrap_or_default() as u32);
+                Ok(Value::Null)
+            }
+            "help" => self.world.help(text(&a[0])).map(Value::String),
+            _ => Err(format!("no function {name}")),
+        }
+    }
+
+    // ---- steps ----------------------------------------------------------------------------------------------------------------
+
+    fn step(&self, name: &str, input: &Value) -> String {
+        self.steps.set(self.steps.get() + 1);
+        let id = format!("{}/{}", self.call, self.steps.get());
+        (self.world.up)(tool_call(&Value::Null, &json!({"id": id, "name": name, "input": input})));
+        id
+    }
+
+    /// A step ends: what it gave or why it did not go. An edit keeps its diff.
+    fn ended(&self, id: &str, said: &Result<String, String>) {
+        ended(&self.world, id, said);
+    }
+
+    /// A search that already happened.
+    fn told(&self, name: &str, what: &str, sum: &str, some: impl Iterator<Item = String>) {
+        let id = self.step(name, &json!({"pattern": what}));
+        self.ended(&id, &Ok(std::iter::once(sum.to_string()).chain(some).collect::<Vec<_>>().join("\n")));
+    }
+
+    fn found(&self, what: &str, lines: u64, files: u64, some: &[Value]) {
+        self.told("Grep", what, &format!("{lines} lines in {files} files"), some.iter().map(|f| format!("{}:{}: {}", text(&f["path"]), f["line"], text(&f["text"]).chars().take(200).collect::<String>())));
+    }
+
+    /// Whether the step `id` may go on, by the rules and the mode; it waits for the person when one of them says so.
+    fn may(&self, id: &str, name: &str, input: &Value, what: What) -> Result<(), String> {
+        let target = moe_core::permrules::main_argument(name, input);
+        let cwd = self.world.cwd.display().to_string();
+        // A `Write` obeys the rules of `Edit`, as in Claude Code.
+        let also = (name == "Write").then_some("Edit");
+        // `mcp__name` is every tool of that server, and `mcp__name__get_*` some of them.
+        let of_server = || self.world.denied.iter().find(|r| r.tool.starts_with("mcp__") && (glob(&r.tool, name) || glob(&format!("{}__*", r.tool), name)));
+        if let Some(r) = std::iter::once(name).chain(also).find_map(|n| decide(&self.world.denied, "", &cwd, n, target.as_deref()).filter(|r| r.verdict == Verdict::Deny)).or_else(of_server) {
+            return Err(format!("a rule of the person's Claude settings denies this: {}", r.label()));
+        }
+        let mode = self.world.mode.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if free(mode.as_deref(), self.asked, what)? {
+            return Ok(());
+        }
+        let session = self.world.always.lock().unwrap_or_else(PoisonError::into_inner).contains(name);
+        let mut call = tool_call(&Value::Null, &json!({"id": id, "name": name, "input": input}));
+        call["_meta"]["moe"]["tool"] = json!(name);
+        if session {
+            call["_meta"]["moe"]["sessionAlways"] = json!(true);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let from = Instant::now();
+        (self.world.ask)(call, crate::permission_options(), Box::new(move |choice, _| drop(tx.send(choice))));
+        let choice = loop {
+            match rx.recv_timeout(TICK) {
+                Ok(c) => break c,
+                Err(RecvTimeoutError::Timeout) if !self.stop.load(Ordering::Relaxed) => {}
+                Err(_) => break None,
+            }
+        };
+        self.until.set(self.until.get() + from.elapsed());
+        tracing::info!(tool = name, ?choice, "a step of a script was decided");
+        match choice.as_deref() {
+            Some("allow") => Ok(()),
+            Some("always") => {
+                self.world.always.lock().unwrap_or_else(PoisonError::into_inner).insert(name.to_string());
+                Ok(())
+            }
+            _ => Err("the person refused this step in Moe".into()),
+        }
+    }
+
+    // ---- files ----------------------------------------------------------------------------------------------------------------
+
+    /// The file a script names, and whether it is in the project (links followed).
+    fn place(&self, path: &str) -> (PathBuf, bool) {
+        let path = path.strip_prefix("~/").map_or_else(|| PathBuf::from(path), |p| moe_acp::home_dir().join(p));
+        // `..` goes first: a folder that does not exist yet has no real path.
+        let mut full = PathBuf::new();
+        for part in self.world.cwd.join(path).components() {
+            match part {
+                std::path::Component::ParentDir => drop(full.pop()),
+                std::path::Component::CurDir => {}
+                part => full.push(part),
+            }
+        }
+        let real = full.ancestors().find_map(|p| std::fs::canonicalize(p).ok());
+        let inside = real.is_some_and(|r| r.starts_with(&self.world.cwd));
+        (full, inside)
+    }
+
+    /// The project's files, from its folder: what git knows and does not ignore, or everything where there is no git.
+    fn files(&self) -> Result<Vec<String>, String> {
+        let cwd = &self.world.cwd;
+        let mut git = Command::new("git");
+        git.args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).current_dir(cwd).env("PATH", moe_acp::search_path()).stdin(Stdio::null());
+        moe_acp::configure_child(&mut git, false);
+        let mut all: Vec<String> = match git.output() {
+            Ok(o) if o.status.success() => o.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).filter(|p| cwd.join(p).exists()).collect(),
+            _ => walk(cwd)?,
+        };
+        if self.world.denied.iter().any(|r| r.tool == "Read") {
+            let at = cwd.display().to_string();
+            all.retain(|p| decide(&self.world.denied, "", &at, "Read", Some(&cwd.join(p).display().to_string())).is_none());
+        }
+        all.sort_unstable();
+        all.dedup();
+        Ok(all)
+    }
+
+    /// The text of a file of the list; none of one that is not text.
+    fn peek(&self, path: &str) -> Option<String> {
+        String::from_utf8(std::fs::read(self.world.cwd.join(path)).ok()?).ok().filter(|t| !t.contains('\0'))
+    }
+
+    fn grep(&self, what: &str, list: &Value) -> Value {
+        let mut found = vec![];
+        let mut files = 0;
+        for path in list.as_array().into_iter().flatten().map(text) {
+            let Some(all) = self.peek(path).filter(|t| t.contains(what)) else { continue };
+            files += 1;
+            found.extend(all.split('\n').enumerate().filter(|(_, l)| l.contains(what)).map(|(i, l)| json!({"path": path, "line": i + 1, "text": l})));
+        }
+        self.found(what, found.len() as u64, files, &found[..found.len().min(20)]);
+        Value::Array(found)
+    }
+
+    fn read(&self, path: &str, from: Option<u64>, to: Option<u64>) -> Result<String, String> {
+        let (full, inside) = self.place(path);
+        let mut input = json!({"file_path": full});
+        if let Some(from) = from {
+            input["offset"] = json!(from);
+            if let Some(to) = to {
+                input["limit"] = json!((to + 1).saturating_sub(from));
+            }
+        }
+        self.reads.set(self.reads.get() + 1);
+        let id = if self.reads.get() > READS && inside { None } else { Some(self.step("Read", &input)) };
+        let said = self.may(id.as_deref().unwrap_or_default(), "Read", &input, What::Read(inside)).and_then(|()| std::fs::read(&full).map_err(|e| format!("{path}: {e}"))).map(|b| String::from_utf8_lossy(&b).into_owned()).map(|all| match from {
+            None => all,
+            Some(from) => {
+                let from = from.max(1) as usize - 1;
+                all.split('\n').skip(from).take(to.map_or(usize::MAX, |to| (to as usize).saturating_sub(from))).collect::<Vec<_>>().join("\n")
+            }
+        });
+        if let Some(id) = id {
+            self.ended(&id, &said.as_ref().map(|t| format!("{} lines", t.lines().count())).map_err(Clone::clone));
+        }
+        said
+    }
+
+    fn show(&self, path: &str) -> Result<Value, String> {
+        let (full, inside) = self.place(path);
+        let input = json!({"file_path": full});
+        let id = self.step("Read", &input);
+        let said = self.may(&id, "Read", &input, What::Read(inside)).and_then(|()| {
+            let kind = match full.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+                Some("png") => "image/png",
+                Some("jpg" | "jpeg") => "image/jpeg",
+                Some("gif") => "image/gif",
+                Some("webp") => "image/webp",
+                _ => return Err(format!("{path}: show takes a PNG, JPEG, GIF or WebP")),
+            };
+            let size = std::fs::metadata(&full).map_err(|e| format!("{path}: {e}"))?.len();
+            if size > PICTURE {
+                return Err(format!("{path} has {size} bytes: the most is {PICTURE}"));
+            }
+            let data = std::fs::read(&full).map_err(|e| format!("{path}: {e}"))?;
+            Ok(json!({"type": "image", "mimeType": kind, "data": base64::engine::general_purpose::STANDARD.encode(data)}))
+        });
+        match said {
+            Ok(image) => {
+                (self.world.up)(json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed", "content": [{"type": "content", "content": image}]}));
+                self.images.lock().unwrap_or_else(PoisonError::into_inner).push(image);
+                Ok(Value::Null)
+            }
+            Err(e) => {
+                self.ended(&id, &Err(e.clone()));
+                Err(e)
+            }
+        }
+    }
+
+    /// The whole text of a file that is going to change.
+    fn whole(&self, path: &str) -> Result<String, String> {
+        let full = self.place(path).0;
+        let bytes = std::fs::read(&full).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("{path} does not exist: write(path, text) makes a new file") } else { format!("{path}: {e}") })?;
+        String::from_utf8(bytes).map_err(|_| format!("{path} is not UTF-8 text. Nothing was changed"))
+    }
+
+    fn edit(&self, path: &str, before: &str, after: &str, shown: &Value) -> Result<Value, String> {
+        let (full, inside) = self.place(path);
+        let input = json!({"file_path": full});
+        let id = self.step("Edit", &input);
+        let diffs: Vec<Value> = shown.as_array().into_iter().flatten().map(|d| json!({"type": "diff", "path": full, "oldText": d[0], "newText": d[1]})).collect();
+        (self.world.up)(json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "content": diffs}));
+        let said = self.may(&id, "Edit", &input, What::Edit(inside)).and_then(|()| {
+            // The person may have taken a while to answer, and others write here too.
+            if self.whole(path)? != before {
+                return Err(format!("{path} changed meanwhile. Nothing was changed; read it again"));
+            }
+            std::fs::write(&full, after).map_err(|e| format!("{path}: {e}"))
+        });
+        self.ended(&id, &said.clone().map(|()| String::new()));
+        said.map(|()| Value::Null)
+    }
+
+    fn write(&self, path: &str, body: &str, over: bool) -> Result<Value, String> {
+        let (full, inside) = self.place(path);
+        if full.exists() && !over {
+            return Err(format!("{path} exists: change it with edit(path, old, new). To replace all of it, write(path, text, {{overwrite: true}})"));
+        }
+        let input = json!({"file_path": full, "content": body});
+        let id = self.step("Write", &input);
+        let said = self.may(&id, "Write", &input, What::Edit(inside)).and_then(|()| {
+            full.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&full, body)).map_err(|e| format!("{path}: {e}"))
+        });
+        self.ended(&id, &said.clone().map(|()| String::new()));
+        said.map(|()| json!(body.len()))
+    }
+
+    // ---- commands and tasks -----------------------------------------------------------------------------------------------------
+
+    fn spawn(&self, id: u32, line: &str, set: &Value) -> Result<Value, String> {
+        use moe_core::tasks::load::{by_hand_in, refusal_in};
+        let dir = self.place(set["cwd"].as_str().unwrap_or(".")).0;
+        // The web is a small Claude that has nothing else: what a page says to it reaches no file.
+        let web = set["web"] == true;
+        let (name, input, what) = if web { ("WebSearch", json!({"query": line}), What::Tool) } else { ("Bash", json!({"command": line}), What::Command) };
+        let step = self.step(name, &input);
+        let guard = self.world.guard && !web;
+        let refused = refusal_in(&dir, line, guard).map(|m| format!("{m}. Here that is moe.run(\"name\", \"args\")")).or_else(|| {
+            let edit = by_hand_in(&dir, line, guard)?;
+            let use_ = if edit.new { "write(path, text)" } else { "edit(path, old, new), or edit(path, [[old, new], …])" };
+            Some(format!("DO NOT EDIT FILES THROUGH $ ({}). Use {use_}: the person follows each change as a diff.", edit.files.join(", ")))
+        });
+        let begun = refused.map_or(Ok(()), Err).and_then(|()| self.may(&step, name, &input, what)).and_then(|()| {
+            let mut cmd = if web {
+                let mut cmd = Command::new(moe_acp::which("claude").ok_or("there is no claude on this computer")?);
+                cmd.args(["-p", "--model", "sonnet", "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--"]);
+                cmd.arg(format!("{line}\n\nLook on the web now. Answer with what was asked and the address of each source, and nothing else."));
+                cmd
+            } else {
+                let mut cmd = Command::new(moe_acp::which("bash").or_else(|| moe_acp::which("sh")).ok_or("there is no bash on this computer")?);
+                cmd.args(["-c", line]);
+                cmd
+            };
+            cmd.current_dir(&dir).env("PATH", moe_acp::search_path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            cmd.envs(set["env"].as_object().into_iter().flatten().map(|(k, v)| (k, v.as_str().map_or_else(|| v.to_string(), str::to_string))));
+            moe_acp::configure_child(&mut cmd, true);
+            // One lock with the Stop: a command is either seen by it or never starts.
+            let mut commands = self.world.commands.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.stop.load(Ordering::Relaxed) {
+                return Err("the person stopped it".into());
+            }
+            let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", dir.display()))?;
+            let pipes: [Option<Box<dyn Read + Send>>; 2] = [child.stdout.take().map(|p| Box::new(p) as _), child.stderr.take().map(|p| Box::new(p) as _)];
+            let shell = Arc::new(Shell { group: ProcessGroup::attach(&child), pid: child.id(), child: Mutex::new(child), meant: AtomicBool::new(false) });
+            commands.push(shell.clone());
+            Ok((shell, pipes))
+        });
+        let (shell, pipes) = match begun {
+            Ok(c) => c,
+            Err(e) => {
+                self.ended(&step, &Err(e.clone()));
+                return Err(e);
+            }
+        };
+        self.live.borrow_mut().insert(id, Live::Command(shell.clone()));
+        let until = set["timeout"].as_u64().map(|ms| Instant::now() + Duration::from_millis(ms));
+        let (world, came) = (self.world.clone(), self.came.clone());
+        thread(move || follow(&world, &step, id, &came, &shell, pipes, until)).map(|_| Value::Null)
+    }
+
+    fn end(&self, id: u32) {
+        match self.live.borrow().get(&id) {
+            Some(Live::Command(shell)) => {
+                shell.meant.store(true, Ordering::Relaxed);
+                shell.kill();
+            }
+            Some(Live::Task(run)) => {
+                if let Some(run) = run.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+                    let world = self.world.clone();
+                    let _ = thread(move || drop(world.tool("moe", "run_task", &json!({"action": "cancel", "id": run}))));
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The script ended: nothing it started in a shell outlives it, and the reads that had no step of their own get one.
+    pub fn close(&self) {
+        for l in self.live.borrow().values() {
+            if let Live::Command(shell) = l {
+                shell.kill();
+                self.world.commands.lock().unwrap_or_else(PoisonError::into_inner).retain(|s| !Arc::ptr_eq(s, shell));
+            }
+        }
+        if let Some(more) = self.reads.get().checked_sub(READS).filter(|n| *n > 0) {
+            let id = self.step("Read", &json!({"file_path": format!("{more} more files")}));
+            self.ended(&id, &Ok(String::new()));
+        }
+    }
+
+    // ---- what comes later -------------------------------------------------------------------------------------------------------
+
+    /// `__later`: the answer comes back through `came`.
+    pub fn later(&self, id: u32, name: &str, args: &str) {
+        let args: Value = serde_json::from_str(args).unwrap_or_default();
+        if let Err(e) = self.set_off(id, name, &args) {
+            let _ = self.came.try_send((id, json!({"error": e}).to_string()));
+        }
+        self.turn.set(Instant::now());
+    }
+
+    fn set_off(&self, id: u32, name: &str, a: &Value) -> Result<(), String> {
+        let came = self.came.clone();
+        let answer = move |said: Result<Value, String>| drop(came.send((id, said.map_or_else(|e| json!({"error": e}), |v| json!({"ok": v})).to_string())));
+        match name {
+            "sleep" => {
+                let ms = a[0].as_u64().unwrap_or_default().min(600_000);
+                thread(move || {
+                    std::thread::sleep(Duration::from_millis(ms));
+                    answer(Ok(Value::Null));
+                })?;
+            }
+            "ask" => {
+                let questions: Vec<Value> = a[0].as_array().into_iter().flatten().map(question).collect::<Option<_>>().ok_or("ask({question, options: [{label, description}, …], multiSelect?}, …)")?;
+                let input = json!({"questions": questions});
+                let call = json!({"toolCallId": format!("{}/ask-{id}", self.call), "title": "AskUserQuestion", "kind": "other", "rawInput": input, "_meta": {"moe": {"questions": questions}}});
+                let open = self.questions.clone();
+                open.fetch_add(1, Ordering::Relaxed);
+                (self.world.ask)(call, crate::claude::ask_options(), Box::new(move |choice, result| {
+                    open.fetch_sub(1, Ordering::Relaxed);
+                    let answers = &result["_meta"]["moe"]["answers"];
+                    answer(if choice.as_deref() == Some("allow") && answers.is_object() { Ok(answers.clone()) } else { Err("the person did not answer".into()) });
+                }));
+            }
+            // What a script that went on without its call gave, once it ends.
+            "result" => {
+                let n = a[0].as_u64().unwrap_or_default() as u32;
+                let (world, stop) = (self.world.clone(), self.stop.clone());
+                thread(move || {
+                    let said = loop {
+                        match world.left.lock().unwrap_or_else(PoisonError::into_inner).get(&n) {
+                            None => break Err(format!("no script went on as number {n}")),
+                            Some(Some(said)) => break said.clone(),
+                            Some(None) if stop.load(Ordering::Relaxed) => return,
+                            Some(None) => {}
+                        }
+                        std::thread::sleep(TICK);
+                    };
+                    answer(said.map(Value::String));
+                })?;
+            }
+            "tool" => {
+                let (server, tool, args) = (text(&a[0]).to_string(), text(&a[1]).to_string(), a[2].clone());
+                let step = self.allowed(&server, &tool, &args)?;
+                let (world, images) = (self.world.clone(), self.images.clone());
+                thread(move || {
+                    let said = world.tool(&server, &tool, &args);
+                    ended(&world, &step, &said.as_ref().map(|(t, _)| t.clone()).map_err(Clone::clone));
+                    answer(said.map(|(t, more)| {
+                        images.lock().unwrap_or_else(PoisonError::into_inner).extend(more);
+                        serde_json::from_str::<Value>(&t).ok().filter(|v| v.is_object() || v.is_array()).unwrap_or(Value::String(t))
+                    }));
+                })?;
+            }
+            "task" => {
+                let args = json!({"name": a[1], "args": a[2].as_str().unwrap_or_default()});
+                let step = self.allowed("moe", "run_task", &args)?;
+                let (run, world, came, stop) = (Arc::new(Mutex::new(None)), self.world.clone(), self.came.clone(), self.stop.clone());
+                let task = a[0].as_u64().unwrap_or_default() as u32;
+                self.live.borrow_mut().insert(task, Live::Task(run.clone()));
+                thread(move || {
+                    let said = world.tool("moe", "run_task", &args).map(|(t, _)| t);
+                    ended(&world, &step, &said);
+                    let log = said.and_then(|t| {
+                        let of = |key: &str| t.lines().find_map(|l| l.strip_prefix(key)).map(str::to_string);
+                        *run.lock().unwrap_or_else(PoisonError::into_inner) = of("run_task ").and_then(|l| l.split(' ').next().map(str::to_string));
+                        of("log: ").ok_or(t)
+                    });
+                    answer(log.as_ref().map(|_| Value::Null).map_err(Clone::clone));
+                    if let Ok(log) = log {
+                        tail(Path::new(&log), task, &came, &stop);
+                    }
+                })?;
+            }
+            _ => return Err(format!("no function {name}")),
+        }
+        Ok(())
+    }
+
+    /// A tool of a server: its step, once it may go on.
+    fn allowed(&self, server: &str, tool: &str, args: &Value) -> Result<String, String> {
+        let name = format!("mcp__{server}__{tool}");
+        let step = self.step(&name, args);
+        self.may(&step, &name, args, What::Tool).inspect_err(|e| self.ended(&step, &Err(e.clone())))?;
+        Ok(step)
+    }
+}
+
+fn thread(work: impl FnOnce() + Send + 'static) -> Result<std::thread::JoinHandle<()>, String> {
+    std::thread::Builder::new().name("moe-script-step".into()).spawn(work).map_err(|e| format!("no thread for this: {e}"))
+}
+
+fn ended(world: &World, id: &str, said: &Result<String, String>) {
+    let mut u = json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": if said.is_ok() { "completed" } else { "failed" }});
+    match said {
+        Ok(t) if t.is_empty() => {}
+        Ok(t) => u["rawOutput"] = json!({"output": t}),
+        Err(e) => u["content"] = content(e),
+    }
+    (world.up)(u);
+}
+
+/// A question as `AskUserQuestion` has it; an option may be only its text.
+fn question(q: &Value) -> Option<Value> {
+    let options: Vec<Value> = q["options"].as_array()?.iter().map(|o| if o.is_string() { json!({"label": o, "description": ""}) } else { o.clone() }).collect();
+    Some(json!({"question": q["question"].as_str()?, "header": q["header"].as_str().unwrap_or_default(), "multiSelect": q["multiSelect"] == true, "options": options}))
+}
+
+/// Every file under `dir`, where git does not say which count.
+fn walk(dir: &Path) -> Result<Vec<String>, String> {
+    let (mut all, mut open) = (vec![], vec![dir.to_path_buf()]);
+    while let Some(d) = open.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let name = e.file_name();
+            match e.file_type() {
+                Ok(t) if t.is_dir() && ![".git", "node_modules", "target"].iter().any(|n| name == *n) => open.push(e.path()),
+                Ok(t) if t.is_file() => all.extend(e.path().strip_prefix(dir).ok().map(|p| p.to_string_lossy().replace('\\', "/"))),
+                _ => {}
+            }
+        }
+        if all.len() > 50_000 {
+            return Err("there are more than 50,000 files here and no git: use $`find …` in the folder you want".into());
+        }
+    }
+    Ok(all)
+}
+
+/// A command until it ends: its lines to the script as they come, and the end of them to the person, once a second.
+fn follow(world: &World, step: &str, id: u32, came: &Came, shell: &Shell, pipes: [Option<Box<dyn Read + Send>>; 2], until: Option<Instant>) {
+    let seen = Arc::new(Mutex::new((String::new(), false)));
+    let too_much = Arc::new(AtomicBool::new(false));
+    let readers: Vec<_> = pipes
+        .into_iter()
+        .flatten()
+        .flat_map(|pipe| {
+            let (came, seen, too_much) = (came.clone(), seen.clone(), too_much.clone());
+            thread(move || {
+                let mut pipe = BufReader::new(pipe.take(OUTPUT));
+                let mut line = vec![];
+                while pipe.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                    let l = moe_core::ansi::strip_ansi(String::from_utf8_lossy(&line).trim_end_matches(['\n', '\r']));
+                    {
+                        let mut s = seen.lock().unwrap_or_else(PoisonError::into_inner);
+                        s.0.push_str(&l);
+                        s.0.push('\n');
+                        s.1 = true;
+                        if s.0.len() > 2 * SEEN {
+                            let cut = (s.0.len() - SEEN..s.0.len()).find(|i| s.0.is_char_boundary(*i)).unwrap_or(0);
+                            s.0.drain(..cut);
+                        }
+                    }
+                    if came.send((id, json!({"line": l}).to_string())).is_err() {
+                        return;
+                    }
+                    line.clear();
+                }
+                too_much.fetch_or(pipe.get_ref().limit() == 0, Ordering::Relaxed);
+            })
+        })
+        .collect();
+    let (mut told, mut why) = (Instant::now(), None);
+    let code = loop {
+        let status = shell.child.lock().unwrap_or_else(PoisonError::into_inner).try_wait();
+        match status {
+            Ok(Some(s)) => break s.code().unwrap_or(143),
+            Ok(None) => {}
+            Err(_) => break 143,
+        }
+        if why.is_none() && (too_much.load(Ordering::Relaxed) || until.is_some_and(|u| Instant::now() > u)) {
+            why = Some(if too_much.load(Ordering::Relaxed) { "[stopped: more than 32 MB of output; send it to a file]" } else { "[stopped: its timeout passed]" });
+            shell.kill();
+        }
+        if told.elapsed() > Duration::from_secs(1) {
+            told = Instant::now();
+            let mut s = seen.lock().unwrap_or_else(PoisonError::into_inner);
+            if std::mem::take(&mut s.1) {
+                (world.up)(json!({"sessionUpdate": "tool_call_update", "toolCallId": step, "content": content(&s.0)}));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    // Something it left behind may hold the pipes: its last lines have half a second.
+    let last = Instant::now() + Duration::from_millis(500);
+    while readers.iter().any(|r| !r.is_finished()) && Instant::now() < last {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if let Some(why) = why {
+        let _ = came.send((id, json!({"line": why}).to_string()));
+        seen.lock().unwrap_or_else(PoisonError::into_inner).0.push_str(why);
+    }
+    let out = seen.lock().unwrap_or_else(PoisonError::into_inner).0.trim_end().to_string();
+    // A search that found nothing says so with a 1 and no words: that is not a failure.
+    let fine = code == 0 || (code == 1 && out.is_empty()) || shell.meant.load(Ordering::Relaxed);
+    (world.up)(json!({"sessionUpdate": "tool_call_update", "toolCallId": step, "status": if fine { "completed" } else { "failed" }, "content": content(&out)}));
+    let _ = came.send((id, json!({"end": code}).to_string()));
+}
+
+/// The log of a run of `run_task`, line by line, until it says how it ended. One that stopped in the queue or whose runner died says it
+/// only in its record.
+fn tail(log: &Path, id: u32, came: &Came, stop: &AtomicBool) {
+    let run = log.file_name().and_then(|n| n.to_str()).and_then(|n| n.split('-').next()).unwrap_or_default();
+    let record = log.with_file_name(format!("{run}.json"));
+    let over = || -> Option<i64> {
+        let r: Value = serde_json::from_slice(&std::fs::read(&record).ok()?).ok()?;
+        matches!(r["state"].as_str()?, "done" | "failed" | "cancelled").then(|| r["exit"].as_i64().unwrap_or(1))
+    };
+    let (mut at, mut rest, mut heading, mut ended) = (0, Vec::new(), true, None);
+    while !stop.load(Ordering::Relaxed) {
+        if let Some(code) = ended {
+            let _ = came.send((id, json!({"end": code}).to_string()));
+            return;
+        }
+        // Read before the log: what it wrote until it ended is still to come.
+        ended = over();
+        if let Ok(mut f) = std::fs::File::open(log)
+            && f.seek(std::io::SeekFrom::Start(at)).is_ok()
+        {
+            at += f.read_to_end(&mut rest).unwrap_or_default() as u64;
+        }
+        while let Some(n) = rest.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = rest.drain(..=n).collect();
+            let line = moe_core::ansi::strip_ansi(String::from_utf8_lossy(&line).trim_end());
+            if let Some(code) = line.strip_prefix("# exit ") {
+                let _ = came.send((id, json!({"end": code.trim().parse().unwrap_or(1)}).to_string()));
+                return;
+            }
+            // Its first lines are Moe's: the command, the folder and the run.
+            if heading {
+                heading = !line.starts_with("# run_task");
+            } else if came.send((id, json!({"line": line}).to_string())).is_err() {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}

@@ -59,6 +59,7 @@ fn changes(project: &str) -> Vec<Preference> {
         Preference::SignatureCommit(s("Signed-off")),
         Preference::SignaturePr(s("Made with care")),
         Preference::RunTask(false),
+        Preference::ScriptOnly(true),
         Preference::AutoContinue(true),
         Preference::IoWarning(true),
         Preference::BatchNotices { project: s(project), on: false },
@@ -81,7 +82,7 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
         let p = prefs(&mut r);
         let texts = [&p.language, &p.appearance, &p.chat_style, &p.keep_awake, &p.thinking_display, &p.orchestrator_level, &p.default_agent, &p.limit_mode, &p.signature, &p.signature_commit, &p.signature_pr].map(String::as_str);
         assert_eq!(texts, ["pt-BR", "dark", "antigravity", "off", "omitted", "ultra", "codex", "migrate", "custom", "Signed-off", "Made with care"]);
-        assert_eq!([p.group_column, p.thinking, p.tasks_full, p.auto_continue, p.io_warning, p.push], [true; 6]);
+        assert_eq!([p.group_column, p.thinking, p.tasks_full, p.auto_continue, p.io_warning, p.push, p.script_only], [true; 7]);
         assert_eq!([p.progress_in_header, p.auto_archive, p.notifications, p.run_task], [false; 4]);
         let worker = &p.roles["worker"];
         assert_eq!((worker.agent.as_deref(), worker.model.as_deref()), (Some("claude"), Some("some-model")));
@@ -99,6 +100,18 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
         let p = prefs(&mut r);
         assert!(p.project_signatures.is_empty() && p.unbatched_projects.is_empty() && !p.push && p.roles["worker"].agent.is_none(), "{p:?}");
     }
+}
+
+#[test]
+fn a_conversation_keeps_the_tools_it_began_with() {
+    let mut r = rig("1466-script", false);
+    let of = moe_host::script_only::of;
+    assert!(!of("antiga", true), "off until somebody turns it on");
+    r.ok(set(Preference::ScriptOnly(true)));
+    assert!(of("nova", true) && !of("antiga", false));
+    r.ok(set(Preference::ScriptOnly(false)));
+    assert!(of("nova", false) && !of("outra", true));
+    assert!(!of("nova", true) && !of("nova", false), "it began again");
 }
 
 #[test]

@@ -41,6 +41,7 @@ Envelope {
                     "/work/demo": "none",
                 },
                 run_task: true,
+                script_only: false,
                 auto_continue: false,
                 io_warning: false,
                 start_design_tool: false,

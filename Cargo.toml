@@ -56,6 +56,8 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d150
 # Only for a test: the pure rules by which a Mac paces frames (the same revision as `rune`).
 rune-present = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }
 rune-fx = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }
+# The JavaScript of `script` (MOE-1466): QuickJS, in C, compiled with the crate.
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 # bundled: no system SQLite needed; the same file is shared by the app, plugin host and MCP.
 rusqlite = { version = "0.43", features = ["bundled"] }
 dirs = "6"
@@ -112,6 +114,10 @@ opt-level = 1
 [profile.dev.package.moe-core]
 opt-level = 2
 [profile.dev.package.serde_json]
+opt-level = 3
+debug = false
+# A script that reads the whole project with a RegExp (MOE-1466).
+[profile.dev.package.rquickjs-sys]
 opt-level = 3
 debug = false
 

@@ -98,6 +98,7 @@ pub mod watchers;
 pub mod remote_view;
 pub mod rule_files;
 pub mod run_task;
+pub mod script_only;
 pub mod token_store;
 pub mod ws_client;
 pub mod work;

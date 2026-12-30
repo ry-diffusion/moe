@@ -10,6 +10,7 @@
 
 mod claude;
 mod codex;
+mod script;
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -72,6 +73,8 @@ pub struct Choice {
     pub keep_mcp: Vec<String>,
     /// What the agent may sign commits and PRs with (card #496). Absent means none, never the agent's own signature.
     pub attribution: moe_acp::Attribution,
+    /// Claude has one tool only, `script` (MOE-1466). Holds from the start of the conversation.
+    pub script: bool,
 }
 
 impl Choice {
@@ -79,7 +82,7 @@ impl Choice {
     pub fn from_meta(params: &Value) -> Self {
         let m = &params["_meta"]["moe"];
         let s = |k: &str| m[k].as_str().filter(|s| !s.is_empty() && *s != "default").map(str::to_string);
-        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), attribution: moe_acp::Attribution::from_meta(&m["attribution"]) }
+        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), attribution: moe_acp::Attribution::from_meta(&m["attribution"]), script: m["script"] == true }
     }
 }
 

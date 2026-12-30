@@ -86,9 +86,8 @@ pub fn refusal_in(cwd: &Path, line: &str, guard: bool) -> Option<String> {
     Some(super::refusal(&d))
 }
 
-/// The refusal for a `line` that edits a file of the project by hand (MOE-1467), under the same switches as [`refusal_in`]. Only for
-/// Claude: it names Claude's own tools.
-pub fn by_hand_refusal(cwd: &Path, line: &str, guard: bool) -> Option<String> {
+/// What a `line` edits by hand in the project (MOE-1467), when that is refused: under the same switches as [`refusal_in`].
+pub fn by_hand_in(cwd: &Path, line: &str, guard: bool) -> Option<super::by_hand::ByHand> {
     if !guard {
         return None;
     }
@@ -97,7 +96,12 @@ pub fn by_hand_refusal(cwd: &Path, line: &str, guard: bool) -> Option<String> {
         return None;
     }
     tracing::info!(cwd = %cwd.display(), files = ?edit.files, "an edit through the shell refused");
-    Some(super::by_hand::refusal(&edit))
+    Some(edit)
+}
+
+/// The refusal of [`by_hand_in`] for Claude: it names Claude's own tools.
+pub fn by_hand_refusal(cwd: &Path, line: &str, guard: bool) -> Option<String> {
+    by_hand_in(cwd, line, guard).map(|e| super::by_hand::refusal(&e))
 }
 
 /// Whether this process runs as an agent whose direct runs are refused.

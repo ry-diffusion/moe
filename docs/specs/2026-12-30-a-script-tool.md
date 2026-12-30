@@ -1,8 +1,8 @@
 # A script tool, so each step of an agent has a name
 
-Card: MOE-1466. The trial behind it is [in the logbook](../logbook/2026-12-30-a-code-mode-of-our-own.md).
+Card: MOE-1466. The trials behind it are [in the logbook](../logbook/2026-12-30-a-code-mode-of-our-own.md); how it is built is in [ADR 0213](../adr/0213-the-adapter-serves-script-to-claude-as-its-only-tool.md).
 
-Status: proposed. Nothing of it is built in Moe. The person has not agreed yet.
+Status: agreed on 2026-12-30, with one change to what was proposed: `script` is not one more tool beside Bash, it is the only one.
 
 ## The problem
 
@@ -10,36 +10,44 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 
 ## What it does
 
-- One more tool of Moe, `script`, for Claude and Codex. It takes JavaScript with top-level `await`; the last expression is the answer, as in Claude's own Code Mode.
+- A new conversation of Claude has one tool, `script`. There is no Bash, Read, Edit or Write beside it. It takes JavaScript with top-level `await`; the last expression is the answer, as in Claude's own Code Mode.
 - The script reaches the world only by these, and each call is a step in the conversation, with the look it already has when an agent does it alone:
 
-| Verb | The step |
+| Function | The step |
 |---|---|
 | `file(p).text()`, `.lines(a, b)`, `.json()`, `.exists()` | Read, with the lines |
-| `glob(g)`, `grep(re, {glob})` | Searched, with how many it found |
+| `glob(g)`, `grep(text or RegExp, {glob})` | Searched, with how many it found |
 | `edit(p, old, new)`, `edit(p, [[old, new], …])` | Edited, with the diff |
 | `write(p, text)` | Created, with the text |
-| `moe.run(task)`, and `for await (const line of it.output())` | the task, live, in its queue |
+| `moe.run(task, args)`, and `for await (const line of it.output())` | the task, in its queue |
 | `` $`git status` `` | Ran, as a Bash of today |
+| `show(p)` | a picture, for the agent and the person |
+| `ask({question, options})` | the question, with its buttons |
+| `web(question)` | Searched the web |
+| `moe.board_move({…})` and every tool of Moe | the tool, as today |
+| `figcraft.export({…})`: the person's own connectors | the tool, as today |
 
-- `edit` works as Claude's Edit: the old text exactly, in one place, all or nothing, and an error says where the text almost is. `write` refuses a file that exists. `$` goes through the same guard as Bash.
-- A step obeys the permission mode of the conversation: where a Bash or an edit would ask, the script waits for the answer.
-- Stopping the turn stops the script and what it started.
+- `edit` works as Claude's Edit: the old text exactly, in one place, all or nothing, and an error says where the text almost is. `write` refuses a file that exists. `$` goes through the same guard as Bash, for tasks and for edits by hand.
+- A step obeys the permission mode of the conversation, one by one. A file of the project is read freely. In plan mode an edit is refused. Where a Bash or an edit would ask, the script waits for the answer. What the person's Claude settings refuse stays refused.
+- Stop ends the script and what `$` started. A task of the queue goes on, as it does today.
+- The person can write while a script runs: the script answers at once, goes on with a number, and `result(number)` gives what it gave.
+- The setting "Claude with only the script" turns it on for new conversations. One that exists keeps the tools it began with, on or off.
 
 ## What it does not do
 
-- It does not take Bash away. In the trial agents chose `script` when it was the only one; whether they choose it beside Bash is the first thing to find out.
-- No network, no packages, no files outside of the project.
-- Nothing is kept from one script to the next.
+- Codex keeps its own tools.
+- A connector on the network (HTTP), the ones of a claude.ai account and the ones inside of a Claude plugin are not reached.
+- Claude's own subagents, its background shells and its plan button are gone: other conversations of Moe, `moe.run_in_terminal` and the permission menu do that.
+- No packages, and nothing is kept from one script to the next.
 
 ## How anybody checks it
 
-- The tasks of the trial again, inside of Moe: as many right as with Bash, and every edit with its diff.
-- A script of six verbs shows six steps, in order, while it runs.
+- The tasks of the trial again, by Moe's own adapter: as many right as with Bash, and every edit with its diff.
+- A script of six functions shows six steps, in order, while it runs.
 - A script that never ends stops with the turn, and leaves no process.
+- In each permission mode, what asks and what is refused is what the tool alone would do.
 
 ## Still open
 
-- Whether Bash stays beside it or is turned off when a conversation starts. The trial only has the second.
-- Whether the engine runs in the wasmtime Moe already has, or as a library.
 - Anthropic may turn its own Code Mode on for `-p`. Moe already draws `REPL`; then this one may not be needed for Claude.
+- A PDF is read only as the text `pdftotext` gives.

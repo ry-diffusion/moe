@@ -150,6 +150,20 @@ fn step_counts_count_distinct_files_not_calls() {
 }
 
 #[test]
+fn a_script_counts_as_its_steps() {
+    let count = |script, step| {
+        let named = |id: &str, t: Tool| Tool { id: id.into(), ..t };
+        let ts = [named("s", tool("execute", "Trocar o nome", script)), named("s/1", tool("search", "Grep x", ToolStatus::Done)), named("s/2", tool("execute", "ls", step)), named("s2", tool("execute", "Somar", ToolStatus::Done))];
+        step_counts(&ts.iter().collect::<Vec<_>>()).0.into_iter().map(|p| (p.work, p.n, p.failed)).collect::<Vec<_>>()
+    };
+    use ToolStatus::{Done, Failed};
+    // The last one had no steps: it is all there is to say of it.
+    assert_eq!(count(Done, Done), [(StepWork::Commands, 2, 0), (StepWork::Searches, 1, 0)]);
+    assert_eq!(count(Failed, Failed), [(StepWork::Commands, 2, 1), (StepWork::Searches, 1, 0)], "the same failure, once");
+    assert_eq!(count(Failed, Done), [(StepWork::Commands, 3, 1), (StepWork::Searches, 1, 0)], "it failed by itself");
+}
+
+#[test]
 fn step_counts_fold_the_rest_into_more_steps() {
     let f = ToolStatus::Failed;
     let ts = [tool("execute", "ls", ToolStatus::Done), tool("execute", "pwd", ToolStatus::Done), tool("read", "Read a", ToolStatus::Done), tool("read", "Read b", ToolStatus::Done), tool("edit", "Edit a", ToolStatus::Done), tool("search", "Grep x", f), tool("fetch", "Fetch u", ToolStatus::Done), tool("fetch", "Fetch v", f), tool("other", "Agent: look around", ToolStatus::Done)];

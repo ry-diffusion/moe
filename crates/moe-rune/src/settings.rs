@@ -665,6 +665,7 @@ pub(crate) fn apply(change: &Preference, p: &mut Preferences) {
         Preference::SignatureCommit(v) => p.signature_commit = v,
         Preference::SignaturePr(v) => p.signature_pr = v,
         Preference::RunTask(v) => p.run_task = v,
+        Preference::ScriptOnly(v) => p.script_only = v,
         Preference::AutoContinue(v) => p.auto_continue = v,
         Preference::IoWarning(v) => p.io_warning = v,
         Preference::StartDesignTool(_) => {}

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
+use crate::script::{self, Scripts};
 use crate::{Acp, AdapterError, Backend, Choice, Done, Result, permission_options};
 
 /// The `--settings` value for the signature setting (card #496), or `None` to leave Claude's own default alone.
@@ -98,7 +99,9 @@ impl Turn {
 
 pub struct Claude {
     model: Mutex<Option<String>>,
-    mode: Mutex<Option<String>>,
+    mode: Arc<Mutex<Option<String>>>,
+    /// The scripts, when `script` is Claude's only tool (MOE-1466).
+    script: Option<Scripts>,
     stdin: Mutex<ChildStdin>,
     /// Orders steer / `change_steer` / cancel writes. Lock order: `order` → `turn`; `stdin` is a leaf.
     /// Neither `turn` nor `order` is held while a reply or `done` callback runs, so callbacks may
@@ -272,9 +275,16 @@ fn claude_args(mcp: Option<&Path>, choice: &Choice, guard_exe: Option<&Path>) ->
     if let Some(file) = mcp {
         args.extend(["--mcp-config".into(), file.display().to_string()]);
     }
+    if choice.script {
+        // No tool of Claude's own; the only server is the adapter itself.
+        args.extend(["--tools", ""].map(String::from));
+    }
+    if choice.script || choice.lean {
+        args.push("--strict-mcp-config".into());
+    }
     if choice.lean {
         // Lean agent (ADR 0037): only the MCPs above, no skills/commands, and no user-level settings (plugins, hooks).
-        args.extend(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project,local"].map(String::from));
+        args.extend(["--disable-slash-commands", "--setting-sources", "project,local"].map(String::from));
     }
     if let Some(m) = &choice.model {
         args.extend(["--model".into(), m.clone()]);
@@ -311,6 +321,15 @@ impl Claude {
             project_mcp(&mut servers, cwd);
             keep_user_mcp(&mut servers, &choice.keep_mcp, &claude_json(std::env::var_os("CLAUDE_CONFIG_DIR")));
         }
+        let mut reached: Vec<_> = mcp.iter().map(|m| (m.clone(), true)).collect();
+        if choice.script {
+            if !choice.lean {
+                script::connectors(&mut servers, cwd, &claude_json(std::env::var_os("CLAUDE_CONFIG_DIR")), &script::settings());
+            }
+            reached.extend(servers.iter().filter(|(name, _)| !mcp.iter().any(|m| m.0 == **name)).filter_map(script::entry).map(|e| (e, false)));
+            // The servers are the script's: Claude sees only the one the adapter is.
+            servers = serde_json::Map::from_iter([(script::SERVER.to_string(), json!({"type": "sdk", "name": script::SERVER}))]);
+        }
         let guard = moe_core::tasks::load::guard_on();
         let guard_exe = if guard { std::env::current_exe().ok() } else { None };
         let mut mcp_file = if servers.is_empty() { None } else { Some(McpFile::new(&servers)?) };
@@ -321,11 +340,17 @@ impl Claude {
         tracing::info!(bin = %bin.display(), cwd = %cwd.display(), mcp = servers.len(), "claude started");
         let stdin = child.stdin.take().ok_or(AdapterError::Backend("claude has no stdin".into()))?;
         let stdout = child.stdout.take().ok_or(AdapterError::Backend("claude has no stdout".into()))?;
-        let me = Arc::new(Claude { mode: Mutex::new(choice.permission_mode.clone()), model: Mutex::new(choice.model.clone()), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
+        let mode = Arc::new(Mutex::new(choice.permission_mode.clone()));
+        let always = Arc::new(Mutex::new(HashSet::new()));
+        let script = choice.script.then(|| {
+            let (up, ask) = ((acp.clone(), sid.clone()), (acp.clone(), sid.clone()));
+            Scripts::new(cwd, reached, guard, mode.clone(), always.clone(), Box::new(move |u| up.0.update(&up.1, u)), Box::new(move |call, options, then| ask.0.ask_permission(&ask.1, call, options, then)))
+        });
+        let me = Arc::new(Claude { script, mode, model: Mutex::new(choice.model.clone()), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
 
         let weak = Arc::downgrade(&me);
         let turn_end = me.turn.clone();
-        let mut st = Translate { acp, sid, cwd: cwd.to_path_buf(), guard, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, compacted: false, cache_ttl_secs: None };
+        let mut st = Translate { acp, sid, cwd: cwd.to_path_buf(), guard, always, streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, compacted: false, cache_ttl_secs: None };
         crate::read_lines(
             stdout,
             move |v| {
@@ -398,6 +423,10 @@ impl Backend for Claude {
             if !self.turn.lock().unwrap().fg_bash.is_empty() {
                 tracing::info!(priority = if now { "now" } else { "next" }, "steer while a Bash runs: moving it to the background");
                 write_line(&self.stdin, &background_request());
+            }
+            // A script would hold it too. A notice of Moe waits: most of them are of what the script itself follows.
+            if let Some(s) = self.script.as_ref().filter(|_| !blocks.first().is_some_and(|b| b["text"].as_str().is_some_and(|t| t.starts_with("[moe] ")))) {
+                s.let_go();
             }
             let uuid = uuid4();
             tracing::info!(%uuid, "claude steer");
@@ -472,6 +501,9 @@ impl Backend for Claude {
                 t.changes.drain().map(|(_, (_, _, reply))| reply).collect()
             };
             tracing::info!("interrupting claude");
+            if let Some(s) = &self.script {
+                s.stop();
+            }
             // cancel_queued: unread steers go too, so no turn starts after Stop.
             write_line(&self.stdin, &json!({"type": "control_request", "request_id": format!("moe-int-{}", next_id()), "request": {"subtype": "interrupt", "cancel_queued": true}}));
             let mut t = self.turn.lock().unwrap();
@@ -566,7 +598,7 @@ pub(crate) fn pretty_model(id: &str) -> String {
 
 pub(crate) fn tool_kind(name: &str) -> &'static str {
     match name {
-        "Bash" | "BashOutput" | "KillShell" | "REPL" => "execute",
+        "Bash" | "BashOutput" | "KillShell" | "REPL" | script::TOOL => "execute",
         "Read" | "NotebookRead" => "read",
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "edit",
         "Grep" | "Glob" | "LS" => "search",
@@ -631,7 +663,7 @@ pub(crate) fn tool_title(name: &str, input: &Value, display: Option<&str>) -> St
         "WebSearch" => format!("Search {}", s("query")),
         "Task" | "Agent" => format!("Agent: {}", s("description")),
         // Code Mode: one JavaScript script per call; its description says what it does.
-        "REPL" => input["description"].as_str().map_or_else(|| "Script".to_string(), str::to_string),
+        "REPL" | script::TOOL => input["description"].as_str().map_or_else(|| "Script".to_string(), str::to_string),
         n if let Some((server, tool)) = mcp_parts(n) => crate::mcp_label(server, tool, display),
         n => n.to_string(),
     }
@@ -650,20 +682,26 @@ pub(crate) fn edit_content(name: &str, input: &Value) -> Vec<Value> {
 
 /// ACP `tool_call` for the `tool_use` block `b` of the assistant message `v`. MCP calls carry their
 /// server in `_meta.moe.server` and the CLI's display name (`tool_use_meta`) in the title.
-fn tool_call(v: &Value, b: &Value) -> Value {
+pub(crate) fn tool_call(v: &Value, b: &Value) -> Value {
     let name = b["name"].as_str().unwrap_or_default();
     let input = &b["input"];
     let display = v["tool_use_meta"].as_array().and_then(|a| a.iter().find(|m| m["id"] == b["id"])).and_then(|m| m["display_name"].as_str());
     // A Code Mode script shows as its code, like a command.
-    let raw = if name == "REPL" { json!({"command": input["code"], "description": input["description"]}) } else { input.clone() };
+    let code = matches!(name, "REPL" | script::TOOL);
+    let raw = if code { json!({"command": input["code"], "description": input["description"]}) } else { input.clone() };
     let mut call = json!({
         "sessionUpdate": "tool_call", "toolCallId": b["id"], "title": tool_title(name, input, display), "kind": tool_kind(name),
         "status": "in_progress", "rawInput": raw, "content": edit_content(name, input),
     });
-    if let Some((server, tool)) = mcp_parts(name) {
+    if let Some((server, tool)) = mcp_parts(name).filter(|_| !code) {
         call["_meta"] = json!({"moe": {"server": server.replace('_', " "), "tool": tool}});
     }
     call
+}
+
+/// The options of a question, which is answered and never only allowed.
+pub(crate) fn ask_options() -> Value {
+    json!([{"optionId": "allow", "name": "Answer", "kind": "allow_once"}, {"optionId": "reject", "name": "Skip", "kind": "reject_once"}])
 }
 
 /// Claude Desktop's task status (events.js `F`): killed/cancelled stop, blocked fails, the rest completes.
@@ -1094,6 +1132,16 @@ impl Translate {
     fn control(&mut self, me: &Arc<Claude>, v: &Value) {
         let rid = v["request_id"].clone();
         let req = &v["request"];
+        if req["subtype"] == "mcp_message"
+            && let Some(s) = &me.script
+        {
+            let weak = Arc::downgrade(me);
+            return s.on(&req["message"], move |said| {
+                if let Some(me) = weak.upgrade() {
+                    write_line(&me.stdin, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {"mcp_response": said}}}));
+                }
+            });
+        }
         if req["subtype"] != "can_use_tool" {
             tracing::debug!(subtype = %req["subtype"], "claude control request ignored");
             write_line(&me.stdin, &json!({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "not supported by moe"}}));
@@ -1111,6 +1159,14 @@ impl Translate {
             return;
         }
         let allow = json!({"behavior": "allow", "updatedInput": input});
+        // The script itself does nothing: each of its steps asks for itself.
+        if name == script::TOOL
+            && let Some(s) = &me.script
+        {
+            s.asked(req["tool_use_id"].as_str().unwrap_or_default());
+            write_line(&me.stdin, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": allow}}));
+            return;
+        }
         // AskUserQuestion is answered, never allowed blindly: "always" would hand Claude empty answers.
         let ask = name == "AskUserQuestion";
         // "Always allow" for the session is the app's to apply, after the persistent rules (a deny rule still wins).
@@ -1118,7 +1174,7 @@ impl Translate {
         let mut tool_call = json!({"toolCallId": req["tool_use_id"].as_str().unwrap_or(&name), "title": tool_title(&name, &input, None), "kind": tool_kind(&name), "rawInput": input});
         let options = if ask {
             tool_call["_meta"] = json!({"moe": {"questions": input["questions"]}});
-            json!([{"optionId": "allow", "name": "Answer", "kind": "allow_once"}, {"optionId": "reject", "name": "Skip", "kind": "reject_once"}])
+            ask_options()
         } else {
             // Persistent permission rules match on the tool name (the app applies them).
             tool_call["_meta"]["moe"]["tool"] = json!(name);
@@ -1414,7 +1470,7 @@ mod tests {
         let mut child = Command::new("cmd.exe").args(["/C", "exit 0"]).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         child.wait().unwrap();
-        let claude = Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) };
+        let claude = Claude { script: None, mode: Arc::default(), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) };
         let (tx, rx) = std::sync::mpsc::channel();
         claude.prompt(&[json!({"type": "text", "text": "hi"})], &Choice::default(), Box::new(move |r| tx.send(r).unwrap()));
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap_err(), "claude exited");
@@ -1424,7 +1480,7 @@ mod tests {
     fn claude_writing_to(file: &std::path::Path) -> Claude {
         let mut child = Command::new("/bin/sh").args(["-c", "cat >\"$0\"", file.to_str().unwrap()]).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
-        Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) }
+        Claude { script: None, mode: Arc::default(), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) }
     }
 
     /// A fake project (proj-a) that declares `test_This`.
@@ -1508,7 +1564,7 @@ mod tests {
     fn a_steer_reply_that_reenters_cancel_does_not_deadlock() {
         let mut child = Command::new("/bin/sh").args(["-c", "cat >/dev/null"]).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
-        let claude = Arc::new(Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
+        let claude = Arc::new(Claude { script: None, mode: Arc::default(), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
         let (tx, rx) = std::sync::mpsc::channel();
         let me = claude.clone();
         std::thread::spawn(move || {
@@ -1527,7 +1583,7 @@ mod tests {
     fn a_change_steer_reply_that_reenters_cancel_does_not_deadlock() {
         let mut child = Command::new("/bin/sh").args(["-c", "cat >/dev/null"]).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
-        let claude = Arc::new(Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::from([("u".into(), Steer { message: Some(1), blocks: vec![] })]), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
+        let claude = Arc::new(Claude { script: None, mode: Arc::default(), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::from([("u".into(), Steer { message: Some(1), blocks: vec![] })]), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
         let (tx, rx) = std::sync::mpsc::channel();
         let me = claude.clone();
         let inner = claude.clone();
@@ -1567,7 +1623,7 @@ mod tests {
                 }
                 tx2.send(r).unwrap();
             })));
-            Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(t)) }
+            Claude { script: None, mode: Arc::default(), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(t)) }
         });
         let c = claude.clone();
         std::thread::spawn(move || c.cancel());

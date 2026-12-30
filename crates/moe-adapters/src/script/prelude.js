@@ -1,0 +1,222 @@
+// The functions of a script (MOE-1466). `__now` asks the Host and waits; `__later` answers through `__came`. Both only take and give JSON.
+(() => {
+  const {__now: host, __later: later, __servers: servers} = globalThis
+  delete globalThis.__now
+  delete globalThis.__later
+  delete globalThis.__servers
+  const open = new Map()
+  let last = 0
+
+  // Half of an emoji is not text for the other side.
+  const pack = args => JSON.stringify(args, (_, v) => typeof v === 'string' ? v.toWellFormed() : v)
+  const say = (name, ...args) => {
+    const said = JSON.parse(host(name, pack(args)))
+    if (said.error !== undefined) throw new Error(said.error)
+    return said.ok
+  }
+  const wait = (name, ...args) => new Promise((good, bad) => {
+    const id = ++last
+    open.set(id, said => {
+      open.delete(id)
+      said.error === undefined ? good(said.ok) : bad(new Error(said.error))
+    })
+    later(id, name, pack(args))
+  })
+  // What a command or a task gave. Alone it reads as its output; inside of something else, as {exitCode, output}.
+  class Result {
+    constructor(exitCode, output) { this.exitCode = exitCode; this.output = output }
+    get stdout() { return this.output }
+    toString() { return this.output }
+  }
+  const text = x => typeof x === 'string' ? x : x instanceof Result ? (x.exitCode ? `exit ${x.exitCode}\n` : '') + x.output : JSON.stringify(x) ?? String(x)
+  const print = (...all) => { say('print', all.map(text).join(' ')) }
+
+  // A path pattern: * and ? stay in one folder, ** crosses them, {a,b} is either.
+  const pattern = g => new RegExp('^' + g.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\{([^}]*)\}/g, (_, a) => '(' + a.split(',').join('|') + ')').replace(/\*\*\/?|\*|\?/g, m => m === '*' ? '[^/]*' : m === '?' ? '[^/]' : m.endsWith('/') ? '(.*/)?' : '.*') + '$')
+  const files = globs => {
+    const all = say('files')
+    if (globs == null || globs === '.') return all
+    const some = [globs].flat().map(g => String(g).replace(/^\.\//, '').replace(/\/$/, ''))
+    const away = some.find(g => /^(\/|~|\.\.(\/|$))/.test(g))
+    if (away) throw new Error(`${away}: glob and grep only look inside of the project. For another folder use $\`find …\` or $\`grep …\``)
+    const each = some.map(pattern)
+    return all.filter(f => some.some((g, i) => f === g || f.startsWith(g + '/') || each[i].test(f)))
+  }
+
+  const file = path => ({
+    text: async () => say('read', path),
+    lines: async (from = 1, to = null) => say('read', path, from, to),
+    json: async () => JSON.parse(say('read', path)),
+    exists: async () => say('exists', path),
+  })
+  const write = async (path, body, o) => say('write', path, text(body), !!o?.overwrite)
+  const glob = async globs => {
+    const found = files(globs)
+    say('globbed', text(globs ?? '.'), found.length, found.slice(0, 20))
+    return found
+  }
+  const grep = async (what, where) => {
+    const o = typeof where === 'string' || Array.isArray(where) ? {glob: where} : where ?? {}
+    const list = files(o.glob ?? o.path ?? o.in)
+    if (!(what instanceof RegExp)) return say('grep', String(what), list)
+    const re = new RegExp(what.source, what.flags.replace(/[gy]/g, '')), found = []
+    for (const path of list) {
+      const lines = say('peek', path)?.split('\n') ?? []
+      for (let i = 0; i < lines.length; i++) if (re.test(lines[i])) found.push({path, line: i + 1, text: lines[i]})
+    }
+    say('grepped', String(what), found.length, new Set(found.map(f => f.path)).size, found.slice(0, 20))
+    return found
+  }
+
+  // Where the text of an edit that was not found almost is.
+  const near = (all, old) => {
+    const flat = l => l.replace(/\s+/g, ''), want = old.split('\n').map(flat).filter(Boolean), lines = all.split('\n')
+    if (!want.length) return ''
+    const at = lines.findIndex(l => flat(l) === want[0])
+    if (at < 0) return ' No line of the file is like its first line; read the file again.'
+    let same = 0, i = at
+    for (; i < lines.length && same < want.length; i++) {
+      const l = flat(lines[i])
+      if (!l) continue
+      if (l !== want[same]) break
+      same++
+    }
+    return same === want.length
+      ? ` Lines ${at + 1}-${i} are the same but for spaces: ${JSON.stringify(lines.slice(at, i).join('\n').slice(0, 400))}.`
+      : ` It starts at line ${at + 1} but line ${i + 1} is ${JSON.stringify(lines[i]?.slice(0, 200))}.`
+  }
+  // What replaces the match `m`: the language's own rules for $1, $& and functions, told of one match only.
+  const instead = (all, m, to) => {
+    const said = RegExp.prototype[Symbol.replace].call({flags: '', exec: () => m}, all, to)
+    return said.slice(m.index, said.length - (all.length - m.index - m[0].length))
+  }
+  // As Claude's own Edit: the old text exactly as it is, in one place only, all or nothing.
+  const edit = async (path, from, to, o) => {
+    const every = o === true || !!(o?.all ?? o?.replace_all ?? o?.replaceAll), before = say('before', path), shown = []
+    const crlf = before.includes('\r\n') && !/(^|[^\r])\n/.test(before)
+    const plain = s => crlf ? s.split('\r\n').join('\n') : s
+    let body = plain(before), count = 0
+    for (const [old, next] of Array.isArray(from) ? from : [[from, to]]) {
+      const re = old instanceof RegExp
+      if (!re && typeof old !== 'string') throw new Error('edit(path, old, new): the old text is missing')
+      if (typeof next !== 'string' && !(re && typeof next === 'function')) throw new Error('edit(path, old, new): the new text is missing')
+      const all = body, want = re ? old : plain(old), at = []
+      if (re) at.push(...all.matchAll(new RegExp(old.source, old.flags.includes('g') ? old.flags : old.flags + 'g')))
+      else if (want) for (let i = all.indexOf(want); i >= 0; i = all.indexOf(want, i + want.length)) at.push({0: want, index: i})
+      const what = re ? String(old) : JSON.stringify(want.slice(0, 80)), line = i => all.slice(0, i).split('\n').length
+      if (!at.length) throw new Error(`text not found in ${path}: ${what}.${re ? '' : near(all, want)} Nothing was changed`)
+      if (at.length > 1 && !every && !(re && old.global)) throw new Error(`${at.length} matches in ${path}: ${what}, at lines ${at.slice(0, 8).map(m => line(m.index)).join(', ')}. Nothing was changed; use a longer text, or {all: true}`)
+      let end = 0, hunk
+      body = ''
+      for (const m of at) {
+        const put = re ? instead(all, m, next) : plain(next), stop = m.index + m[0].length
+        body += all.slice(end, m.index) + put
+        end = stop
+        if (!re) continue
+        // A match alone says little: its whole lines are shown.
+        const a = m.index ? all.lastIndexOf('\n', m.index - 1) + 1 : 0, z = all.indexOf('\n', stop)
+        if (hunk && a < hunk.z) hunk.put += all.slice(hunk.end, m.index) + put
+        else shown.push(hunk = {all, a, put: all.slice(a, m.index) + put})
+        hunk.end = stop
+        hunk.z = z < 0 ? all.length : z
+      }
+      body += all.slice(end)
+      if (!re) shown.push([want, plain(next)])
+      count += at.length
+    }
+    say('edit', path, before, crlf ? body.split('\n').join('\r\n') : body, shown.map(h => Array.isArray(h) ? h : [h.all.slice(h.a, h.z), h.put + h.all.slice(h.end, h.z)]))
+    return count
+  }
+
+  // Something that runs: a command or a task of the project. It starts when it is awaited or read.
+  class Task {
+    #begin; #set = {}; #id; #lines = []; #code; #wake = []; #calm = false; #name; #all
+    constructor(name, begin) { this.#name = name; this.#begin = begin }
+    #go() {
+      return this.#id ??= (async () => {
+        const id = ++last
+        open.set(id, said => {
+          if (said.line !== undefined) this.#lines.push(said.line)
+          else { this.#code = said.end; open.delete(id) }
+          this.#wake.splice(0).forEach(f => f())
+        })
+        try { await this.#begin(id, this.#set) } catch (e) { open.delete(id); throw e }
+        return id
+      })()
+    }
+    async *output() {
+      await this.#go()
+      try {
+        for (let i = 0; ; i++) {
+          while (i >= this.#lines.length && this.#code === undefined) await new Promise(f => this.#wake.push(f))
+          if (i >= this.#lines.length) return
+          yield this.#lines[i]
+        }
+      } finally { if (this.#code === undefined) this.stop() }
+    }
+    lines() { return this.output() }
+    [Symbol.asyncIterator]() { return this.output() }
+    result() {
+      return this.#all ??= (async () => {
+        for await (const _ of this.output());
+        return new Result(this.#code, this.#lines.join('\n'))
+      })()
+    }
+    async #good() {
+      const r = await this.result()
+      if (r.exitCode && !this.#calm) throw new Error(`exit ${r.exitCode}: ${this.#name}\n${r.output.slice(-1500)}`)
+      return r
+    }
+    then(a, b) { return this.#good().then(a, b) }
+    catch(b) { return this.#good().catch(b) }
+    finally(f) { return this.#good().finally(f) }
+    async text() { return (await this.#good()).output }
+    async json() { return JSON.parse(await this.text()) }
+    nothrow() { this.#calm = true; return this }
+    quiet() { return this }
+    cwd(dir) { this.#set.cwd = dir; return this }
+    env(more) { this.#set.env = more; return this }
+    timeout(ms) { this.#set.timeout = ms; return this }
+    stop() { if (this.#code === undefined) this.#id?.then(id => say('stop', id), () => {}) }
+    kill() { this.stop() }
+  }
+  const quoted = x => Array.isArray(x) ? x.map(quoted).join(' ') : /^[\w@%+=:,./-]+$/.test(x = String(x)) ? x : "'" + x.split("'").join("'\\''") + "'"
+  const $ = (parts, ...values) => {
+    const line = typeof parts === 'string' ? parts : parts.raw.reduce((all, part, i) => all + quoted(values[i - 1]) + part)
+    return new Task(line, async (id, set) => say('spawn', id, line, set))
+  }
+
+  const known = {}
+  for (const [server, tools] of Object.entries(servers)) {
+    const call = tool => (args = {}) => wait('tool', server, tool, args)
+    // One that did not start yet has not said its tools: any name goes, and it answers.
+    known[server] = tools ? Object.fromEntries(tools.map(t => [t, call(t)])) : new Proxy({}, {get: (o, t) => t in o ? o[t] : typeof t === 'string' && t !== 'then' && t !== 'toJSON' ? call(t) : undefined})
+  }
+  known.moe ??= {}
+  known.moe.run = (name, args = '') => new Task(`moe.run(${name})`, id => wait('task', id, name, args))
+
+  const settle = async v => {
+    v = await v
+    if (Array.isArray(v)) v = await Promise.all(v)
+    else if (v && typeof v === 'object' && !(v instanceof Result)) {
+      const all = {}
+      for (const k of Object.keys(v)) all[k] = await v[k]
+      v = all
+    }
+    return v === undefined || v === null ? '' : text(v)
+  }
+  const wrong = e => e instanceof Error ? `${e.name === 'Error' ? '' : e.name + ': '}${e.message}${/script\.js:\d+/.exec(e.stack ?? '')?.[0].replace('script.js:', '\n  at line ') ?? ''}` : text(e)
+  Object.assign(globalThis, known, {
+    file, write, edit, glob, grep, $, print,
+    console: {log: print, error: print, warn: print, info: print},
+    sleep: ms => wait('sleep', ms),
+    ask: (...questions) => wait('ask', questions.flat()),
+    show: async path => say('show', path),
+    help: name => say('help', String(name)),
+    web: question => new Task('web', async (id, set) => say('spawn', id, String(question), {...set, web: true})).text(),
+    result: n => wait('result', n),
+    __came: (id, json) => open.get(id)?.(JSON.parse(json)),
+    // The main promise of a script gives {value}; `end(good, text)` tells the Host.
+    __follow: (main, end) => { main.then(r => settle(r?.value)).then(t => end(true, t.toWellFormed()), e => end(false, wrong(e).toWellFormed())) },
+  })
+})()

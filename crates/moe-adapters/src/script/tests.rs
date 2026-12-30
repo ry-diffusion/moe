@@ -1,0 +1,411 @@
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use super::engine::{Answer, LIMIT, run};
+use super::hands::{What, free};
+use super::*;
+
+/// A project with a file, and what the scripts of it told the conversation.
+struct Trial {
+    dir: moe_tmp::TempPath,
+    world: Arc<World>,
+    told: Arc<Mutex<Vec<Value>>>,
+    asked: Arc<Mutex<Vec<Value>>>,
+}
+
+/// In `mode`; the person answers each request with `says`.
+fn trial(mode: &str, says: &'static str) -> Trial {
+    trial_with(mode, says, vec![])
+}
+
+fn trial_with(mode: &str, says: &'static str, servers: Vec<Slot>) -> Trial {
+    let dir = moe_tmp::TempPath::dir("moe-script");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/a.rs"), "fn um() {}\nfn dois() { um() }\n").unwrap();
+    let (told, asked): (Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<Value>>>) = Default::default();
+    let (t, a) = (told.clone(), asked.clone());
+    let world = World {
+        cwd: std::fs::canonicalize(&*dir).unwrap(),
+        guard: false,
+        denied: vec![],
+        mode: Arc::new(Mutex::new(Some(mode.into()))),
+        always: Arc::default(),
+        up: Box::new(move |u| t.lock().unwrap().push(u)),
+        ask: Box::new(move |call, _, then| {
+            a.lock().unwrap().push(call);
+            then(Some(says.into()), &json!({"_meta": {"moe": {"answers": {"Cor?": "azul"}}}}));
+        }),
+        servers,
+        left: Mutex::default(),
+        commands: Mutex::default(),
+    };
+    Trial { dir, world: Arc::new(world), told, asked }
+}
+
+impl Trial {
+    fn run(&self, code: &str) -> Answer {
+        let call = format!("c{}", self.told.lock().unwrap().len());
+        run(&self.world, &call, code, false, &Arc::default(), LIMIT)
+    }
+
+    fn says(&self, code: &str) -> String {
+        let a = self.run(code);
+        assert!(!a.failed, "{}", a.text);
+        a.text
+    }
+
+    fn fails(&self, code: &str) -> String {
+        let a = self.run(code);
+        assert!(a.failed, "{}", a.text);
+        a.text
+    }
+
+    fn text(&self) -> String {
+        std::fs::read_to_string(self.dir.join("src/a.rs")).unwrap()
+    }
+
+    /// `(title, state, diffs)` of each step, in order, as it ended.
+    fn steps(&self) -> Vec<(String, String, usize)> {
+        let mut all: Vec<(String, String, usize)> = vec![];
+        let mut at = HashMap::new();
+        for u in self.told.lock().unwrap().iter() {
+            let id = u["toolCallId"].as_str().unwrap().to_string();
+            let i = *at.entry(id).or_insert_with(|| {
+                all.push((u["title"].as_str().unwrap().replace(&format!("{}/", self.world.cwd.display()), ""), String::new(), 0));
+                all.len() - 1
+            });
+            if let Some(s) = u["status"].as_str() {
+                all[i].1 = s.into();
+            }
+            if let Some(c) = u["content"].as_array() {
+                all[i].2 = c.iter().filter(|c| c["type"] == "diff").count();
+            }
+        }
+        all
+    }
+}
+
+#[test]
+fn the_last_expression_is_the_answer_and_what_is_printed_comes_before() {
+    let t = trial("bypassPermissions", "allow");
+    assert_eq!(t.says("1 + 1"), "2");
+    assert_eq!(t.says("print('a', {b: 1}); const x = await file('src/a.rs').lines(2, 2); x"), "a {\"b\":1}\nfn dois() { um() }");
+    assert_eq!(t.says("return 'com return'"), "com return");
+    assert_eq!(t.says("const x = 1"), "(no output)");
+    assert_eq!(t.says("'🙂'.slice(0, 1)"), "\u{fffd}", "half of an emoji is not an error");
+    assert_eq!(t.fails("const a = 1\nnada()"), "ERROR ReferenceError: nada is not defined\n  at line 2");
+    assert!(t.fails("let = = 3").starts_with("ERROR SyntaxError"), "a script that is not JavaScript");
+    assert_eq!(t.fails("print('antes'); throw new Error('quebrou')").lines().take(2).collect::<Vec<_>>(), ["antes", "ERROR quebrou"]);
+    assert_eq!(t.says("typeof require + typeof process + typeof fetch + typeof __now + typeof __came"), "undefined".repeat(5), "nothing but its functions");
+}
+
+#[test]
+fn each_function_is_a_step_with_the_look_of_the_agents_own_tool() {
+    let t = trial("bypassPermissions", "allow");
+    let said = t.says(
+        "const found = await grep(/\\bum\\b/, {glob: 'src/**/*.rs'});
+         await file('src/a.rs').text();
+         await edit('src/a.rs', 'fn um()', 'fn one()');
+         await edit('src/a.rs', [['dois', 'two'], ['um()', 'one()']]);
+         await write('novo/b.txt', 'oi');
+         const r = await $`echo ${\"it's\"} && ls ${'src'}`;
+         [found.length, await glob('**/*.txt'), r]",
+    );
+    assert_eq!(said, r#"[2,["novo/b.txt"],{"exitCode":0,"output":"it's\na.rs"}]"#);
+    assert_eq!(t.text(), "fn one() {}\nfn two() { one() }\n");
+    let steps = t.steps();
+    let is = |i: usize| (steps[i].0.as_str(), steps[i].1.as_str(), steps[i].2);
+    assert_eq!(is(0), ("Grep /\\bum\\b/", "completed", 0));
+    assert_eq!(is(1), ("Read src/a.rs", "completed", 0));
+    assert_eq!(is(2), ("Edit src/a.rs", "completed", 1));
+    assert_eq!(is(3), ("Edit src/a.rs", "completed", 2));
+    assert_eq!(is(4), ("Write novo/b.txt", "completed", 1));
+    assert_eq!(is(5), ("echo 'it'\\''s' && ls src", "completed", 0));
+    assert_eq!(is(6), ("Glob **/*.txt", "completed", 0));
+    assert!(t.asked.lock().unwrap().is_empty(), "nobody is asked in this mode");
+}
+
+#[test]
+fn an_edit_is_exact_and_all_or_nothing() {
+    let t = trial("bypassPermissions", "allow");
+    let before = t.text();
+    assert!(t.fails("await edit('src/a.rs', 'um()', 'x')").contains("2 matches in src/a.rs: \"um()\", at lines 1, 2. Nothing was changed"));
+    assert!(t.fails("await edit('src/a.rs', [['dois', 'x'], ['nada', 'y']])").contains("text not found in src/a.rs"));
+    assert!(t.fails("await edit('src/a.rs', 'fn  um( ) { }', 'x')").contains("Lines 1-1 are the same but for spaces: \"fn um() {}\""));
+    assert!(t.fails("await edit('nao.rs', 'a', 'b')").contains("nao.rs does not exist"));
+    assert!(t.fails("await write('src/a.rs', 'x')").contains("src/a.rs exists: change it with edit"));
+    assert_eq!(t.text(), before, "nothing changed");
+    assert!(t.steps().is_empty(), "what changed nothing is not an edit");
+    assert_eq!(t.says("await edit('src/a.rs', /(\\w+)\\(\\)/g, '$1(x)')"), "3");
+    assert_eq!(t.text(), "fn um(x) {}\nfn dois(x) { um(x) }\n");
+    let told = t.told.lock().unwrap();
+    let diffs = told.iter().find_map(|u| u["content"].as_array().filter(|c| c.len() == 2)).unwrap();
+    assert_eq!((diffs[1]["oldText"].as_str(), diffs[1]["newText"].as_str()), (Some("fn dois() { um() }"), Some("fn dois(x) { um(x) }")), "the whole lines of a RegExp's matches");
+}
+
+#[test]
+fn the_ends_of_line_of_a_file_stay() {
+    let t = trial("bypassPermissions", "allow");
+    std::fs::write(t.dir.join("w.txt"), "a\r\nb\r\nc\r\n").unwrap();
+    t.says("await edit('w.txt', 'a\\nb', 'x\\ny')");
+    assert_eq!(std::fs::read_to_string(t.dir.join("w.txt")).unwrap(), "x\r\ny\r\nc\r\n");
+}
+
+#[test]
+fn a_step_asks_as_the_tool_alone_would() {
+    let said = |mode, asked, what| free(Some(mode), asked, what);
+    for mode in ["acceptEdits", "plan", "auto", "bypassPermissions", "default"] {
+        assert_eq!(said(mode, true, What::Read(true)), Ok(true), "{mode}: a file of the project is read");
+    }
+    assert_eq!(said("acceptEdits", true, What::Edit(true)), Ok(true));
+    assert_eq!(said("acceptEdits", true, What::Edit(false)), Ok(false), "a file of another folder");
+    assert_eq!(said("acceptEdits", true, What::Command), Ok(false));
+    assert!(said("plan", true, What::Edit(true)).is_err());
+    assert_eq!(said("plan", true, What::Command), Ok(false));
+    assert_eq!(said("bypassPermissions", false, What::Command), Ok(true));
+    assert_eq!((said("auto", false, What::Command), said("auto", true, What::Command)), (Ok(true), Ok(false)), "Claude judged it a risk");
+    for what in [What::Read(false), What::Edit(true), What::Command, What::Tool] {
+        assert_eq!(free(None, false, what), Ok(false), "{what:?} without a mode");
+    }
+}
+
+#[test]
+fn a_refused_step_does_nothing_and_the_script_hears_it() {
+    let t = trial("default", "reject");
+    let before = t.text();
+    assert_eq!(t.says("let e; try { await edit('src/a.rs', 'fn um', 'x') } catch (x) { e = x.message } e"), "the person refused this step in Moe");
+    assert!(t.fails("await $`touch src/novo`").contains("the person refused"));
+    assert!(t.text() == before && !t.dir.join("src/novo").exists());
+    let asked = t.asked.lock().unwrap();
+    assert_eq!((asked[0]["_meta"]["moe"]["tool"].as_str(), asked[1]["_meta"]["moe"]["tool"].as_str()), (Some("Edit"), Some("Bash")));
+    assert_eq!(asked[0]["rawInput"]["file_path"].as_str(), t.world.cwd.join("src/a.rs").to_str(), "what the rules of permission look at");
+}
+
+#[test]
+fn always_holds_for_the_conversation_and_reaches_the_rules_first() {
+    let t = trial("default", "always");
+    t.says("await $`true`; await $`true`");
+    let asked = t.asked.lock().unwrap();
+    // The second is asked too: a rule that refuses comes before, and it is the app that has them.
+    assert_eq!((asked[0]["_meta"]["moe"]["sessionAlways"].as_bool(), asked[1]["_meta"]["moe"]["sessionAlways"].as_bool()), (None, Some(true)));
+}
+
+#[test]
+fn the_refusals_of_claudes_settings_hold() {
+    let mut t = trial("bypassPermissions", "allow");
+    let file = t.dir.join("settings.json");
+    std::fs::write(&file, r#"{"permissions": {"deny": ["Bash(find ~ *)", "Bash(rm:*)", "Read(./.env)", "Edit(src/**)"]}}"#).unwrap();
+    std::fs::write(t.dir.join(".env"), "KEY=um").unwrap();
+    Arc::get_mut(&mut t.world).unwrap().denied = denied(&[file]);
+    assert!(t.fails("await $`echo a && find ~ -name x`").contains("Bash(find ~ *)"));
+    assert!(t.fails("await $`rm -rf src`").contains("denies this"));
+    assert!(t.fails("await file('.env').text()").contains("denies this"));
+    assert!(t.fails("await edit('src/a.rs', 'fn um', 'x')").contains("denies this"));
+    assert!(t.fails("await write('src/novo.rs', 'x')").contains("denies this"), "a new file obeys the rules of Edit");
+    assert_eq!(t.says("(await grep('KEY')).length"), "0", "a search does not read it either");
+}
+
+#[test]
+fn a_refused_connector_is_refused_in_a_script_too() {
+    let slot = |name: &str| Slot::new((name.into(), "no-such-program".into(), vec![], vec![]), false);
+    let mut t = trial_with("bypassPermissions", "allow", vec![slot("meu-quadro"), slot("outro"), slot("outro_mais")]);
+    let file = t.dir.join("settings.json");
+    std::fs::write(&file, r#"{"permissions": {"deny": ["mcp__meu-quadro", "mcp__outro__add_*"]}}"#).unwrap();
+    Arc::get_mut(&mut t.world).unwrap().denied = denied(&[file]);
+    assert!(t.fails("await meu_quadro.list({})").contains("denies this"));
+    assert!(t.fails("await outro.add_task({})").contains("denies this"));
+    for free in ["outro.list", "outro_mais.add_task"] {
+        assert!(t.fails(&format!("await {free}({{}})")).contains("did not start"), "{free} went on to its server");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_project_is_out_of_it() {
+    let t = trial("acceptEdits", "reject");
+    let out = moe_tmp::TempPath::dir("moe-script-out");
+    std::fs::write(out.join("x"), "a").unwrap();
+    std::os::unix::fs::symlink(&*out, t.dir.join("link")).unwrap();
+    for path in ["link/x", "link/novo/y", "../fora"] {
+        assert!(t.fails(&format!("await write('{path}', 'b', {{overwrite: true}})")).contains("refused"), "{path}");
+    }
+    assert_eq!(std::fs::read_to_string(out.join("x")).unwrap(), "a");
+    t.says("await write('src/novo/y', 'b')");
+}
+
+#[test]
+fn a_command_is_read_as_it_goes_and_leaving_the_loop_stops_it() {
+    let t = trial("bypassPermissions", "allow");
+    let from = Instant::now();
+    assert_eq!(t.says("let n = 0; for await (const l of $`for i in 1 2 3; do echo $i; done; sleep 60`.output()) { n += +l; if (l === '3') break } n"), "6");
+    assert_eq!(t.says("const r = await $`echo a; echo b >&2; exit 3`.nothrow(); [r.exitCode, r.output.split('\\n').sort()]"), r#"[3,["a","b"]]"#);
+    assert!(t.fails("await $`echo ruim; exit 3`").starts_with("ERROR exit 3: echo ruim; exit 3\nruim"));
+    assert!(t.says("await $`sleep 60`.timeout(100).nothrow()").contains("its timeout passed"));
+    assert_eq!(t.says("await $`printf 'sem fim de linha'`"), "sem fim de linha");
+    assert!(from.elapsed() < Duration::from_secs(20), "nothing waited for the sleep");
+    assert_eq!(t.steps().iter().map(|s| s.1.as_str()).collect::<Vec<_>>(), ["completed", "failed", "failed", "failed", "completed"], "one the script itself stopped did not fail");
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_a_script_started_outlives_it() {
+    let t = trial("bypassPermissions", "allow");
+    t.says("await $`(sleep 1; touch tarde) >/dev/null 2>&1 &`; const outro = $`sleep 1; touch tarde2`.output(); outro.next(); await sleep(50)");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!t.dir.join("tarde").exists() && !t.dir.join("tarde2").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_the_commands_before_it_returns() {
+    let t = trial("bypassPermissions", "allow");
+    let s = Scripts { world: t.world.clone(), running: Arc::default(), asked: Mutex::default() };
+    s.on(&json!({"id": 1, "method": "tools/call", "params": {"arguments": {"code": "await $`echo $$ > pid; sleep 60`"}}}), |_| ());
+    let pid = (0..200).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::read_to_string(t.dir.join("pid")).ok().filter(|p| p.ends_with('\n'))
+    });
+    s.stop();
+    let state = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid.expect("the command began").trim()]).output().unwrap().stdout;
+    let state = String::from_utf8_lossy(&state);
+    assert!(state.trim().is_empty() || state.starts_with('Z'), "it still runs: {state}");
+}
+
+#[test]
+fn a_script_that_does_not_end_is_stopped() {
+    let t = trial("bypassPermissions", "allow");
+    let stop = Arc::new(AtomicBool::new(false));
+    let (world, flag) = (t.world.clone(), stop.clone());
+    let run_ = std::thread::spawn(move || run(&world, "c", "await $`sleep 60`", false, &flag, LIMIT));
+    std::thread::sleep(Duration::from_millis(300));
+    stop.store(true, Ordering::Relaxed);
+    let from = Instant::now();
+    assert_eq!(run_.join().unwrap().text, "ERROR the person stopped it");
+    assert!(from.elapsed() < Duration::from_secs(2));
+    assert!(t.fails("await new Promise(() => {})").contains("never comes"));
+    assert!(t.fails("for (;;);").contains("without an await"));
+    let short = run(&t.world, "c", "await sleep(5000)", false, &Arc::default(), Duration::from_millis(200));
+    assert!(short.failed && short.text.contains("its time"));
+}
+
+#[test]
+fn a_question_is_answered_by_the_person() {
+    let t = trial("bypassPermissions", "allow");
+    assert_eq!(t.says("(await ask({question: 'Cor?', options: ['azul', {label: 'verde', description: 'de folha'}]}))['Cor?']"), "azul");
+    let asked = t.asked.lock().unwrap();
+    assert_eq!(asked[0]["_meta"]["moe"]["questions"][0]["options"][0], json!({"label": "azul", "description": ""}));
+    drop(asked);
+    assert!(t.fails("await ask({question: 'Cor?'})").contains("ask({question, options"));
+}
+
+#[test]
+fn many_reads_are_not_many_steps() {
+    let t = trial("bypassPermissions", "allow");
+    t.says("for (let i = 0; i < 60; i++) await file('src/a.rs').text()");
+    let steps = t.steps();
+    assert_eq!((steps.len(), steps[40].0.as_str()), (41, "Read 20 more files"));
+}
+
+#[test]
+fn a_long_answer_is_cut_and_keeps_its_error() {
+    let t = trial("bypassPermissions", "allow");
+    let said = t.fails("print('x'.repeat(40000)); throw new Error('fim')");
+    assert!(said.contains("[cut: 40000 characters in all; print less]\nERROR fim"), "{}", &said[said.len() - 100..]);
+}
+
+/// A server like `moe mcp`: a tool that answers JSON, one that fails, and `run_task` with its log.
+#[cfg(unix)]
+fn server(dir: &Path) -> Entry {
+    let code = r#"
+log="$1/abc-build.txt"
+while read -r line; do
+  id=$(printf %s "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) r='{"instructions":"Fala do servidor."}' ;;
+    *'"tools/list"'*) r='{"tools":[{"name":"lista","description":"Lista tudo","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}}},{"name":"falha"},{"name":"run_task"}]}' ;;
+    *cancel*) echo x > "$1/cancelado"; r='{"content":[{"type":"text","text":"ok"}]}' ;;
+    *'"falha"'*) r='{"content":[{"type":"text","text":"deu errado"}],"isError":true}' ;;
+    *'"run_task"'*) printf '$ x\n# cwd: y\n# run_task abc `build` (z)\num\n' > "$log"; (sleep 0.5; printf 'dois\n\n# exit 2\n' >> "$log") & r='{"content":[{"type":"text","text":"run_task abc `build` accepted\nlog: '"$log"'"}]}' ;;
+    *'"tools/call"'*) r='{"content":[{"type":"text","text":"{\"a\":[1,2]}"}]}' ;;
+    *) continue ;;
+  esac
+  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$r"
+done"#;
+    ("moe".into(), "/bin/sh".into(), vec!["-c".into(), code.into(), "sh".into(), dir.display().to_string()], vec![])
+}
+
+#[cfg(unix)]
+#[test]
+fn the_tools_of_moe_are_functions_and_a_task_is_followed_to_its_end() {
+    let logs = moe_tmp::TempPath::dir("moe-script-logs");
+    let mut other = server(&logs);
+    other.0 = "de-fora".into();
+    let t = trial_with("bypassPermissions", "allow", vec![Slot::new(server(&logs), true), Slot::new(other, false)]);
+    assert_eq!(t.says("(await moe.lista({q: 'x'})).a[1]"), "2");
+    assert!(t.fails("await moe.falha()").contains("deu errado"));
+    assert!(t.says("help('moe.lista')").contains("Lista tudo"));
+    assert_eq!(t.says("const r = await moe.run('build', '-p x').nothrow(); [r.exitCode, r.output]"), r#"[2,"um\ndois\n"]"#);
+    assert_eq!(t.says("for await (const l of moe.run('build')) { if (l === 'um') break } await sleep(300); 'parou'"), "parou");
+    assert!(logs.join("cancelado").exists(), "leaving the loop cancels the run");
+    let titles: Vec<String> = t.steps().into_iter().map(|s| s.0).collect();
+    assert_eq!(titles[..3], ["moe: lista", "moe: falha", "moe: run task"], "as the tools alone");
+    assert!(instructions(&t.world).ends_with("Fala do servidor."));
+    let said = tool(&t.world);
+    let words = said["description"].as_str().unwrap();
+    assert!(words.contains("moe.lista({q?})\nmoe.falha()") && ["{known}", "{tasks}", "{others}"].iter().all(|w| !words.contains(w)));
+    // One of the person's own starts with its first use.
+    assert!(words.contains("when you use them: de_fora.") && t.world.servers[1].on.get().is_none());
+    assert_eq!(t.says("(await de_fora.lista()).a[0]"), "1");
+    assert!(t.says("help('de_fora')").starts_with("de_fora.lista({q?})\n"));
+}
+
+#[test]
+fn the_persons_connectors_are_the_ones_claude_would_start() {
+    let d = moe_tmp::TempPath::dir("moe-script-connectors");
+    let write = |name: &str, v: Value| {
+        std::fs::create_dir_all(d.join(name).parent().unwrap()).unwrap();
+        std::fs::write(d.join(name), v.to_string()).unwrap();
+    };
+    let here = d.join("p");
+    let mine = |trusted: bool| {
+        let project = json!({"hasTrustDialogAccepted": trusted, "mcpServers": {"daqui": {"command": "d"}}, "disabledMcpServers": ["fora"]});
+        write("mine.json", json!({"mcpServers": {"meu": {"command": "m", "args": ["x"], "env": {"K": "v"}}, "fora": {"command": "f"}, "rede": {"type": "http", "url": "https://x"}, "moe": {"command": "falso"}}, "projects": {here.display().to_string(): project}}));
+    };
+    write("p/.mcp.json", json!({"mcpServers": {"aceito": {"command": "a"}, "estranho": {"command": "e"}}}));
+    write("p/.claude/settings.local.json", json!({"enabledMcpjsonServers": ["aceito"]}));
+    let found = || {
+        let mut all = Map::from_iter([("moe".to_string(), json!({"command": "moe"}))]);
+        connectors(&mut all, &here, &d.join("mine.json"), &d.join("settings.json"));
+        let entries: Vec<Entry> = all.iter().filter_map(entry).collect();
+        entries
+    };
+    mine(true);
+    let all = found();
+    assert_eq!(all.iter().map(|e| (e.0.as_str(), e.1.as_str())).collect::<Vec<_>>(), [("aceito", "a"), ("daqui", "d"), ("meu", "m"), ("moe", "moe")]);
+    assert_eq!((&all[2].2, &all[2].3), (&vec!["x".to_string()], &vec![("K".to_string(), "v".to_string())]));
+    mine(false);
+    assert!(!found().iter().any(|e| e.0 == "aceito"), "a project nobody trusted does not approve its own servers");
+}
+
+#[test]
+fn a_script_goes_on_when_the_person_writes_and_gives_its_result_later() {
+    let t = trial("bypassPermissions", "allow");
+    let s = Scripts { world: t.world.clone(), running: Arc::default(), asked: Mutex::default() };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let call = |id: u64, code: &str| {
+        let tx = tx.clone();
+        s.on(&json!({"id": id, "method": "tools/call", "params": {"arguments": {"code": code}}}), move |r| tx.send(r["result"].clone()).unwrap());
+    };
+    let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    call(1, "await sleep(400); await write('depois', 'x'); 'pronto'");
+    std::thread::sleep(Duration::from_millis(100));
+    let from = Instant::now();
+    s.let_go();
+    s.let_go();
+    assert!(next().contains("await result(1)") && from.elapsed() < Duration::from_millis(250), "it answers at once, and once");
+    call(2, "[await result(1), await file('depois').exists()]");
+    assert_eq!(next(), r#"["pronto",true]"#);
+    call(3, "await result(7)");
+    assert!(next().contains("no script went on as number 7"));
+    assert!(s.running.lock().unwrap().is_empty());
+}

@@ -389,6 +389,7 @@ fn preferences() -> Preferences {
         signature_pr: s("Made with care"),
         project_signatures: [(s("/work/demo"), s("none"))].into(),
         run_task: true,
+        script_only: false,
         auto_continue: false,
         io_warning: false,
         start_design_tool: false,
