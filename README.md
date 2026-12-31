@@ -22,7 +22,7 @@ open dist/Moe.app
 
 The task `bundle` (run by agents and Autopilot) compiles with the task `mac-build`, on the machine the project is set to run on, and assembles the app here; see `scripts/mac-build.sh` for what a Linux machine needs (ADR 0150). The script run by hand compiles here.
 
-Logs are written to `~/Library/Logs/Moe/moe.log` on macOS `%LOCALAPPDATA%\Moe\logs\moe.log` on Windows and `~/.local/state/moe/logs/moe.log` on Linux (`MOE_LOG=debug` for more). Settings, projects and the database live in `~/Library/Application Support/Moe/` on macOS, `%LOCALAPPDATA%\Moe\` on Windows and `~/.local/share/moe/` on Linux.
+Logs are written to `~/Library/Logs/Moe/moe.log` on macOS, `%LOCALAPPDATA%\Moe\logs\moe.log` on Windows and `~/.local/state/moe/logs/moe.log` on Linux (`MOE_LOG=debug` for more). Settings, projects and the database live in `~/Library/Application Support/Moe/` on macOS, `%LOCALAPPDATA%\Moe\` on Windows and `~/.local/share/moe/` on Linux.
 
 ## Architecture
 
