@@ -5,7 +5,7 @@ use moe_rune::code::Follows;
 use moe_rune::files::Shelf;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::{app::State, app::app};
-use rune::{Env, Key, KeyEvent, Runtime, WheelEvent};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
 
 const FRAME: f64 = 1.0 / 60.0;
 const A: &str = "/exemplo/proj-a";
@@ -205,6 +205,66 @@ fn the_agents_a_step_started_say_what_they_do_and_are_followed_from_there() {
     click(&mut rt, "files-close");
     click(&mut rt, "helper-h1");
     assert_eq!(rt.state.model.open.as_deref(), Some("h1"));
+}
+
+#[test]
+fn words_are_looked_for_in_the_file_and_each_one_is_shown() {
+    let (_host, mut rt) = page();
+    click(&mut rt, "folder-in-src");
+    click(&mut rt, "file-in-src/loja.rs");
+    // The key of the search is of what is on the screen: here the file, and not the conversation.
+    rt.key(KeyEvent {
+        key: Key::Command('f'),
+        mods: Mods::CMD,
+    });
+    run(&mut rt, 0.3);
+    for c in "ITENS".chars() {
+        rt.key(KeyEvent::from(Key::Text(c.into())));
+        rt.frame(FRAME);
+    }
+    run(&mut rt, 0.3);
+    assert!(says(&rt, "1 / 2") && says(&rt, "Linha 2"));
+    assert_eq!(rt.state.code.text.selected(), "itens");
+    rt.key(KeyEvent::from(Key::Enter));
+    run(&mut rt, 0.3);
+    assert!(says(&rt, "2 / 2") && says(&rt, "Linha 3"));
+    // After the last comes the first, and the buttons do the same.
+    click(&mut rt, "code-find-next");
+    assert!(says(&rt, "1 / 2"));
+    click(&mut rt, "code-find-before");
+    assert!(says(&rt, "2 / 2"));
+    // Another file: the same words, of it, from the first.
+    click(&mut rt, "file-in-Cargo.toml");
+    assert!(says(&rt, "1 / 2") && rt.state.code.text.selected().is_empty());
+    click(&mut rt, "code-find-next");
+    assert!(says(&rt, "1 / 2") && rt.state.code.text.selected() == "itens");
+    click(&mut rt, "code-find-close");
+    assert!(!there(&rt, "code-find-words") && there(&rt, "code-find"));
+}
+
+#[test]
+fn the_lines_that_are_selected_go_to_the_box_of_the_conversation() {
+    let (_host, mut rt) = page();
+    click(&mut rt, "folder-in-src");
+    click(&mut rt, "file-in-src/loja.rs");
+    assert!(!there(&rt, "code-ask"), "nothing is selected");
+    let ends: Vec<usize> = {
+        let text = &rt.state.code.text.text;
+        text.match_indices('\n').map(|(at, _)| at + 1).collect()
+    };
+    let select = |rt: &mut Runtime<State>, a: usize, b: usize| {
+        rt.update(move |s, _| s.code.text.set_selection(a, b));
+        run(rt, 0.3);
+    };
+    // All of the second line, with its end: the third is not in it.
+    select(&mut rt, ends[0], ends[1]);
+    assert!(says(&rt, "Perguntar sobre a linha 2"));
+    select(&mut rt, ends[0], ends[1] + 3);
+    assert!(says(&rt, "Perguntar sobre as linhas 2 a 3"));
+    click(&mut rt, "code-ask");
+    assert!(rt.state.code.talk && there(&rt, "files-file"));
+    let said = &rt.state.model.draft().unwrap().text.text;
+    assert_eq!(said, "`src/loja.rs:2-3`: ");
 }
 
 #[test]

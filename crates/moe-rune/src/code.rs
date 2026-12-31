@@ -16,6 +16,8 @@ use crate::sheets::Place;
 /// Where the text of the file scrolls, and the line of it the caret is in.
 pub(crate) const SCROLL: &str = "code-scroll";
 pub(crate) const AT: &str = "code-at";
+/// The field of the search in the file.
+pub(crate) const FIND: &str = "code-find-words";
 const AGAIN: WakeKey = WakeKey::new(6);
 const NEXT: WakeKey = WakeKey::new(7);
 
@@ -44,6 +46,8 @@ pub struct Code {
     /// A conversation of the project is beside the file.
     pub talk: bool,
     pub text: TextEdit,
+    /// The words that are looked for in the file, while that is open.
+    pub find: Option<Find>,
     /// What `text` is of.
     shown: Option<Place>,
     /// The page goes where they go, and this is where it last went, and when (MOE-1506).
@@ -55,6 +59,95 @@ pub struct Code {
     /// How many times each one wrote in this copy, and when it is read again for that.
     wrote: BTreeMap<String, u32>,
     again_at: Option<f64>,
+}
+
+/// The search in the file on the screen.
+#[derive(Default)]
+pub struct Find {
+    pub words: TextEdit,
+    /// Where each one starts, and the one the person is at.
+    pub all: Vec<usize>,
+    pub at: usize,
+}
+
+/// Where `words` are in `text`, one after the other.
+/// shortcut: big and small letters are the same only without accents, until somebody misses it.
+fn places(text: &str, words: &str) -> Vec<usize> {
+    let (text, words) = (text.as_bytes(), words.as_bytes());
+    let (mut all, mut at) = (Vec::new(), 0);
+    while let Some(here) = text.get(at..at + words.len()).filter(|h| !h.is_empty()) {
+        let is = here.eq_ignore_ascii_case(words);
+        if is {
+            all.push(at);
+        }
+        at += if is { words.len() } else { 1 };
+    }
+    all
+}
+
+/// The file on the screen is one whose text can be searched: a document is read as its words.
+pub(crate) fn has_text(s: &State) -> bool {
+    let path = s.files.path.as_deref();
+    s.files.shelf == Some(Shelf::Source)
+        && path.is_some_and(|p| s.code.has(p) && !p.ends_with(".md"))
+}
+
+/// Opens the search, with the words that are selected.
+pub(crate) fn find(s: &mut State, tx: &mut Tx) {
+    let said = s.code.text.selected();
+    let said = (!said.is_empty() && !said.contains('\n')).then(|| TextEdit::new(said));
+    let find = s.code.find.get_or_insert_default();
+    if let Some(words) = said {
+        find.words = words;
+    }
+    look(s, tx);
+    tx.focus_when_shown(FIND, true);
+}
+
+/// Other words were typed: the first one from the caret on is shown.
+pub(crate) fn look(s: &mut State, tx: &mut Tx) {
+    let from = s.code.text.range().0;
+    refind(s);
+    if let Some(find) = &mut s.code.find {
+        find.at = find.all.iter().position(|at| *at >= from).unwrap_or(0);
+    }
+    show(s, tx);
+}
+
+/// The text is another one: the places are of it.
+fn refind(s: &mut State) {
+    if let Some(find) = &mut s.code.find {
+        find.all = places(&s.code.text.text, &find.words.text);
+        find.at = find.at.min(find.all.len().saturating_sub(1));
+    }
+}
+
+/// The next one, or the one before. After the last comes the first. In a file that just came, or after the person went elsewhere in it, the one
+/// that is counted is shown first.
+pub(crate) fn step(s: &mut State, tx: &mut Tx, forward: bool) {
+    let on = s.code.text.range().0;
+    if let Some(find) = s.code.find.as_mut().filter(|f| !f.all.is_empty()) {
+        let n = find.all.len();
+        if find.all[find.at] == on && !s.code.text.selected().is_empty() {
+            find.at = (find.at + if forward { 1 } else { n - 1 }) % n;
+        }
+        show(s, tx);
+    }
+}
+
+fn show(s: &mut State, tx: &mut Tx) {
+    let find = s.code.find.as_ref();
+    let place = find.and_then(|f| Some((*f.all.get(f.at)?, f.words.text.len())));
+    if let Some((at, long)) = place {
+        s.code.text.set_selection(at, at + long);
+        s.code.follows = Follows::Nobody;
+        tx.scroll_center_in(SCROLL, AT);
+    }
+}
+
+pub(crate) fn shut_find(s: &mut State, tx: &mut Tx) {
+    s.code.find = None;
+    tx.focus("code-find", true);
 }
 
 /// An agent at work in the code of the project on the screen.
@@ -262,6 +355,31 @@ pub(crate) fn talk(s: &mut State, now: f64) {
     }
 }
 
+/// The lines that are selected in the file, from 1, the last one included. `None`: nothing is.
+pub(crate) fn selected(s: &State) -> Option<(usize, usize)> {
+    let ((a, b), text) = (s.code.text.range(), &s.code.text.text);
+    let line = |at: usize| text[..at].matches('\n').count() + 1;
+    // A selection that ends where a line starts has nothing of it.
+    let end = if text[a..b].ends_with('\n') { b - 1 } else { b };
+    (a < b && has_text(s)).then(|| (line(a), line(end)))
+}
+
+/// The file and those lines go to the box of the conversation beside it, for the person to ask. `branch`: of the copy that is looked at.
+pub(crate) fn ask(s: &mut State, now: f64, branch: Option<&str>) {
+    let (Some((from, to)), Some(path)) = (selected(s), s.files.path.clone()) else {
+        return;
+    };
+    if !s.code.talk {
+        talk(s, now);
+    }
+    let lines = match to {
+        _ if from == to => from.to_string(),
+        to => format!("{from}-{to}"),
+    };
+    let copy = branch.map_or_default(|b| format!(" (branch `{b}`)"));
+    s.model.add_words(&format!("`{path}:{lines}`{copy}: "));
+}
+
 /// On a phone the conversation is over the file.
 pub(crate) fn talk_is_over(s: &State) -> bool {
     s.phone.get() && s.code.talk && s.files.shelf == Some(Shelf::Source)
@@ -305,6 +423,10 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.code.text = TextEdit::new(file.text.clone());
         s.code.text.set_caret(file.text.floor_char_boundary(at));
         s.code.shown = Some(place.clone());
+        if let Some(find) = s.code.find.as_mut().filter(|_| other) {
+            find.at = 0;
+        }
+        refind(s);
     }
     let here = s.files.path.as_deref().is_some_and(|p| s.code.has(p));
     if let Some(line) = s.files.line.take_if(|_| here) {
@@ -378,6 +500,13 @@ mod tests {
                 "0 Cargo.toml"
             ]
         );
+    }
+
+    #[test]
+    fn words_are_found_one_after_the_other_whatever_their_letters() {
+        assert_eq!(places("Aa aA ção AAa", "aa"), [0, 3, 12]);
+        assert_eq!(places("ação", "ção"), ["a".len()]);
+        assert_eq!((places("abc", ""), places("", "a")), (vec![], vec![]));
     }
 
     #[test]

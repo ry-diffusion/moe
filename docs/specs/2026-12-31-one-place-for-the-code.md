@@ -77,7 +77,9 @@ Of the first one, these are there since v307: the page in the place of the two, 
 
 Of the second one, since v308: who is at work over the file, their lines in their colour, the dots in the tree, Follow, and a file that is read again when an agent wrote it. What is known of a place comes from the steps: Claude's own `Edit` and Codex's own tools say the file and not the lines (those of a script say both), and only the copies Moe made for the cards are told from the project.
 
-Not yet: an agent in a copy of its own seen in the project's file, a question that takes the selected lines along, who is kept for what they know, a file as what changed (side by side), folds, and the search inside of a file.
+Since v315: the search inside of a file, with ⌘F, which marks every place and goes from one to the next; and a question about the lines that are selected: a button puts the file and the lines in the box of the conversation beside it.
+
+Not yet: an agent in a copy of its own seen in the project's file, who is kept for what they know, a file as what changed (side by side), and folds.
 
 ## How anybody checks it
 

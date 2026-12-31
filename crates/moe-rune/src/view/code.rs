@@ -14,7 +14,7 @@ use moe_kit::{
     bar_h, icons, panel, width,
 };
 use moe_proto::{FileMark, ProjectFiles, Worktree};
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use super::conversation::{Float, aside, bar_of, framed};
@@ -429,7 +429,15 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
         let said = path.unwrap_or_default().replace('/', " › ");
         let said = small(k, said).grow(1.0).shrink().min_w(0.0);
         let line = row().key("code-way").w_full().px(SP_3).py(SP_1).gap(SP_3);
-        line.items_center().child(said).children(who)
+        let find = code::has_text(s).then(|| {
+            let name = i.t("code-find");
+            let look = IconButton::new(&icons::MAGNIFYING_GLASS).label(name.clone());
+            quiet_icon(k, "code-find", look.on_press(code::find)).help(name)
+        });
+        // There is no line under the page there.
+        let ask = phone.then(|| ask(s, k)).flatten();
+        let ends = [who, ask, find].into_iter().flatten();
+        line.items_center().child(said).children(ends)
     });
     let body = path.map_or_else(
         || {
@@ -466,6 +474,55 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
         .child(body)
 }
 
+/// The search in the file, over its text.
+fn find_bar(s: &State, k: &Kit) -> Option<El> {
+    let find = s.code.find.as_ref().filter(|_| code::has_text(s))?;
+    let i = &s.i18n;
+    let words = i.t("code-find");
+    let field = TextInput::new(&find.words)
+        .label(words.clone())
+        .placeholder(words)
+        .plain()
+        .width(None)
+        .on_edit(|s: &mut State| &mut s.code.find.get_or_insert_default().words)
+        .on_change(code::look)
+        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+            match ev.key {
+                Key::Enter => code::step(s, tx, !ev.mods.shift),
+                Key::Escape => code::shut_find(s, tx),
+                _ => return false,
+            }
+            true
+        })
+        .build(k)
+        .w_full();
+    let end = |key: &str, name: &str, drawn, press: fn(&mut State, &mut Tx)| {
+        let name = i.t(name);
+        let b = IconButton::new(drawn).label(name.clone()).on_press(press);
+        quiet_icon(k, key, b).size(SP_5, SP_5).help(name)
+    };
+    let ends = vec![
+        end(
+            "code-find-before",
+            "find-before",
+            &icons::ARROW_UP,
+            |s, tx| code::step(s, tx, false),
+        ),
+        end(
+            "code-find-next",
+            "find-next",
+            &icons::ARROW_DOWN,
+            |s, tx| code::step(s, tx, true),
+        ),
+        end("code-find-close", "act-close", &icons::X, code::shut_find),
+    ];
+    let n = find.all.len();
+    let place = if n > 0 { find.at + 1 } else { 0 };
+    let field = row().key(code::FIND).w_full().child(field);
+    let count = format!("{place} / {n}");
+    Some(look::find_line(k, field, count, ends))
+}
+
 fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
     let place = (s.code.copy.clone(), path.to_string());
     let asked = s.model.sheets.file.as_ref().filter(|f| f.0 == place);
@@ -500,11 +557,17 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
             lines: (line(w.at.from), line(w.at.to)),
             wrote: w.at.wrote,
         });
+        let find = s.code.find.as_ref();
+        let found = find.into_iter().flat_map(|f| {
+            let long = f.words.text.len();
+            let one = move |(n, at): (usize, &usize)| (*at, at + long, n == f.at);
+            f.all.iter().enumerate().map(one)
+        });
         look::file(
             k,
             (&key.0, SCROLL, AT),
             (key.1, path),
-            &s.code.text,
+            (&s.code.text, found),
             marks,
             &who.collect::<Vec<_>>(),
             |s: &mut State| &mut s.code.text,
@@ -515,7 +578,28 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
             false
         })
     });
-    page.grow(1.0).min_h(0.0)
+    let page = page.grow(1.0).min_h(0.0);
+    let all = col().w_full().grow(1.0).min_h(0.0);
+    all.children(find_bar(s, k)).child(page)
+}
+
+/// Asks about the lines that are selected, while some are.
+fn ask(s: &State, k: &Kit) -> Option<El> {
+    let (from, to) = code::selected(s)?;
+    let of = copy_of(s).filter(|t| !t.main);
+    let of = of.and_then(|t| t.branch.clone());
+    let args = [
+        ("n", (to - from + 1).into()),
+        ("from", from.into()),
+        ("to", to.into()),
+    ];
+    let words = s.i18n.ta("code-ask", &args);
+    Some(moe_kit::button::small(k, "code-ask", words, |b| {
+        b.on_press(move |s: &mut State, tx: &mut Tx| {
+            code::ask(s, tx.clock(), of.as_deref());
+            super::composer::focus_box(s, tx);
+        })
+    }))
 }
 
 /// One line under it all: the branch, the issue, how many files changed, who is at work and where the caret is.
@@ -561,6 +645,7 @@ fn under(s: &State, k: &Kit, of: &str) -> El {
         });
     let start = [branch, card, changed].into_iter().flatten();
     let gap = row().grow(1.0);
-    let all = start.chain([gap, works]).chain(caret).collect();
+    let end = [ask(s, k), Some(works), caret].into_iter().flatten();
+    let all = start.chain([gap]).chain(end).collect();
     foot(i.t("code-foot"), all)
 }

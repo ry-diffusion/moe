@@ -2039,8 +2039,8 @@ act-no-picture = There is no picture in the loaded messages.
 act-picture-waits = The picture is not here yet.
 act-no-file = There is no delivered file in the loaded messages.
 act-no-watch = This session waits for no pull request.
-act-conversation-find = Find in the conversation
-act-conversation-find-help = Marks the messages with the words and goes from one to the next: Enter goes on, Shift+Enter goes back.
+act-conversation-find = Find in the conversation or the file
+act-conversation-find-help = Looks for the words in what is on the screen, the conversation or a file of the code, and goes from one to the next: Enter goes on, Shift+Enter goes back.
 act-conversation-plan = Plan and chapters
 act-conversation-plan-help = Shows the agent's steps and takes you to each chapter.
 act-detail-normal = Normal detail
@@ -3233,6 +3233,11 @@ code-works = { $n ->
 code-people = Who is in the code
 code-follow = Go to { $name } and follow
 code-follow-stop = Stop following { $name }
+code-ask = { $n ->
+    [one] Ask about line { $from }
+   *[other] Ask about lines { $from } to { $to }
+    }
+code-find = Search in this file
 code-follow-any = Follow
 code-follow-everyone = Follow all
 code-follow-all = Follow the agents' work

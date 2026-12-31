@@ -1,13 +1,14 @@
 //! A file of a project as an editor shows it (MOE-1505): its numbers, its colours, and what happened to its lines beside them.
 
-use rune::{Color, El, ScrollSpec, TextEdit, col, el, row, text};
+use rune::{Color, El, ScrollSpec, Span, TextEdit, col, el, row, text};
 use rune_kit::syntax::lang_for_path;
 use rune_kit::{CodeEditor, GutterLineFill, Kit};
 
 use crate::button::pressable;
 use crate::motion::moves;
 use crate::values::{
-    ACT_LINE, DOT, GUEST_INK, LINE, RAD_SM, SMALL_H, SP_1, SP_2, SP_3, SP_4, guest, roles,
+    ACT_LINE, DOT, FOUND_LINE, GUEST_INK, LINE, RAD_SM, SMALL_H, SP_1, SP_2, SP_3, SP_4, guest,
+    roles,
 };
 
 /// What happened to a file, or to some lines of one.
@@ -124,12 +125,12 @@ pub fn people(label: String, all: Vec<El>) -> El {
 }
 
 /// The text of a file, which is read and not written. `marks` are lines of it, from 1, the last one included. It scrolls by `scroll`, and the
-/// line of the caret has the key `at`.
+/// line of the caret has the key `at`. `found`: where the words that are looked for start and end, and whether the person is at this one.
 pub fn file<S: 'static>(
     k: &Kit,
     (key, scroll, at): (&str, &str, &str),
     (name, path): (String, &str),
-    edit: &TextEdit,
+    (edit, found): (&TextEdit, impl Iterator<Item = (usize, usize, bool)>),
     marks: impl Iterator<Item = (usize, usize, Mark)>,
     who: &[There],
     to: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
@@ -142,6 +143,11 @@ pub fn file<S: 'static>(
     let mut k = k.clone();
     (k.c.layer_01, k.c.border_muted) = (k.c.bg_base, k.c.bg_base);
     let k = &k;
+    // The keyboard is in the search meanwhile, and a selection is not drawn then.
+    let ink = k.c.warning.fg;
+    let found =
+        found.map(|(a, b, on)| Span::new(a, b).bg(ink.alpha(FOUND_LINE[usize::from(!on)]), LINE));
+    let found: Vec<Span> = found.collect();
     let code = CodeEditor::new(edit)
         .key(key)
         .label(name)
@@ -151,6 +157,7 @@ pub fn file<S: 'static>(
         .rows(1)
         .pad_y(SP_2)
         .gutter_line_fills(marks)
+        .spans(found)
         .on_edit(to)
         .build(k);
     let line = edit.text[..edit.focus].matches('\n').count();
@@ -186,6 +193,23 @@ pub fn inside(line: El, folders: u8) -> El {
 /// What is beside the file, with a line between them.
 pub fn beside(k: &Kit, all: El) -> El {
     all.border_sides([0.0, 0.0, 0.0, LINE], k.c.border_muted)
+}
+
+/// The search in the file, in a line of its own over the text: what is searched is not under it.
+pub fn find_line(k: &Kit, field: El, count: String, ends: Vec<El>) -> El {
+    let count = text(count).font(k.ty.small).color(k.c.text_faint).nowrap();
+    row()
+        .key("code-find-bar")
+        .role("search")
+        .w_full()
+        .px(SP_3)
+        .py(SP_1)
+        .gap(SP_1)
+        .items_center()
+        .fill(k.c.layer_01)
+        .child(field.grow(1.0).min_w(0.0).shrink())
+        .child(count)
+        .children(ends)
 }
 
 /// The line under the page: what is true of all of it.

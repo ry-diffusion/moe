@@ -132,6 +132,12 @@ const CONVERSATION: Need = Need {
     why: "act-no-conversation",
     shown: false,
 };
+/// A conversation, or a file of the code, has words to look for.
+const HAS_WORDS: Need = Need {
+    met: |s| s.model.open.is_some() || crate::code::has_text(s),
+    why: "act-no-conversation",
+    shown: false,
+};
 const PROJECT: Need = Need {
     met: |s| project(s).is_some(),
     why: "act-no-project",
@@ -1857,7 +1863,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Conversation,
         "mod+f",
         &["conversation-find"],
-        &[CONVERSATION],
+        &[HAS_WORDS],
         acts::find,
     ),
     act(

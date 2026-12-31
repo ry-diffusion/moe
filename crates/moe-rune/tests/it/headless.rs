@@ -601,6 +601,11 @@ fn every_state_is_drawn(of: &str) {
             "folder-in-docs + files-search + code-tabs + src › loja.rs + Linha 1, coluna 1",
         ),
         (
+            "source-find",
+            "3",
+            "code-find-words + 1 / 2 + code-find-next + Linha 1, coluna 1",
+        ),
+        (
             "source-copy",
             "3",
             "EXA-12 + 2 arquivos mudaram + cards/exa-12 + code-tab-docs/specs/carrinho.md + talk-aside",

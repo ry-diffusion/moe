@@ -299,6 +299,10 @@ pub(crate) fn go_to(s: &mut State, tx: &mut Tx, at: usize) {
 pub(crate) const FIND_FIELD: &str = "find-words";
 
 pub(crate) fn find(s: &mut State, tx: &mut Tx) {
+    // What is on the screen is what is searched.
+    if crate::code::has_text(s) {
+        return crate::code::find(s, tx);
+    }
     let Some(open) = s.model.open.clone() else {
         return;
     };

@@ -1429,6 +1429,17 @@ pub fn app(state: State) -> App<State> {
                     crate::files::read(s, now, "src/loja.rs".into());
                 });
             }),
+            ("source-find", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Source);
+                    crate::files::read(s, now, "src/loja.rs".into());
+                    s.code.find = Some(crate::code::Find {
+                        words: TextEdit::new("ITENS"),
+                        ..Default::default()
+                    });
+                });
+            }),
             ("source-symbols", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
