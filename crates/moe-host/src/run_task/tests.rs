@@ -1160,9 +1160,8 @@ fn a_run_nobody_asked_for_is_in_every_tasks_item() {
     assert_eq!(v.for_session(Some("key-z"), None).0.len(), 1);
 }
 
-/// Card MOE-1318: the tests of a run are Views of its project, here and on another machine, and most of all when one of them failed.
-#[cfg(unix)]
 /// MOE-1516: a script that waits for a run hears of its end, and its agent is told only when the script went away first.
+#[cfg(unix)]
 #[test]
 fn a_run_a_script_waits_for_is_only_shown_unless_the_script_goes_away() {
     let _l = crate::orchestra::queue_test_lock();
@@ -1194,6 +1193,8 @@ fn a_run_a_script_waits_for_is_only_shown_unless_the_script_goes_away() {
     assert_eq!(h.session(1).unwrap().queued.len(), 2, "the script went away before it knew");
 }
 
+/// Card MOE-1318: the tests of a run are Views of its project, here and on another machine, and most of all when one of them failed.
+#[cfg(unix)]
 #[test]
 fn the_views_of_the_tests_of_a_run_are_in_its_project_wherever_it_ran() {
     let _l = crate::orchestra::queue_test_lock();
