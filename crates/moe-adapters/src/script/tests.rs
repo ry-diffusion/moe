@@ -796,7 +796,7 @@ fn the_code_is_read_and_renamed_by_its_names() {
     let taught = t.says("await grep(/fn price\\b/); await grep('fn price'); await grep('price'); 'fim'");
     assert_eq!(taught, "(graph.read(\"price\") gives all of it, and graph.users(\"price\") who calls it, with no grep)\nfim");
     // Every line of it, one that is brought in over several lines too; a longer word and what is only maybe are left as they are, and told.
-    assert_eq!(t.says("const r = await graph.rename('price', 'cost'); [r.files, r.lines, r.left.map(f => f.path + ':' + f.line)]"), r#"[2,4,["src/main.rs:6","src/shop.rs:4"]]"#);
+    assert_eq!(t.says("const r = await graph.rename('price', 'cost'); [r.files, r.lines, r.missed.map(f => f.path + ':' + f.line), r.left.map(f => f.path + ':' + f.line)]"), r#"[2,4,["src/main.rs:6"],["src/shop.rs:4"]]"#);
     assert_eq!(now(), (was_shop.replace("price(", "cost("), was_main.replace("    price,", "    cost,").replace("= price(", "= cost(")));
     let edits = t.steps().into_iter().filter(|s| s.0.starts_with("Edit")).map(|s| s.2).collect::<Vec<_>>();
     assert_eq!(edits.len(), 2, "each file is an edit the person sees: {edits:?}");

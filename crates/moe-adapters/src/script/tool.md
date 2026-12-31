@@ -8,7 +8,7 @@ grep(textOrRegExp, {glob?, before?, after?}): {path, line, text}[]   // for text
 graph.find("Host::save", {kind?, limit?}): {name, kind, at, users}[]   // the names of the code (functions, methods, types, constants), from an index that follows the files: where is X
 graph.users("Host::save"): {name, at, maybe?, test?}[]       // who calls it. maybe: only the name is the same
 graph.read("Host::save"): string                             // all of its text, under its path and lines: no guessing of lines, no whole file
-graph.rename("Host::save", "store"): {files, lines, left}    // it and every use the index is sure of, all or none, each a diff. left: {path, line, text}[], the same word elsewhere (comments, macros, other things): look at each, and run the check after
+graph.rename("Host::save", "store"): {files, lines, missed, left}   // it and every use the index is sure of, all or none, each a diff. missed: {path, line, text}[], what reads like a use and the index is not sure of (in a macro, of another type with that name): look at each and edit the ones that are. left: the same word in comments and texts. Run the check after
 edit(path, old, new, {all?})                                 // or edit(path, [[old, new], ...]); old is text or a RegExp; throws and changes nothing when old is missing, or repeated without all
 write(path, text)                                            // a new file; an existing one is changed with edit
 $`command ${arg}`                                            // shell, for what has no function here (git, curl, ls), never to read, search or edit a file; arguments are quoted for you

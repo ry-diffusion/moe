@@ -165,8 +165,18 @@
         for (const [path, before, after] of made.reverse()) say('edit', path, after, before)
         throw new Error(`${e.message}. Nothing was changed`)
       }
-      const left = say('grep', was, files()).filter(f => f.text.search(re) >= 0 && !done.has(`${f.path}:${f.line}`))
-      return {files: next.length, lines: done.size, left: left.slice(0, 40), ...(left.length > 40 && {more: left.length - 40})}
+      // The map does not see every use (one inside of a macro, or of a value whose type is not written): a line that reads like one comes apart
+      // from the ones that only have the word.
+      const as = was.replace(/[$]/g, '\\$&'), calls = new RegExp(`[.:]${as}(?![\\p{L}\\p{N}_$])|(?<![\\p{L}\\p{N}_$])${as}\\s*(?:\\(|!|::|<)`, 'u')
+      const prose = path => /(^|\/)(\.|[^./]+$)|\.(md|mdx|txt|ftl|json|ya?ml|toml|lock|svg|csv|html)$/i.test(path)
+      const missed = [], code = [], texts = []
+      for (const f of say('grep', was, files())) {
+        if (f.text.search(re) < 0 || done.has(`${f.path}:${f.line}`)) continue
+        const uses = !/^\s*(\/\/|#|\*|--)/.test(f.text) && (!/function|method/.test(s.kind) || calls.test(f.text))
+        ;(prose(f.path) ? texts : uses ? missed : code).push(f)
+      }
+      const left = [...code, ...texts], rest = Math.max(0, missed.length - 40) + Math.max(0, left.length - 20)
+      return {files: next.length, lines: done.size, missed: missed.slice(0, 40), left: left.slice(0, 20), ...(rest && {more: rest})}
     },
   }
   // Each match with the lines around it; two that touch are one.
