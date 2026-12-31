@@ -45,7 +45,7 @@ pub fn handed_over(card: i64) -> Result<(), String> {
     }
     let more = out.len().checked_sub(10).filter(|n| *n > 0).map_or_default(|n| format!(" and {n} more"));
     Err(format!(
-        "the branch changed {}{more}, and the contract of this card lets it change {}. Take that out and commit (git restore --source=$(git merge-base {base} HEAD) -- <file>), or ask the orchestrator for a contract that has it",
+        "the branch changed {}{more}, and the contract of this card lets it change {}. Take that out and commit (git restore --staged --source=$(git merge-base {base} HEAD) -- <file>, as your shell cannot change the file itself), or ask the orchestrator for a contract that has it",
         out[..out.len().min(10)].join(", "),
         contract.only()
     ))

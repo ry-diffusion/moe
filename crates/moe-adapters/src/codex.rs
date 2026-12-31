@@ -179,6 +179,9 @@ impl Codex {
         if choice.talks {
             scripts.talk();
         }
+        if choice.commits {
+            scripts.commits();
+        }
         scripts.hold(choice.contract.clone());
         let door = scripts.listen(&moe_acp::hold::run_dir().join("scripts"))?;
         let _ = self.script.set(scripts);

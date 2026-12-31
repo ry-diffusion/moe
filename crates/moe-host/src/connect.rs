@@ -251,7 +251,7 @@ impl Host {
         if script {
             crate::script_only::keep(&m.key, true);
         }
-        let meta = serde_json::json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution, "script": script, "talks": m.talks, "contract": m.contract});
+        let meta = serde_json::json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution, "script": script, "talks": m.talks, "contract": m.contract, "commits": m.commits});
         let key = m.key;
         let (tx, rx) = futures::channel::mpsc::unbounded::<Event>();
         let loaded = tx.clone();

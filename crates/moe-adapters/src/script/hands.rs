@@ -17,7 +17,7 @@ use moe_core::contract::Contract;
 use moe_core::permrules::{decide, glob, main_argument, refused};
 use serde_json::{Value, json};
 
-use super::World;
+use super::{World, held_shell};
 use crate::claude::tool_call;
 
 /// Reads of one script that are a step each; the others are counted in one.
@@ -296,7 +296,7 @@ impl Hands {
     }
 
     /// The contract of an agent that another one made (MOE-1522): before the person's rules and the mode, so in `bypassPermissions` too.
-    /// shortcut: what a command of `$` changes is not looked at; the shell has to be started by the system's sandbox for that.
+    /// What a command of `$` changes is held by [`held_shell`].
     fn held(&self, name: &str, input: &Value, what: What) -> Result<(), String> {
         let Some(contract) = self.world.contract.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return Ok(()) };
         let cwd = &self.world.cwd;
@@ -520,7 +520,12 @@ impl Hands {
                 cmd.arg(format!("{line}\n\nLook on the web now. Answer with what was asked and the address of each source, and nothing else."));
                 cmd
             } else {
-                let mut cmd = Command::new(moe_acp::which("bash").or_else(|| moe_acp::which("sh")).ok_or("there is no bash on this computer")?);
+                let bash = moe_acp::which("bash").or_else(|| moe_acp::which("sh")).ok_or("there is no bash on this computer")?;
+                let contract = self.world.contract.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let mut cmd = match contract {
+                    Some(c) => held_shell::held(&c, &self.world.cwd, self.world.commits.load(Ordering::Relaxed), &bash)?,
+                    None => Command::new(bash),
+                };
                 cmd.args(["-c", line]);
                 cmd
             };
@@ -752,7 +757,7 @@ pub(super) fn real(path: &Path) -> Option<PathBuf> {
 
 /// Where a write to `path` ends up: a new file is where its folder is. `None`: it goes through a link to what does not exist, which the
 /// write would make there.
-fn lands(path: &Path) -> Option<PathBuf> {
+pub(super) fn lands(path: &Path) -> Option<PathBuf> {
     let there = path.ancestors().find(|p| p.symlink_metadata().is_ok())?;
     let real = real(there)?;
     // Nothing is joined to a path that is all there: it would end in a slash.

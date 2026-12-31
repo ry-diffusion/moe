@@ -348,6 +348,9 @@ impl Claude {
             if choice.talks {
                 scripts.talk();
             }
+            if choice.commits {
+                scripts.commits();
+            }
             scripts.hold(choice.contract.clone());
             scripts
         });

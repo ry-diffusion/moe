@@ -1175,6 +1175,32 @@ fn a_contract_refuses_the_command_of_a_task() {
     assert!(e.contains("Bash(git stash*)") && e.contains("denies"), "{e}");
 }
 
+/// MOE-1537: what a task does is not held, so with a contract its arguments run nothing else, in bypass mode too.
+#[test]
+fn a_contract_takes_only_plain_words_for_a_task_in_every_mode() {
+    let _l = crate::orchestra::queue_test_lock();
+    let p = project("contract-words", "[[task]]\nname = \"say\"\nqueue = \"other\"\ncmd = \"env ${args} true\"\n");
+    let mut h = crate::host::Host::new();
+    let mut s = crate::session::Session::new(1, moe_acp::AgentKind::Claude, p.clone(), moe_core::Level::Off);
+    s.perm_mode = "bypassPermissions".into();
+    h.sessions.push(s);
+    let mut go = |contract: Option<&[&str]>, args: &str| {
+        h.sessions[0].contract = contract.map(|f| moe_core::contract::Contract { files: f.iter().map(ToString::to_string).collect(), never: vec![] });
+        h.run_task(1, &serde_json::json!({"name": "say", "args": args}))
+    };
+    for bad in ["; echo x > src/a.rs", "A=1 | sh", "$(echo x)", "A=1 > src/a.rs", "A=1 && echo x"] {
+        for files in [&["."][..], &["docs"], &[]] {
+            let e = go(Some(files), bad).unwrap_err();
+            assert!(e.contains("args must be plain words"), "{bad}: {e}");
+        }
+    }
+    // As the tasks of a project are called: nothing, a filter with its operators in quotes, a variable.
+    for fine in ["", "PROFILE=dev", "A='test(a) | test(b)' B=\"c d\""] {
+        go(Some(&["docs"]), fine).unwrap();
+    }
+    go(None, "A=1 && true").unwrap();
+}
+
 /// MOE-1516: a script that waits for a run hears of its end, and its agent is told only when the script went away first.
 #[cfg(unix)]
 #[test]

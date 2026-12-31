@@ -82,6 +82,8 @@ pub struct Choice {
     pub talks: bool,
     /// What it may change, when another agent made this one (MOE-1522): the script holds it.
     pub contract: Option<Contract>,
+    /// It is the worker of a card, whose shell may commit under a contract (MOE-1537).
+    pub commits: bool,
 }
 
 /// One that cannot be read lets nothing change.
@@ -94,7 +96,7 @@ impl Choice {
     pub fn from_meta(params: &Value) -> Self {
         let m = &params["_meta"]["moe"];
         let s = |k: &str| m[k].as_str().filter(|s| !s.is_empty() && *s != "default").map(str::to_string);
-        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), attribution: moe_acp::Attribution::from_meta(&m["attribution"]), script: m["script"] == true, talks: m["talks"] == true, contract: contract_of(&m["contract"]) }
+        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), attribution: moe_acp::Attribution::from_meta(&m["attribution"]), script: m["script"] == true, talks: m["talks"] == true, contract: contract_of(&m["contract"]), commits: m["commits"] == true }
     }
 }
 
@@ -398,6 +400,7 @@ mod tests {
         let of = |v: Value| Choice::from_meta(&json!({"_meta": {"moe": {"contract": v}}})).contract;
         assert_eq!(of(json!({"files": ["docs"], "never": ["Bash(git stash*)"]})), Some(Contract { files: vec!["docs".into()], never: vec!["Bash(git stash*)".into()] }));
         assert_eq!((of(Value::Null), Choice::from_meta(&json!({})).contract), (None, None));
+        assert!(Choice::from_meta(&json!({"_meta": {"moe": {"commits": true}}})).commits && !Choice::from_meta(&json!({})).commits, "only the worker of a card commits");
         assert_eq!([of(json!({"files": "docs"})), of(json!({"never": []})), of(json!(true))], [const { Some(Contract { files: vec![], never: vec![] }) }; 3]);
     }
 

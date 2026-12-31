@@ -79,7 +79,7 @@ fn a_helper_has_its_contract_when_it_starts_and_another_while_it_works() {
     let ask = |args: Value| h.test_call("helper", move |host| host.helper(boss, &args)).unwrap();
     ask(json!({"name": "Ler", "prompt": "leia"})).unwrap();
     let meta = agent.got("session/new", |_| true)["_meta"]["moe"].clone();
-    assert_eq!((&meta["contract"], &meta["script"]), (&json!({"files": [], "never": []}), &json!(true)));
+    assert_eq!((&meta["contract"], &meta["script"], &meta["commits"]), (&json!({"files": [], "never": []}), &json!(true), &json!(false)));
     let prompt = agent.got("session/prompt", |_| true)["prompt"].to_string();
     assert!(prompt.contains("you may change NO file") && prompt.contains("leia"), "{prompt}");
     ask(json!({"name": "Ler", "files": ["docs/"], "never": ["Bash(git stash*)"]})).unwrap();
@@ -105,7 +105,8 @@ fn a_card_does_not_go_to_validating_with_a_file_out_of_its_contract() {
     let said: Value = serde_json::from_str(&futures::executor::block_on(rx).unwrap().unwrap()).unwrap();
     let prompt = agent.got("session/prompt", |_| true)["prompt"].to_string();
     assert!(prompt.contains("make it so") && prompt.contains("you may change docs only") && prompt.contains("You never do: Bash(git push*)"), "{prompt}");
-    assert_eq!(agent.got("session/new", |_| true)["_meta"]["moe"]["contract"], json!(contract));
+    let meta = agent.got("session/new", |_| true)["_meta"]["moe"].clone();
+    assert_eq!((&meta["contract"], &meta["commits"]), (&json!(contract), &json!(true)), "it has a branch to commit on");
     moe_host::store::flush();
     assert_eq!(moe_host::contract::last_of(id), Some(contract), "whoever starts it again gives the same");
 
@@ -132,8 +133,8 @@ fn a_card_does_not_go_to_validating_with_a_file_out_of_its_contract() {
     moe_host::store::flush();
     assert_eq!(moe_host::store::with("test: card", |db| db.card(id)).unwrap().lane, "building");
     // The way out it was told.
-    git(&copy, &["restore", "--source=main", "--", "a.rs"]);
-    git(&copy, &["add", "."]);
+    assert!(e.contains("git restore --staged --source="), "{e}");
+    git(&copy, &["restore", "--staged", "--source=main", "--", "a.rs"]);
     git(&copy, &["commit", "-qm", "back"]);
     assert_eq!(moe_host::contract::handed_over(id), Ok(()));
     let e = moved("").unwrap_err();
