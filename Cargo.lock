@@ -2692,18 +2692,24 @@ dependencies = [
  "moe-figcraft",
  "moe-host",
  "moe-i18n",
+ "moe-kit",
  "moe-mcp",
  "moe-plugins",
  "moe-proto",
  "moe-tmp",
+ "moe-ui",
+ "moe-web",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "rune",
+ "rune-notify",
  "serde_json",
  "sysinfo",
  "tracing",
  "tracing-error",
  "tracing-subscriber",
+ "tungstenite",
 ]
 
 [[package]]
@@ -2824,11 +2830,10 @@ dependencies = [
  "moe-mcp",
  "moe-plugins",
  "moe-proto",
- "moe-rune",
- "moe-rune-app",
- "moe-rune-web",
  "moe-term",
  "moe-tmp",
+ "moe-ui",
+ "moe-ui-web",
  "moe-web",
 ]
 
@@ -2951,7 +2956,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "moe-rune"
+name = "moe-term"
+version = "0.0.0"
+dependencies = [
+ "alacritty_terminal",
+ "libc",
+ "moe-core",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "moe-tmp"
+version = "0.0.0"
+
+[[package]]
+name = "moe-ui"
 version = "0.0.0"
 dependencies = [
  "base64",
@@ -2971,63 +2991,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "moe-rune-app"
-version = "0.0.0"
-dependencies = [
- "color-eyre",
- "moe-acp",
- "moe-app",
- "moe-core",
- "moe-daemon",
- "moe-db",
- "moe-engine",
- "moe-host",
- "moe-i18n",
- "moe-kit",
- "moe-mcp",
- "moe-plugins",
- "moe-proto",
- "moe-rune",
- "moe-tmp",
- "moe-web",
- "rune",
- "rune-notify",
- "serde_json",
- "tracing",
- "tracing-subscriber",
- "tungstenite",
-]
-
-[[package]]
-name = "moe-rune-web"
+name = "moe-ui-web"
 version = "0.0.0"
 dependencies = [
  "js-sys",
  "moe-i18n",
  "moe-kit",
  "moe-proto",
- "moe-rune",
+ "moe-ui",
  "rune",
  "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
 ]
-
-[[package]]
-name = "moe-term"
-version = "0.0.0"
-dependencies = [
- "alacritty_terminal",
- "libc",
- "moe-core",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "moe-tmp"
-version = "0.0.0"
 
 [[package]]
 name = "moe-web"

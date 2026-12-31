@@ -48,5 +48,5 @@ fi
 OUT=target/mac-build/$PROFILE
 rm -rf "$OUT"
 mkdir -p "$OUT"
-"${CARGO[@]}" build ${FLAGS[@]+"${FLAGS[@]}"} -p moe-rune-app --bin moe-rune
-cp "$BUILT/moe-rune" "$OUT/"
+"${CARGO[@]}" build ${FLAGS[@]+"${FLAGS[@]}"} -p moe-app --bin moe-app
+cp "$BUILT/moe-app" "$OUT/"

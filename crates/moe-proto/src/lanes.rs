@@ -1,5 +1,5 @@
 //! The board's rules that need only its cards: the order of a lane, which cards a lane draws, what a drop asks and the groups of the plain
-//! summary. The board of `moe-ui` and the one of `moe-rune` read them here, so there is no second copy (card MOE-1104). What needs no
+//! summary. The board of `moe-ui` and the one of `moe-ui` read them here, so there is no second copy (card MOE-1104). What needs no
 //! `CardView` lives in `moe_core::bundle` and `moe_core::text`.
 
 use std::collections::HashSet;

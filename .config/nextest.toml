@@ -17,7 +17,7 @@ priority = 50
 
 # It draws its scenes in parallel.
 [[profile.default.overrides]]
-filter = 'package(moe-rune) & test(every_state_is_drawn)'
+filter = 'package(moe-ui) & test(every_state_is_drawn)'
 threads-required = 2
 
 # Tests that assert a wall-clock budget (a quit under 0.5 s, a first frame under 0.5 s, one write under 50 ms) are

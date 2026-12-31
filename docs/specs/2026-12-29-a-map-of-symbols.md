@@ -39,6 +39,6 @@ What each state says and offers:
 
 ## How anybody checks it
 
-- The tests `code_map` of `moe-host`, `blast_radius` of `moe-core` and `symbols` of `moe-rune`.
+- The tests `code_map` of `moe-host`, `blast_radius` of `moe-core` and `symbols` of `moe-ui`.
 - With the network, the ignored test `the_real_program_makes_a_map` of `moe-host`: it downloads the program and makes a real map.
-- The scenes `source-symbols`, `source-symbol`, `source-symbol-many`, `source-map-off`, `source-map-getting`, `source-map-failed`, `source-map-none`, `changes-blast` and `changes-impact` of `moe-rune-fixture`.
+- The scenes `source-symbols`, `source-symbol`, `source-symbol-many`, `source-map-off`, `source-map-getting`, `source-map-failed`, `source-map-none`, `changes-blast` and `changes-impact` of `moe-ui-fixture`.

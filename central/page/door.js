@@ -48,7 +48,7 @@ export async function photo(path) {
   return !!file;
 }
 
-/** The same for the app, which speaks in words (`moe-rune-web`, page.rs): JSON in and out, or the word of a refusal. */
+/** The same for the app, which speaks in words (`moe-ui-web`, page.rs): JSON in and out, or the word of a refusal. */
 export async function door(what, path, body) {
   if (what === "go") {
     // GitHub comes back to the page of the account, which leads here (`app.js`), and the app opens on what was being changed (`boot.js`).

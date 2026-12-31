@@ -18,7 +18,7 @@ out_for() { # step -> output with AFFECTED_CMD printing $1
   AFFECTED_CMD="printf '$1'" MOE_GATE_PHASE="$3" sh "$here/gate-card.sh" "$2" 2>&1
 }
 
-SUB='mode=subset\nreason=\ntouched=moe-rune\naffected=moe-rune moe-rune-app\nwasm=1\nlinux=0\n'
+SUB='mode=subset\nreason=\ntouched=moe-ui\naffected=moe-ui moe-app\nwasm=1\nlinux=0\n'
 
 o=$(out_for "$SUB" test card)
 check "card test uses the card profile" "--workspace --profile card" "$o"
@@ -26,7 +26,7 @@ check "card test goes through the memory" "test-cache.py --" "$o"
 check "card gate is not partial for Moe" "mode=changed" "$o"
 check "card test leaves the daemon to its own step" "not package(moe-daemon)" "$o"
 o=$(out_for "$SUB" clippy card)
-check "card clippy is per crate" "cargo clippy -p moe-rune -p moe-rune-app --all-targets" "$o"
+check "card clippy is per crate" "cargo clippy -p moe-ui -p moe-app --all-targets" "$o"
 refute "card clippy is not the workspace" "--workspace" "$o"
 o=$(out_for "$SUB" linux card)
 check "linux skipped when nothing in its tree changed" "skipped" "$o"
@@ -41,7 +41,7 @@ for step in test clippy bins; do
   o=$(out_for "$SUB" $step integrate)
   check "integrate $step is the workspace" "--workspace" "$o"
   refute "integrate $step is not filtered" "rdeps" "$o"
-  refute "integrate $step is not per crate" " -p moe-rune" "$o"
+  refute "integrate $step is not per crate" " -p moe-ui" "$o"
 done
 o=$(out_for "$SUB" test integrate)
 check "integrate uses the full profile" "--profile full" "$o"

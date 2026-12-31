@@ -18,7 +18,7 @@ tool new-moe <<<$'#!/bin/sh\nexit 0'
 tool bin/cargo <<'S'
 #!/bin/sh
 [ "$FAIL" != compile ] || exit 1
-echo local >>built; mkdir -p target/debug; cp new-moe target/debug/moe-rune
+echo local >>built; mkdir -p target/debug; cp new-moe target/debug/moe-app
 S
 cp "$root/scripts/mac-build.sh" scripts/
 tool bin/uname <<<$'#!/bin/sh\necho Darwin'
@@ -69,11 +69,11 @@ for prebuilt in "" 1; do
     only_the_app "$step (prebuilt '$prebuilt')"
   done
   previous; rm -rf built target/mac-build
-  if [ -n "$prebuilt" ]; then mkdir -p target/mac-build/debug; cp new-moe target/mac-build/debug/moe-rune; fi
+  if [ -n "$prebuilt" ]; then mkdir -p target/mac-build/debug; cp new-moe target/mac-build/debug/moe-app; fi
   run none "$prebuilt" || die "a good run (prebuilt '$prebuilt') failed"
   cmp -s new-moe dist/Moe.app/Contents/MacOS/Moe || die "the new binary is not in place"
   [ "$(ls dist/Moe.app/Contents/MacOS)" = Moe ] || die "another program is in the app"
-  [ -s dist/Moe.app/Contents/Resources/rune-owner ] || die "the app is not told that it is Moe"
+  [ -s dist/Moe.app/Contents/Resources/moe-owner ] || die "the app is not told that it is Moe"
   [ ! -e dist/Moe.app/Contents/Resources/r ] || die "a file of the previous app stayed"
   for f in Info.plist Resources/Assets.car Resources/plugins/a.wasm; do [ -s "dist/Moe.app/Contents/$f" ] || die "no $f"; done
   only_the_app "good run"

@@ -1,6 +1,6 @@
 //! `snapshot_ui` (card #816): Moe draws its own picture instead of anyone capturing the screen.
 //!
-//! The Host does not draw: it runs `moe-rune-fixture`, which paints one scene of the real interface from made-up data, with no window, and
+//! The Host does not draw: it runs `moe-ui-fixture`, which paints one scene of the real interface from made-up data, with no window, and
 //! writes a PNG. The Host picks the program, writes its command line, waits for it (off the actor, with a time limit) and answers with the
 //! path. The picture goes to a folder under the system temp dir, never into a repository. Nothing here asks the system for screen pixels.
 
@@ -15,16 +15,16 @@ use crate::actor::HostHandle;
 
 /// The environment variable that names the program, checked first.
 pub const BIN_ENV: &str = "MOE_SNAPSHOT_BIN";
-const BIN: &str = "moe-rune-fixture";
+const BIN: &str = "moe-ui-fixture";
 /// How a worker in a Moe worktree builds it.
-pub const BUILD_HINT: &str = "run_task {name: \"build\", args: \"-p moe-rune --bins\"}";
+pub const BUILD_HINT: &str = "run_task {name: \"build\", args: \"-p moe-ui --bins\"}";
 /// A scene takes about a second.
 const TIME_LIMIT: Duration = Duration::from_secs(120);
 /// The moment of the scene that is drawn, in its own seconds: what comes in has come.
 const AT: &str = "3";
 const SIDE: std::ops::RangeInclusive<u32> = 320..=4096;
 
-/// What is drawn: a scene of `moe-rune` by its name, the room it has in points, and the theme.
+/// What is drawn: a scene of `moe-ui` by its name, the room it has in points, and the theme.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
     pub scene: String,
@@ -198,7 +198,7 @@ mod tests {
         let exe = exe_dir.join("moe");
         // Nothing built: the error names the build and where it looked; nothing runs cargo.
         let err = locate(None, Some(&exe), Some(&wt)).unwrap_err();
-        assert!(err.contains("-p moe-rune --bins") && err.contains(&Path::new("target").join("debug").display().to_string()), "{err}");
+        assert!(err.contains("-p moe-ui --bins") && err.contains(&Path::new("target").join("debug").display().to_string()), "{err}");
         std::fs::write(&wt_bin, b"").unwrap();
         assert_eq!(locate(None, Some(&exe), Some(&wt)).unwrap(), wt_bin);
         std::fs::write(exe_dir.join(&name), b"").unwrap();

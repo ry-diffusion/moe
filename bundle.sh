@@ -49,9 +49,9 @@ BIN=target/mac-build/$PROFILE
 ./scripts/build-plugins.sh
 
 mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
-cp "$BIN/moe-rune" "$NEW/Contents/MacOS/Moe"
+cp "$BIN/moe-app" "$NEW/Contents/MacOS/Moe"
 # What tells the program that here it is Moe, and not a window of another one.
-echo "ADR 0177" > "$NEW/Contents/Resources/rune-owner"
+echo "ADR 0177" > "$NEW/Contents/Resources/moe-owner"
 cp assets/icons/phosphor/LICENSE "$NEW/Contents/Resources/Phosphor-LICENSE.txt"
 # The pages a phone opens (ADR 0185): the ones built last, or the ones the app has. They take minutes to build (the task web-app), so not here.
 web=target/web-app/bundle

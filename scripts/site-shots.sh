@@ -4,8 +4,8 @@
 set -eu
 to="$1"; mkdir -p "$to"
 here=$(cd "$(dirname "$0")/.." && pwd)
-draws="${MOE_FIXTURE:-$here/target/debug/moe-rune-fixture}"
-[ -x "$draws" ] || { echo "build it first: cargo build -p moe-rune --bin moe-rune-fixture" >&2; exit 1; }
+draws="${MOE_FIXTURE:-$here/target/debug/moe-ui-fixture}"
+[ -x "$draws" ] || { echo "build it first: cargo build -p moe-ui --bin moe-ui-fixture" >&2; exit 1; }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/moe-shots.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 shot() { # scene size name
   for theme in light dark; do

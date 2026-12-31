@@ -47,7 +47,7 @@ A press opens its conversation, where the person talks to it, answers it or stop
 
 **A contract.** Who makes one says which files it may change and what it never does:
 
-`agent({name: "Lugar de cada agente", prompt, files: ["crates/moe-rune/src/tree.rs", "docs/specs/"], never: ["Bash(git stash*)"]})`
+`agent({name: "Lugar de cada agente", prompt, files: ["crates/moe-ui/src/tree.rs", "docs/specs/"], never: ["Bash(git stash*)"]})`
 
 - `files` are files and folders, not patterns: the shell of both systems can be held to those. `never` are rules as the person's own, `Tool(pattern)`.
 - It is shown in words on the card of an Executor, and at the top of the conversation of either kind. Beside each line: **held** or **only told**.

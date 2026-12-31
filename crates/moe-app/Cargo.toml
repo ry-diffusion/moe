@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "What a Moe program for a person needs besides its interface: the subcommands Moe runs itself with, one program per store, the system's own prompts. Shared by both interfaces (ADR 0177)."
+description = "Moe, the program: the window (moe-ui) over the Host, the subcommands Moe runs itself with, one program per store, and the prompts of the system (ADR 0221). The only place where the interface and moe-host meet."
 
 [dependencies]
 color-eyre.workspace = true
@@ -18,14 +18,24 @@ moe-engine.workspace = true
 moe-figcraft.workspace = true
 moe-host = { workspace = true, features = ["os-keyring"] }
 moe-i18n.workspace = true
+moe-kit.workspace = true
 moe-mcp.workspace = true
 moe-plugins.workspace = true
 moe-proto.workspace = true
+moe-ui.workspace = true
+# Without `native-file-dialog` Rune refuses to open the system's own windows to pick a folder and to save a file.
+rune = { workspace = true, features = ["native-file-dialog"] }
+rune-notify.workspace = true
 serde_json.workspace = true
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 tracing.workspace = true
 tracing-error.workspace = true
 tracing-subscriber.workspace = true
+tungstenite.workspace = true
+
+# On Linux a web view needs GTK in the same window, which Rune's is not: a page opens in the browser of the system there.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+moe-web.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
@@ -37,6 +47,10 @@ objc2-foundation = "0.3"
 [dev-dependencies]
 moe-host = { workspace = true, features = ["test-support"] }
 moe-tmp = { path = "../moe-tmp" }
+
+[[bin]]
+name = "moe-app"
+path = "src/main.rs"
 
 # On the main thread, which AppKit wants and the usual harness does not give.
 [[test]]

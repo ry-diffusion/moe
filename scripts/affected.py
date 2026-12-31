@@ -33,7 +33,7 @@ READ = (".moe/tasks.toml", ".moe/memory.md", ".github/", "bundle.sh", "scripts/"
 OF_THE_GATE = tuple(f"scripts/{n}" for n in ("affected", "gate-card", "test-cache", "check-linux", "cargo-task", "build-plugins"))
 
 # What the wasm and linux checks cover (keep in step with .moe/worktree.toml and scripts/check-linux.sh).
-WASM_PACKAGES = ["moe-core", "moe-proto", "moe-i18n", "moe-rune-web"]
+WASM_PACKAGES = ["moe-core", "moe-proto", "moe-i18n", "moe-ui-web"]
 LINUX_PACKAGES = ["moe-host", "moe-daemon"]
 
 

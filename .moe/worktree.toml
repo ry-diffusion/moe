@@ -5,7 +5,7 @@ setup = "env MOE_WARM_FILTER=1 sh scripts/worktree-setup.sh"
 # type-checks the daemon's crates for Linux x86-64 (ADR 0062 item 7); it needs `rustup target add x86_64-unknown-linux-gnu` and zig or a
 # cross gcc for the C build scripts (see scripts/check-linux.sh). The no-gpui tree tests of moe-host and moe-daemon run with `cargo test`; the daemon's process tests need a binary without moe-host/test-support, which
 # `--workspace` unifies in, so they run for real in their own `cargo test -p moe-daemon` step.
-gates = "cargo build --workspace --quiet && cargo test --workspace --quiet && cargo test -p moe-daemon --quiet && cargo clippy --workspace --all-targets --quiet -- -D warnings && cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-rune-web --quiet && sh scripts/check-linux.sh"
+gates = "cargo build --workspace --quiet && cargo test --workspace --quiet && cargo test -p moe-daemon --quiet && cargo clippy --workspace --all-targets --quiet -- -D warnings && cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui-web --quiet && sh scripts/check-linux.sh"
 # Autopilot starts no worker and integrates nothing below this much free disk (GB). Default: cold worker build (4) + 2.
 min_free_gb = 6
 # Seconds a gate run may take (default 1200). A cold card target compiles every phase in ~855 s on this machine (wasm 215 s, linux
@@ -37,7 +37,7 @@ gate_steps_on = true
 # set `gate_steps_on = false` to return to it.
 # A branch made before card #736 has no scripts/gate-card.sh: its gate runs the whole suite instead of failing.
 gate_steps = [
-  ["wasm@gate-wasm: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh wasm; else cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-rune-web --quiet; fi", "linux@gate-linux: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh linux; else sh scripts/check-linux.sh; fi"],
+  ["wasm@gate-wasm: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh wasm; else cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui-web --quiet; fi", "linux@gate-linux: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh linux; else sh scripts/check-linux.sh; fi"],
   ["test: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh test; else cargo test --workspace --quiet; fi"],
   ["daemon: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh daemon; else cargo test -p moe-daemon --quiet; fi"],
   ["bins: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh bins; else cargo build --workspace --bins --quiet; fi"],
@@ -46,7 +46,7 @@ gate_steps = [
 # passed as they are. `gate_test_cache = false` (or MOE_GATE_NO_CACHE=1 for one run) runs every test.
 # gate_test_cache = true
 integrate_gate_steps = [
-  ["wasm@gate-wasm: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-rune-web --quiet", "linux@gate-linux: sh scripts/check-linux.sh"],
+  ["wasm@gate-wasm: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui-web --quiet", "linux@gate-linux: sh scripts/check-linux.sh"],
   ["test: if cargo nextest --version >/dev/null 2>&1; then if [ -f scripts/test-cache.py ]; then python3 -I scripts/test-cache.py -- cargo nextest run --workspace --profile full -E 'not package(moe-daemon)'; else cargo nextest run --workspace --profile full -E 'not package(moe-daemon)'; fi; else cargo test --workspace --quiet; fi"],
   ["daemon: if cargo nextest --version >/dev/null 2>&1; then cargo nextest run -p moe-daemon --profile full; else cargo test -p moe-daemon --quiet; fi"],
   ["bins: cargo build --workspace --bins --quiet"],

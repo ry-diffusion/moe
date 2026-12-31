@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 # Plugins build for wasm32 on their own (plugins/build.sh).
 exclude = ["plugins"]
-default-members = ["crates/moe-rune-app"]
+default-members = ["crates/moe-app"]
 
 [workspace.package]
 # Fixed on purpose: the app version lives only in VERSION (ADR 0016). A version here is part of every crate's
@@ -48,7 +48,7 @@ moe-bench = { path = "crates/moe-bench" }
 moe-term = { path = "crates/moe-term" }
 moe-web = { path = "crates/moe-web" }
 moe-figcraft = { path = "crates/moe-figcraft" }
-moe-rune = { path = "crates/moe-rune" }
+moe-ui = { path = "crates/moe-ui" }
 # The new interface's SDK (ADR 0135): one commit for every Rune crate, never a branch. Changing the rev is a decision of its own.
 rune = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }

@@ -9,7 +9,7 @@
 ## Imagens da UI
 - Captura de tela do sistema é proibida (screencapture, captura de janela, CGWindowListCreateImage, ScreenCaptureKit): um teste em `crates/moe-core/tests/no_screen_capture.rs` falha se aparecer no código.
 - Para ver a UI, use a ferramenta MCP `snapshot_ui`: desenha uma cena da interface de verdade, sem janela, com dados fictícios (proj-a, Pessoal, Loja, "EU", example.com), e devolve o caminho de um PNG num diretório temporário. Apague depois de ler; nunca commite a imagem.
-- Ela roda o `moe-rune-fixture`: `MOE_SNAPSHOT_BIN`, ao lado do executável do Moe ou `<worktree>/target/debug/moe-rune-fixture`. No worktree: `run_task {name: "build", args: "-p moe-rune --bins"}`. Direto: `target/debug/moe-rune-fixture --scene settings-general --theme dark --at 3 --size 1280x800 --snap saida.png`. As cenas estão em `scenes`, em `crates/moe-rune/src/app.rs`.
+- Ela roda o `moe-ui-fixture`: `MOE_SNAPSHOT_BIN`, ao lado do executável do Moe ou `<worktree>/target/debug/moe-ui-fixture`. No worktree: `run_task {name: "build", args: "-p moe-ui --bins"}`. Direto: `target/debug/moe-ui-fixture --scene settings-general --theme dark --at 3 --size 1280x800 --snap saida.png`. As cenas estão em `scenes`, em `crates/moe-ui/src/app.rs`.
 
 ## Tarefas pesadas (run_task, ADR 0116)
 - Build, teste, lint, typecheck, bench, bundle, migrações e deploy rodam só pela tool MCP `run_task {name, args}`; rodar `cargo build`/`cargo nextest`/`npm test` direto no shell é recusado.

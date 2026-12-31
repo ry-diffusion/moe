@@ -39,7 +39,7 @@ All profiles share the same rules:
 On another machine (ADR 0134) the card gate gets the merge-base's tree as the parent of the commit it tests, and Moe exports
 `MOE_GATE_BASE=HEAD^1`, so the selection is the same as here. Without a base there, and in every integrate there, the whole suite runs.
 
-The same list drives the other steps: clippy runs `-p <affected>` with `--all-targets`; the wasm check runs only when a **touched** crate is in the tree of `moe-core`, `moe-proto`, `moe-i18n` or `moe-rune-web`; the Linux check only when a touched crate is in the tree of `moe-host` or `moe-daemon`. `cargo test -p moe-daemon` is the daemon's own step (its process tests need a build without `moe-host/test-support`, ADR 0093 item 5); the main test step leaves the daemon out, so no test runs twice.
+The same list drives the other steps: clippy runs `-p <affected>` with `--all-targets`; the wasm check runs only when a **touched** crate is in the tree of `moe-core`, `moe-proto`, `moe-i18n` or `moe-ui-web`; the Linux check only when a touched crate is in the tree of `moe-host` or `moe-daemon`. `cargo test -p moe-daemon` is the daemon's own step (its process tests need a build without `moe-host/test-support`, ADR 0093 item 5); the main test step leaves the daemon out, so no test runs twice.
 
 `sh scripts/gate-card.sh plan` prints what your branch would run. Tests of the selection: `python3 -I scripts/affected_test.py` and `sh scripts/gate-card.test.sh`.
 
@@ -73,20 +73,20 @@ Nextest filters match the test path, so a **module name is a tag**. Do not renam
 
 To mark a new test: put it in a module named with the tag (`mod wire_upload { ... }`). To add a tag, add a `[[profile.default.overrides]]` with `filter = 'test(<tag>)'` in `.config/nextest.toml`, and a row here.
 
-Handy filters: `cargo nextest run -E 'rdeps(moe-proto)'`, `cargo nextest run -p moe-rune`.
+Handy filters: `cargo nextest run -E 'rdeps(moe-proto)'`, `cargo nextest run -p moe-ui`.
 
 ## The new app: behaviour without a window, the screen with assertions (ADR 0158)
 
-For `moe-kit`, `moe-rune` and `moe-rune-app` only; the current app does not change.
+For `moe-kit`, `moe-ui` and `moe-app` only; the current app does not change.
 
 | what | where | how |
 | --- | --- | --- |
-| what the app decides: state, commands, refusals, undo, connection, loading | `moe-rune/tests/it/*.rs`, `src/model_tests.rs` | `moe_rune::bare::Bare`, the window with nothing drawn, over the made-up `TestHost` (it can be late, fail or lose the link) |
-| that the Host takes it | `moe-rune-app/tests/it/actions.rs` | every action of the registry once, over the real Host in memory; a new action has to be added there |
+| what the app decides: state, commands, refusals, undo, connection, loading | `moe-ui/tests/it/*.rs`, `src/model_tests.rs` | `moe_ui::bare::Bare`, the window with nothing drawn, over the made-up `TestHost` (it can be late, fail or lose the link) |
+| that the Host takes it | `moe-app/tests/it/actions.rs` | every action of the registry once, over the real Host in memory; a new action has to be added there |
 | what every screen respects: no text cut, nothing to press out of sight, small, unnamed or unknown, one focus, one menu open, no skeleton beside old content, no key twice | `moe_kit::check` | `every_state_is_drawn` (all scenes) and `tests/it/walk.rs` run it; a new screen is a new scene |
-| focus, pointer, motion and measures | `moe-rune/tests/it/*.rs` | `headless_runtime`, as few as it takes |
+| focus, pointer, motion and measures | `moe-ui/tests/it/*.rs` | `headless_runtime`, as few as it takes |
 
-A button that is not in the registry goes in `moe-rune/src/parts.rs`; a text cut on purpose is under `trace_name(moe_kit::check::CUT)`.
+A button that is not in the registry goes in `moe-ui/src/parts.rs`; a text cut on purpose is under `trace_name(moe_kit::check::CUT)`.
 In the person's window a broken rule is one `ERROR` line per place, with words of the source only. Before a test of the screen is deleted,
 break the code on purpose and see what takes its place fail.
 `Bare` reads the words before they are drawn, so it does not see a part of the screen that is missing: the words of a state (why it failed, what is

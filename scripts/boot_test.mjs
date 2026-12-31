@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const boot = readFileSync(new URL("../crates/moe-rune-web/web/boot.js", import.meta.url), "utf8");
+const boot = readFileSync(new URL("../crates/moe-ui-web/web/boot.js", import.meta.url), "utf8");
 
 async function starts(change = {}) {
   const done = [], errors = [];

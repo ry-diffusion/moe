@@ -3,7 +3,7 @@
 Card MOE-1289. Plan: [the steps](../plans/2026-12-26-browser-for-agents.md). Status: the engine and the first step are decided; the open questions at the end wait for the person.
 
 ## Problem
-An agent that changes a web page cannot look at it from Moe. It has no tool to open it, read it, click it or see its errors. The browser pane only serves the person: `moe_rune::browser::Page` has `go`, `address`, `pick`, `picked` and nothing else.
+An agent that changes a web page cannot look at it from Moe. It has no tool to open it, read it, click it or see its errors. The browser pane only serves the person: `moe_ui::browser::Page` has `go`, `address`, `pick`, `picked` and nothing else.
 
 ## What it does
 - An agent opens a page, reads it as a text tree with element refs, acts on it, waits, takes a picture, reads console and fetch errors.
@@ -26,7 +26,7 @@ An agent that changes a web page cannot look at it from Moe. It has no tool to o
 | Network | `fetch`/XHR wrapped in the page; no interception | All requests, interception | All, interception |
 | iframes | Same-origin in v1 | All | All |
 | File upload | Not in v1 | Yes | Yes |
-| Linux, headless | No (the pane exists on macOS and Windows only, `moe_rune_app::pages`; this design does macOS) | Yes | Yes |
+| Linux, headless | No (the pane exists on macOS and Windows only, `moe_app::pages`; this design does macOS) | Yes | Yes |
 | Inside Moe's pane | Yes, it is the pane | No: its own window, or frames streamed and input forwarded by us | No, same |
 | Size and needs | 0 | Chrome installed, separate `--user-data-dir` (required since Chrome 136) | Node 20+ and roughly 180 to 280 MB per browser on disk |
 

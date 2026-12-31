@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds moe-rune-web, the interface in a browser (ADR 0185), and packs the bundle the daemon serves (ADR 0100, card #723).
+# Builds moe-ui-web, the interface in a browser (ADR 0185), and packs the bundle the daemon serves (ADR 0100, card #723).
 #
 #   scripts/build-web-app.sh   -> target/web-app/bundle/   (what `moe-daemon run --listen --web-bundle <dir>` serves)
 #                                 target/web-app/sizes.md  (the measurement)
@@ -18,8 +18,8 @@ mkdir -p "$out/bindgen" "$out/bundle/assets"
 
 # WEB_PROFILE=dev is quick to build and slow to run: for looking, not for serving.
 profile=${WEB_PROFILE:-web-release}
-CARGO_INCREMENTAL=0 cargo build --profile "$profile" --target wasm32-unknown-unknown -p moe-rune-web
-wasm=target/wasm32-unknown-unknown/$([ "$profile" = dev ] && echo debug || echo "$profile")/moe_rune_web.wasm
+CARGO_INCREMENTAL=0 cargo build --profile "$profile" --target wasm32-unknown-unknown -p moe-ui-web
+wasm=target/wasm32-unknown-unknown/$([ "$profile" = dev ] && echo debug || echo "$profile")/moe_ui_web.wasm
 
 want=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[version = "]/, ""); print; exit}' Cargo.lock)
 have=$(wasm-bindgen --version | awk '{print $2}')
@@ -36,7 +36,7 @@ diagrams=target/mermaid-wasm/wasm32-unknown-unknown/release/mermaid_wasm.wasm
 
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out/bindgen" "$wasm"
 
-raw="$out/bindgen/moe_rune_web_bg.wasm"
+raw="$out/bindgen/moe_ui_web_bg.wasm"
 size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
 row() { printf '| %s | %s |\n' "$1" "$2"; }
@@ -46,7 +46,7 @@ shipped="$raw"
   echo "| artifact | bytes |"
   echo "|---|---|"
   row "wasm (wasm-bindgen output)" "$(size "$raw")"
-  row "js glue" "$(size "$out/bindgen/moe_rune_web.js")"
+  row "js glue" "$(size "$out/bindgen/moe_ui_web.js")"
   if command -v brotli >/dev/null; then
     brotli -q "${WEB_BROTLI:-11}" -f -o "$out/raw.wasm.br" "$raw"
     row "wasm, brotli -q "${WEB_BROTLI:-11}"" "$(size "$out/raw.wasm.br")"
@@ -80,23 +80,23 @@ add() {
   cp "$1" "$b/assets/$name"
   echo "$name"
 }
-wasm_name=$(add "$shipped" moe_rune_web_bg wasm)
-glue_name=$(add "$out/bindgen/moe_rune_web.js" moe_rune_web js)
+wasm_name=$(add "$shipped" moe_ui_web_bg wasm)
+glue_name=$(add "$out/bindgen/moe_ui_web.js" moe_ui_web js)
 mermaid_name=$(add "$diagrams" mermaid wasm)
 # What colours the code, which Rune ships built.
 colours_name=$(add "$rune/crates/rune-highlights/vendor/highlights.wasm" highlights wasm)
-sed -e "s|__GLUE__|$glue_name|" -e "s|__WASM__|$wasm_name|" -e "s|__MERMAID__|$mermaid_name|" -e "s|__COLOURS__|$colours_name|" crates/moe-rune-web/web/boot.js > "$out/boot.js"
+sed -e "s|__GLUE__|$glue_name|" -e "s|__WASM__|$wasm_name|" -e "s|__MERMAID__|$mermaid_name|" -e "s|__COLOURS__|$colours_name|" crates/moe-ui-web/web/boot.js > "$out/boot.js"
 boot_name=$(add "$out/boot.js" boot js)
-css_name=$(add crates/moe-rune-web/web/app.css app css)
-icon_name=$(add crates/moe-rune-web/web/icon.png icon png)
-sed -e "s|__ICON__|$icon_name|" crates/moe-rune-web/web/app.json > "$out/app.json"
+css_name=$(add crates/moe-ui-web/web/app.css app css)
+icon_name=$(add crates/moe-ui-web/web/icon.png icon png)
+sed -e "s|__ICON__|$icon_name|" crates/moe-ui-web/web/app.json > "$out/app.json"
 app_name=$(add "$out/app.json" app json)
-sed -e "s|__BOOT__|$boot_name|" -e "s|__CSS__|$css_name|" -e "s|__APP__|$app_name|" -e "s|__ICON__|$icon_name|g" crates/moe-rune-web/web/index.html > "$b/index.html"
+sed -e "s|__BOOT__|$boot_name|" -e "s|__CSS__|$css_name|" -e "s|__APP__|$app_name|" -e "s|__ICON__|$icon_name|g" crates/moe-ui-web/web/index.html > "$b/index.html"
 # What Rune's own glue imports, by a path beside it: each folder already has a hash of its content in its name.
 [ ! -d "$out/bindgen/snippets" ] || cp -R "$out/bindgen/snippets" "$b/assets/snippets"
 
 # At the root, or it would only see the pages under /assets/.
-cp crates/moe-rune-web/web/sw.js "$b/sw.js"
+cp crates/moe-ui-web/web/sw.js "$b/sw.js"
 
 # Compress what counts, then the manifest.
 for f in "$b/index.html" "$b/assets/$wasm_name" "$b/assets/$glue_name" "$b/assets/$boot_name" "$b/assets/$css_name" "$b/assets/$mermaid_name" "$b/assets/$colours_name"; do

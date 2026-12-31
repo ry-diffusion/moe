@@ -1,0 +1,181 @@
+//! The panes beside a conversation: opening, moving, hiding and closing them, and which ones have room.
+
+use moe_core::tiles::{Layout, Pane, Placement};
+use moe_kit::{WINDOW, WINDOW_MIN};
+use moe_ui::app::{State, app};
+use moe_ui::bare::Bare;
+use moe_ui::fixture::{Scenario, state};
+use moe_ui::model::Event;
+use moe_ui::panel::{columns, is_visible, layout, show};
+use rune::{ElementInfo, Env, Runtime};
+
+fn opened() -> Bare {
+    let mut b = Bare::new(state(Scenario::Ready));
+    b.send(Event::Open("s0".into()));
+    b
+}
+
+fn at(b: &Bare, pane: Pane) -> Placement {
+    layout(b).map_or(Placement::Closed, |l| l.placement(pane))
+}
+
+#[test]
+fn a_pane_opens_comes_in_sight_and_closes_with_the_same_action() {
+    let mut b = opened();
+    b.act("panel-side");
+    b.act("panel-activity");
+    assert!(is_visible(&b, Pane::Activity) && !is_visible(&b, Pane::Side));
+    b.act("panel-side");
+    assert!(is_visible(&b, Pane::Side), "its tab comes in sight");
+    b.act("panel-side");
+    assert_eq!(at(&b, Pane::Side), Placement::Closed);
+    assert!(is_visible(&b, Pane::Activity));
+}
+
+#[test]
+fn a_pane_goes_where_it_is_told_and_back() {
+    let mut b = opened();
+    b.act("panel-side");
+    b.act("panel-activity");
+    for (id, to) in [
+        ("panel-popup", Placement::Popup),
+        ("panel-tile", Placement::Tile),
+        ("panel-dock", Placement::Dock),
+    ] {
+        b.act(id);
+        assert_eq!(at(&b, Pane::Activity), to, "{id}: the one touched last");
+        assert_eq!(at(&b, Pane::Side), Placement::Dock, "{id}");
+    }
+    b.act("panel-split");
+    assert!(is_visible(&b, Pane::Activity) && is_visible(&b, Pane::Side));
+    b.act("panel-hide");
+    assert!(!is_visible(&b, Pane::Activity) && !is_visible(&b, Pane::Side));
+    b.act("panel-hide");
+    assert!(is_visible(&b, Pane::Activity) && is_visible(&b, Pane::Side));
+    b.act("panel-close");
+    assert_eq!(at(&b, Pane::Activity), Placement::Closed);
+}
+
+#[test]
+fn a_page_takes_the_place_of_the_conversation_and_leaves_its_panes_as_they_were() {
+    let mut b = opened();
+    b.act("panel-side");
+    b.act("panel-changes");
+    assert!(is_visible(&b, Pane::Changes) && !is_visible(&b, Pane::Side));
+    b.act("panel-tasks");
+    assert!(is_visible(&b, Pane::Tasks) && !is_visible(&b, Pane::Changes));
+    b.act("nav-back");
+    assert!(!is_visible(&b, Pane::Tasks) && is_visible(&b, Pane::Side));
+    b.act("panel-changes");
+    // What is asked for elsewhere is what is seen.
+    b.send(Event::Open("s0".into()));
+    assert!(!is_visible(&b, Pane::Changes) && is_visible(&b, Pane::Side));
+}
+
+#[test]
+fn each_conversation_keeps_its_own_panes() {
+    let mut b = opened();
+    b.act("panel-side");
+    b.send(Event::Open("s1".into()));
+    assert!(!is_visible(&b, Pane::Side));
+    b.send(Event::Open("s0".into()));
+    assert!(is_visible(&b, Pane::Side));
+}
+
+#[test]
+fn with_no_room_for_both_only_the_pane_in_use_is_there() {
+    let mut l = Layout::default();
+    assert_eq!(columns(&l, None, 422.0), [0]);
+    l.toggle(Pane::Side, 0.8);
+    l.toggle(Pane::Tasks, 0.8);
+    l.make_tile(Pane::Tasks, 0.8);
+    assert_eq!(columns(&l, None, 1200.0), [0, 1, 2]);
+    assert_eq!(columns(&l, Some(Pane::Tasks), 700.0), [0, 2]);
+    assert_eq!(columns(&l, Some(Pane::Tasks), 422.0), [2]);
+    l.toggle_side(0.8);
+    assert_eq!(columns(&l, Some(Pane::Tasks), 422.0), [0]);
+}
+
+fn get(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
+    let all = rt.elements();
+    all.into_iter().find(|e| e.key.as_deref() == Some(key))
+}
+
+fn drawn(size: (f32, f32), then: impl Fn(&mut State)) -> Runtime<State> {
+    drawn_in(Scenario::Ready, size, then)
+}
+
+fn drawn_in(of: Scenario, size: (f32, f32), then: impl Fn(&mut State)) -> Runtime<State> {
+    let mut rt = app(state(of)).headless_runtime(size, Env::new(false, 1.0));
+    run(&mut rt);
+    if of == Scenario::Group {
+        // A conversation about no project is one of the old ones, listed in the Hub.
+        rt.update(|s, _| s.surface = Some(moe_ui::app::Surface::OldChats));
+        run(&mut rt);
+        rt.click("old-chat-s0");
+    } else {
+        rt.click("session-s0");
+    }
+    run(&mut rt);
+    rt.update(|s, _| then(s));
+    run(&mut rt);
+    rt
+}
+
+fn run(rt: &mut Runtime<State>) {
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn the_box_of_the_message_is_there_with_a_pane_beside_it_and_gives_way_in_the_smallest_window() {
+    let opens = |s: &mut State| show(s, Pane::Side);
+    let rt = drawn(WINDOW, opens);
+    assert!(get(&rt, "composer").is_some() && get(&rt, "panel-close-side").is_some());
+    let mut rt = drawn(WINDOW_MIN, opens);
+    assert!(get(&rt, "composer").is_none() && get(&rt, "panel-close-side").is_some());
+    rt.click("panel-close-side");
+    run(&mut rt);
+    assert!(get(&rt, "composer").is_some());
+}
+
+#[test]
+fn a_pane_and_the_members_of_a_group_chat_do_not_share_a_place() {
+    let rt = drawn_in(Scenario::Group, WINDOW, |s| show(s, Pane::Side));
+    let members = get(&rt, "members").expect("the members").rect;
+    let pane = get(&rt, "panel-side-s0").expect("the pane").rect;
+    assert!(
+        pane[0] + pane[2] <= members[0] + 1.0,
+        "{pane:?} {members:?}"
+    );
+    assert!(members[0] + members[2] <= WINDOW.0 + 1.0, "{members:?}");
+    assert!(get(&rt, "panel-close-side").is_some());
+}
+
+#[test]
+fn a_floating_pane_goes_with_its_head_and_never_out_of_the_window() {
+    let mut rt = drawn(WINDOW, |s| {
+        show(s, Pane::Side);
+        moe_ui::panel::place(s, Pane::Side, Placement::Popup);
+    });
+    let place = |rt: &Runtime<State>| get(rt, "panel-side-s0").unwrap().rect;
+    let [x, y, w, _] = place(&rt);
+    let (px, py) = (x + w / 2.0, y + 20.0);
+    let drag = |rt: &mut Runtime<State>, to: (f32, f32)| {
+        rt.pointer_move(px, py);
+        rt.pointer_down(px, py);
+        for part in [0.5, 1.0] {
+            rt.pointer_move(px + to.0 * part, py + to.1 * part);
+            rt.frame(1.0 / 60.0);
+        }
+        rt.pointer_up(px + to.0, py + to.1);
+        run(rt);
+    };
+    drag(&mut rt, (-40.0, 30.0));
+    let now = place(&rt);
+    assert!((now[0] - x + 40.0).abs() < 1.0 && (now[1] - y - 30.0).abs() < 1.0);
+    drag(&mut rt, (-40.0, 3000.0));
+    let [_, y, _, h] = place(&rt);
+    assert!(y + h <= WINDOW.1 + 1.0, "{y} {h}");
+}

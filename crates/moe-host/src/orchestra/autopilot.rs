@@ -946,8 +946,8 @@ impl Host {
 }
 
 /// Whether the program at `exe` is the one of a Moe bundle, and not a window that a developer opened (ADR 0177).
-pub fn in_rune_bundle(exe: &Path) -> bool {
-    exe.parent().and_then(Path::parent).is_some_and(|contents| contents.join("Resources/rune-owner").is_file())
+pub fn in_app_bundle(exe: &Path) -> bool {
+    exe.parent().and_then(Path::parent).is_some_and(|contents| contents.join("Resources/moe-owner").is_file())
 }
 
 /// The real build of Moe's rebuild (ADR 0150): the project's `bundle` task, through the `run_task` queues, so it shows in the status, can
@@ -1670,15 +1670,15 @@ mod host_tests {
 
     #[test]
     fn only_the_program_of_a_bundle_with_the_new_interface_is_one() {
-        let app = temp_project("rune-bundle").join("Moe.app/Contents");
+        let app = temp_project("app-bundle").join("Moe.app/Contents");
         for dir in ["MacOS", "Resources"] {
             std::fs::create_dir_all(app.join(dir)).unwrap();
         }
         let exe = app.join("MacOS/Moe");
-        assert!(!in_rune_bundle(&exe));
-        std::fs::write(app.join("Resources/rune-owner"), "").unwrap();
-        assert!(in_rune_bundle(&exe));
-        assert!(!in_rune_bundle(Path::new("moe-rune")));
+        assert!(!in_app_bundle(&exe));
+        std::fs::write(app.join("Resources/moe-owner"), "").unwrap();
+        assert!(in_app_bundle(&exe));
+        assert!(!in_app_bundle(Path::new("moe-app")));
     }
 
     /// Card #1164: a bundle.sh that fails at any step, compiled here or elsewhere, leaves the app that was in dist as it was.

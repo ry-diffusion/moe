@@ -430,10 +430,10 @@ mod tests {
 
     #[test]
     fn a_relaunch_carries_its_arguments_in_a_bundle_and_out_of_it() {
-        let (app, exe) = (Path::new("/A b/Moe.app"), Path::new("/x/moe-rune"));
+        let (app, exe) = (Path::new("/A b/Moe.app"), Path::new("/x/moe-app"));
         assert_eq!(relaunch_command(Some(app), exe, &[]), "sleep 1; /usr/bin/open -n '/A b/Moe.app'");
         assert_eq!(relaunch_command(Some(app), exe, &["--owner"]), "sleep 1; /usr/bin/open -n '/A b/Moe.app' --args '--owner'");
-        assert_eq!(relaunch_command(None, exe, &["--owner"]), "sleep 1; '/x/moe-rune' '--owner' >/dev/null 2>&1 &");
+        assert_eq!(relaunch_command(None, exe, &["--owner"]), "sleep 1; '/x/moe-app' '--owner' >/dev/null 2>&1 &");
     }
 
     #[test]

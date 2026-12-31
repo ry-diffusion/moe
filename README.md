@@ -28,7 +28,7 @@ Logs are written to `~/Library/Logs/Moe/moe.log` on macOS and `%LOCALAPPDATA%\Mo
 
 | Crate | Role |
 |---|---|
-| `moe-rune`, `moe-rune-app` | The app: the interface, drawn with [Rune](https://github.com/anomalyco/rune), and the program. |
+| `moe-ui`, `moe-app` | The app: the interface, drawn with [Rune](https://github.com/anomalyco/rune), and the program. |
 | `moe-acp` | ACP client over stdio; agents run as subprocesses. |
 | `moe-adapters` | `moe acp claude\|codex`: Moe's own ACP adapters for those CLIs. |
 | `moe-core` | Transcript folding and the orchestrator's decision logic. No UI. |

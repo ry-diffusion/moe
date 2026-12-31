@@ -1,6 +1,6 @@
 # The map of the symbols of a project
 
-Cards MOE-1444, MOE-1507. In the code: `moe_host::code_map` (`want`, `start`, `remove`, `read`, `fresh`), `moe_proto::MapState`, and on the screen `moe_rune::view::symbols`.
+Cards MOE-1444, MOE-1507. In the code: `moe_host::code_map` (`want`, `start`, `remove`, `read`, `fresh`), `moe_proto::MapState`, and on the screen `moe_ui::view::symbols`.
 
 Each project has its own. The program that makes it is one for all of them.
 
