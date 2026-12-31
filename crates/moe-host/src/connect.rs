@@ -500,8 +500,11 @@ impl Host {
                     late_answer = update["sessionUpdate"] == "agent_message_chunk" && matches!(s.t.items.last(), Some(Item::TurnEnd { .. } | Item::Orchestrator { decision: Decision::Done, .. }));
                     s.t.apply(&params);
                     ended = s.step_ended(update);
-                    if s.keeps_own_title() && !s.title.is_empty() {
-                        s.t.title = None;
+                    if s.keeps_own_title()
+                        && !s.title.is_empty()
+                        && let Some(said) = s.t.title.take()
+                    {
+                        s.is_about(&said);
                     }
                 }
             }

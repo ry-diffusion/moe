@@ -61,6 +61,13 @@ impl Host {
         let (agent, cwd) = self.start_target(None, agent.as_deref(), Some(cwd.into()), self.new_session.agent, &self.new_session.cwd.clone());
         let id = self.create_background_session(agent, cwd, None, branch);
         self.name_new_session(id, title.as_deref(), prompt.as_deref());
+        // One the person starts has a person's name, as the agents have, and what it is about after it (MOE-1552).
+        if title.is_none()
+            && let Some(name) = self.drawn_name(id, &[])
+            && let Some(s) = self.session_mut(id)
+        {
+            s.title = if s.title.is_empty() { name.into() } else { format!("{name} · {}", s.title) };
+        }
         let key = self.session(id).map(|s| s.key.clone()).ok_or_else(|| ProtoError::new(ErrorCode::Internal, "the session was not created"))?;
         self.apply_new_session_choices(&key, model, effort, perm_mode);
         self.save(id);

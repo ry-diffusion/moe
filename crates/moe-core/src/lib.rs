@@ -16,6 +16,7 @@ pub mod council;
 pub mod design;
 pub mod diff;
 pub mod docs;
+pub mod grade;
 pub mod group_chat;
 pub mod icon;
 pub mod keep_awake;

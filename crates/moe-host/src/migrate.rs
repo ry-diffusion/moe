@@ -71,7 +71,7 @@ pub fn still_there(agent: AgentKind, config: Option<&Path>, token: &str) -> bool
 
 /// Short `git status --short --branch` snapshot for handoff context.
 pub fn git_state_summary(dir: &Path) -> Option<String> {
-    let out = std::process::Command::new("git").args(["status", "--short", "--branch"]).current_dir(dir).output().ok()?;
+    let out = std::process::Command::new("git").args(["status", "--short", "--branch"]).current_dir(dir).env("GIT_OPTIONAL_LOCKS", "0").output().ok()?;
     if !out.status.success() {
         return None;
     }

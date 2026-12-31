@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use moe_acp::AgentKind;
-use moe_core::{Item, Level};
+use moe_core::{Item, Level, persona};
 
 use crate::checkpoint;
 use crate::edit::{Edited, SessionEdit};
@@ -263,8 +263,13 @@ impl Host {
 
     /// A new session in the same place with the conversation of `sid` as its context, up to and including item `upto` (all of it when `None`). `branch` is the folder's now, read off the actor.
     pub fn fork_session(&mut self, sid: u64, upto: Option<usize>, branch: Option<String>) -> Option<u64> {
-        let seed = self.fork_seed(sid, upto)?;
+        let mut seed = self.fork_seed(sid, upto)?;
         let id = self.create_background_session(seed.agent, seed.cwd.clone(), None, branch);
+        // No two are called by the same name.
+        if let Some(old) = persona::named(&seed.title) {
+            let about = &seed.title[old.len()..];
+            seed.title = self.drawn_name(id, &[]).map_or_else(|| about.trim_start_matches(" · ").to_string(), |name| format!("{name}{about}"));
+        }
         self.plant_fork(id, seed);
         self.save(id);
         Some(id)

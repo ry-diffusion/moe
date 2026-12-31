@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use moe_acp::AgentKind;
 use moe_core::Level;
+use moe_core::grade::{GRADES, spare_of};
 use moe_core::permrules::PermRule;
 use moe_core::sleep::LimitMode;
 use moe_i18n::Lang;
@@ -302,7 +303,12 @@ fn roles(default_agent: AgentKind, first: &HashMap<AgentKind, String>) -> BTreeM
     let now = picks::role_pick_state(raw, default_agent, first);
     let orchestrator = TeamPick { agent: orch_agent, model: now.orch_model };
     let worker = TeamPick { agent: now.worker_agent.map(|a| a.code().into()), model: now.worker_model };
-    [("orchestrator".to_string(), orchestrator), ("worker".to_string(), worker)].into()
+    let chose = |key: String| {
+        let of = |what| orchestra::global_pick(&format!("{key}_{what}"));
+        (key.clone(), TeamPick { agent: of("agent"), model: of("model") })
+    };
+    let grades = GRADES.into_iter().flat_map(|(g, _)| [g.to_string(), spare_of(g)]).map(chose);
+    grades.chain([("orchestrator".to_string(), orchestrator), ("worker".to_string(), worker)]).collect()
 }
 
 fn level(code: &str) -> Option<Level> {
@@ -378,6 +384,7 @@ fn in_the_file(p: &Preference) -> Result<Option<(&'static str, Value, Apply)>, P
         }
         Preference::RoleAgent { .. }
         | Preference::RoleModel { .. }
+        | Preference::Grade { .. }
         | Preference::Signature { .. }
         | Preference::SignatureCommit(_)
         | Preference::SignaturePr(_)
@@ -423,6 +430,18 @@ async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError>
                 return Err(refuse(ErrorCode::BadRequest, Reason::ModelNeedsEngine, "a model needs an engine"));
             }
             orchestra::set_global_pick(&format!("{key}_model"), model.as_deref().map(str::trim).filter(|m| !m.is_empty()));
+            tell(h, p).await
+        }
+        Preference::Grade { ref grade, spare, ref agent, ref model } => {
+            let name = GRADES.into_iter().find(|(g, _)| g == grade).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::RoleUnknown, format!("no grade {grade:?}")))?.0;
+            let agent = agent.as_deref().map(engine).transpose()?;
+            let model = model.as_deref().map(str::trim).filter(|m| !m.is_empty());
+            if model.is_some() && agent.is_none() {
+                return Err(refuse(ErrorCode::BadRequest, Reason::ModelNeedsEngine, "a model needs an engine"));
+            }
+            let key = if spare { spare_of(name) } else { name.to_string() };
+            orchestra::set_global_pick(&format!("{key}_agent"), agent.map(AgentKind::code));
+            orchestra::set_global_pick(&format!("{key}_model"), model);
             tell(h, p).await
         }
         Preference::Signature { project, mode } => {

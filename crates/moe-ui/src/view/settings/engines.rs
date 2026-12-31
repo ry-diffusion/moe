@@ -1,9 +1,12 @@
 //! The engine and the model of each role, what happens at the limit of a plan, how commits are signed, and the accounts of each engine.
 
+use moe_core::grade::{GRADES, NEARLY, spare_of};
 use moe_kit::controls::{Tone, tag};
 use moe_kit::settings::{command, ends, group, line};
 use moe_kit::{SP_2, SP_3};
-use moe_proto::{AccountEdit, Accounts, Command, EngineAccounts, Preference, Preferences};
+use moe_proto::{
+    AccountEdit, Accounts, Command, EngineAccounts, Preference, Preferences, TeamPick,
+};
 use rune::{El, col, row};
 use rune_kit::Kit;
 
@@ -30,6 +33,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         .or_else(|| stale(s, k, &s.model.set.accounts, Ask::Accounts));
     let groups = [
         roles(s, k, layer, &p),
+        grades(s, k, layer, &p),
         limit(s, k, layer, &p),
         signature(s, k, layer, &p, accounts),
         installed(s, k, accounts),
@@ -51,32 +55,107 @@ fn models(s: &State, engine: &str) -> Vec<Option_> {
     of.map(|m| (m.id.clone(), m.name.clone())).collect()
 }
 
+/// `all`, after the choice called `name` that leaves it to Moe.
+fn with(s: &State, name: &str, all: Vec<Option_>) -> Vec<Option_> {
+    let first = (AUTO.to_string(), s.i18n.t(name));
+    std::iter::once(first).chain(all).collect()
+}
+
+fn agent(role: &'static str) -> impl Fn(String) -> To {
+    move |v| {
+        set(Preference::RoleAgent {
+            role: role.into(),
+            agent: some(v),
+        })
+    }
+}
+
+fn model(role: &'static str) -> impl Fn(String) -> To {
+    move |v| {
+        set(Preference::RoleModel {
+            role: role.into(),
+            model: some(v),
+        })
+    }
+}
+
+/// Every engine with every model of it, as one choice: `codex/gpt-5`, and `codex/` for the model that is its own.
+fn engine_models(s: &State) -> Vec<Option_> {
+    let own = s.i18n.t("grade-model-auto");
+    let mut all = Vec::new();
+    for (engine, name) in engines(s) {
+        all.push((format!("{engine}/"), format!("{name} · {own}")));
+        // The placeholder of an engine that did not say its models yet is its own.
+        let known = models(s, &engine).into_iter().filter(|m| m.0 != "default");
+        all.extend(known.map(|(id, model)| (format!("{engine}/{id}"), format!("{name} · {model}"))));
+    }
+    all
+}
+
+/// What is behind each grade an agent asks for, and what takes over near the end of that plan.
+fn grades(s: &State, k: &Kit, layer: &mut Vec<El>, p: &Preferences) -> El {
+    let i = &s.i18n;
+    let mut lines = Vec::new();
+    for (grade, _) in GRADES {
+        let is = |role: &str| p.roles.get(role).cloned().unwrap_or_default();
+        let code = |pick: &TeamPick| {
+            let engine = pick.agent.as_ref()?;
+            Some(format!("{engine}/{}", pick.model.as_deref().unwrap_or_default()))
+        };
+        let to = move |spare: bool| {
+            move |v: String| {
+                let chose = v.split_once('/');
+                set(Preference::Grade {
+                    grade: grade.into(),
+                    spare,
+                    agent: chose.map(|(engine, _)| engine.into()),
+                    model: chose.and_then(|(_, model)| some(model.into())),
+                })
+            }
+        };
+        let name = i.t(&format!("grade-{grade}"));
+        let first = code(&is(grade));
+        lines.push(choice(
+            s,
+            k,
+            layer,
+            &format!("set-grade-{grade}"),
+            (name.clone(), Some(i.t(&format!("grade-{grade}-hint")))),
+            first.as_deref().unwrap_or(AUTO),
+            with(s, "grade-auto", engine_models(s)),
+            to(false),
+        ));
+        // With nothing chosen the grade is of whoever asks, and has no spare.
+        if let Some(first) = first {
+            let alone = first.starts_with("claude/");
+            let auto = if alone { "grade-spare-none" } else { "grade-spare-auto" };
+            let share = [("n", ((NEARLY * 100.) as u32).into())];
+            lines.push(choice(
+                s,
+                k,
+                layer,
+                &format!("set-spare-{grade}"),
+                (
+                    format!("{name} · {}", i.t("grade-spare")),
+                    Some(i.ta("grade-spare-hint", &share)),
+                ),
+                code(&is(&spare_of(grade))).as_deref().unwrap_or(AUTO),
+                with(s, auto, engine_models(s)),
+                to(true),
+            ));
+        }
+    }
+    let hint = Some(i.t("set-grades-hint"));
+    group(k, "set-grades", i.t("set-grades"), hint, lines)
+}
+
 fn roles(s: &State, k: &Kit, layer: &mut Vec<El>, p: &Preferences) -> El {
     let i = &s.i18n;
     let pick = |role: &str| p.roles.get(role).cloned().unwrap_or_default();
     let (orchestrator, worker) = (pick("orchestrator"), pick("worker"));
     let main = orchestrator.agent.clone();
     let main = main.unwrap_or_else(|| p.default_agent.clone());
-    let with = |name: &str, all: Vec<Option_>| {
-        let first = (AUTO.to_string(), i.t(name));
-        std::iter::once(first).chain(all).collect::<Vec<_>>()
-    };
-    let agent = |role: &'static str| {
-        move |v: String| {
-            set(Preference::RoleAgent {
-                role: role.into(),
-                agent: some(v),
-            })
-        }
-    };
-    let model = |role: &'static str| {
-        move |v: String| {
-            set(Preference::RoleModel {
-                role: role.into(),
-                model: some(v),
-            })
-        }
-    };
+    let with = |name: &str, all: Vec<Option_>| with(s, name, all);
     let of_model = |id: &str| (format!("{} · {}", i.t(id), i.t("pick-model")), None);
     let now = |v: &Option<String>| v.clone().unwrap_or_default();
     let mut lines = vec![

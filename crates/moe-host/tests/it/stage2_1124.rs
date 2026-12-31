@@ -168,6 +168,56 @@ fn rename_export_and_fork_a_session() {
     }
 }
 
+/// MOE-1552: what the + of a project starts is called by a person's name, and what it is about comes after it.
+#[test]
+fn a_new_conversation_has_a_name_of_its_own_and_then_what_it_is_about() {
+    use moe_core::persona::{named, parts};
+    let mut r = rig("1552-name", false);
+    // The Moe of a person, whose window is only a client.
+    r.host(|h| h.headless = false);
+    let cwd = r.path("proj-a");
+    let new = |title: Option<&str>, prompt: Option<&str>| Command::NewSession { title: title.map(s), prompt: prompt.map(s), agent: None, cwd: cwd.clone(), model: None, effort: None, perm_mode: None };
+    let title = |r: &Rig, key: &str| {
+        let key = key.to_string();
+        r.host(move |h| h.sessions.iter().find(|s| s.key == key).map(|s| s.display_title().to_string())).unwrap()
+    };
+    let one = r.started(new(None, None));
+    let name = title(&r, &one);
+    assert_eq!(named(&name), Some(name.as_str()));
+    // Its first message, and then what its engine calls it.
+    let say = |r: &Rig, key: &str, text: &'static str| {
+        let key = key.to_string();
+        r.host(move |h| {
+            let id = h.sessions.iter().find(|s| s.key == key).unwrap().id;
+            h.build_prompt(id, text.into(), vec![], vec![], None, text.into()).is_some()
+        })
+    };
+    assert!(say(&r, &one, "oi\ntudo bem?") && say(&r, &one, "outra coisa"));
+    assert_eq!(title(&r, &one), format!("{name} · oi"));
+    let key = one.clone();
+    r.host(move |h| h.sessions.iter_mut().find(|s| s.key == key).unwrap().is_about("Saudação"));
+    assert_eq!(title(&r, &one), format!("{name} · Saudação"));
+
+    // No two have the same one, a copy neither, and a title somebody gave is the title.
+    let two = r.started(new(None, Some("conte os arquivos")));
+    let copy = r.started(Command::ForkSession { session_id: one.clone() });
+    let (two, copy) = (title(&r, &two), title(&r, &copy));
+    assert_eq!((parts(&two).1, parts(&copy).1), ("conte os arquivos", "Saudação (fork)"));
+    assert!(named(&two).is_some() && named(&copy).is_some());
+    let mut all = vec![name.as_str(), parts(&two).0, parts(&copy).0];
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 3, "{all:?}");
+    let given = r.started(new(Some("Login"), None));
+    assert_eq!(title(&r, &given), "Login");
+
+    // The person's own name for it stays, whatever is said after.
+    r.ok(Command::RenameSession { session_id: one.clone(), title: format!("{name} · Meu") });
+    let key = one.clone();
+    r.host(move |h| h.sessions.iter_mut().find(|s| s.key == key).unwrap().is_about("Outro"));
+    assert_eq!(title(&r, &one), format!("{name} · Meu"));
+}
+
 #[test]
 fn delete_is_all_or_nothing_and_takes_full_keys_only() {
     let mut r = rig("1124-del", false);

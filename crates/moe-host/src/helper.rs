@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use moe_core::persona::parts;
+use moe_acp::AgentKind;
+use moe_core::grade::READS;
+use moe_core::persona::{self, parts};
 use moe_core::{HELPER, Item, Level};
 use serde_json::{Value, json};
 
@@ -65,9 +67,19 @@ impl Host {
             return Err(format!("{MOST} agents of yours are at work: wait for one of them first"));
         }
         let contract = self.contract_for(from, known.map(|k| k.0), args)?;
-        let id = match known {
-            Some((id, _)) => id,
-            None => self.new_helper(from, name, args["model"].as_str())?,
+        let asked = args["model"].as_str().map(str::trim).filter(|m| !m.is_empty());
+        let id = if let Some((id, _)) = known {
+            // One that only read and begins to change files is as strong as who started it.
+            let read = self.session(id).and_then(crate::session::Session::held).is_some_and(|c| c.files.is_empty());
+            let grows = read && !contract.files.is_empty();
+            let (agent, model) = self.strength(from, asked)?;
+            // Its conversation is of its engine: one of another begins under another name.
+            if let Some(s) = self.session_mut(id).filter(|s| s.agent == agent && (asked.is_some() || grows)) {
+                s.model = model;
+            }
+            id
+        } else {
+            self.new_helper(from, name, asked.or(contract.files.is_empty().then_some(READS)))?
         };
         let words = contract.words();
         self.set_contract(id, Some(contract));
@@ -81,13 +93,20 @@ impl Host {
         Ok(self.helper_is(id))
     }
 
+    /// The engine and the model of an agent `from` starts: what the person chose for the grade it asks for, else its own engine with the
+    /// model it names, or its own.
+    fn strength(&self, from: u64, asked: Option<&str>) -> Result<(AgentKind, Option<String>), String> {
+        let boss = self.session(from).ok_or("calling session is gone")?;
+        let own = || (boss.agent, asked.map(str::to_string).or_else(|| boss.model.clone()));
+        Ok(self.grade(asked, boss.agent).map_or_else(own, |g| (g.agent, g.model)))
+    }
+
     fn new_helper(&mut self, from: u64, task: &str, model: Option<&str>) -> Result<u64, String> {
-        let taken: Vec<String> = self.project_of(from).map_or_default(|p| self.named_agents(&p)).into_iter().map(|n| n.0).chain([task.to_string()]).collect();
-        let name = moe_core::persona::draw(&taken).ok_or("every name is taken: archive some of the agents of this project")?;
+        let name = self.drawn_name(from, &[task.to_string()]).ok_or("every name is taken: archive some of the agents of this project")?;
         let there = self.at_work_with(from);
         let p = self.session(from).ok_or("calling session is gone")?;
-        let (agent, cwd, branch, mode) = (p.agent, p.cwd.clone(), p.branch_name.clone(), p.perm_mode.clone());
-        let model = model.map(str::to_string).or_else(|| p.model.clone());
+        let (cwd, branch, mode) = (p.cwd.clone(), p.branch_name.clone(), p.perm_mode.clone());
+        let (agent, model) = self.strength(from, model)?;
         let brief = format!(
             "You are {name}, and what you do is called \"{task}\". Another agent (\"{}\") started you to do this part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder. Another agent of this project is asked by its name, with send_message to \"@Name\".{there}",
             p.display_title()
@@ -164,11 +183,18 @@ impl Host {
         }
     }
 
-    /// The name an agent is called by: a helper's own, or the one of who works on a card.
+    /// A name nobody in the project of `sid` has, and that is none of `not`. `None`: they are all taken.
+    pub(crate) fn drawn_name(&self, sid: u64, not: &[String]) -> Option<&'static str> {
+        let taken: Vec<String> = self.named_agents(&self.project_of(sid)?).into_iter().map(|n| n.0).chain(not.iter().cloned()).collect();
+        persona::draw(&taken)
+    }
+
+    /// The name an agent is called by: a helper's own, the one of who works on a card, or the one a conversation began with.
     pub(crate) fn name_of(&self, s: &crate::session::Session) -> Option<String> {
         match s.card_id {
             _ if s.role == HELPER => Some(parts(&s.title).0.to_string()),
             Some(card) if s.role == "worker" => self.personas_by_card.get(&card).map(|p| p.name.clone()),
+            None if s.role == "chat" && s.parent.is_none() => persona::named(&s.title).map(str::to_string),
             _ => None,
         }
     }
@@ -253,7 +279,6 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
-    use moe_acp::AgentKind;
     use moe_core::contract::Contract;
     use moe_proto::Reason;
 
@@ -280,8 +305,19 @@ mod tests {
         let s = h.session(ada).unwrap();
         assert_eq!((s.role.as_str(), s.parent, s.perm_mode.as_str(), s.model.as_deref()), (HELPER, Some(boss), "acceptEdits", Some("sonnet")));
         assert_eq!(h.project_of(ada), h.project_of(boss));
+        let runs = |h: &Host, name: &str| h.session(of(h, name)).unwrap().model.clone().unwrap();
         h.helper(boss, &json!({"name": "Leia", "prompt": "leia"})).unwrap();
-        assert_eq!(h.session(of(&h, "Leia")).unwrap().model.as_deref(), Some("opus"), "the model of who started it");
+        assert_eq!(runs(&h, "Leia"), "haiku", "it only reads");
+        h.helper(boss, &json!({"name": "Muda", "prompt": "mude", "files": ["src/a.rs"]})).unwrap();
+        assert_eq!(runs(&h, "Muda"), "opus", "the model of who started it");
+        h.helper(boss, &json!({"name": "Pensa", "prompt": "pense", "model": "Extreme"})).unwrap();
+        assert_eq!(runs(&h, "Pensa"), "claude-fable-5-2");
+        // It read, and is asked to change what it found.
+        let s = h.session(of(&h, "Leia")).unwrap().id;
+        h.session_mut(s).unwrap().halt_agent();
+        (h.session_mut(s).unwrap().running, h.session_mut(s).unwrap().connecting) = (false, false);
+        h.helper(boss, &json!({"name": "Leia", "prompt": "agora mude", "files": ["src/b.rs"]})).unwrap();
+        assert_eq!(runs(&h, "Leia"), "opus");
         // Nobody else has it.
         let other = h.insert_session(AgentKind::Claude, "/work/demo".into(), None, None, Level::Off, "default");
         assert!(h.helper(other, &json!({"name": "Conta"})).is_err());

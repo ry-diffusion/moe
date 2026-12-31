@@ -102,6 +102,53 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
     }
 }
 
+/// MOE-1553: an agent asks for a grade, and the person says which engine and model it is, and which takes over near the end of that plan.
+#[test]
+fn a_grade_is_the_engine_the_person_chose_and_the_spare_one_near_the_end_of_its_plan() {
+    use moe_acp::AgentKind::{self, Agy, Claude, Codex};
+    use moe_host::limits::{LimitWindow, PlanLimits};
+    let mut r = rig("1553-grade", false);
+    let choose = |spare, agent: Option<&str>, model: Option<&str>| set(Preference::Grade { grade: s("normal"), spare, agent: agent.map(s), model: model.map(s) });
+    let runs = |r: &Rig, asked: &'static str, asks| r.host(move |h| h.grade(Some(asked), asks).map(|g| (g.agent, g.model, g.why)));
+    let on = |agent: AgentKind, model: Option<&str>| Some((agent, model.map(s), None));
+    // From 0 to 1 of the five hours of each.
+    let used = |r: &Rig, all: Vec<(AgentKind, f32)>| {
+        r.host(move |h| {
+            for (agent, utilization) in all {
+                let five_hour = Some(LimitWindow { utilization, resets_at: Some(moe_db::now() + 600), status: None });
+                h.profile_limits.insert((agent, None), PlanLimits { five_hour, ..PlanLimits::default() });
+            }
+        });
+    };
+    used(&r, vec![(Claude, 0.9), (Codex, 0.1), (Agy, 0.1)]);
+    assert_eq!((runs(&r, "normal", Claude), runs(&r, " Normal ", Codex)), (on(Claude, Some("sonnet")), on(Codex, None)), "nobody chose, so there is no spare");
+    assert_eq!((runs(&r, "sonnet", Claude), runs(&r, "extreme", Claude)), (None, on(Claude, Some("claude-fable-5-2"))));
+
+    r.ok(choose(false, Some("codex"), None));
+    used(&r, vec![(Claude, 0.2), (Codex, 0.8)]);
+    assert_eq!(runs(&r, "normal", Claude), on(Codex, None));
+    used(&r, vec![(Codex, 0.83)]);
+    assert_eq!(runs(&r, "normal", Claude), Some((Claude, Some(s("sonnet")), Some(s("Codex is at 83% of its plan")))));
+    // The spare one has less left: the first goes on.
+    used(&r, vec![(Claude, 0.9)]);
+    assert_eq!(runs(&r, "normal", Claude), on(Codex, None));
+    r.ok(choose(true, Some("agy"), Some("gemini-flash")));
+    let (agent, model, _) = runs(&r, "normal", Claude).unwrap();
+    assert_eq!((agent, model.as_deref()), (Agy, Some("gemini-flash")));
+    // Its window began again.
+    r.host(|h| h.profile_limits.get_mut(&(Codex, None)).unwrap().five_hour.as_mut().unwrap().resets_at = Some(moe_db::now() - 1));
+    assert_eq!(runs(&r, "normal", Claude), on(Codex, None));
+
+    let p = prefs(&mut r);
+    assert_eq!((p.roles["normal"].agent.as_deref(), p.roles["normal-spare"].model.as_deref(), p.roles["hard"].agent.as_deref()), (Some("codex"), Some("gemini-flash"), None));
+    r.refused(choose(false, None, Some("m")), BAD, Reason::ModelNeedsEngine);
+    r.refused(choose(false, Some("nobody"), None), BAD, Reason::EngineUnknown);
+    r.refused(set(Preference::Grade { grade: s("most"), spare: false, agent: None, model: None }), BAD, Reason::RoleUnknown);
+    r.ok(choose(false, None, None));
+    r.ok(choose(true, None, None));
+    assert_eq!(prefs(&mut r).roles["normal-spare"], moe_proto::TeamPick::default());
+}
+
 /// MOE-1550: a window begins by how to begin where nobody chose an engine or added a project, and until the person goes on from it.
 #[test]
 fn only_a_moe_nobody_used_is_shown_how_to_begin() {

@@ -187,6 +187,16 @@ fn all(page: Page) -> Vec<One> {
             (&[], &["set-worker-agent-codex"], role("worker", "codex")),
             (
                 &[],
+                &["set-grade-lite", "set-pick-3"],
+                set(Preference::Grade {
+                    grade: "lite".into(),
+                    spare: false,
+                    agent: Some("agy".into()),
+                    model: None,
+                }),
+            ),
+            (
+                &[],
                 &["set-limit-mode-migrate"],
                 set(Preference::LimitMode("migrate".into())),
             ),

@@ -87,8 +87,11 @@ impl Host {
     pub fn build_prompt(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, system: Option<&str>, designs_text: String) -> Option<BuiltPrompt> {
         let handoff = system == Some("migrate");
         let s = self.session_mut(sid)?;
+        let first = || text.lines().next().unwrap_or_default().chars().take(70).collect::<String>();
         if s.title.is_empty() {
-            s.title = text.lines().next().unwrap_or_default().chars().take(70).collect();
+            s.title = first();
+        } else if moe_core::persona::named(&s.title) == Some(&s.title) {
+            s.is_about(&first());
         }
         s.rounds = 0;
         let mut blocks: Vec<Value> = vec![];
