@@ -34,6 +34,13 @@ impl PermRule {
         (!tool.is_empty()).then_some(Self { tool, pattern, ..self })
     }
 
+    /// A refusal as it is written: `Bash(git push*)`, or `Bash` for all of the tool.
+    pub fn deny(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (tool, pattern) = text.strip_suffix(')').and_then(|t| t.split_once('(')).map_or((text, None), |(t, p)| (t, Some(p.to_string())));
+        Self { verdict: Verdict::Deny, tool: spelled(tool), pattern, project: None }.cleaned()
+    }
+
     /// `Bash(git status*)`, or `Bash` without a pattern.
     pub fn label(&self) -> String {
         match &self.pattern {
@@ -41,6 +48,14 @@ impl PermRule {
             None => self.tool.clone(),
         }
     }
+}
+
+/// The tool of a server as a script writes it: `mcp__my-server__get` is `mcp__my_server__get`.
+fn spelled(tool: &str) -> String {
+    if !tool.starts_with("mcp__") {
+        return tool.to_string();
+    }
+    tool.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '*' | '?' | '(' | ')') { c } else { '_' }).collect()
 }
 
 fn arg_key(tool: &str) -> Option<&'static str> {
@@ -202,6 +217,15 @@ pub fn decide<'a>(rules: &'a [PermRule], project: &str, cwd: &str, tool: &str, t
     let first = *hits.first()?;
     let ok = hits.iter().all(|r| r.verdict == Verdict::Allow && (!subst || r.pattern.is_none()));
     ok.then_some(first)
+}
+
+/// The rule that refuses what a script is about to do. A `Write` obeys the rules of `Edit`, as in Claude Code; `mcp__name` is every tool of
+/// that server, and `mcp__name__get_*` some of them.
+pub fn refused<'a>(rules: &'a [PermRule], cwd: &str, tool: &str, target: Option<&str>) -> Option<&'a PermRule> {
+    let also = (tool == "Write").then_some("Edit");
+    let named = spelled(tool);
+    let of_server = || rules.iter().find(|r| r.verdict == Verdict::Deny && r.tool.starts_with("mcp__") && (glob(&r.tool, &named) || glob(&format!("{}__*", r.tool), &named)));
+    std::iter::once(tool).chain(also).find_map(|t| decide(rules, "", cwd, t, target).filter(|r| r.verdict == Verdict::Deny)).or_else(of_server)
 }
 
 /// What answers a request on its own: a rule, else the session's "Always allow" (a deny rule beats it).
