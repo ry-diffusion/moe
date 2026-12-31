@@ -1,6 +1,6 @@
 # A map of the symbols of a project
 
-Cards: MOE-1444, MOE-1508 (the page of a symbol), MOE-1507 (it makes itself, and agents have it). The decision is [ADR 0210](../adr/0210-the-map-of-symbols-is-made-by-a-pinned-codegraph-for-the-per.md), the trial before it is [in the logbook](../logbook/2026-12-29-codegraph-on-moe.md), and the states are in [code-map](../state-machines/code-map.md).
+Cards: MOE-1444, MOE-1508 (the page of a symbol), MOE-1507 (it makes itself, and agents have it). The decisions are [ADR 0210](../adr/0210-the-map-of-symbols-is-made-by-a-pinned-codegraph-for-the-per.md) and [ADR 0217](../adr/0217-the-map-of-symbols-makes-itself-and-follows-the-files-and-an.md), the trial before it is [in the logbook](../logbook/2026-12-29-codegraph-on-moe.md), and the states are in [code-map](../state-machines/code-map.md).
 
 Status: built. The person asked for it on 2026-12-29, after the trial: to see how Dune shows it, do it in Moe and make that screen better.
 
