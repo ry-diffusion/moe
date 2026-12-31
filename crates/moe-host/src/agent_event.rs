@@ -60,9 +60,14 @@ impl Host {
             return None;
         }
         let effects = self.observe_agent_event(sid, &ev);
+        let read = matches!(&ev, Event::Update(p) if p["update"]["sessionUpdate"] == "_moe_steer_taken");
         let applied = self.take_agent_event_ending_turns(sid, ev, lang);
         // Counted after the fold: a turn result that waited for this event closes the turn after it, never before (card #650).
         self.event_taken(sid, generation);
+        if read {
+            // What the agent read in the middle of its turn waits no more, on the disk too: a restart gave it all of it again.
+            self.persist_pending();
+        }
         Some((effects, applied))
     }
 

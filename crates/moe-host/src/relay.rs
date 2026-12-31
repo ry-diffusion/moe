@@ -139,7 +139,9 @@ impl Host {
     }
 
     fn steer_replied(&mut self, sid: u64, generation: u64, mid: u64, reply: Result<Value, moe_acp::AcpError>) {
-        if matches!(self.edit(sid, SessionEdit::SteerReply { generation, mid, reply }), Some(Edited::SteerDone(SteerDone::Settled))) {
+        let done = self.edit(sid, SessionEdit::SteerReply { generation, mid, reply });
+        self.persist_pending();
+        if matches!(done, Some(Edited::SteerDone(SteerDone::Settled))) {
             self.send_queued(sid);
         }
     }

@@ -741,6 +741,26 @@ pub(crate) mod tests {
         assert!(pending::Snapshot::from_json(&crate::store::pending_json()).is_empty());
     }
 
+    /// Notices the agent had read came back at each restart, one turn for each (2026-12-31).
+    #[test]
+    fn a_message_the_agent_read_in_its_turn_does_not_come_back_after_a_restart() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
+        let mut h = Host::new();
+        h.sessions = vec![session(1, "w")].into();
+        for text in ["lida", "espera"] {
+            h.sessions[0].queued.push(crate::session::PendingMessage::new(text.into(), vec![], Some("note")));
+        }
+        h.sessions[0].queued[0].steering = true;
+        h.persist_pending();
+        let (mid, generation) = (h.sessions[0].queued[0].id, h.sessions[0].connection.advance());
+        let read = serde_json::json!({"update": {"sessionUpdate": "_moe_steer_taken", "messageId": mid}});
+        h.take_event(1, generation, moe_acp::Event::Update(read), moe_i18n::Lang::En).unwrap();
+        crate::store::flush();
+        let stored = pending::Snapshot::from_json(&crate::store::pending_json());
+        assert_eq!(stored.queued["w"].iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["espera"]);
+    }
+
     /// Handoff test (card #449): lease and epoch writes are awaited check-and-sets on moe-io (#314). What one owner
     /// writes (lease, heartbeat, fenced move, expiry), a fresh owner reloads and reads back identical.
     #[test]
