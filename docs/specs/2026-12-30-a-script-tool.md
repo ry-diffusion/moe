@@ -35,6 +35,8 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 - Stop ends the script and what `$` started. A task of the queue goes on, as it does today.
 - "Show scripts", in the detail menu of a conversation, shows each script as it was written in the place of its steps.
 - The person can write while a script runs: the script answers at once, goes on with a number, and `result(number)` gives what it gave.
+- Whom the person talks to is not held at all (MOE-1516). In the orchestrator, and in a conversation of the person's own, a script that waits for more than 30 seconds goes on by itself, the turn may end, and what it gives comes as a message. The worker of a card waits, as nobody talks to it.
+- The end of a task that a script waits for is told to the script. The agent gets a message of it only when the script went away first; the conversation shows it anyway.
 - New conversations have it from the start, unless the setting "Claude and Codex with only the script" is off (MOE-1472; it was off at first).
 - One that exists passes to the script with its next message, unless something its agent left still runs in the background (MOE-1479). It keeps its history, and a line in the conversation says where the tools changed. "Use only the script", in its own menu, changes that one at once, or takes it back, and what the person chose there stays. Not while the agent works. When it left something running in the background, Moe names it and asks first, because the change stops it (MOE-1475).
 

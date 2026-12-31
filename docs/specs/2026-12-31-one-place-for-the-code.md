@@ -2,7 +2,7 @@
 
 Cards: MOE-1505 (one page), MOE-1506 (who is where), MOE-1509 (the person writes too).
 
-Status: proposed on 2026-12-31. The person asked for the pages Worktrees and Source to be one, for a cursor of each agent that shows what each one is doing, and for a decent code editor.
+Status: agreed on 2026-12-31, with one change to what was proposed: it is laid out as VS Code is, and the agents are asked from inside of it. The person asked for the pages Worktrees and Source to be one, for a cursor of each agent that shows what each one is doing, for a decent code editor, and for agents one can ask by name ("@Roberto knows the design") that also talk to each other, all of it easy to look at.
 
 ## The problem
 
@@ -10,10 +10,18 @@ The code of a project is in two pages that do not know of each other: Source has
 
 ## What it does
 
-**One page, Code**, in the place of the two.
+**One page, Code**, in the place of the two, with the places people know from VS Code:
 
-- On the left the files, with a mark on what changed. Over them, whose copy it is: the project's, or the one of an agent, by its name and its card.
-- In the middle the file, with the number of each line, its colours, folds and search.
+| Where | What |
+|---|---|
+| Left | the files as a tree, with a mark on what changed and a dot of who is in each. Over them, whose copy it is: the project's, or the one of an agent, by its name and its card |
+| Middle, on top | a tab for each open file, with a dot when it is not saved; under them the way to the file, folder by folder |
+| Middle | the file, with the number of each line, its colours, folds and search. A file that changed is read as it is or as what changed, side by side when there is room |
+| Right | the conversation, which closes: the orchestrator, or whoever is called with "@" |
+| Bottom | one line: the branch, how many are at work, the place of the caret |
+
+On a phone each of these is a page of its own, and the tabs are a list.
+
 - What Worktrees says today of a copy (its branch, what was done there last, whether it is loose) is in the choice of the copy.
 
 **Everybody is seen.**
@@ -23,6 +31,12 @@ The code of a project is in two pages that do not know of each other: Source has
 - In the list of the files its dot is on the file where it is, and on the closed folder that has it.
 - Over the page, everybody who is at work: a press goes to where that one is, and **Follow** goes with it from file to file until the person scrolls or writes.
 - An agent in a copy of its own is seen in the project's file too, at the line that is the same there, fainter, with "in its copy". A press opens its copy.
+
+**One asks who knows.**
+
+- "@Roberto, why is this blue?" on the right goes to Roberto with the file and the lines that are selected, and the answer comes there (MOE-1516).
+- An agent of the project may be kept for what it knows: a name, a line that says what ("the design of this app"), and what it read so far. It is asked again days later and goes on from there. The person makes one by saying so in the conversation, or with a button beside the names.
+- When one agent asks another, both messages are there, under their names, folded in one line until it is opened.
 
 **The person writes too.**
 
@@ -53,8 +67,8 @@ Looked at and left out:
 
 ## The order
 
-1. One page that reads (MOE-1505).
-2. Everybody is seen (MOE-1506).
+1. One page that reads: files, tabs, the file, the conversation (MOE-1505).
+2. Everybody is seen, and one asks who knows (MOE-1506).
 3. The person writes (MOE-1509).
 
 Each one is of use without the next.
