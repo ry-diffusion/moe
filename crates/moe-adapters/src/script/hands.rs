@@ -95,6 +95,8 @@ pub(super) struct Hands {
     pub turn: std::rc::Rc<Cell<Instant>>,
     /// The end of its time. Waiting for the person does not count.
     pub until: Cell<Instant>,
+    /// When it goes on without its call, where the person talks to the agent. The person's time does not count here either.
+    pub leaves: Cell<Option<Instant>>,
     /// Questions open now.
     pub questions: Arc<AtomicUsize>,
     pub printed: RefCell<String>,
@@ -124,7 +126,9 @@ fn content(text: &str) -> Value {
 
 impl Hands {
     pub fn new(world: Arc<World>, call: String, asked: bool, stop: Arc<AtomicBool>, came: Came, limit: Duration) -> Self {
+        let leaves = world.talks.get().map(|holds| Instant::now() + *holds);
         Self {
+            leaves: Cell::new(leaves),
             world,
             call,
             asked,
@@ -158,6 +162,20 @@ impl Hands {
             Live::Command(_) => None,
         };
         live.values().filter_map(again).collect()
+    }
+
+    /// The person takes this long to answer.
+    pub fn thinks(&self, long: Duration) {
+        self.until.set(self.until.get() + long);
+        self.leaves.set(self.leaves.get().map(|at| at + long));
+    }
+
+    /// It has waited for long: who called it does not wait any more.
+    pub fn leave(&self) {
+        if self.leaves.get().is_some_and(|at| Instant::now() > at) {
+            self.leaves.set(None);
+            self.world.leave_call(&self.call);
+        }
     }
 
     /// `__now`: the answer, as the script reads it.
@@ -269,7 +287,7 @@ impl Hands {
                 Err(_) => break None,
             }
         };
-        self.until.set(self.until.get() + from.elapsed());
+        self.thinks(from.elapsed());
         tracing::info!(tool = name, ?choice, "a step of a script was decided");
         match choice.as_deref() {
             Some("allow") => Ok(()),
@@ -538,9 +556,18 @@ impl Hands {
     /// The script ended: nothing it started in a shell outlives it, and the reads that had no step of their own get one.
     pub fn close(&self) {
         for l in self.live.borrow().values() {
-            if let Live::Command(shell) = l {
-                shell.kill();
-                self.world.commands.lock().unwrap_or_else(PoisonError::into_inner).retain(|s| !Arc::ptr_eq(s, shell));
+            match l {
+                Live::Command(shell) => {
+                    shell.kill();
+                    self.world.commands.lock().unwrap_or_else(PoisonError::into_inner).retain(|s| !Arc::ptr_eq(s, shell));
+                }
+                // A run that goes on without it: the agent is told when it ends.
+                Live::Task(run, _) => {
+                    if let Some(id) = run.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                        drop(self.world.tool("moe", "run_task", &json!({"action": "tell", "id": id})));
+                    }
+                }
+                Live::Agent(_) => {}
             }
         }
         if let Some(more) = self.reads.get().checked_sub(READS).filter(|n| *n > 0) {
@@ -597,6 +624,7 @@ impl Hands {
                             None => break Err(format!("no script went on as number {n}")),
                             Some(Some(said)) => break said.clone(),
                             Some(None) if stop.load(Ordering::Relaxed) => return,
+                            Some(None) if world.talks.get().is_some() => break Err(format!("script {n} still runs. What it gives comes to you as a message: do not wait for it, end your turn")),
                             Some(None) => {}
                         }
                         std::thread::sleep(TICK);
@@ -625,8 +653,11 @@ impl Hands {
                 let (run, world, came, stop) = (Arc::new(Mutex::new(None)), self.world.clone(), self.came.clone(), self.stop.clone());
                 let task = a[0].as_u64().unwrap_or_default() as u32;
                 self.live.borrow_mut().insert(task, Live::Task(run.clone(), starts));
+                // This script hears of its end, so nobody has to tell the agent.
+                let mut asks = args;
+                asks["waited"] = json!(true);
                 thread(move || {
-                    let said = world.tool("moe", "run_task", &args).map(|(t, _)| t);
+                    let said = world.tool("moe", "run_task", &asks).map(|(t, _)| t);
                     ended(&world, &step, &said);
                     let log = said.and_then(|t| {
                         let of = |key: &str| t.lines().find_map(|l| l.strip_prefix(key)).map(str::to_string);

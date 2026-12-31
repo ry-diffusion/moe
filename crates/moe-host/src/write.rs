@@ -352,7 +352,13 @@ impl Host {
 
     /// Who a note comes from, as the receiving agent reads it.
     pub fn sender_label(&self, from: Option<u64>) -> String {
-        from.and_then(|f| self.session(f)).map_or_else(|| "another session".to_string(), |f| format!("session {} ({})", f.id, f.display_title()))
+        from.and_then(|f| self.session(f)).map_or_else(
+            || "another session".to_string(),
+            |f| match self.name_of(f) {
+                Some(name) => format!("@{name}"),
+                None => format!("session {} ({})", f.id, f.display_title()),
+            },
+        )
     }
 
     /// `stop_session`'s guard and target: a caller may stop itself, a session it started, or (a coordinator) the

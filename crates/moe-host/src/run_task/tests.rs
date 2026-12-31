@@ -1162,6 +1162,38 @@ fn a_run_nobody_asked_for_is_in_every_tasks_item() {
 
 /// Card MOE-1318: the tests of a run are Views of its project, here and on another machine, and most of all when one of them failed.
 #[cfg(unix)]
+/// MOE-1516: a script that waits for a run hears of its end, and its agent is told only when the script went away first.
+#[test]
+fn a_run_a_script_waits_for_is_only_shown_unless_the_script_goes_away() {
+    let _l = crate::orchestra::queue_test_lock();
+    let repo = moe_tmp::TempPath::dir("moe-run-waited");
+    std::fs::create_dir_all(repo.join(".moe")).unwrap();
+    std::fs::write(repo.join(".moe/tasks.toml"), "[[task]]\nname = \"ok\"\nqueue = \"other\"\ncmd = \"true\"\n").unwrap();
+    let mut h = crate::host::Host::new();
+    let mut s = crate::session::Session::new(1, moe_acp::AgentKind::Claude, repo.to_path_buf(), moe_core::Level::Off);
+    s.running = true;
+    let key = s.key.clone();
+    h.sessions.push(s);
+    let shown = |h: &crate::host::Host| h.session(1).unwrap().t.items.iter().filter(|i| matches!(i, moe_core::Item::User { system: Some(s), .. } if s == "note")).count();
+    let told = |h: &crate::host::Host| h.session(1).unwrap().queued.len();
+    let mut go = |waited: bool| {
+        let said = h.run_task(1, &serde_json::json!({"name": "ok", "waited": waited})).unwrap();
+        let id = said.lines().find_map(|l| l.strip_prefix("run_task ")).unwrap().split(' ').next().unwrap().to_string();
+        let r = tracked().into_iter().find(|r| r.id == id).unwrap();
+        assert_eq!(r.session.as_deref(), Some(key.as_str()));
+        let done = wait_for(&r, "the end", |x| x.state.ended());
+        let message = Some("[moe] task ok finished".to_string());
+        h.run_task_events(vec![Event::State { record: done, message }]);
+        (id, shown(&h), told(&h))
+    };
+    let (_, shown_1, told_1) = go(false);
+    assert_eq!((shown_1, told_1), (0, 1), "nobody waits: the agent is told");
+    let (id, shown_2, told_2) = go(true);
+    assert_eq!((shown_2, told_2), (1, 1), "a script waits: the conversation shows it and the agent has it from the script");
+    h.run_task(1, &serde_json::json!({"action": "tell", "id": id})).unwrap();
+    assert_eq!(h.session(1).unwrap().queued.len(), 2, "the script went away before it knew");
+}
+
 #[test]
 fn the_views_of_the_tests_of_a_run_are_in_its_project_wherever_it_ran() {
     let _l = crate::orchestra::queue_test_lock();

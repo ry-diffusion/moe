@@ -154,7 +154,7 @@ pub fn tools() -> Value {
             "background": {"type": "string", "description": "Goal, decisions, constraints, how this piece fits"},
             "agent": {"type": "string", "enum": ["claude", "codex", "agy"], "description": "Defaults to your own agent"},
             "cwd": {"type": "string", "description": "Absolute folder; defaults to yours"}}, "required": ["title", "prompt"]}},
-        {"name": "send_message", "description": "Send a message to another session. An idle session starts a turn with it; a running one gets it by priority. Answers sent, steered, queued or interrupted. session_id may also be \"@Project\", that project's orchestrator. A message to another project is also shown to the user in the Hub: write it in the user's language, and short.",
+        {"name": "send_message", "description": "Send a message to another session. An idle session starts a turn with it; a running one gets it by priority. Answers sent, steered, queued or interrupted. session_id may also be \"@Lia\", the agent of your project with that name, or \"@Project\", that project's orchestrator. A message to another project is also shown to the user in the Hub: write it in the user's language, and short.",
          "inputSchema": {"type": "object", "properties": {"session_id": id, "message": {"type": "string"},
             "priority": {"type": "string", "enum": ["now", "next", "later"], "description": "While the session is running: 'now' interrupts its current turn and the message runs next, 'next' (default) joins the turn without stopping it, 'later' waits for its end. Agents that can't join a turn (agy) queue 'next'."}},
             "required": ["session_id", "message"]}},

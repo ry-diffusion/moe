@@ -1111,6 +1111,7 @@ set-pair-again = Gerar outro código
 
 # Bots (card #616, ADR 0083)
 bot-badge = Bot
+agent-badge = Agente
 bot-moe-about = Código e orquestrador: passa o "implementa isso" ao orquestrador do projeto, que cria a issue
 bot-fujoshi-about = Só conversa, sem as ferramentas do orquestrador
 set-bots-title = Bots

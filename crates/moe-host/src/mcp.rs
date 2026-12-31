@@ -132,9 +132,13 @@ impl Host {
                 prepared.text = Some(target().and_then(|id| self.session_data(id)).map(|info| serde_json::to_string_pretty(&for_agents(info)).unwrap_or_default()));
             }
             "send_message" => {
-                // "@Project" is that project's orchestrator; only here, so no other tool gains a way to a session.
+                // "@Lia" is an agent of the caller's project, and "@Project" that project's orchestrator; only here, so no other tool gains a
+                // way to a session.
                 let target = match args["session_id"].as_str().and_then(|v| v.strip_prefix('@')) {
-                    Some(name) => self.orchestrator_called(name),
+                    Some(name) => {
+                        let here = caller.and_then(|c| self.project_of(c));
+                        here.and_then(|p| self.agent_called(&p, name)).unwrap_or_else(|| self.orchestrator_called(name))
+                    }
                     None => target(),
                 };
                 // The same order as the tool: the message is checked before anything changes, then the session comes back, then the delivery is decided.

@@ -1,10 +1,14 @@
 //! A helper: a session another one starts to do a part of its work and answer (card MOE-1510, ADR 0218). It has a name the person knows it
 //! by, no card, and the folder and the permissions of who started it. Who started it asks for it again until it answers.
+//!
+//! Who has a name in a project, a helper or the worker of a card, is called by it (card MOE-1516): "@Lia where are you?" of the person goes to
+//! her conversation and her answer comes back where she was called, and an agent sends a message to "@Lia".
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use moe_core::{HELPER, Level};
+use moe_core::{HELPER, Item, Level};
 use serde_json::{Value, json};
 
 use crate::edit::{Assign, SessionEdit};
@@ -18,7 +22,14 @@ const WAITED: Duration = Duration::from_secs(5);
 
 /// When somebody last asked for each helper.
 #[derive(Default)]
-pub struct Helpers(HashMap<u64, Instant>);
+pub struct Helpers(HashMap<u64, Instant>, Vec<Called>);
+
+/// The person called an agent by its name in another conversation, and its answer goes there.
+struct Called {
+    agent: u64,
+    name: String,
+    from: u64,
+}
 
 impl Host {
     /// The tool `agent`. With a `prompt` the helper of this name starts, or goes on with what it did before; without one, how it is.
@@ -53,7 +64,7 @@ impl Host {
         let (agent, cwd, branch, mode) = (p.agent, p.cwd.clone(), p.branch_name.clone(), p.perm_mode.clone());
         let model = model.map(str::to_string).or_else(|| p.model.clone());
         let brief = format!(
-            "You are {name}. Another agent (\"{}\") started you to do one part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder: change only what you were asked to.",
+            "You are {name}. Another agent (\"{}\") started you to do one part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder: change only what you were asked to. Another agent of this project is asked by its name, with send_message to \"@Name\".",
             p.display_title()
         );
         let id = self.insert_session(agent, cwd, Some(from), branch, Level::Off, &mode);
@@ -90,6 +101,9 @@ impl Host {
     /// The turn of `sid` ended. A helper has nothing to do until it is asked again, so its agent goes and gives its memory back; and who
     /// started it is told, unless it waits for the answer.
     pub(crate) fn helper_turn_done(&mut self, sid: u64) {
+        if !self.helper_goes(sid) {
+            self.answer_calls(sid);
+        }
         let Some(s) = self.session(sid).filter(|s| s.role == HELPER) else { return };
         if self.helper_goes(sid) {
             return;
@@ -103,6 +117,82 @@ impl Host {
         if let Some(parent) = parent.filter(|_| !waited) {
             let how = if failed { "failed" } else { "ended" };
             self.task_note(parent, format!("[moe] {name}, the agent you started, {how}. Its answer: await agent({{name: \"{name}\"}})"), true);
+        }
+    }
+
+    /// The name an agent is called by: a helper's own, or the one of who works on a card.
+    pub(crate) fn name_of(&self, s: &crate::session::Session) -> Option<String> {
+        match s.card_id {
+            _ if s.role == HELPER => Some(s.title.clone()),
+            Some(card) if s.role == "worker" => self.personas_by_card.get(&card).map(|p| p.name.clone()),
+            _ => None,
+        }
+    }
+
+    /// Who has a name in `project`, the newest first.
+    pub(crate) fn named_agents(&self, project: &Path) -> Vec<(String, u64)> {
+        let here = self.sessions.iter().filter(|s| !s.archived);
+        here.filter_map(|s| Some((self.name_of(s)?, s.id))).filter(|(_, id)| self.project_of(*id).as_deref() == Some(project)).collect()
+    }
+
+    /// The one called `name` in `project`. `None`: nobody is.
+    pub(crate) fn agent_called(&self, project: &Path, name: &str) -> Option<Result<u64, String>> {
+        let all: Vec<u64> = self.named_agents(project).into_iter().filter(|(n, _)| n.to_lowercase() == name.trim().to_lowercase()).map(|(_, id)| id).collect();
+        match all[..] {
+            [] => None,
+            [one] => Some(Ok(one)),
+            _ => {
+                let who = all.iter().filter_map(|id| self.session(*id)).map(|s| format!("{} ({})", s.key, s.display_title())).collect::<Vec<_>>().join(", ");
+                Some(Err(format!("more than one agent here is called {name}: {who}")))
+            }
+        }
+    }
+
+    /// "@Lia where are you?" of the person in conversation `from`: her conversation gets it as the person's words. `None`: nobody is called.
+    pub(crate) fn call_agent(&mut self, from: u64, text: &str) -> Option<Result<crate::relay::Delivered, String>> {
+        let said = text.trim_start();
+        let named = self.named_agents(&self.project_of(from)?);
+        let names: Vec<&str> = named.iter().map(|n| n.0.as_str()).collect();
+        let (who, at) = moe_core::mention::calls(said, &names).into_iter().next().filter(|(_, at)| at.start == 0)?;
+        let ask = said[at.end..].trim_start_matches([',', ':', ' ']).trim().to_string();
+        let name = named[who].0.clone();
+        let id = match self.agent_called(&self.project_of(from)?, &name)? {
+            Ok(id) if id == from || ask.is_empty() => return None,
+            Ok(id) => id,
+            Err(e) => return Some(Err(e)),
+        };
+        if !self.session(from)?.transcript_loaded {
+            return Some(Err("the conversation is still being loaded; send it again in a moment".into()));
+        }
+        self.push_item(from, Item::User { text: text.to_string(), images: vec![], files: vec![], at: moe_db::now() as u64, system: None });
+        self.helpers.1.retain(|c| (c.agent, c.from) != (id, from));
+        self.helpers.1.push(Called { agent: id, name: name.clone(), from });
+        self.auto_unarchive(id);
+        let how = match self.delivery_how(true, id, "next") {
+            Ok(how) => how,
+            Err(e) => return Some(Err(e)),
+        };
+        let out = crate::relay::Outbound { from: None, user: true, to: id, msg: ask, images: vec![], files: vec![], priority: "next".into(), how, sender: String::new() };
+        Some(self.deliver_planned(out, false).map(|_| crate::relay::Delivered { kind: "asked", text: format!("asked @{name}") }))
+    }
+
+    /// The turn of `sid` ended: its answer goes to where the person called it.
+    fn answer_calls(&mut self, sid: u64) {
+        let (mine, others) = std::mem::take(&mut self.helpers.1).into_iter().partition(|c| c.agent == sid);
+        self.helpers.1 = others;
+        let mine: Vec<Called> = mine;
+        let Some(s) = self.session(sid).filter(|_| !mine.is_empty()) else { return };
+        let from = s.t.items.iter().rposition(|i| matches!(i, Item::User { system: None, .. })).map_or(0, |i| i + 1);
+        let (said, failed, tools) = crate::chat_ask::said_in(s.t.items.iter().skip(from));
+        let bot = format!("agent:{}", s.key);
+        for c in mine {
+            let item = if said.is_empty() {
+                let why = failed.first().cloned().unwrap_or_else(|| self.i18n.t("bot-no-answer"));
+                Item::Error { text: self.i18n.ta("bot-failed", &[("name", c.name.into()), ("why", why.into())]) }
+            } else {
+                Item::BotReply { bot: bot.clone(), name: c.name, avatar: None, text: said.join("\n\n"), at: moe_db::now() as u64, tools, post: None }
+            };
+            self.push_item(c.from, item);
         }
     }
 
@@ -167,7 +257,25 @@ mod tests {
         assert_eq!((is["state"].as_str(), is["said"].as_str()), (Some("done"), Some("São 3.")));
         let told = |h: &Host| h.session(boss).unwrap().queued.iter().any(|q| q.text.contains("Ada, the agent you started, ended"));
         assert!(!told(&h), "it was waited for");
+        // The person calls it from another conversation, and has the answer there.
+        let chat = h.insert_session(AgentKind::Claude, "/work/demo".into(), None, None, Level::Off, "default");
+        h.session_mut(chat).unwrap().transcript_loaded = true;
+        assert!(h.call_agent(chat, "@Bia, oi").is_none() && h.call_agent(chat, "olhe a @Ada").is_none() && h.call_agent(chat, "@Ada").is_none());
+        assert_eq!(h.call_agent(chat, "@ada, onde você está?").unwrap().unwrap().text, "asked @Ada");
+        assert!(h.session(ada).unwrap().t.items.iter().any(|i| matches!(i, Item::User { text, system: None, .. } if text == "onde você está?")) || h.session(ada).unwrap().queued.iter().any(|q| q.text == "onde você está?"));
+        let s = h.session_mut(ada).unwrap();
+        s.t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Em src."}}}));
+        (s.running, s.connecting) = (false, false);
+        h.helper_turn_done(ada);
+        let back = |h: &Host| h.session(chat).unwrap().t.items.iter().filter(|i| matches!(i, Item::BotReply { name, .. } if name == "Ada")).count();
+        assert_eq!(back(&h), 1);
+        h.helper_turn_done(ada);
+        assert_eq!(back(&h), 1, "once");
+        // An agent of the same project calls it by its name, and one of another does not.
+        assert_eq!(h.agent_called(Path::new("/work/demo"), "ADA"), Some(Ok(ada)));
+        assert_eq!(h.agent_called(Path::new("/work/other"), "Ada"), None);
         // Nobody waits for it any more: who started it is told.
+        h.session_mut(boss).unwrap().queued.clear();
         h.session_mut(boss).unwrap().running = true;
         h.helpers.0.clear();
         h.helper_turn_done(ada);

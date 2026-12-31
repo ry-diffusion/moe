@@ -75,6 +75,8 @@ pub struct Choice {
     pub attribution: moe_acp::Attribution,
     /// The agent works by one tool, `script` (MOE-1466, MOE-1480). Holds while it runs.
     pub script: bool,
+    /// The person talks to this one while it works, so a script that waits for long does not hold it (MOE-1516).
+    pub talks: bool,
 }
 
 impl Choice {
@@ -82,7 +84,7 @@ impl Choice {
     pub fn from_meta(params: &Value) -> Self {
         let m = &params["_meta"]["moe"];
         let s = |k: &str| m[k].as_str().filter(|s| !s.is_empty() && *s != "default").map(str::to_string);
-        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), attribution: moe_acp::Attribution::from_meta(&m["attribution"]), script: m["script"] == true }
+        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), attribution: moe_acp::Attribution::from_meta(&m["attribution"]), script: m["script"] == true, talks: m["talks"] == true }
     }
 }
 

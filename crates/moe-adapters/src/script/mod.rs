@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 pub use door::relay;
 use moe_acp::AgentKind;
@@ -67,13 +68,57 @@ pub(crate) struct World {
     /// A request for permission, or a question.
     pub ask: Box<dyn Fn(Value, Value, Answered) + Send + Sync>,
     servers: Vec<Slot>,
-    /// The scripts that went on without their call ([`Scripts::let_go`]), by number, and what each gave once it ended.
+    /// Set where somebody talks to this agent while it works: a script that waits for this long goes on without its call, and what it gives
+    /// comes to the agent as a message (MOE-1516).
+    talks: OnceLock<Duration>,
+    /// Who waits for each script that runs, by its call.
+    replies: Mutex<HashMap<String, Arc<Mutex<Reply>>>>,
+    /// The scripts that went on without their call ([`World::leave`]), by number, and what each gave once it ended.
     left: Mutex<HashMap<u32, Option<Result<String, String>>>>,
     /// The shells of the scripts that run.
     commands: Mutex<Vec<Arc<hands::Shell>>>,
 }
 
+/// How long a script holds an agent the person talks to.
+const HOLDS: Duration = Duration::from_secs(30);
+
+/// The most of what a script gives that goes in a message; all of it is there by its number.
+const TOLD: usize = 6_000;
+
+fn cut(text: &str) -> (&str, bool) {
+    text.char_indices().nth(TOLD).map_or((text, false), |(at, _)| (&text[..at], true))
+}
+
 impl World {
+    /// Who called this script stops waiting for it, and it goes on by itself.
+    fn leave(&self, reply: &Mutex<Reply>, why: &str) {
+        let mut reply = reply.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*reply, Reply::Left(_)) {
+            return;
+        }
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        let n = left.len() as u32 + 1;
+        left.insert(n, None);
+        drop(left);
+        tracing::info!(n, why, "a script goes on without its call");
+        let then = if self.talks.get().is_some() {
+            "What it gives comes to you as a message: never wait for it. Do what does not need it, or end your turn.".to_string()
+        } else {
+            format!("When you need what it gives, wait for it in another script: await result({n})")
+        };
+        if let Reply::Now(answer) = std::mem::replace(&mut *reply, Reply::Left(n)) {
+            answer(said(&format!("[{why} The script goes on by itself as number {n}. {then}]"), false));
+        }
+    }
+
+    /// The script of `call` has waited for long, and the person may want to talk.
+    fn leave_call(&self, call: &str) {
+        let reply = self.replies.lock().unwrap_or_else(PoisonError::into_inner).get(call).cloned();
+        if let Some(reply) = reply {
+            self.leave(&reply, "This script waits for something that takes long, and the person may want to talk to you.");
+        }
+    }
+
     /// Moe's own servers, started together the first time.
     fn own(&self) -> Vec<&Server> {
         let own = || self.servers.iter().filter(|s| s.own);
@@ -222,7 +267,12 @@ impl Scripts {
         let cwd = hands::real(cwd).unwrap_or_else(|| cwd.to_path_buf());
         tracing::info!(cwd = %cwd.display(), denied = denied.len(), servers = servers.len(), ?agent, "this conversation works by scripts");
         let servers = servers.into_iter().map(|(e, own)| Slot::new(e, own)).collect();
-        Self { world: Arc::new(World { agent, cwd, guard, denied, mode, always, up, ask, servers, left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
+        Self { world: Arc::new(World { agent, cwd, guard, denied, mode, always, up, ask, servers, talks: OnceLock::new(), replies: Mutex::default(), left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
+    }
+
+    /// The person talks to this agent while it works.
+    pub fn talk(&self) {
+        let _ = self.world.talks.set(HOLDS);
     }
 
     /// Claude asked whether the call `id` may go on: it may, and its steps ask for themselves.
@@ -239,18 +289,7 @@ impl Scripts {
     /// The person wrote. The agent reads nothing until its call is answered, so the scripts that run answer now, and go on without it.
     pub fn let_go(&self) {
         for run in self.running.lock().unwrap_or_else(PoisonError::into_inner).values() {
-            let mut reply = run.reply.lock().unwrap_or_else(PoisonError::into_inner);
-            if matches!(*reply, Reply::Left(_)) {
-                continue;
-            }
-            let mut left = self.world.left.lock().unwrap_or_else(PoisonError::into_inner);
-            let n = left.len() as u32 + 1;
-            left.insert(n, None);
-            drop(left);
-            tracing::info!(n, "a script goes on while the agent reads the person");
-            if let Reply::Now(answer) = std::mem::replace(&mut *reply, Reply::Left(n)) {
-                answer(said(&format!("[The person wrote to you while this script runs: read it first. The script goes on by itself as number {n}. When you need what it gives, wait for it in another script: await result({n})]"), false));
-            }
+            self.world.leave(&run.reply, "The person wrote to you while this script runs: read it first.");
         }
     }
 
@@ -285,12 +324,14 @@ impl Scripts {
             let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner).remove(&call);
             let (stop, reply) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Reply::Now(Box::new(move |r| answer(Ok(r)))))));
             self.running.lock().unwrap_or_else(PoisonError::into_inner).insert(key.clone(), Run { stop: stop.clone(), reply: reply.clone() });
+            world.replies.lock().unwrap_or_else(PoisonError::into_inner).insert(call.clone(), reply.clone());
             let running = self.running.clone();
             Box::new(move || {
                 let from = std::time::Instant::now();
                 let a = engine::run(&world, &call, params["arguments"]["code"].as_str().unwrap_or_default(), asked, &stop, engine::LIMIT);
                 tracing::info!(call, ms = from.elapsed().as_millis() as u64, failed = a.failed, chars = a.text.len(), "script ended");
                 running.lock().unwrap_or_else(PoisonError::into_inner).remove(&key);
+                world.replies.lock().unwrap_or_else(PoisonError::into_inner).remove(&call);
                 let reply = std::mem::replace(&mut *reply.lock().unwrap_or_else(PoisonError::into_inner), Reply::Left(0));
                 match reply {
                     Reply::Now(answer) => {
@@ -299,6 +340,11 @@ impl Scripts {
                         answer(r);
                     }
                     Reply::Left(n) => {
+                        // One the person stopped has nothing to tell.
+                        if world.talks.get().is_some() && !stop.load(Ordering::Relaxed) {
+                            let (text, more) = cut(&a.text);
+                            (world.up)(json!({"sessionUpdate": "session_info_update", "_meta": {"moe": {"script": {"n": n, "failed": a.failed, "text": text, "more": more}}}}));
+                        }
                         world.left.lock().unwrap_or_else(PoisonError::into_inner).insert(n, Some(if a.failed { Err(a.text) } else { Ok(a.text) }));
                     }
                 }
@@ -355,6 +401,10 @@ fn instructions(world: &World) -> String {
     format!("{only}. Where a text says to call a tool of Moe such as board_move, call moe.board_move({{…}}) in a script; mcp__figcraft__export is figcraft.export({{…}}).\n\n{said}")
 }
 
+/// What a script that takes long does: where the person talks to the agent, and where nobody does.
+const LEAVES: &str = "A script that waits for more than 30 seconds answers by itself and goes on with a number, and so does one that runs when the person writes to you: what it gives comes to you as a message. Never wait for it with result(number), which is for what one gave before: do what does not need it, or end your turn, so that the person can talk to you.";
+const STAYS: &str = "If the person writes to you while one runs, it answers at once and goes on with a number: await result(number) in a later script gives what it gave.";
+
 fn tool(world: &World) -> Value {
     let tasks = moe_core::tasks::names(&moe_core::tasks::load::project_tasks(&world.cwd).tasks).join(", ");
     let known = world.own().iter().flat_map(|s| s.signatures()).collect::<Vec<_>>().join("\n");
@@ -365,7 +415,7 @@ fn tool(world: &World) -> Value {
     } else {
         ("It is your only tool.", include_str!("web.md"), " The skills the person names are in ~/.claude/skills/<name>/SKILL.md.")
     };
-    let words = include_str!("tool.md").replace("{only}", only).replace("{web}", web).replace("{skills}", skills).replace("{tasks}", if tasks.is_empty() { "none" } else { &tasks }).replace("{others}", if others.is_empty() { "none" } else { &others }).replace("{known}", &known);
+    let words = include_str!("tool.md").replace("{only}", only).replace("{web}", web).replace("{skills}", skills).replace("{leaves}", if world.talks.get().is_some() { LEAVES } else { STAYS }).replace("{tasks}", if tasks.is_empty() { "none" } else { &tasks }).replace("{others}", if others.is_empty() { "none" } else { &others }).replace("{known}", &known);
     json!({
         "name": "script",
         "description": words.trim_end(),

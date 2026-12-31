@@ -142,9 +142,16 @@ impl Host {
                 }
                 let bots: Vec<String> = bots::matching(&bots::all(&self.bots), &query).into_iter().map(|b| b.name.clone()).collect();
                 let badge = self.i18n.t("bot-badge");
+                // Who has a name here, by any word of it.
+                let words = query.to_lowercase();
+                let fits = |name: &str| name.to_lowercase().split(' ').any(|w| w.starts_with(&words));
+                let named = self.project_of(sid).map_or_default(|p| self.named_agents(&p));
+                let agent = self.i18n.t("agent-badge");
+                let agents: Vec<moe_core::Cmd> = named.into_iter().filter(|(n, id)| *id != sid && fits(n)).map(|(name, _)| moe_core::Cmd { name, description: agent.clone(), hint: String::new() }).collect();
                 Box::new(move || {
                     let bots: Vec<&str> = bots.iter().map(String::as_str).collect();
-                    let items = files::mentions(&dir, &bots, &query, &badge);
+                    let files = files::mentions(&dir, &bots, &query, &badge);
+                    let items = agents.into_iter().chain(files).collect();
                     Box::new(move |_| Ok(Mentions { items }.into()))
                 })
             }

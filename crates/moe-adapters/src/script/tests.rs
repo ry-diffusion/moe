@@ -37,6 +37,8 @@ fn trial_with(mode: &str, says: &'static str, servers: Vec<Slot>) -> Trial {
             then(Some(says.into()), &json!({"_meta": {"moe": {"answers": {"Cor?": "azul"}}}}));
         }),
         servers,
+        talks: OnceLock::new(),
+        replies: Mutex::default(),
         left: Mutex::default(),
         commands: Mutex::default(),
     };
@@ -357,6 +359,41 @@ fn a_stop_ends_the_commands_before_it_returns() {
     let state = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid.expect("the command began").trim()]).output().unwrap().stdout;
     let state = String::from_utf8_lossy(&state);
     assert!(state.trim().is_empty() || state.starts_with('Z'), "it still runs: {state}");
+}
+
+/// MOE-1516: the person talks to the orchestrator while a script of it waits.
+#[test]
+fn a_script_that_waits_for_long_does_not_hold_who_the_person_talks_to() {
+    let t = trial("bypassPermissions", "allow");
+    t.world.talks.set(Duration::from_millis(200)).unwrap();
+    let s = scripts(&t);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let call = |id: u32, code: &str| {
+        let tx = tx.clone();
+        s.on(0, &json!({"id": id, "method": "tools/call", "params": {"arguments": {"code": code}}}), move |r| drop(tx.send(r["result"]["content"][0]["text"].as_str().unwrap().to_string())));
+        rx.recv_timeout(Duration::from_secs(20)).unwrap()
+    };
+    assert_eq!(call(1, "'já'"), "já", "a short one answers as always");
+    let left = call(2, "await sleep(1200); 'pronto'");
+    assert!(left.contains("goes on by itself as number 1") && left.contains("comes to you as a message"), "{left}");
+    assert!(call(3, "await result(1)").contains("still runs"), "nobody waits for it");
+    let told = || t.told.lock().unwrap().iter().filter_map(|u| u["_meta"]["moe"]["script"].as_object().cloned()).collect::<Vec<_>>();
+    let from = Instant::now();
+    while told().is_empty() {
+        assert!(from.elapsed() < Duration::from_secs(20), "it says what it gave");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said = &told()[0];
+    assert_eq!((said["n"].as_u64(), said["text"].as_str(), said["failed"].as_bool()), (Some(1), Some("pronto"), Some(false)));
+    assert_eq!(call(4, "await result(1)"), "pronto", "what one gave before is there");
+    // A question of its own waits for the person, and the call with it.
+    assert_eq!(call(5, "const r = await ask({question: 'Cor?', options: []}); await sleep(50); r['Cor?']"), "azul");
+    // One the person stops says nothing more.
+    let left = call(6, "await sleep(60000)");
+    assert!(left.contains("as number 2"), "{left}");
+    s.stop();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(told().len(), 1);
 }
 
 #[test]

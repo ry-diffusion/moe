@@ -20,6 +20,17 @@ use crate::host::Host;
 use crate::saved_views;
 use crate::session::PendingMessage;
 
+/// A run that a script waits for: its end is told to the script, and only shown in the conversation (MOE-1516).
+#[derive(Default)]
+pub struct Waited(HashMap<String, Wait>);
+
+struct Wait {
+    /// The connection of the agent. With another one, the script is gone.
+    generation: u64,
+    /// It ended, and this is what the agent would have been told.
+    ended: Option<(String, std::time::Instant)>,
+}
+
 /// Task lists waiting for a session that was idle when its tasks.toml changed (by session key).
 static PENDING_LISTS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
@@ -47,6 +58,9 @@ impl Host {
                         tracing::info!(id = %record.id, "run_task changed state; its session is gone");
                         continue;
                     };
+                    if self.is_waited(sid, &record, &text) {
+                        continue;
+                    }
                     self.task_note(sid, text, record.state.ended());
                 }
                 Event::TasksChanged { root, listing } => {
@@ -90,6 +104,29 @@ impl Host {
         }
     }
 
+    /// Whether a script of the agent waits for this run. Then its end is only shown.
+    fn is_waited(&mut self, sid: u64, record: &moe_core::tasks::record::Record, text: &str) -> bool {
+        let now = self.session(sid).map(|s| s.connection.generation());
+        let Some(wait) = self.waited.0.get_mut(&record.id).filter(|w| Some(w.generation) == now) else { return false };
+        if record.state.ended() {
+            wait.ended = Some((text.to_string(), std::time::Instant::now()));
+            let note = moe_core::Item::User { text: text.to_string(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("note".into()) };
+            self.push_item(sid, note);
+        }
+        true
+    }
+
+    /// A script waits for the run `id`, or (`false`) does not any more: then the agent is told of its end, also when it ended meanwhile.
+    fn wait_for(&mut self, sid: u64, id: &str, on: bool) {
+        self.waited.0.retain(|_, w| w.ended.as_ref().is_none_or(|(_, at)| at.elapsed().as_secs() < 60));
+        if on {
+            let Some(generation) = self.session(sid).map(|s| s.connection.generation()) else { return };
+            self.waited.0.insert(id.to_string(), Wait { generation, ended: None });
+        } else if let Some((text, _)) = self.waited.0.remove(id).and_then(|w| w.ended) {
+            self.task_note(sid, text, true);
+        }
+    }
+
     /// A short note to session `sid`: steered into its running turn, or (only when `wake`) sent as a note that starts one.
     pub fn task_note(&mut self, sid: u64, text: String, wake: bool) {
         let Some(s) = self.session(sid) else { return };
@@ -114,7 +151,8 @@ impl Host {
     }
 
     /// The `run_task` tool for session `sid`: `{name, args?, on?}` starts a run; `{action: "list"}` lists the project's tasks and runs;
-    /// `{action: "find", id}` says where the log of one is, by its id or its task's name; `{action: "cancel", id}` cancels one.
+    /// `{action: "find", id}` says where the log of one is, by its id or its task's name; `{action: "cancel", id}` cancels one. A script that
+    /// waits for the run says `waited` with the first two, and `{action: "tell", id}` when it ends before it.
     pub fn run_task(&mut self, sid: u64, args: &Value) -> Result<String, String> {
         let s = self.session(sid).ok_or("no such session")?;
         let (cwd, key, card, perm_mode) = (s.cwd.clone(), s.key.clone(), s.card_id, s.perm_mode.clone());
@@ -148,7 +186,15 @@ impl Host {
             }
             "find" => {
                 let what = args["id"].as_str().ok_or("id is required: the run's id, or the name of its task")?;
-                super::of_session(&key, &cwd, what).map(|r| moe_core::tasks::record::found_message(&r)).ok_or_else(|| format!("this conversation started no task {what:?} (action=list shows them)"))
+                let found = super::of_session(&key, &cwd, what);
+                if let Some(r) = found.as_ref().filter(|r| args["waited"] == true && !r.state.ended()) {
+                    self.wait_for(sid, &r.id, true);
+                }
+                found.map(|r| moe_core::tasks::record::found_message(&r)).ok_or_else(|| format!("this conversation started no task {what:?} (action=list shows them)"))
+            }
+            "tell" => {
+                self.wait_for(sid, args["id"].as_str().ok_or("id is required")?, false);
+                Ok("you are told when it ends".into())
             }
             "cancel" => {
                 let id = args["id"].as_str().ok_or("id is required to cancel")?;
@@ -163,6 +209,9 @@ impl Host {
                 let ask = Ask { name: name.to_string(), args: args["args"].as_str().unwrap_or_default().to_string(), cwd, session: Some(key), card, perm_mode, on: args["on"].as_str().map(str::trim).filter(|o| !o.is_empty()).map(String::from) };
                 super::watch_tasks_of(&ask.cwd);
                 let r = super::start(&ask, &self.perm_rules).map_err(|e| e.to_string())?;
+                if args["waited"] == true {
+                    self.wait_for(sid, &r.id, true);
+                }
                 Ok(with_pending(moe_core::tasks::record::queued_message(&r)))
             }
             other => Err(format!("unknown action {other:?}: run (default), list, find or cancel")),

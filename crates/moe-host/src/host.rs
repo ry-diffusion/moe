@@ -159,6 +159,7 @@ pub struct Host {
     /// The events taken per session on its current connection, and the turn results waiting for the last of them (card #650).
     pub turn_wait: crate::turn_wait::TurnWait,
     pub helpers: crate::helper::Helpers,
+    pub waited: crate::run_task::host::Waited,
     /// The loop guard of messages between sessions (card #560): the Host decides, so the desktop and the daemon block the same loop.
     pub loop_guard: moe_core::loopguard::LoopGuard,
     /// Routine notes held back for a digest (when the first one arrived, the notes), per coordinator (card #214).
@@ -378,6 +379,7 @@ impl Host {
             coord_queue: HashMap::new(),
             turn_wait: crate::turn_wait::TurnWait::default(),
             helpers: crate::helper::Helpers::default(),
+            waited: crate::run_task::host::Waited::default(),
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             coord_later: HashMap::new(),
             pending_empty: false,

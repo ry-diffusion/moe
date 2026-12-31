@@ -126,7 +126,7 @@ impl Codex {
         let capabilities = choice.script.then(|| json!({"experimentalApi": true}));
         me.call("initialize", json!({"clientInfo": {"name": "moe", "title": "Moe", "version": moe_core::version::short()}, "capabilities": capabilities}))?;
         me.send(&json!({"jsonrpc": "2.0", "method": "initialized"}));
-        let config = if choice.script { me.open_scripts(&acp_for_resume, &sid_for_resume, cwd, mcp)? } else { thread_config(mcp) };
+        let config = if choice.script { me.open_scripts(&acp_for_resume, &sid_for_resume, cwd, mcp, choice.talks)? } else { thread_config(mcp) };
         let bypass = choice.permission_mode.as_deref() == Some("bypassPermissions");
         let (approval, sandbox) = if bypass { ("never", "danger-full-access") } else { ("on-request", "workspace-write") };
         let t = match &choice.resume {
@@ -166,7 +166,7 @@ impl Codex {
     }
 
     /// Opens the scripts of the conversation, and gives the thread's config with them.
-    fn open_scripts(&self, acp: &Acp, sid: &str, cwd: &Path, mcp: &[Entry]) -> Result<Value> {
+    fn open_scripts(&self, acp: &Acp, sid: &str, cwd: &Path, mcp: &[Entry], talks: bool) -> Result<Value> {
         let own = self.call("config/read", json!({"cwd": cwd, "includeLayers": false})).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "codex config/read failed; the person's servers stay with codex");
             Value::Null
@@ -176,6 +176,9 @@ impl Codex {
         let servers = mcp.iter().map(|m| (m.clone(), true)).chain(theirs.iter().map(|e| (e.clone(), false))).collect();
         let (up, ask) = ((acp.clone(), sid.to_string()), (acp.clone(), sid.to_string()));
         let scripts = Arc::new(Scripts::new(moe_acp::AgentKind::Codex, cwd, servers, moe_core::tasks::load::guard_on(), self.mode.clone(), Arc::default(), Box::new(move |u| up.0.update(&up.1, u)), Box::new(move |call, options, then| ask.0.ask_permission(&ask.1, call, options, then))));
+        if talks {
+            scripts.talk();
+        }
         let door = scripts.listen(&moe_acp::hold::run_dir().join("scripts"))?;
         let _ = self.script.set(scripts);
         Ok(script_config(&theirs, &exe, &door))

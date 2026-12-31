@@ -123,6 +123,9 @@ fn goes_on(runs: &[String]) -> String {
 /// The next thing that comes back to the script. None: its time is over, and a run it waits for is not.
 fn wait(hands: &Hands, inbox: &Receiver<(u32, String)>) -> Result<Option<(u32, String)>, String> {
     loop {
+        if hands.questions.load(Ordering::Relaxed) == 0 {
+            hands.leave();
+        }
         // Asked before the inbox: who sends lets go only after it sent.
         let alone = Arc::strong_count(&hands.came) == 1;
         match inbox.recv_timeout(if alone { Duration::ZERO } else { TICK }) {
@@ -134,8 +137,10 @@ fn wait(hands: &Hands, inbox: &Receiver<(u32, String)>) -> Result<Option<(u32, S
             return Err("the person stopped it".into());
         }
         if hands.questions.load(Ordering::Relaxed) > 0 {
-            hands.until.set(hands.until.get() + TICK);
-        } else if Instant::now() > hands.until.get() {
+            hands.thinks(TICK);
+            continue;
+        }
+        if Instant::now() > hands.until.get() {
             if !hands.going().is_empty() {
                 return Ok(None);
             }

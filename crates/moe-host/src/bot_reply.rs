@@ -234,7 +234,9 @@ impl Host {
             return Some(self.group_send(sid, text));
         }
         let bots = self.all_bots();
-        let (bot, ask) = crate::bots::parse_mention(text, &bots)?;
+        let Some((bot, ask)) = crate::bots::parse_mention(text, &bots) else {
+            return self.call_agent(sid, text);
+        };
         Some(self.takes_asks(sid).map(|()| {
             self.bot_ask(sid, &bot.id, text.to_string(), ask.to_string());
             asked(&bot.name)

@@ -89,6 +89,13 @@ impl Host {
         if params["update"]["sessionUpdate"] != "session_info_update" {
             return effects;
         }
+        // A script that went on without its call ended: its agent gets what it gave, and a turn when it has none (MOE-1516).
+        let script = &params["update"]["_meta"]["moe"]["script"];
+        if let Some(n) = script["n"].as_u64() {
+            let how = if script["failed"] == true { "failed" } else { "ended" };
+            let more = if script["more"] == true { format!("\n[cut: await result({n}) gives all of it]") } else { String::new() };
+            self.task_note(sid, format!("[moe] Script {n} {how}. It gave:\n{}{more}", script["text"].as_str().unwrap_or_default()), true);
+        }
         // Live rate-limit updates from the Claude Code stream.
         if let Some(rl) = params["update"]["_meta"]["moe"]["rateLimit"].as_object() {
             let val = serde_json::Value::Object(rl.clone());

@@ -344,7 +344,11 @@ impl Claude {
         let always = Arc::new(Mutex::new(HashSet::new()));
         let script = choice.script.then(|| {
             let (up, ask) = ((acp.clone(), sid.clone()), (acp.clone(), sid.clone()));
-            Scripts::new(moe_acp::AgentKind::Claude, cwd, reached, guard, mode.clone(), always.clone(), Box::new(move |u| up.0.update(&up.1, u)), Box::new(move |call, options, then| ask.0.ask_permission(&ask.1, call, options, then)))
+            let scripts = Scripts::new(moe_acp::AgentKind::Claude, cwd, reached, guard, mode.clone(), always.clone(), Box::new(move |u| up.0.update(&up.1, u)), Box::new(move |call, options, then| ask.0.ask_permission(&ask.1, call, options, then)));
+            if choice.talks {
+                scripts.talk();
+            }
+            scripts
         });
         let me = Arc::new(Claude { script, mode, model: Mutex::new(choice.model.clone()), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
 

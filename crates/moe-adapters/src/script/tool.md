@@ -25,7 +25,7 @@ Example:
   for (const path of new Set(uses.map(u => u.path))) await edit(path, /\bretryPolicy\b/g, "retryRule");
   ({files: new Set(uses.map(u => u.path)).size, tests: moe.run("test").nothrow()})
 
-A script has 10 minutes, and what $ started ends with it. If the person writes to you while one runs, it answers at once and goes on with a number: await result(number) in a later script gives what it gave. A task that takes longer goes on without the script, which says so: end your turn, and Moe tells you when it ends; a server that has to stay goes in moe.run_in_terminal.
+A script has 10 minutes, and what $ started ends with it. {leaves} A task that takes longer goes on without the script, which says so: end your turn, and Moe tells you when it ends; a server that has to stay goes in moe.run_in_terminal.
 Text with backslashes or ${ is safest in String.raw`...` or a quoted string.{skills}
 
 The person's own connectors, which start when you use them: {others}. help("name") lists what one does; then name.tool({...}).
