@@ -348,6 +348,7 @@ impl Claude {
             if choice.talks {
                 scripts.talk();
             }
+            scripts.hold(choice.contract.clone());
             scripts
         });
         let me = Arc::new(Claude { script, mode, model: Mutex::new(choice.model.clone()), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
@@ -376,6 +377,10 @@ impl Claude {
 }
 
 impl Backend for Claude {
+    fn hold(&self, contract: Option<moe_core::contract::Contract>) -> bool {
+        self.script.as_ref().map(|s| s.hold(contract)).is_some()
+    }
+
     fn prompt(&self, blocks: &[Value], choice: &Choice, done: Done) {
         // Switching model mid-session goes through the SDK control protocol.
         if let Some(m) = &choice.model

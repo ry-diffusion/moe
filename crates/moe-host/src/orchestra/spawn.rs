@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use futures::channel::oneshot;
 use moe_acp::AgentKind;
+use moe_core::contract::Contract;
 use serde_json::json;
 
 use crate::edit::{Assign, SessionEdit};
@@ -48,6 +49,8 @@ pub struct SpawnRequest {
     pub free: Option<u64>,
     /// With the project's start queue on and the slots full: where the card goes (card #737). `None` is the end of the queue.
     pub queue: Option<QueueMode>,
+    /// What the worker may change (MOE-1522); `None`: all of its copy.
+    pub contract: Option<Contract>,
 }
 
 /// The answer: the worker's JSON, or the text of a hold or a refusal.
@@ -70,7 +73,7 @@ impl Host {
 
     /// The order the refusals always came in: caller, lane, disk, WIP, blockers, a live session, then the consequences gate and the base branch.
     fn spawn_worker_to(&mut self, req: SpawnRequest, tx: oneshot::Sender<SpawnReply>) {
-        let SpawnRequest { project, card: id, brief, acknowledged, agent: agent_arg, model: model_arg, from, free, queue } = req;
+        let SpawnRequest { project, card: id, brief, acknowledged, agent: agent_arg, model: model_arg, from, free, queue, contract } = req;
         let caller_role = from.and_then(|f| self.session(f)).map(|s| s.role.clone());
         if caller_role.as_deref() == Some("worker") {
             let _ = tx.send(Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into()));
@@ -95,6 +98,7 @@ impl Host {
         let mut paused = None;
         if full {
             store::log_card("brief", id, "brief", &brief);
+            crate::contract::keep(id, contract.as_ref());
             let mode = queue.unwrap_or_default();
             if mode != QueueMode::Now {
                 let _ = tx.send(self.queued_reply(&project, &card, mode, acknowledged, None));
@@ -118,6 +122,7 @@ impl Host {
         }
         // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last brief, including after the gate below holds it.
         store::log_card("brief", id, "brief", &brief);
+        crate::contract::keep(id, contract.as_ref());
         // One actor message: the gate and what follows it cannot be interleaved with another spawn, so the slot checked above is the slot taken.
         match self.consequences_gate(&card, acknowledged) {
             Err(e) => {
@@ -126,7 +131,7 @@ impl Host {
             Ok(Some(held)) => {
                 let _ = tx.send(Ok(held));
             }
-            Ok(None) => self.spawn_worker_go(&project, &card, brief, (agent_arg, model_arg), from, paused, tx),
+            Ok(None) => self.spawn_worker_go(&project, &card, (brief, contract), (agent_arg, model_arg), from, paused, tx),
         }
     }
 
@@ -161,7 +166,7 @@ impl Host {
     }
 
     /// Past the gate: the base branch, the session, the card's cache entry and the lease (an awaited write on moe-io, never on the actor).
-    fn spawn_worker_go(&mut self, project: &Path, card: &moe_db::Card, brief: String, (agent_arg, model_arg): (Option<AgentKind>, Option<String>), from: Option<u64>, paused: Option<i64>, tx: oneshot::Sender<SpawnReply>) {
+    fn spawn_worker_go(&mut self, project: &Path, card: &moe_db::Card, (brief, contract): (String, Option<Contract>), (agent_arg, model_arg): (Option<AgentKind>, Option<String>), from: Option<u64>, paused: Option<i64>, tx: oneshot::Sender<SpawnReply>) {
         let id = card.id;
         let Some(base) = base_branch(project) else {
             let _ = tx.send(Err("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch".into()));
@@ -210,6 +215,7 @@ impl Host {
             self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("{id_code} {}", card.title, id_code = store::code_of(id))), ..Default::default() }));
             sid
         };
+        self.set_contract(sid, contract);
         let skey = self.session(sid).map_or_default(|s| s.key.clone());
         self.save(sid);
         // Until the lease lands the cache already shows the holder (and the building lane): a second spawn sees the slot taken and the card as held.
@@ -296,7 +302,8 @@ impl Host {
         } else {
             super::autopilot::brief_with_decisions(&brief, &log, super::autopilot::BRIEF_CAP)
         };
-        let (brief, persona) = (format!("{brief}{mitigations}"), super::personas::for_card(id));
+        let contract = self.session(sid).and_then(crate::session::Session::held).map_or_default(|c| format!("\n\n{}", c.words()));
+        let (brief, persona) = (format!("{brief}{mitigations}{contract}"), super::personas::for_card(id));
         // FigCraft is read alongside the worktree setup, with its own timeout: it never delays or blocks the spawn.
         let frames = store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
         self.runtime

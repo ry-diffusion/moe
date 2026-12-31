@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use moe_acp::{AgentKind, Client};
+use moe_core::contract::Contract;
 use moe_core::{Level, Transcript};
 use serde_json::Value;
 
@@ -116,6 +117,8 @@ pub struct Session {
     pub user_stopped: bool,
     /// Optional agent account profile id (ADR 0018); `None` = default CLI directory.
     pub profile_id: Option<String>,
+    /// What it may change, when another agent made it (MOE-1522). Read it with [`Session::held`].
+    pub contract: Option<Contract>,
     /// True once renamed by the user or migrated, so engine `session_info_update` auto-titles cannot overwrite `title`.
     pub title_locked: bool,
 }
@@ -421,6 +424,7 @@ impl Session {
             next_slot: 0,
             queue_collapsed: false,
             profile_id: None,
+            contract: None,
             title_locked: false,
         }
     }
@@ -486,8 +490,14 @@ impl Session {
             compact_on_wake: self.compact_on_wake,
             user_stopped: self.user_stopped,
             profile_id: self.profile_id.clone(),
+            contract: self.contract.clone(),
             title_locked: self.title_locked,
         }
+    }
+
+    /// What it may change; `None` is as the person's own. A helper always has one: with nothing said it changes no file.
+    pub fn held(&self) -> Option<Contract> {
+        self.contract.clone().or_else(|| (self.role == moe_core::HELPER).then(Contract::default))
     }
 
     /// Reserves the next place in the send order for a prompt that is still being encoded.

@@ -175,7 +175,7 @@ fn a_spawn_without_commits_during_an_integrate_moves_to_the_confirmed_base() {
     let (card, wt) = found.unwrap();
     let id = card.id;
     assert_ne!(git(&wt, &["rev-parse", "HEAD"]), m.base, "it sits on an older base");
-    let request = SpawnRequest { project: m.d.to_path_buf(), card: id, brief: "make it so".into(), acknowledged: false, agent: None, model: None, from: None, free: None, queue: None };
+    let request = SpawnRequest { project: m.d.to_path_buf(), card: id, brief: "make it so".into(), acknowledged: false, agent: None, model: None, from: None, free: None, queue: None, contract: None };
     let reply = m.h().test_call("spawn", move |host| {
         host.put_card_in_cache(&card);
         host.spawn_worker(request)

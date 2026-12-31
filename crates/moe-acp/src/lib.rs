@@ -422,6 +422,11 @@ impl Client {
         self.request("_moe/change_steer", json!({"sessionId": session_id, "messageId": message, "now": now}))
     }
 
+    /// Moe's `_moe/contract`: what the agent may change, from its next step on (null: as the person's own).
+    pub fn contract(&self, session_id: &str, contract: &Value) -> Reply {
+        self.request("_moe/contract", json!({"sessionId": session_id, "contract": contract}))
+    }
+
     /// How many events this client has put on its channel so far.
     pub fn events_emitted(&self) -> u64 {
         self.emitted.load(Ordering::SeqCst)

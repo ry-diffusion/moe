@@ -1196,6 +1196,7 @@ fn row_fields(s: &Session, parent_key: Option<&str>) -> SessionRow {
         // Saved together with the transcript: a reattach replays exactly what came after.
         last_seq: s.last_seq as i64,
         profile_id: s.profile_id.clone(),
+        contract: s.contract.as_ref().and_then(|c| serde_json::to_string(c).ok()),
         transcript: String::new(),
     }
 }
@@ -1274,6 +1275,8 @@ fn session_from_row(r: SessionRow, next_id: &mut impl FnMut() -> u64) -> Option<
     s.acp_id = r.acp_id;
     s.last_seq = r.last_seq.max(0) as u64;
     s.profile_id = r.profile_id;
+    // One that cannot be read lets nothing change.
+    s.contract = r.contract.map(|c| serde_json::from_str(&c).unwrap_or_default());
     s.last_activity = UNIX_EPOCH + std::time::Duration::from_secs(r.last_activity.max(0) as u64);
     s.transcript_loaded = false;
     // On disk as read: what a quit compares against until something changes it. A later load
@@ -1868,6 +1871,20 @@ mod tests {
         let mut ghost = row_fields(&s, None);
         ghost.key = "ghost".into();
         assert!(!db.update_session_row(&ghost).unwrap());
+    }
+
+    /// MOE-1522: what an agent may change outlives Moe, and one that cannot be read lets nothing change.
+    #[test]
+    fn the_contract_of_a_session_comes_back_from_its_row() {
+        let one = moe_core::contract::Contract { files: vec!["docs".into()], never: vec!["Bash(git stash*)".into()] };
+        let mut s = unloaded("contract-row", "t");
+        s.contract = Some(one.clone());
+        let back = |row: SessionRow| session_from_row(row, &mut || 9).unwrap().0;
+        let row = row_fields(&s, None);
+        assert_eq!(back(row.clone()).held(), Some(one));
+        assert_eq!(back(SessionRow { contract: Some("broken".into()), ..row.clone() }).held(), Some(moe_core::contract::Contract::default()));
+        assert_eq!(back(SessionRow { contract: None, ..row.clone() }).held(), None);
+        assert_eq!(back(SessionRow { contract: None, role: moe_core::HELPER.into(), ..row }).held(), Some(moe_core::contract::Contract::default()), "a helper from before the contracts");
     }
 
     fn unloaded(key: &str, title: &str) -> Session {

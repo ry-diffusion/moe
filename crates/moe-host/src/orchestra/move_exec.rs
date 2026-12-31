@@ -125,7 +125,7 @@ impl Host {
                 self.runtime
                     .spawn(async move {
                         smol::unblock(move || {
-                            let touched = base.zip(wt).map_or_default(|(b, w)| pe::touched_files(Path::new(&w), &b));
+                            let touched = base.zip(wt).and_then(|(b, w)| pe::touched_files(Path::new(&w), &b).ok()).unwrap_or_default();
                             pe::learn(&c, moe_core::persona::Outcome::Done, "", &touched);
                             pe::release(c.id);
                         })

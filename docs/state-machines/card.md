@@ -8,7 +8,7 @@ A card is in one lane at a time. A person and the orchestrator may move it to an
 |---|---|---|---|---|
 | inbox | a worker starts | building | no open dependency, disk, a slot in the project and in its machine | the worker gets the lease and a worktree of its own |
 | inbox | the orchestrator takes it | building | | no worker slot is used |
-| building | the worker says it is done | validating | a note, with the decisions written down | the project's gates run |
+| building | the worker says it is done | validating | a note, with the decisions written down; no file of its branch out of the contract of the card, when it has one | the project's gates run |
 | building | the worker needs an answer | needs_you | one clear question in the note | |
 | building | the worker goes silent | inbox | its lease ran out | the worker loses the card |
 | validating | the gates pass | validating | | a reviewer with a clean context reads the diff |
@@ -29,6 +29,7 @@ A card is in one lane at a time. A person and the orchestrator may move it to an
 
 - A worker starts only on a card in inbox, building or needs_you; in any other lane the start is refused with the name of the lane.
 - A move with an old epoch is refused: another one has the card.
+- An agent moves a card to validating and its branch changed a file out of its contract (MOE-1522): refused, with the names of the files. A person moves it anyway.
 - A member of a bundle does not move alone until the bundle is done: the refusal says how to take it out.
 - A result of the gates that comes when the card has left validating decides nothing.
 - A card taken by a person on GitHub runs no gates and starts no worker.

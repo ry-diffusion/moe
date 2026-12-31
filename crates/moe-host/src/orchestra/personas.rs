@@ -98,9 +98,10 @@ pub fn learn(card: &Card, outcome: Outcome, detail: &str, touched: &[String]) {
     tracing::info!(card = card.id, persona = %p.name, ?outcome, lessons = p.lessons.len(), "persona learned from the card");
 }
 
-/// The files a card's branch changed against the base, as `git diff --name-only` lists them.
-pub fn touched_files(worktree: &Path, base: &str) -> Vec<String> {
-    super::worktree::git(worktree, &["diff", "--name-only", &format!("{base}...HEAD")]).map_or_default(|o| o.lines().map(str::to_string).collect())
+/// The files a card's branch changed against the base: of one that moved, both names.
+pub fn touched_files(worktree: &Path, base: &str) -> Result<Vec<String>, String> {
+    let all = super::worktree::git(worktree, &["diff", "--name-only", "--no-renames", "-z", &format!("{base}...HEAD")])?;
+    Ok(all.split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect())
 }
 
 /// Frees the persona of a card that is finished or went back to the inbox.

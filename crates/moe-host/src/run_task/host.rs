@@ -155,7 +155,7 @@ impl Host {
     /// waits for the run says `waited` with the first two, and `{action: "tell", id}` when it ends before it.
     pub fn run_task(&mut self, sid: u64, args: &Value) -> Result<String, String> {
         let s = self.session(sid).ok_or("no such session")?;
-        let (cwd, key, card, perm_mode) = (s.cwd.clone(), s.key.clone(), s.card_id, s.perm_mode.clone());
+        let (cwd, key, card, perm_mode, contract) = (s.cwd.clone(), s.key.clone(), s.card_id, s.perm_mode.clone(), s.held());
         let pending = PENDING_LISTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut().and_then(|m| m.remove(&key));
         let with_pending = |text: String| match &pending {
             Some(p) => format!("{text}\n\n{p}"),
@@ -208,7 +208,13 @@ impl Host {
                 let name = args["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).ok_or("name is required: the task's name in .moe/tasks.toml (action=list shows them)")?;
                 let ask = Ask { name: name.to_string(), args: args["args"].as_str().unwrap_or_default().to_string(), cwd, session: Some(key), card, perm_mode, on: args["on"].as_str().map(str::trim).filter(|o| !o.is_empty()).map(String::from) };
                 super::watch_tasks_of(&ask.cwd);
-                let r = super::start(&ask, &self.perm_rules).map_err(|e| e.to_string())?;
+                let mut rules = self.perm_rules.clone();
+                if let Some(contract) = contract {
+                    // As rules of the project, where a refusal wins over whatever the person allowed.
+                    let root = super::project_tasks(&ask.cwd).root.display().to_string();
+                    rules.extend(contract.rules().into_iter().map(|r| moe_core::permrules::PermRule { project: Some(root.clone()), ..r }));
+                }
+                let r = super::start(&ask, &rules).map_err(|e| e.to_string())?;
                 if args["waited"] == true {
                     self.wait_for(sid, &r.id, true);
                 }

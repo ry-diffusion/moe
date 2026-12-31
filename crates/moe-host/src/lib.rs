@@ -42,6 +42,7 @@ pub mod client_group;
 pub mod client_talk;
 pub mod client_write;
 pub mod connect;
+pub mod contract;
 pub mod deliver;
 pub mod design_link;
 pub mod edit;

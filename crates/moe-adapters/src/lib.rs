@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use moe_core::contract::Contract;
 use serde_json::{Value, json};
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +55,8 @@ pub trait Backend: Send + Sync {
     fn change_steer(&self, _message: u64, _now: bool, reply: Done) {
         reply(Err("this agent can't change a pending steer".into()));
     }
+    /// What this agent may change, from its next step on (Moe's `_moe/contract`). False when nothing here holds it: it has no script.
+    fn hold(&self, contract: Option<Contract>) -> bool;
 }
 
 /// Model and effort picked in Moe's composer.
@@ -77,6 +80,13 @@ pub struct Choice {
     pub script: bool,
     /// The person talks to this one while it works, so a script that waits for long does not hold it (MOE-1516).
     pub talks: bool,
+    /// What it may change, when another agent made this one (MOE-1522): the script holds it.
+    pub contract: Option<Contract>,
+}
+
+/// One that cannot be read lets nothing change.
+fn contract_of(said: &Value) -> Option<Contract> {
+    (!said.is_null()).then(|| serde_json::from_value(said.clone()).unwrap_or_default())
 }
 
 impl Choice {
@@ -84,7 +94,7 @@ impl Choice {
     pub fn from_meta(params: &Value) -> Self {
         let m = &params["_meta"]["moe"];
         let s = |k: &str| m[k].as_str().filter(|s| !s.is_empty() && *s != "default").map(str::to_string);
-        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), attribution: moe_acp::Attribution::from_meta(&m["attribution"]), script: m["script"] == true, talks: m["talks"] == true }
+        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), attribution: moe_acp::Attribution::from_meta(&m["attribution"]), script: m["script"] == true, talks: m["talks"] == true, contract: contract_of(&m["contract"]) }
     }
 }
 
@@ -243,6 +253,11 @@ pub fn serve(kind: &str) -> Result<()> {
                     _ => acp.reply(&id, Err("unknown session or missing messageId".into())),
                 }
             }
+            // Moe extension: who made this agent changed what it may change.
+            ("_moe/contract", Some(id)) => {
+                let held = sessions.get(p["sessionId"].as_str().unwrap_or_default()).is_some_and(|b| b.hold(contract_of(&p["contract"])));
+                acp.reply(&id, if held { Ok(json!({})) } else { Err("nothing holds a contract here: unknown session, or one that has no script".into()) });
+            }
             // Moe extension: a plugin band's button was pressed.
             ("_moe/ui_press", None) => {
                 if let Some(b) = sessions.get(p["sessionId"].as_str().unwrap_or_default()) {
@@ -375,6 +390,15 @@ mod tests {
         let c = Choice::from_meta(&json!({"_meta": {"moe": {"lean": true, "keep_mcp": ["figcraft"]}}}));
         assert!(c.lean && c.keep_mcp == ["figcraft"]);
         assert!(!Choice::from_meta(&json!({})).lean);
+    }
+
+    /// MOE-1522: one that cannot be read lets nothing change.
+    #[test]
+    fn a_contract_reaches_the_agent_and_a_broken_one_is_the_strictest() {
+        let of = |v: Value| Choice::from_meta(&json!({"_meta": {"moe": {"contract": v}}})).contract;
+        assert_eq!(of(json!({"files": ["docs"], "never": ["Bash(git stash*)"]})), Some(Contract { files: vec!["docs".into()], never: vec!["Bash(git stash*)".into()] }));
+        assert_eq!((of(Value::Null), Choice::from_meta(&json!({})).contract), (None, None));
+        assert_eq!([of(json!({"files": "docs"})), of(json!({"never": []})), of(json!(true))], [const { Some(Contract { files: vec![], never: vec![] }) }; 3]);
     }
 
     #[test]

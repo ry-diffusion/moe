@@ -51,6 +51,7 @@ fn row() -> SessionRow {
         acp_id: Some("acp-1".into()),
         last_seq: 7,
         profile_id: None,
+        contract: None,
         transcript: serde_json::to_string(&Transcript::default()).unwrap(),
     }
 }

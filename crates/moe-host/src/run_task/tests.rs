@@ -1160,6 +1160,21 @@ fn a_run_nobody_asked_for_is_in_every_tasks_item() {
     assert_eq!(v.for_session(Some("key-z"), None).0.len(), 1);
 }
 
+/// MOE-1522: what a contract says never holds for the command of a task too, over what the person allows in the project.
+#[test]
+fn a_contract_refuses_the_command_of_a_task() {
+    use moe_core::permrules::{PermRule, Verdict};
+    let p = project("contract", "[[task]]\nname = \"put-away\"\ncmd = \"git stash ${args}\"\n");
+    let mut h = crate::host::Host::new();
+    let mut s = crate::session::Session::new(1, moe_acp::AgentKind::Claude, p.clone(), moe_core::Level::Off);
+    s.perm_mode = "bypassPermissions".into();
+    s.contract = Some(moe_core::contract::Contract { files: vec![".".into()], never: vec!["Bash(git stash*)".into()] });
+    h.sessions.push(s);
+    h.perm_rules = vec![PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("git *".into()), project: Some(project_tasks(&p).root.display().to_string()) }];
+    let e = h.run_task(1, &serde_json::json!({"name": "put-away", "args": "push"})).unwrap_err();
+    assert!(e.contains("Bash(git stash*)") && e.contains("denies"), "{e}");
+}
+
 /// MOE-1516: a script that waits for a run hears of its end, and its agent is told only when the script went away first.
 #[cfg(unix)]
 #[test]

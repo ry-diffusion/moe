@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 
+use moe_core::contract::Contract;
 use serde_json::Value;
 
 use crate::actor::HostHandle;
@@ -368,6 +369,11 @@ async fn spawn_worker(h: &HostHandle, project: PathBuf, from: Option<u64>, role:
         Err(e) => return plain(Err(e)),
     };
     let Some(brief) = a["brief"].as_str().or(a["prompt"].as_str()).map(str::to_string) else { return plain(Err("brief is required".into())) };
+    let contract = match Contract::asked(a, &Contract::whole()) {
+        Ok(Some(c)) if c.files.is_empty() => return plain(Err("files is empty: leave it out for a worker that may change all of its copy".into())),
+        Ok(c) => c,
+        Err(e) => return plain(Err(e)),
+    };
     let req = crate::orchestra::spawn::SpawnRequest {
         project,
         card,
@@ -384,6 +390,7 @@ async fn spawn_worker(h: &HostHandle, project: PathBuf, from: Option<u64>, role:
                 None => return plain(Err(format!("queue must be end, next or now, not {m}"))),
             },
         },
+        contract,
     };
     plain(match h.call_async("spawn_worker", move |host| host.spawn_worker(req)).await {
         Some(inner) => inner.await.unwrap_or_else(|_| Err(CLOSING.into())),

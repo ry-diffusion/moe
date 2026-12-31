@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use moe_acp::ProcessGroup;
-use moe_core::permrules::{Verdict, decide, glob};
+use moe_core::contract::Contract;
+use moe_core::permrules::{decide, glob, main_argument, refused};
 use serde_json::{Value, json};
 
 use super::World;
@@ -258,13 +259,8 @@ impl Hands {
 
     /// Whether the step `id` may go on, by the rules and the mode; it waits for the person when one of them says so.
     fn may(&self, id: &str, name: &str, input: &Value, what: What) -> Result<(), String> {
-        let target = moe_core::permrules::main_argument(name, input);
-        let cwd = self.world.cwd.display().to_string();
-        // A `Write` obeys the rules of `Edit`, as in Claude Code.
-        let also = (name == "Write").then_some("Edit");
-        // `mcp__name` is every tool of that server, and `mcp__name__get_*` some of them.
-        let of_server = || self.world.denied.iter().find(|r| r.tool.starts_with("mcp__") && (glob(&r.tool, name) || glob(&format!("{}__*", r.tool), name)));
-        if let Some(r) = std::iter::once(name).chain(also).find_map(|n| decide(&self.world.denied, "", &cwd, n, target.as_deref()).filter(|r| r.verdict == Verdict::Deny)).or_else(of_server) {
+        self.held(name, input, what)?;
+        if let Some(r) = refused(&self.world.denied, &self.world.cwd.display().to_string(), name, main_argument(name, input).as_deref()) {
             return Err(format!("a rule of the person's settings denies this: {}", r.label()));
         }
         let mode = self.world.mode.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -297,6 +293,22 @@ impl Hands {
             }
             _ => Err("the person refused this step in Moe".into()),
         }
+    }
+
+    /// The contract of an agent that another one made (MOE-1522): before the person's rules and the mode, so in `bypassPermissions` too.
+    /// shortcut: what a command of `$` changes is not looked at; the shell has to be started by the system's sandbox for that.
+    fn held(&self, name: &str, input: &Value, what: What) -> Result<(), String> {
+        let Some(contract) = self.world.contract.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return Ok(()) };
+        let cwd = &self.world.cwd;
+        let target = main_argument(name, input);
+        let real = target.as_deref().filter(|_| matches!(what, What::Read(_) | What::Edit(_))).and_then(|t| lands(Path::new(t)));
+        if matches!(what, What::Edit(_)) {
+            let named = Path::new(target.as_deref().unwrap_or_default());
+            contract.may_change(real.as_deref().and_then(|r| r.strip_prefix(cwd).ok()), &named.strip_prefix(cwd).unwrap_or(named).display().to_string())?;
+        }
+        let at = cwd.display().to_string();
+        contract.may_call(&at, name, target.as_deref())?;
+        real.map_or(Ok(()), |r| contract.may_call(&at, name, r.to_str()))
     }
 
     // ---- files ----------------------------------------------------------------------------------------------------------------
@@ -334,9 +346,11 @@ impl Hands {
 
     /// Without the files of `dir` that the person's settings close, in order.
     fn keep_readable(&self, dir: &Path, all: &mut Vec<String>) {
-        if self.world.denied.iter().any(|r| r.tool == "Read") {
+        let never = self.world.contract.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map_or_default(Contract::rules);
+        let closed: Vec<_> = self.world.denied.iter().cloned().chain(never).filter(|r| r.tool == "Read").collect();
+        if !closed.is_empty() {
             let at = self.world.cwd.display().to_string();
-            all.retain(|p| decide(&self.world.denied, "", &at, "Read", Some(&dir.join(p).display().to_string())).is_none());
+            all.retain(|p| decide(&closed, "", &at, "Read", Some(&dir.join(p).display().to_string())).is_none());
         }
         all.sort_unstable();
         all.dedup();
@@ -734,6 +748,15 @@ pub(super) fn real(path: &Path) -> Option<PathBuf> {
     let real = std::fs::canonicalize(path).ok()?;
     let short = real.to_str().and_then(|p| p.strip_prefix(r"\\?\")).filter(|p| p.as_bytes().get(1) == Some(&b':'));
     Some(short.map_or_else(|| real.clone(), PathBuf::from))
+}
+
+/// Where a write to `path` ends up: a new file is where its folder is. `None`: it goes through a link to what does not exist, which the
+/// write would make there.
+fn lands(path: &Path) -> Option<PathBuf> {
+    let there = path.ancestors().find(|p| p.symlink_metadata().is_ok())?;
+    let real = real(there)?;
+    // Nothing is joined to a path that is all there: it would end in a slash.
+    path.strip_prefix(there).ok().map(|rest| if rest.as_os_str().is_empty() { real.clone() } else { real.join(rest) })
 }
 
 /// As a pattern of a script has it, on every system.

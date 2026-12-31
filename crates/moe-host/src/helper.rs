@@ -44,6 +44,15 @@ impl Host {
         let known = known.map(|s| (s.id, s.working()));
         let Some(prompt) = args["prompt"].as_str().map(str::trim).filter(|p| !p.is_empty()) else {
             let (id, _) = known.ok_or_else(|| format!("you have no agent called {name}: give it a prompt"))?;
+            // Who only waits asks every second, and that is never refused.
+            if !(args["files"].is_null() && args["never"].is_null()) {
+                let contract = self.contract_for(from, Some(id), args)?;
+                if self.session(id).and_then(crate::session::Session::held).as_ref() != Some(&contract) {
+                    let words = contract.words();
+                    self.set_contract(id, Some(contract));
+                    self.task_note(id, format!("[moe] Who started you changed what you may do. {words}"), false);
+                }
+            }
             self.helpers.0.insert(id, Instant::now());
             return Ok(self.helper_is(id));
         };
@@ -53,10 +62,17 @@ impl Host {
         if mine().filter(|s| s.working()).count() >= MOST {
             return Err(format!("{MOST} agents of yours are at work: wait for one of them first"));
         }
+        let contract = self.contract_for(from, known.map(|k| k.0), args)?;
         let id = match known {
             Some((id, _)) => id,
             None => self.new_helper(from, name, args["model"].as_str())?,
         };
+        let words = contract.words();
+        self.set_contract(id, Some(contract));
+        if let Some(s) = self.session_mut(id) {
+            let before = s.preamble.take().map_or_default(|p| p + "\n\n");
+            s.preamble = Some(before + &words);
+        }
         self.helpers.0.insert(id, Instant::now());
         self.auto_unarchive(id);
         self.send_prompt(id, prompt.to_string(), vec![], vec![], None);
@@ -70,7 +86,7 @@ impl Host {
         let (agent, cwd, branch, mode) = (p.agent, p.cwd.clone(), p.branch_name.clone(), p.perm_mode.clone());
         let model = model.map(str::to_string).or_else(|| p.model.clone());
         let brief = format!(
-            "You are {name}, and what you do is called \"{task}\". Another agent (\"{}\") started you to do this part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder: change only what you were asked to. Another agent of this project is asked by its name, with send_message to \"@Name\".",
+            "You are {name}, and what you do is called \"{task}\". Another agent (\"{}\") started you to do this part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder. Another agent of this project is asked by its name, with send_message to \"@Name\".",
             p.display_title()
         );
         let id = self.insert_session(agent, cwd, Some(from), branch, Level::Off, &mode);
@@ -81,7 +97,7 @@ impl Host {
     }
 
     /// It works, or goes on by itself: when the plan of the account has room again, or after an error that is tried again.
-    fn helper_goes(&self, id: u64) -> bool {
+    pub(crate) fn helper_goes(&self, id: u64) -> bool {
         let again = self.retries.get(&id).is_some_and(|r| r.due.is_some());
         again || self.session(id).is_some_and(|s| s.working() || self.held_until(s).is_some())
     }
@@ -218,6 +234,7 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use moe_acp::AgentKind;
+    use moe_core::contract::Contract;
 
     use super::*;
 
@@ -293,6 +310,79 @@ mod tests {
         // The same name goes on: it is the same session.
         h.helper(boss, &json!({"name": "Conta", "prompt": "mais"})).unwrap();
         assert_eq!(h.sessions.iter().filter(|s| s.role == HELPER).count(), 1);
+    }
+
+    fn files(h: &Host, id: u64) -> Vec<String> {
+        h.session(id).unwrap().held().unwrap().files
+    }
+
+    /// MOE-1522: it starts with no file, answers with what it would change, and gets the files under the same name.
+    #[test]
+    fn a_contract_starts_with_no_file_and_who_started_it_says_which() {
+        let (mut h, boss) = host();
+        h.helper(boss, &json!({"name": "Ler", "prompt": "leia"})).unwrap();
+        let ada = of(&h, "Ler");
+        assert!(files(&h, ada).is_empty());
+        let told = |h: &mut Host| {
+            let s = h.session_mut(ada).unwrap();
+            (s.running, s.connecting) = (false, false);
+            format!("{:?}{:?}", s.preamble.take(), std::mem::take(&mut s.queue))
+        };
+        let said = told(&mut h);
+        assert!(said.contains("You are ") && said.contains("you may change NO file. Answer with what you would change"), "{said}");
+        h.helper(boss, &json!({"name": "Ler", "prompt": "mude", "files": ["./docs/specs/"], "never": ["Bash(git stash*)"]})).unwrap();
+        assert_eq!(h.session(ada).unwrap().held(), Some(Contract { files: vec!["docs/specs".into()], never: vec!["Bash(git stash*)".into()] }));
+        assert!(told(&mut h).contains("you may change docs/specs only"));
+        h.helper(boss, &json!({"name": "Ler", "prompt": "mais"})).unwrap();
+        assert_eq!(files(&h, ada), ["docs/specs"], "it stays until another is given");
+        // At work: a prompt is refused and changes nothing; the files alone hold from the next step.
+        h.session_mut(ada).unwrap().running = true;
+        assert!(h.helper(boss, &json!({"name": "Ler", "prompt": "x", "files": ["src"]})).unwrap_err().contains("still at work"));
+        assert_eq!(files(&h, ada), ["docs/specs"]);
+        h.helper(boss, &json!({"name": "Ler", "files": ["src"]})).unwrap();
+        assert_eq!(files(&h, ada), ["src"]);
+        let notes = |h: &Host| h.session(ada).unwrap().queued.iter().filter(|q| q.text.contains("changed what you may do") && q.text.contains("src only")).count();
+        assert_eq!(notes(&h), 1);
+        h.helper(boss, &json!({"name": "Ler"})).unwrap();
+        assert_eq!(notes(&h), 1, "who only waits changes nothing");
+        // A wrong one starts nobody.
+        for bad in [json!(["../x"]), json!(["/etc"]), json!(["src/*.rs"]), json!("src")] {
+            assert!(h.helper(boss, &json!({"name": "Outro", "prompt": "x", "files": bad})).is_err());
+        }
+        assert_eq!(h.sessions.iter().filter(|s| s.role == HELPER).count(), 1);
+    }
+
+    #[test]
+    fn a_contract_gives_at_most_what_who_made_it_has() {
+        let (mut h, boss) = host();
+        h.session_mut(boss).unwrap().contract = Some(Contract { files: vec!["docs".into()], never: vec!["Bash(git push*)".into()] });
+        let e = h.helper(boss, &json!({"name": "Mudar", "prompt": "x", "files": ["docs/specs", "src"]})).unwrap_err();
+        assert_eq!(e, "you cannot give src: your own contract lets you change docs only");
+        h.helper(boss, &json!({"name": "Mudar", "prompt": "x", "files": ["docs/specs"], "never": ["Bash(rm*)"]})).unwrap();
+        let it = h.session(of(&h, "Mudar")).unwrap().held().unwrap();
+        assert_eq!((it.files, it.never), (vec!["docs/specs".to_string()], vec!["Bash(rm*)".to_string(), "Bash(git push*)".into()]), "what it never does goes for this one too");
+    }
+
+    #[test]
+    fn a_contract_is_of_one_alone_in_a_folder() {
+        let (mut h, boss) = host();
+        h.helper(boss, &json!({"name": "Um", "prompt": "x", "files": ["docs", "src/a.rs"]})).unwrap();
+        let um = of(&h, "Um");
+        h.session_mut(um).unwrap().running = true;
+        let name = h.name_of(h.session(um).unwrap()).unwrap();
+        // Another conversation of the same folder has the same files.
+        let other = h.insert_session(AgentKind::Claude, "/work/demo".into(), None, None, Level::Off, "default");
+        let e = h.helper(other, &json!({"name": "Dois", "prompt": "x", "files": ["docs/specs"]})).unwrap_err();
+        assert_eq!(e, format!("{name} (Um) is at work and may change docs/specs: wait for it, or give other files"));
+        assert!(!h.sessions.iter().any(|s| s.title.ends_with("Dois")));
+        h.helper(other, &json!({"name": "Dois", "prompt": "x", "files": ["crates"]})).unwrap();
+        let away = h.insert_session(AgentKind::Claude, "/work/other".into(), None, None, Level::Off, "default");
+        h.helper(away, &json!({"name": "Longe", "prompt": "x", "files": ["docs"]})).unwrap();
+        // It rests: another one gets the file, and it has it no more, whoever wakes it.
+        h.session_mut(um).unwrap().running = false;
+        h.session_mut(um).unwrap().connecting = false;
+        h.helper(other, &json!({"name": "Tres", "prompt": "x", "files": ["docs/specs"]})).unwrap();
+        assert_eq!((files(&h, um), files(&h, of(&h, "Longe"))), (vec!["src/a.rs".to_string()], vec!["docs".to_string()]));
     }
 
     #[test]

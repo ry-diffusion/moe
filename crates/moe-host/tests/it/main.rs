@@ -8,6 +8,7 @@ mod bots_616;
 mod bots_restart_616;
 mod board_1125;
 mod card_codes_1123;
+mod contract_1522;
 mod daemon_hub_488;
 mod deliver_512;
 mod done_effects_562;

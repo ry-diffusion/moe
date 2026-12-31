@@ -66,6 +66,15 @@ pub fn check_role(tool: &str, args: &Value, role: &str) -> Result<(), String> {
     crate::orchestra::cards::tool_allowed(role, tool, from_lane.as_deref(), args["lane"].as_str())
 }
 
+/// A terminal is the person's own shell, where nothing holds a contract: who has one types nothing in it.
+fn check_terminal(tool: &str, args: &Value, caller: Option<&Session>) -> Result<(), String> {
+    let types = tool == "run_in_terminal" || (tool == "open_terminal_tab" && args["command"].as_str().is_some_and(|c| !c.trim().is_empty()));
+    if types && caller.is_some_and(|s| s.held().is_some()) {
+        return Err(format!("your contract does not reach the person's terminal, so {tool} runs no command for you. Use $ or moe.run, or say in your answer what should run there"));
+    }
+    Ok(())
+}
+
 fn unix(t: std::time::SystemTime) -> i64 {
     t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -120,7 +129,7 @@ impl Host {
     pub fn mcp_prepare(&mut self, tool: &str, args: &Value, from: Option<&str>, token: Option<&str>) -> McpPrepared {
         let auth = self.authenticate_call(tool, from, token);
         let mut args = args.clone();
-        let refused = number_cards(&mut args).and_then(|()| check_role(tool, &args, &auth.role));
+        let refused = number_cards(&mut args).and_then(|()| check_role(tool, &args, &auth.role)).and_then(|()| check_terminal(tool, &args, auth.session.and_then(|id| self.session(id))));
         let mut prepared = McpPrepared { auth, refused, target: None, text: None, delivery: None, stop: None };
         if prepared.refused.is_err() {
             return prepared;
@@ -421,6 +430,25 @@ mod tests {
         for field in ["place", "last_activity", "asleep_until", "\"model\"", "failed", "failure", "turn_started", "no agent"] {
             assert!(!said.contains(field), "an agent reads {field}: {said}");
         }
+    }
+
+    /// MOE-1522: the terminal is the person's own shell, and nothing holds a contract there.
+    #[test]
+    fn who_has_a_contract_types_nothing_in_the_persons_terminal() {
+        let mut h = with_a_troubled_session(&std::env::temp_dir());
+        let may = |h: &mut Host, tool: &str, args: Value| h.mcp_prepare(tool, &args, Some("k1"), None).refused;
+        let ls = json!({"command": "ls"});
+        assert!(may(&mut h, "run_in_terminal", ls.clone()).is_ok(), "a worker with none, as before");
+        h.sessions[0].contract = Some(moe_core::contract::Contract::whole());
+        for role in ["worker", moe_core::HELPER] {
+            h.sessions[0].role = role.into();
+            for tool in ["run_in_terminal", "open_terminal_tab"] {
+                assert!(may(&mut h, tool, ls.clone()).unwrap_err().contains("your contract does not reach the person's terminal"), "{role} {tool}");
+            }
+            assert!(may(&mut h, "open_terminal_tab", json!({"cwd": "/tmp"})).is_ok() && may(&mut h, "read_terminal", json!({})).is_ok(), "{role}");
+        }
+        h.sessions[0].contract = None;
+        assert!(may(&mut h, "run_in_terminal", ls).is_err(), "a helper always has one");
     }
 
     #[test]
