@@ -469,6 +469,16 @@ const NOT_AT_WORK: Need = Need {
     why: "why-turn-running",
     shown: true,
 };
+/// Its agent runs since before this Moe.
+const OLD_AGENT: Need = Need {
+    met: |s| {
+        let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
+        let place = open.and_then(|i| i.place.as_ref());
+        script(s).is_some() && place.is_some_and(|p| p.agent_from.is_some())
+    },
+    why: "act-agent-is-new",
+    shown: false,
+};
 const SCRIPT: Need = Need {
     met: |s| script(s).is_some() && !(GROUP_CHAT.met)(s),
     why: "act-only-claude",
@@ -654,6 +664,7 @@ impl Action {
             "conversation-summary" => &icons::FILE_TEXT,
             "conversation-github" => &icons::GITHUB_LOGO,
             "conversation-script" => &icons::CODE,
+            "conversation-renew" => &icons::ARROW_CLOCKWISE,
             "panel-hide" => &icons::MINUS,
             "panel-dock" => &icons::SIDEBAR_RIGHT,
             "panel-split" => &icons::PLUS,
@@ -1539,6 +1550,29 @@ pub static ACTIONS: &[Action] = &[
         },
     )
     .on(|s| script(s) == Some(true))
+    .part(1),
+    act(
+        "conversation-renew",
+        Group::Conversation,
+        "",
+        &["talk-more", "talk-renew"],
+        &[CONVERSATION, OLD_AGENT, NOT_AT_WORK],
+        |s, tx| {
+            let same = script(s);
+            if let Some(session_id) = s.model.open.clone().filter(|_| same.is_some()) {
+                // With the tools it has, it starts again with the ones of this Moe.
+                let set = Command::SetSessionModel {
+                    session_id,
+                    agent: None,
+                    model: None,
+                    effort: None,
+                    script: same,
+                    stop: false,
+                };
+                s.send(tx.clock(), Event::Write(set));
+            }
+        },
+    )
     .part(1),
     act(
         "panel-terminal",

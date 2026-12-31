@@ -34,6 +34,22 @@ pub fn sock_path(key: &str) -> PathBuf {
     run_dir().join(format!("{key}.sock"))
 }
 
+fn version_path(key: &str) -> PathBuf {
+    run_dir().join(format!("{key}.version"))
+}
+
+/// Which Moe started the holder of `key`: it goes on when another one takes the place of that Moe. `None`: nobody wrote it down.
+pub fn started_by(key: &str) -> Option<String> {
+    std::fs::read_to_string(version_path(key)).ok().map(|v| v.trim().to_string())
+}
+
+/// Writes it down, right after [`spawn_with_env`].
+pub fn note_version(key: &str, version: &str) {
+    if let Err(e) = std::fs::write(version_path(key), version) {
+        tracing::warn!(key, error = %e, "the version of an agent was not written down");
+    }
+}
+
 pub(crate) fn alive_at(sock: &Path) -> bool {
     UnixStream::connect(sock).is_ok()
 }

@@ -63,6 +63,8 @@ pub struct Session {
     pub effort: Option<String>,
     /// The model/effort changed since the last prompt: send it with the next one.
     pub choice_dirty: bool,
+    /// The Moe its agent was started by, when that was another version: what the adapter does is as it was then. Empty: not known.
+    pub agent_from: Option<String>,
     pub last_activity: std::time::SystemTime,
     /// The last turn or connection failed.
     pub failed: bool,
@@ -393,6 +395,7 @@ impl Session {
             model: None,
             effort: None,
             choice_dirty: false,
+            agent_from: None,
             last_activity: std::time::SystemTime::now(),
             failed: false,
             tests_kept: 0,
@@ -458,6 +461,7 @@ impl Session {
             model: self.model.clone(),
             effort: self.effort.clone(),
             choice_dirty: self.choice_dirty,
+            agent_from: self.agent_from.clone(),
             last_activity: self.last_activity,
             failed: self.failed,
             tests_kept: self.tests_kept,
@@ -514,6 +518,7 @@ impl Session {
     /// Callers add their own extras after it (archived, migration resets, ...). It never touches
     /// `connection.advance()`: only a handoff retires the generation.
     pub fn halt_agent(&mut self) {
+        self.agent_from = None;
         stop_agent(self);
         self.reset_agent_link();
         self.turn_started = None;

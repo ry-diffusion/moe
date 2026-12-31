@@ -48,6 +48,7 @@ Envelope {
                     code: None,
                     doing: None,
                     edited: None,
+                    agent_from: None,
                 },
             ),
         },

@@ -152,6 +152,10 @@ pub struct SessionPlace {
     /// The last place in the code it wrote, and when, in Unix seconds. It stays when the turn ends (card MOE-1506).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<(CodeAt, i64)>,
+    /// Its agent runs since before the Moe that is here now, and has the tools of then: the version, or nothing when that is not known.
+    /// `SetSessionModel` with the `script` it has starts it again (card MOE-1536).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_from: Option<String>,
 }
 
 /// The last place in the code of its project an agent read or wrote in this turn.

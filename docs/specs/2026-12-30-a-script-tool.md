@@ -40,6 +40,10 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 - New conversations have it from the start, unless the setting "Claude and Codex with only the script" is off (MOE-1472; it was off at first).
 - One that exists passes to the script with its next message, unless something its agent left still runs in the background (MOE-1479). It keeps its history, and a line in the conversation says where the tools changed. "Use only the script", in its own menu, changes that one at once, or takes it back, and what the person chose there stays. Not while the agent works. When it left something running in the background, Moe names it and asks first, because the change stops it (MOE-1475).
 
+## An agent that runs since before an update
+
+An agent goes on when Moe restarts, with the adapter of the Moe that started it: what is mended in the script does not reach it (MOE-1536). Moe writes down which version started each one. With the next message an old one starts again by itself, when nothing of it runs and the provider forgot its history already (an hour without a word), since then that costs nothing. Before that, "Update the agent" in the menu of the conversation does it, and the next message reads the whole conversation again, once.
+
 ## What it does not do
 
 - agy keeps its own tools: it speaks to Moe by itself, with no adapter of ours.

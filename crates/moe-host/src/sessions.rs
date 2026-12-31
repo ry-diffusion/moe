@@ -419,6 +419,39 @@ impl Host {
         }
     }
 
+    /// Its agent was started by an older Moe, and what was mended since is not in it (MOE-1536).
+    pub(crate) fn agent_is_old(&self, sid: u64) -> bool {
+        self.session(sid).is_some_and(|s| s.agent_from.is_some() && crate::script_only::has(s.agent) && s.t.resume.is_some())
+    }
+
+    /// Such an agent starts again with the next message, when that costs nothing: nothing of it runs, and the provider forgot its history
+    /// already, so all of it is read again anyway.
+    pub fn renew_when_free(&mut self, sid: u64) {
+        let free = self.session(sid).is_some_and(|s| {
+            let kept = std::time::Duration::from_secs(s.t.cache_ttl_secs.unwrap_or(3600));
+            let forgot = s.last_activity.elapsed().is_ok_and(|rested| rested > kept);
+            forgot && !s.working() && !s.idle_compacting && !s.t.tasks_running()
+        });
+        if free && self.agent_is_old(sid) {
+            self.renew_agent(sid);
+        }
+    }
+
+    /// Its idle agent stops, and the next message takes its history up with the tools of this Moe. False when it has them already.
+    pub fn renew_agent(&mut self, sid: u64) -> bool {
+        if !self.agent_is_old(sid) {
+            return false;
+        }
+        let said = self.i18n.ta("agent-renewed", &[("to", moe_core::version::short().into())]);
+        let Some(s) = self.session_mut(sid) else { return false };
+        tracing::info!(sid, from = ?s.agent_from, "an agent of an older Moe starts again");
+        s.agent_from = None;
+        s.t.items.push(moe_core::Item::Chapter { title: said });
+        s.t.agent_exited();
+        self.halt_session(sid);
+        true
+    }
+
     /// Whether this conversation works only by `script` (MOE-1472). Its idle agent stops, with what it left in the
     /// background, and the next message takes its history up with the other tools.
     pub fn set_session_script(&mut self, sid: u64, on: bool) {

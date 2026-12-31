@@ -169,7 +169,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         _ => {}
     }
     let mut rt = open(window(vec![host.named("a"), host.named("b")]));
-    if of_item || id == "conversation-script" {
+    if of_item || ["conversation-script", "conversation-renew"].contains(&id) {
         // Its agent rests.
         rt.click("session-s1");
         run(&mut rt, 1.0);
@@ -188,7 +188,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         "tasks-",
     ];
     // A bot is called beside a project (ADR 0198).
-    let apart = ["session-open", "conversation-script"].contains(&id);
+    let apart = ["session-open", "conversation-script", "conversation-renew"].contains(&id);
     if (of_open.iter().any(|p| id.starts_with(p)) && !apart) || id == "chat-bot" {
         rt.click("session-s0");
         run(&mut rt, 1.0);

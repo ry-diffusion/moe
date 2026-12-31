@@ -272,7 +272,7 @@ impl Host {
                             let (etx, erx) = futures::channel::mpsc::unbounded::<Event>();
                             return Client::spawn_command_with_env(&fake.bin, &fake.args, &c2, etx, &env_hold).map(|c| (c, erx));
                         }
-                        moe_acp::hold::spawn_with_env(&k, agent, &c2, &env_hold).and_then(|sock| Client::attach(&sock, 0))
+                        moe_acp::hold::spawn_with_env(&k, agent, &c2, &env_hold).inspect(|_| moe_acp::hold::note_version(&k, moe_core::version::full())).and_then(|sock| Client::attach(&sock, 0))
                     })
                 })
                 .await;
@@ -418,6 +418,8 @@ impl Host {
         s.client = Some(client);
         s.reattaching = false;
         s.choice_dirty |= s.agent == AgentKind::Agy;
+        let from = moe_acp::hold::started_by(&s.key);
+        s.agent_from = (from.as_deref() != Some(moe_core::version::full())).then(|| from.unwrap_or_default());
         true
     }
 
@@ -450,6 +452,7 @@ impl Host {
                     s.model = current;
                 }
                 s.client = Some(c);
+                s.agent_from = None;
                 s.acp_id = Some(id.clone());
                 // Antigravity's own session id is its resume token.
                 if s.agent == AgentKind::Agy {

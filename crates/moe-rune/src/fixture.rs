@@ -2198,6 +2198,8 @@ pub fn session(i: usize) -> SessionInfo {
                 _ => None,
             },
             doing: None,
+            // It runs since before the Moe of this window.
+            agent_from: (i == 1).then(|| "2026.12.305.0".into()),
             edited: (i == 6).then(|| (code_at(Some("card-12"), "src/loja.rs", (2, 3), true), 60)),
         }),
     }

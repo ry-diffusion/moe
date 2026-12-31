@@ -462,7 +462,8 @@ impl Host {
                 return Err(refuse(ErrorCode::Conflict, Reason::TurnRunning, "the agent is working; wait for it to finish"));
             }
             let left = s.t.running_titles();
-            if !stop && !left.is_empty() && crate::script_only::of(&s.key, s.t.resume.is_none()) != on {
+            let changes = crate::script_only::of(&s.key, s.t.resume.is_none()) != on || self.agent_is_old(sid);
+            if !stop && !left.is_empty() && changes {
                 return Err(refuse(ErrorCode::Conflict, Reason::WorkInBackground, left.join("\n")));
             }
         }
@@ -471,7 +472,11 @@ impl Host {
         }
         self.set_session_choice(sid, &model, &effort.cloned().or(old_effort));
         if let Some(on) = script {
-            self.set_session_script(sid, on);
+            // The same tools again, for an agent of an older Moe: the ones it has now.
+            let same = self.session(sid).is_some_and(|s| crate::script_only::of(&s.key, s.t.resume.is_none()) == on);
+            if !same || !self.renew_agent(sid) {
+                self.set_session_script(sid, on);
+            }
         }
         self.save(sid);
         Ok(Reply::Ack)

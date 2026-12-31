@@ -225,6 +225,7 @@ impl Host {
             code: s.code_at().cloned(),
             doing: doing(s).map(str::to_string),
             edited: s.edited().cloned(),
+            agent_from: s.agent_from.clone().filter(|_| crate::script_only::has(s.agent)),
         }
     }
 
@@ -254,6 +255,7 @@ impl Host {
                 || p.code.as_ref() != s.code_at()
                 || p.doing.as_deref() != doing(s)
                 || p.edited.as_ref() != s.edited()
+                || p.agent_from.as_ref() != s.agent_from.as_ref().filter(|_| crate::script_only::has(s.agent))
         })
     }
 

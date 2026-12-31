@@ -352,6 +352,56 @@ fn a_conversation_from_before_passes_to_the_script_with_its_next_message() {
     moe_host::script_only::set_enabled(true);
 }
 
+/// MOE-1536: an agent of an older Moe starts again with the next message when its history is read again anyway, and at once when the person
+/// asks; what it had is not lost, and the message goes once.
+#[test]
+fn an_agent_of_an_older_moe_starts_again_when_it_costs_nothing_or_is_asked_to() {
+    let r = rig("1536-old", false);
+    r.host(|h| h.agent_command = Some(moe_host::host::AgentCommand { bin: "/bin/cat".into(), args: vec![] }));
+    let prepare = |r: &Rig, key: &'static str, hours: u64, before: fn(&mut moe_host::session::Session)| {
+        moe_host::script_only::keep(key, true);
+        r.host(move |h| {
+            let s = one(h);
+            s.key = key.into();
+            s.t = moe_core::Transcript::default();
+            s.t.resume = Some("tok".into());
+            s.t.usage.turns = 1;
+            s.agent_from = Some("2026.12.305.0".into());
+            s.last_activity = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+            before(s);
+        });
+    };
+    let send = |r: &Rig| {
+        r.host(|h| {
+            let sid = one(h).id;
+            h.send_prompt(sid, "go on".into(), vec![], vec![], None);
+            let s = one(h);
+            let said: Vec<bool> = s.t.items.iter().map(|i| matches!(i, Item::Chapter { .. })).collect();
+            let old = s.agent_from.is_some();
+            s.halt_agent();
+            (old, said)
+        })
+    };
+    prepare(&r, "1536-a-1", 2, |_| {});
+    assert_eq!(send(&r), (false, vec![true, false]), "the line, and then the message, once");
+    prepare(&r, "1536-b-1", 0, |_| {});
+    assert_eq!(send(&r).1, [false], "its history is still kept: starting again would read it twice");
+    let left = |s: &mut moe_host::session::Session| s.t.apply(&serde_json::json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"tasks": [{"id": "t", "title": "a server"}]}}}}));
+    prepare(&r, "1536-c-1", 2, left);
+    assert_eq!(send(&r).1, [false], "something of it runs");
+    // The person asks: with the tools it has. Where no agent was started, or its start would be work.
+    drop(r);
+    let mut r = rig("1536-ask", false);
+    let set = |key: &str| Command::SetSessionModel { session_id: s(key), agent: None, model: None, effort: None, script: Some(true), stop: false };
+    prepare(&r, "1536-d-1", 0, left);
+    r.refused(set("1536-d-1"), ErrorCode::Conflict, Reason::WorkInBackground);
+    prepare(&r, "1536-e-1", 0, |_| {});
+    r.ok(set("1536-e-1"));
+    assert_eq!(r.host(|h| (one(h).agent_from.is_some(), one(h).t.items.len())), (false, 1));
+    r.ok(set("1536-e-1"));
+    assert_eq!(talked(&r), 1, "it is of this Moe already");
+}
+
 /// A session made after the discovery has only the placeholder until its agent connects: it is offered, and takes, what was discovered.
 #[test]
 fn a_session_that_never_connected_picks_among_the_discovered_models() {
