@@ -87,7 +87,9 @@ fn engine_models(s: &State) -> Vec<Option_> {
         all.push((format!("{engine}/"), format!("{name} · {own}")));
         // The placeholder of an engine that did not say its models yet is its own.
         let known = models(s, &engine).into_iter().filter(|m| m.0 != "default");
-        all.extend(known.map(|(id, model)| (format!("{engine}/{id}"), format!("{name} · {model}"))));
+        all.extend(
+            known.map(|(id, model)| (format!("{engine}/{id}"), format!("{name} · {model}"))),
+        );
     }
     all
 }
@@ -100,7 +102,10 @@ fn grades(s: &State, k: &Kit, layer: &mut Vec<El>, p: &Preferences) -> El {
         let is = |role: &str| p.roles.get(role).cloned().unwrap_or_default();
         let code = |pick: &TeamPick| {
             let engine = pick.agent.as_ref()?;
-            Some(format!("{engine}/{}", pick.model.as_deref().unwrap_or_default()))
+            Some(format!(
+                "{engine}/{}",
+                pick.model.as_deref().unwrap_or_default()
+            ))
         };
         let to = move |spare: bool| {
             move |v: String| {
@@ -128,7 +133,11 @@ fn grades(s: &State, k: &Kit, layer: &mut Vec<El>, p: &Preferences) -> El {
         // With nothing chosen the grade is of whoever asks, and has no spare.
         if let Some(first) = first {
             let alone = first.starts_with("claude/");
-            let auto = if alone { "grade-spare-none" } else { "grade-spare-auto" };
+            let auto = if alone {
+                "grade-spare-none"
+            } else {
+                "grade-spare-auto"
+            };
             let share = [("n", ((NEARLY * 100.) as u32).into())];
             lines.push(choice(
                 s,

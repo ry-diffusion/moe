@@ -191,8 +191,8 @@ fn all(page: Page) -> Vec<One> {
                 set(Preference::Grade {
                     grade: "lite".into(),
                     spare: false,
-                    agent: Some("agy".into()),
-                    model: None,
+                    agent: Some("claude".into()),
+                    model: Some("claude-sonnet-5".into()),
                 }),
             ),
             (
