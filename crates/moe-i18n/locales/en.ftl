@@ -1366,6 +1366,7 @@ group-typing-many = Several are typing…
 bot-still-answering = @{ $name } is still answering the last request.
 bot-failed = @{ $name }: { $why }
 bot-no-answer = no answer
+turn-cut = The agent stopped in the middle of this answer: Moe or the computer closed suddenly. Send another message, and it goes on from here.
 chat-ask-queue-full = { $name } has too many group-chat requests waiting; try again when it has answered some.
 chat-ask-no-orchestrator = { $name } has no orchestrator and cannot get one here.
 chat-ask-held = The same request to { $name } was repeated too often and was not delivered.

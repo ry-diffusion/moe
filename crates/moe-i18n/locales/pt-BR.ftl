@@ -1366,6 +1366,7 @@ group-typing-many = Vários estão digitando…
 bot-still-answering = @{ $name } ainda está respondendo ao último pedido.
 bot-failed = @{ $name }: { $why }
 bot-no-answer = sem resposta
+turn-cut = O agente parou no meio desta resposta: o Moe ou o computador fechou de repente. Mande outra mensagem, e ele continua daqui.
 chat-ask-queue-full = { $name } tem pedidos demais do chat esperando; tente de novo quando ele responder alguns.
 chat-ask-no-orchestrator = { $name } não tem orquestrador e não dá para criar um aqui.
 chat-ask-held = O mesmo pedido a { $name } foi repetido vezes demais e não foi entregue.

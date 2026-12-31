@@ -16,9 +16,9 @@ mod rpc;
 mod script;
 
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use moe_core::contract::Contract;
@@ -194,8 +194,7 @@ pub fn serve(kind: &str) -> Result<()> {
     let acp = Acp::new();
     let mut sessions: HashMap<String, Arc<dyn Backend>> = HashMap::new();
     let mut n = 0u64;
-    for line in std::io::stdin().lock().lines() {
-        let line = line?;
+    for line in moe_acp::lines(std::io::stdin().lock()) {
         let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
         let method = msg["method"].as_str().unwrap_or_default();
         let id = msg.get("id").cloned();
@@ -224,6 +223,8 @@ pub fn serve(kind: &str) -> Result<()> {
                         let models = b.models();
                         sessions.insert(sid.clone(), b);
                         acp.reply(&id, Ok(json!({"sessionId": sid, "models": models})));
+                        OPEN.store(true, Ordering::SeqCst);
+                        leave();
                     }
                     Err(e) => {
                         tracing::error!(error = %e, "backend failed to start");
@@ -377,12 +378,26 @@ fn humanize(tool: &str) -> String {
 /// Reads JSON lines from a child's stdout until it closes.
 pub(crate) fn read_lines(r: impl std::io::Read + Send + 'static, mut f: impl FnMut(Value) + Send + 'static, on_end: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new().name("moe-adapter-read".into()).spawn(move || {
-        for line in std::io::BufReader::new(r).lines() {
-            let Ok(line) = line else { break };
+        for line in moe_acp::lines(std::io::BufReader::new(r)) {
             if let Ok(v) = serde_json::from_str::<Value>(line.trim()) { f(v) } else { tracing::debug!(%line, "non-JSON backend line") }
         }
         on_end();
+        GONE.store(true, Ordering::SeqCst);
+        leave();
     }).expect("thread spawn");
+}
+
+/// A session was opened here, and its engine ended.
+static OPEN: AtomicBool = AtomicBool::new(false);
+static GONE: AtomicBool = AtomicBool::new(false);
+
+/// With no engine there is nothing to serve: Moe hears that the agent ended, and its next message starts another that goes on from this one
+/// (MOE-1555). One that ends before its session is open is told in the answer to `session/new`.
+fn leave() {
+    if OPEN.load(Ordering::SeqCst) && GONE.load(Ordering::SeqCst) {
+        tracing::warn!("the engine ended: the adapter ends too");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]
@@ -400,6 +415,47 @@ mod tests {
         assert_eq!(claude::content_for_test(std::slice::from_ref(&plain))[0]["text"], "@/tmp/a.rs");
         assert_eq!(codex::user_input_for_test(std::slice::from_ref(&plain))[0]["text"], "@/tmp/a.rs");
         assert_eq!(block_text(&json!({"type": "resource_link", "uri": "https://x.dev/a"})).as_deref(), Some("@https://x.dev/a"));
+    }
+
+    /// The adapter of the test below, in a process of its own.
+    #[cfg(unix)]
+    #[test]
+    fn an_adapter_of_its_own() {
+        if std::env::var_os("MOE_TEST_ADAPTER").is_some() {
+            serve("claude").unwrap();
+        }
+    }
+
+    /// MOE-1555: it stayed, and every message after that failed.
+    #[cfg(unix)]
+    #[test]
+    fn an_adapter_ends_with_its_engine_after_it_answers() {
+        use std::io::BufReader;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::{Command, Stdio};
+        let dir = moe_tmp::TempPath::dir("moe-1555-engine");
+        let claude = dir.join("claude");
+        std::fs::write(&claude, "#!/bin/sh\nwhile read -r line; do case \"$line\" in *'\"type\":\"user\"'*) exit 3;; esac; done\n").unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::an_adapter_of_its_own", "--nocapture"])
+            .env("MOE_TEST_ADAPTER", "1")
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut said = moe_acp::lines(BufReader::new(child.stdout.take().unwrap())).filter_map(|l| serde_json::from_str::<Value>(&l).ok());
+        writeln!(stdin, "{}", json!({"id": 1, "method": "session/new", "params": {"cwd": dir.display().to_string()}})).unwrap();
+        let sid = said.find(|v| v["id"] == 1).unwrap()["result"]["sessionId"].clone();
+        writeln!(stdin, "{}", json!({"id": 2, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "oi"}]}})).unwrap();
+        assert_eq!(said.find(|v| v["id"] == 2).unwrap()["error"]["message"], "claude exited");
+        // Its input is still open, and it ends.
+        assert_eq!(said.count(), 0);
+        assert!(!child.wait().unwrap().success());
+        drop(stdin);
     }
 
     #[test]

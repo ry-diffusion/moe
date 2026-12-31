@@ -68,13 +68,15 @@ impl Host {
         let Some(s) = self.session(sid) else { return };
         let (agent, profile) = (s.agent, s.profile_id.clone());
         let codex = agent == AgentKind::Codex;
-        let quota_failure = if codex { reported_at.is_some() || sleep::is_codex_plan_limit(msg) } else { sleep::is_plan_limit(msg) || moe_core::migrate::is_rate_limit_error(msg) };
+        let exact = self.exact_reset(agent, profile.as_deref(), now);
+        // A busy server is the plan's limit only when the plan says that it ended too.
+        let limited = || sleep::is_plan_limit(msg) || moe_core::migrate::is_rate_limit_error(msg) && (exact.is_some() || !sleep::is_passing(msg));
+        let quota_failure = if codex { reported_at.is_some() || sleep::is_codex_plan_limit(msg) } else { limited() };
         if quota_failure {
             if self.limit_mode == LimitMode::Migrate {
                 self.park_sleep(SleepEffect::SuggestMigration { agent, profile });
                 return;
             }
-            let exact = self.exact_reset(agent, profile.as_deref(), now);
             let until = if codex {
                 let known = exact.or_else(|| self.sleeps.until(&sleep::key(agent.code(), profile.as_deref())));
                 Some(sleep::codex_sleep_until(msg, known, reported_at.unwrap_or(now).min(now), None))
