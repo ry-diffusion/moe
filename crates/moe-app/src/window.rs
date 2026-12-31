@@ -45,9 +45,10 @@ fn open_moe() {
         open.args(["-b", "br.com.zesmoi.moe"]);
         open
     } else {
-        let name = format!("moe{}", std::env::consts::EXE_SUFFIX);
-        let beside = std::env::current_exe().map(|exe| exe.with_file_name(&name));
-        Command::new(beside.ok().filter(|p| p.is_file()).unwrap_or(name.into()))
+        // This same program, which is all there is of it there.
+        let mut this = Command::new(std::env::current_exe().unwrap_or("moe-app".into()));
+        this.arg(crate::owner::OWNER);
+        this
     };
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())

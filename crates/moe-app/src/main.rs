@@ -12,7 +12,7 @@ use moe_ui::app::{State, app, limit_pictures, see_through};
 
 const USAGE: &str = "usage: moe-app [<listener address> <pairing address> <pairing code>]...
        moe-app --owner
-With no arguments it connects to the Moe on this computer. Each group of three adds the Moe of another machine: there, Settings, Remote, Pair device (Read), then Accept connections. Each start pairs a new device; revoke it there afterwards.
+With no arguments it connects to the Moe on this computer; where there is no bundle (Linux, Windows) and none is open, it is that Moe. Each group of three adds the Moe of another machine: there, Settings, Remote, Pair device (Read), then Accept connections. Each start pairs a new device; revoke it there afterwards.
 With --owner it is the Moe of this computer: it opens the store itself, and does not start while another Moe has it.";
 
 fn main() -> Result<()> {
@@ -39,6 +39,12 @@ fn main() -> Result<()> {
         }
         return Err(eyre!(HELP));
     }
+    // On a Mac the app is the bundle, and with no option this is a window beside it. Elsewhere this program is all there is: with no Moe here
+    // to show, it is the one (ADR 0177 had this only for the bundle).
+    let here = moe_host::local::my_socket();
+    if args.is_empty() && !cfg!(target_os = "macos") && !moe_host::local::answers(&here) {
+        return run(&[OWNER.into()]);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
@@ -47,8 +53,8 @@ fn main() -> Result<()> {
         return Err(eyre!(USAGE));
     }
     let lang = Lang::detect();
-    let here = I18n::new(lang).t("ui-this-computer");
-    let mut connections = vec![this_computer(here, moe_host::local::my_socket())];
+    let name = I18n::new(lang).t("ui-this-computer");
+    let mut connections = vec![this_computer(name, here)];
     for host in args.as_chunks::<3>().0 {
         let cfg = WsConfig::new(&host[0], pair_to_read(&host[1], &host[2])?);
         connections.push(connection(cfg));

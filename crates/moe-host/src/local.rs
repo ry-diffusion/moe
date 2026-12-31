@@ -20,6 +20,17 @@ pub fn my_socket() -> PathBuf {
     socket_path(&moe_db::data_dir())
 }
 
+/// Whether a Moe of this user answers there. Only a Unix has this channel.
+pub fn answers(socket: &Path) -> bool {
+    #[cfg(unix)]
+    return UnixStream::connect(socket).is_ok();
+    #[cfg(not(unix))]
+    {
+        let _ = socket;
+        false
+    }
+}
+
 /// What a protocol connection runs over.
 #[derive(Debug)]
 pub enum Stream {

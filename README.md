@@ -6,7 +6,7 @@ Moe is a desktop app, written in Rust, that runs coding agents such as Claude Co
 
 ## Requirements
 
-- macOS (Apple Silicon) or Windows (x86_64 MSVC)
+- macOS (Apple Silicon), Windows (x86_64 MSVC) or Linux (x86_64, the least tested: only the core is tested on it)
 - Rust (stable toolchain)
 - [bun](https://bun.sh), to build the plugins
 - The agent CLIs you want to use (for example `claude` and `codex`), installed and signed in
@@ -18,11 +18,11 @@ Moe is a desktop app, written in Rust, that runs coding agents such as Claude Co
 open dist/Moe.app
 ```
 
-`PROFILE=release ./bundle.sh` builds an optimized bundle on macOS. `cargo run` starts the app directly on macOS and Windows.
+`PROFILE=release ./bundle.sh` builds an optimized bundle on macOS. On Windows and Linux, `cargo run` builds the app and opens it: with no Moe running it is the Moe of that computer, and with one running (`moe-daemon run`, for example) it is a window of it. On macOS `cargo run` is only a window beside the bundle; `cargo run -- --owner` is a whole Moe anywhere.
 
 The task `bundle` (run by agents and Autopilot) compiles with the task `mac-build`, on the machine the project is set to run on, and assembles the app here; see `scripts/mac-build.sh` for what a Linux machine needs (ADR 0150). The script run by hand compiles here.
 
-Logs are written to `~/Library/Logs/Moe/moe.log` on macOS and `%LOCALAPPDATA%\Moe\logs\moe.log` on Windows (`MOE_LOG=debug` for more). Settings, projects and the database live in `~/Library/Application Support/Moe/` on macOS and `%LOCALAPPDATA%\Moe\` on Windows.
+Logs are written to `~/Library/Logs/Moe/moe.log` on macOS `%LOCALAPPDATA%\Moe\logs\moe.log` on Windows and `~/.local/state/moe/logs/moe.log` on Linux (`MOE_LOG=debug` for more). Settings, projects and the database live in `~/Library/Application Support/Moe/` on macOS, `%LOCALAPPDATA%\Moe\` on Windows and `~/.local/share/moe/` on Linux.
 
 ## Architecture
 
