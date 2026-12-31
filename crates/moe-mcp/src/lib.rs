@@ -173,6 +173,11 @@ pub fn tools() -> Value {
              "on": {"type": "string", "description": "The machine to run on: a name the user listed (action=list shows them), or \"local\" for this one. Default: the task's own `on`, else this machine. The working tree goes there by git, without ignored files; nothing the task writes comes back but its output"},
              "action": {"type": "string", "enum": ["run", "list", "find", "cancel"], "description": "run (default), list, find (where the log of one of your runs is) or cancel"},
              "id": {"type": "string", "description": "The run to find or to cancel; to find it, its task's name does too"}}}},
+        {"name": "agent", "description": "Give a part of your work to another agent, with a name the person sees in the list of workers. It has your folder and your permissions, no card, and sees nothing of this conversation. With prompt it starts, or goes on from what it did before under this name; without one, how it is: {state: running | asks the person | done | failed, said}. Moe tells you when it ends. For work of its own with a branch and a card use the board. Never give two of them the same files to change.",
+         "inputSchema": {"type": "object", "properties": {
+             "name": {"type": "string", "maxLength": 40, "description": "Short, what it does: \"Reads the ADRs\""},
+             "prompt": {"type": "string", "description": "All it needs to know, and what its answer must have"},
+             "model": {"type": "string", "description": "Defaults to yours; a smaller one is enough to search and read"}}, "required": ["name"]}},
         {"name": "symbols", "description": "Where the functions, methods, types and constants of the project are, by name and, with uses, who uses each and what it uses. It reads an index of the code, so a common word brings no noise: prefer it to a text search for \"where is X\" and \"who calls X\". The index is made at the first call and follows the files by itself. maybe: only the name is the same. Uses inside of macros may be missing.",
          "inputSchema": {"type": "object", "properties": {
              "query": {"type": "string", "description": "A name (DLine, Host::save) or words of a name or a file"},
@@ -302,7 +307,7 @@ pub fn handle_rpc(msg: &Value, from: Option<&str>, call: &mut dyn FnMut(&str, Va
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "moe", "version": moe_db::version::short()},
             "_meta": {"moe/api": TOOLS_API},
-            "instructions": format!("{}\n\n{}\n\n{}\n\n{}", EDITING, "Moe sessions: start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling.", moe_core::agent_page::LOOK, moe_core::docs::RULES)
+            "instructions": format!("{}\n\n{}\n\n{}\n\n{}", EDITING, "Moe sessions: give a part of your own work to an agent with a name with agent (it answers you), start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling.", moe_core::agent_page::LOOK, moe_core::docs::RULES)
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": listed_tools(std::env::var("MOE_RUN_TASK").is_ok_and(|v| v == "1"))}),

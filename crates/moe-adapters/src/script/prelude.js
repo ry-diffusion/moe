@@ -80,6 +80,8 @@
     say('grepped', String(what), found.length, new Set(found.map(f => f.path)).size, found.slice(0, 20))
     return more(found)
   }
+  // Another agent of Moe that does a part, by a name the person sees, and what it answered.
+  const agent = async (who, prompt) => wait('agent', typeof who === 'string' ? {name: who, prompt} : who)
   // From Moe's index of the code: where the ones with this name are and, with {uses: true}, who uses them.
   const symbols = async (query, o) => (await wait('tool', 'moe', 'symbols', {...o, query: text(query)})).symbols
   // Each match with the lines around it; two that touch are one.
@@ -234,7 +236,7 @@
   }
   const wrong = e => e instanceof Error ? `${e.name === 'Error' ? '' : e.name + ': '}${e.message}${/script\.js:\d+/.exec(e.stack ?? '')?.[0].replace('script.js:', '\n  at line ') ?? ''}` : text(e)
   Object.assign(globalThis, known, {
-    file, write, edit, glob, grep, symbols, $, print,
+    file, write, edit, glob, grep, symbols, agent, $, print,
     console: {log: print, error: print, warn: print, info: print},
     sleep: ms => wait('sleep', ms),
     ask: (...questions) => wait('ask', questions.flat()),

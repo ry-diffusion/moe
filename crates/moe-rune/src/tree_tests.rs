@@ -80,6 +80,57 @@ const C: &str = "project-/exemplo/proj-c";
 const D: &str = "project-/exemplo/proj-d";
 
 #[test]
+fn an_agent_is_under_the_one_that_started_it_with_its_name_and_the_card_of_that_one() {
+    let mut s = seen();
+    let boss = s
+        .sessions
+        .iter()
+        .position(|s| s.session_id == "s6")
+        .unwrap();
+    s.sessions[boss].title = "EXA-12 Medir a rolagem".into();
+    let mut cards = HashMap::clone(&s.cards);
+    cards.get_mut(&12).unwrap().persona = Some(moe_proto::PersonaRef {
+        name: "Lia".into(),
+        character: String::new(),
+        lessons: 0,
+    });
+    s.cards = Cards::new(cards);
+    let of = |s: &Seen, id: &str, parent: &str, title: &str| {
+        let mut one = s.sessions[boss].clone();
+        (one.session_id, one.parent, one.title) = (id.into(), Some(parent.into()), title.into());
+        let place = one.place.as_mut().unwrap();
+        (place.role, place.card) = (moe_core::HELPER.into(), None);
+        place.project = Some("/exemplo/proj-a".into());
+        one
+    };
+    let (ada, bia) = (
+        of(&s, "ada", "s6", "Lê os docs"),
+        of(&s, "bia", "s0", "Conta os testes"),
+    );
+    s.sessions.splice(0..0, [ada, bia]);
+    let rows = s.all();
+    assert_eq!(ids(&rows)[..3], ["bia", "s6", "ada"]);
+    let said = |id: &str| match find(&rows, &session_key(id)) {
+        Row::Session {
+            title,
+            card,
+            worker,
+            ..
+        } => (title.clone(), card.as_ref().map(|c| c.0.clone()), *worker),
+        _ => panic!(),
+    };
+    assert_eq!(
+        said("ada"),
+        ("Lê os docs".into(), Some("EXA-12".into()), true)
+    );
+    // The worker of the card has a name too, and the code is written once.
+    assert_eq!(
+        said("s6"),
+        ("Lia · Medir a rolagem".into(), Some("EXA-12".into()), true)
+    );
+}
+
+#[test]
 fn the_tree_has_the_sections_the_projects_and_their_sessions_in_the_hosts_order() {
     let rows = seen().all();
     assert_eq!(

@@ -168,12 +168,14 @@ impl Host {
         self.turn_done(sid, result);
         self.bot_turn_done(sid);
         self.chat_turn_done(sid);
+        self.helper_turn_done(sid);
         self.changes.notify(Change::Sessions);
     }
 
     /// Cancels `sid`'s turn (the stop button, `stop_session`, a model switched mid-turn). If the agent has not ended it within
     /// [`CANCEL_GRACE`] (dead or idle holder, a reply lost across a restart), the turn is closed locally.
     pub fn cancel_turn(&mut self, sid: u64) {
+        self.stop_helpers(sid);
         let Some(Edited::Cancel(Some(started))) = self.edit(sid, SessionEdit::BeginCancel) else { return };
         let Some(me) = self.mailbox.clone() else { return };
         self.runtime

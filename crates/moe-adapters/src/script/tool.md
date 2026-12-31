@@ -11,6 +11,7 @@ write(path, text)                                            // a new file; an e
 $`command ${arg}`                                            // shell, for what has no function here (git, curl, ls), never to read, search or edit a file; arguments are quoted for you
 moe.run("task", "args?", {on?})                              // a task of the project, in its queue, on the machine `on` when given: {tasks}
 moe.task("name or id")                                       // the same for one this conversation started before, in any script: await it for its end and its output
+agent({name: "Reads the ADRs", prompt, model?}): string        // another agent does a part and this is its answer: it has your folder and your permissions and sees nothing of this conversation, so tell it all; several at once with Promise.all, never on the same files. The person sees each by its name. agent({name}) waits again for one that goes on; the same name with a new prompt goes on from what it did
 show(path)                                                   // a picture: you see it with the answer
 ask({question, options: [{label, description}], multiSelect?}, ...)   // asks the person, gives {question: answer}; only for what you cannot decide
 {web}sleep(ms), print(...values), help("moe.board_move")          // help: the words and the schema of a tool of the lists below

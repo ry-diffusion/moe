@@ -298,6 +298,17 @@ pub struct Look<'a> {
     pub saved: &'a [SavedView],
 }
 
+impl<'a> Look<'a> {
+    /// Who started the agent of this row, when another agent did.
+    fn helper_of(&self, row: &Row) -> Option<&'a str> {
+        let Row::Session { id, .. } = row else {
+            return None;
+        };
+        let s = self.sessions.iter().find(|s| s.session_id == *id)?;
+        s.parent.as_deref().filter(|_| helper(s))
+    }
+}
+
 pub fn running(s: &SessionInfo) -> bool {
     matches!(s.status, SessionStatus::Running | SessionStatus::Connecting)
 }
@@ -317,7 +328,15 @@ pub fn hidden(s: &SessionInfo) -> bool {
 
 fn worker(s: &SessionInfo) -> bool {
     let place = s.place.as_ref();
-    place.is_some_and(|p| p.card.is_some() || matches!(p.role.as_str(), "worker" | "reviewer"))
+    place.is_some_and(|p| {
+        p.card.is_some() || matches!(p.role.as_str(), "worker" | "reviewer" | moe_core::HELPER)
+    })
+}
+
+/// An agent another one started for a part of its work.
+fn helper(s: &SessionInfo) -> bool {
+    let place = s.place.as_ref();
+    place.is_some_and(|p| p.role == moe_core::HELPER)
 }
 
 pub fn card_of<'a>(s: &SessionInfo, cards: Option<&'a Cards>) -> Option<&'a Card> {
@@ -465,18 +484,37 @@ fn results(look: &Look, path: &str) -> Vec<Row> {
 }
 
 pub fn build(look: &Look) -> Vec<Row> {
+    // An agent another one started is of the card of that one.
+    let of_card = |s: &SessionInfo| {
+        let who = s.parent.as_ref().filter(|_| helper(s));
+        let who = who.and_then(|p| look.sessions.iter().find(|s| s.session_id == *p));
+        card_of(who.unwrap_or(s), look.cards)
+    };
+    // The name of who works on the card comes first. The code of the card is beside it already.
+    let title = |s: &SessionInfo| {
+        let Some(card) = card_of(s, look.cards) else {
+            return s.title.clone();
+        };
+        let bare = s.title.strip_prefix(&card.code);
+        let bare = bare.map_or(s.title.as_str(), str::trim_start);
+        let works = s.place.as_ref().is_some_and(|p| p.role == "worker");
+        match card.persona.as_ref().filter(|_| works) {
+            Some(who) => format!("{} · {bare}", who.name),
+            None => bare.to_string(),
+        }
+    };
     let row = |s: &SessionInfo, project: Option<String>, mark| Row::Session {
         id: s.session_id.clone(),
-        title: s.title.clone(),
+        title: title(s),
         project,
-        card: card_of(s, look.cards).map(|c| (c.code.clone(), c.project.clone())),
+        card: of_card(s).map(|c| (c.code.clone(), c.project.clone())),
         worker: worker(s),
         agent: s.agent.clone(),
         fresh: s.turns == 0,
         model: s
             .place
             .as_ref()
-            .filter(|p| p.role == "worker")
+            .filter(|p| matches!(p.role.as_str(), "worker" | moe_core::HELPER))
             .and_then(|p| p.model.clone())
             .filter(|m| !m.is_empty()),
         times: times_of(s),
@@ -724,6 +762,24 @@ fn push_workers(
 ) {
     // The ones at work first; the sort keeps the Host's order among equals.
     workers.sort_by_key(|w| !w.0);
+    // The ones an agent started are under it.
+    let mut under: Vec<(bool, Mark, Row)> = Vec::new();
+    let (helpers, own): (Vec<_>, Vec<_>) = workers
+        .into_iter()
+        .partition(|w| look.helper_of(&w.2).is_some());
+    let mut helpers: Vec<_> = helpers.into_iter().map(Some).collect();
+    for w in own {
+        let key = w.2.key();
+        under.push(w);
+        let its = |h: &&mut Option<(bool, Mark, Row)>| {
+            let row = h.as_ref().map(|h| &h.2);
+            row.and_then(|r| look.helper_of(r))
+                .is_some_and(|of| session_key(of) == key)
+        };
+        under.extend(helpers.iter_mut().filter(its).filter_map(Option::take));
+    }
+    // The ones of the orchestrator, or of a conversation that is not here, come first.
+    let mut workers: Vec<_> = helpers.into_iter().flatten().chain(under).collect();
     let shut = look.folds.get(&workers_key(&path)).copied().unwrap_or(true);
     let folds = look.filter == Filter::All && workers.len() > WORKERS_SHOWN;
     let rest = workers.split_off(if folds { WORKERS_SHOWN } else { workers.len() });

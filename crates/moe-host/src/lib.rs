@@ -49,6 +49,7 @@ pub mod github;
 pub mod github_sync;
 pub mod host;
 pub mod headless_write;
+pub mod helper;
 pub mod hub;
 pub mod hub_chat;
 pub mod hub_serve;

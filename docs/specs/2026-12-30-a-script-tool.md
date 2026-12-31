@@ -23,6 +23,7 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 | `moe.run(task, args)`, and `for await (const line of it.output())` | the task, in its queue |
 | `moe.task(name or id)` | waits for a task that runs already, started by this script or not |
 | `` $`git status` `` | Ran, as a Bash of today |
+| `agent({name, prompt})` | another agent of Moe does a part, by its name, and this is its answer (MOE-1510) |
 | `show(p)` | a picture, for the agent and the person |
 | `ask({question, options})` | the question, with its buttons |
 | `web(question)` | Searched the web |
@@ -43,7 +44,7 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 - Codex's sandbox does not hold a script: Moe asks before each command, unless the mode of the conversation lets it go. A rule of Codex that says "prompt" is not read either.
 - A server of Codex on the network, or one of which the person set more than how to start it (its folder, which tools it may use), stays with Codex and is not a function of the script.
 - A connector on the network (HTTP), the ones of a claude.ai account and the ones inside of a Claude plugin are not reached.
-- Claude's own subagents, its background shells and its plan button are gone: other conversations of Moe, `moe.run_in_terminal` and the permission menu do that.
+- Claude's own subagents, its background shells and its plan button are gone: `agent`, `moe.run_in_terminal` and the permission menu do that.
 - No packages, and nothing is kept from one script to the next.
 
 ## How anybody checks it

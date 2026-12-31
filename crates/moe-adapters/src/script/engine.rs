@@ -116,8 +116,8 @@ fn play(hands: &Rc<Hands>, inbox: &Receiver<(u32, String)>, code: &str) -> Resul
 
 /// What a script says when its time ends before the runs it waits for do.
 fn goes_on(runs: &[String]) -> String {
-    let runs = runs.iter().map(|id| format!("await moe.task(\"{id}\")")).collect::<Vec<_>>().join(", ");
-    format!("[10 minutes passed and this script ended, but what it waited for goes on: {runs}. Do not start it again. End your turn if there is nothing else to do: Moe tells you when it ends, and the same await gives what it printed]")
+    let runs = runs.iter().map(|again| format!("await {again}")).collect::<Vec<_>>().join(", ");
+    format!("[10 minutes passed and this script ended, but what it waited for goes on: {runs}. Do not start it again. End your turn if there is nothing else to do: Moe tells you when it ends, and the same await gives what it said]")
 }
 
 /// The next thing that comes back to the script. None: its time is over, and a run it waits for is not.

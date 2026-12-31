@@ -901,9 +901,6 @@ fn draw(
             // The second line of a card's agent writes only what asks for an action, as the current one does; the dot says the rest,
             // and the name read out keeps the word.
             let failed = *worker && times.failed && !matches!(mark, Mark::Working | Mark::Waiting);
-            // The pill beside it is the code already.
-            let bare = card.as_ref().and_then(|c| title.strip_prefix(&c.0));
-            let title = bare.map_or(title.as_str(), str::trim_start);
             // In the list of one project the part it is in says so already.
             let calls = (waits && s.model.focused().is_none())
                 .then_some(words)
@@ -915,7 +912,7 @@ fn draw(
                 reset: reset.clone(),
                 ago: ago.clone(),
                 calls,
-                ..TreeRow::new(of, title.to_string())
+                ..TreeRow::new(of, title.clone())
             }
         }
         Row::Nothing { of } => {

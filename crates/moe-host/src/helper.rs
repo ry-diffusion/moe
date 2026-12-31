@@ -1,0 +1,197 @@
+//! A helper: a session another one starts to do a part of its work and answer (card MOE-1510, ADR 0218). It has a name the person knows it
+//! by, no card, and the folder and the permissions of who started it. Who started it asks for it again until it answers.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use moe_core::{HELPER, Level};
+use serde_json::{Value, json};
+
+use crate::edit::{Assign, SessionEdit};
+use crate::host::Host;
+
+/// How many of one session may be at work at once.
+const MOST: usize = 8;
+const NAME_MAX: usize = 40;
+/// Who waits for one asks every second. When nobody did for this long, its end is told.
+const WAITED: Duration = Duration::from_secs(5);
+
+/// When somebody last asked for each helper.
+#[derive(Default)]
+pub struct Helpers(HashMap<u64, Instant>);
+
+impl Host {
+    /// The tool `agent`. With a `prompt` the helper of this name starts, or goes on with what it did before; without one, how it is.
+    pub fn helper(&mut self, from: u64, args: &Value) -> Result<Value, String> {
+        let name = args["name"].as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= NAME_MAX);
+        let name = name.ok_or("name is required: a short one that says what it does, for the person to know it by")?;
+        let mine = || self.sessions.iter().filter(|s| s.role == HELPER && s.parent == Some(from));
+        let known = mine().find(|s| s.title == name).map(|s| (s.id, s.working()));
+        let Some(prompt) = args["prompt"].as_str().map(str::trim).filter(|p| !p.is_empty()) else {
+            let (id, _) = known.ok_or_else(|| format!("you have no agent called {name}: give it a prompt"))?;
+            self.helpers.0.insert(id, Instant::now());
+            return Ok(self.helper_is(id));
+        };
+        if known.is_some_and(|k| k.1) {
+            return Err(format!("{name} is still at work: await agent({{name: \"{name}\"}}), or give this one another name"));
+        }
+        if mine().filter(|s| s.working()).count() >= MOST {
+            return Err(format!("{MOST} agents of yours are at work: wait for one of them first"));
+        }
+        let id = match known {
+            Some((id, _)) => id,
+            None => self.new_helper(from, name, args["model"].as_str())?,
+        };
+        self.helpers.0.insert(id, Instant::now());
+        self.auto_unarchive(id);
+        self.send_prompt(id, prompt.to_string(), vec![], vec![], None);
+        Ok(self.helper_is(id))
+    }
+
+    fn new_helper(&mut self, from: u64, name: &str, model: Option<&str>) -> Result<u64, String> {
+        let p = self.session(from).ok_or("calling session is gone")?;
+        let (agent, cwd, branch, mode) = (p.agent, p.cwd.clone(), p.branch_name.clone(), p.perm_mode.clone());
+        let model = model.map(str::to_string).or_else(|| p.model.clone());
+        let brief = format!(
+            "You are {name}. Another agent (\"{}\") started you to do one part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder: change only what you were asked to.",
+            p.display_title()
+        );
+        let id = self.insert_session(agent, cwd, Some(from), branch, Level::Off, &mode);
+        self.edit(id, SessionEdit::Assign(Assign { role: Some(HELPER), title: Some(name.to_string()), model, preamble: Some(brief), ..Assign::default() }));
+        self.save(id);
+        tracing::info!(sid = id, from, "a helper started");
+        Ok(id)
+    }
+
+    /// It works, or goes on by itself: when the plan of the account has room again, or after an error that is tried again.
+    fn helper_goes(&self, id: u64) -> bool {
+        let again = self.retries.get(&id).is_some_and(|r| r.due.is_some());
+        again || self.session(id).is_some_and(|s| s.working() || self.held_until(s).is_some())
+    }
+
+    fn helper_is(&self, id: u64) -> Value {
+        let Some(s) = self.session(id) else { return json!({"state": "gone"}) };
+        let info = self.session_info(s, None);
+        let asks = info.place.as_ref().is_some_and(|p| p.waiting);
+        let goes = self.helper_goes(id);
+        let mut is = json!({"session_id": s.key, "name": s.title, "state": match (goes, s.failed) {
+            (true, _) if asks => "asks the person",
+            (true, _) => "running",
+            (false, true) => "failed",
+            (false, false) => "done",
+        }});
+        if !goes {
+            let why = info.place.and_then(|p| p.failure);
+            is["said"] = why.or(info.last_message).unwrap_or_default().into();
+        }
+        is
+    }
+
+    /// The turn of `sid` ended. A helper has nothing to do until it is asked again, so its agent goes and gives its memory back; and who
+    /// started it is told, unless it waits for the answer.
+    pub(crate) fn helper_turn_done(&mut self, sid: u64) {
+        let Some(s) = self.session(sid).filter(|s| s.role == HELPER) else { return };
+        if self.helper_goes(sid) {
+            return;
+        }
+        let (parent, name, failed) = (s.parent, s.title.clone(), s.failed);
+        if let Some(s) = self.session_mut(sid) {
+            s.halt_agent();
+        }
+        self.save(sid);
+        let waited = self.helpers.0.remove(&sid).is_some_and(|at| at.elapsed() < WAITED);
+        if let Some(parent) = parent.filter(|_| !waited) {
+            let how = if failed { "failed" } else { "ended" };
+            self.task_note(parent, format!("[moe] {name}, the agent you started, {how}. Its answer: await agent({{name: \"{name}\"}})"), true);
+        }
+    }
+
+    /// Who started them was stopped: they stop too.
+    pub(crate) fn stop_helpers(&mut self, of: u64) {
+        let all: Vec<u64> = self.sessions.iter().filter(|s| s.role == HELPER && s.parent == Some(of) && s.working()).map(|s| s.id).collect();
+        for id in all {
+            // Its end is no news for who was stopped.
+            self.helpers.0.insert(id, Instant::now());
+            self.cancel_turn(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use moe_acp::AgentKind;
+
+    use super::*;
+
+    fn host() -> (Host, u64) {
+        let mut h = Host::new();
+        let boss = h.insert_session(AgentKind::Claude, "/work/demo".into(), None, None, Level::Off, "acceptEdits");
+        h.edit(boss, SessionEdit::Assign(Assign { role: Some("worker"), title: Some("O card".into()), model: Some("opus".into()), ..Assign::default() }));
+        (h, boss)
+    }
+
+    fn of(h: &Host, name: &str) -> u64 {
+        h.sessions.iter().find(|s| s.title == name).unwrap().id
+    }
+
+    #[test]
+    fn a_helper_has_the_name_the_folder_and_the_permissions_it_was_given() {
+        let (mut h, boss) = host();
+        assert!(h.helper(boss, &json!({"prompt": "x"})).unwrap_err().contains("name is required"));
+        assert!(h.helper(boss, &json!({"name": "Ada"})).unwrap_err().contains("no agent called Ada"));
+        h.helper(boss, &json!({"name": " Ada ", "prompt": "conte", "model": "sonnet"})).unwrap();
+        let ada = of(&h, "Ada");
+        let s = h.session(ada).unwrap();
+        assert_eq!((s.role.as_str(), s.parent, s.perm_mode.as_str(), s.model.as_deref()), (HELPER, Some(boss), "acceptEdits", Some("sonnet")));
+        assert_eq!(h.project_of(ada), h.project_of(boss));
+        h.helper(boss, &json!({"name": "Bia", "prompt": "leia"})).unwrap();
+        assert_eq!(h.session(of(&h, "Bia")).unwrap().model.as_deref(), Some("opus"), "the model of who started it");
+        // Nobody else has it.
+        let other = h.insert_session(AgentKind::Claude, "/work/demo".into(), None, None, Level::Off, "default");
+        assert!(h.helper(other, &json!({"name": "Ada"})).is_err());
+    }
+
+    #[test]
+    fn its_answer_is_its_last_message_and_its_agent_goes() {
+        let (mut h, boss) = host();
+        h.helper(boss, &json!({"name": "Ada", "prompt": "conte"})).unwrap();
+        let ada = of(&h, "Ada");
+        h.session_mut(ada).unwrap().running = true;
+        assert_eq!(h.helper(boss, &json!({"name": "Ada"})).unwrap()["state"], "running");
+        assert!(h.helper(boss, &json!({"name": "Ada", "prompt": "mais"})).unwrap_err().contains("still at work"));
+        let s = h.session_mut(ada).unwrap();
+        s.t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "São 3."}}}));
+        (s.running, s.connecting) = (false, false);
+        h.helper_turn_done(ada);
+        let is = h.helper(boss, &json!({"name": "Ada"})).unwrap();
+        assert_eq!((is["state"].as_str(), is["said"].as_str()), (Some("done"), Some("São 3.")));
+        let told = |h: &Host| h.session(boss).unwrap().queued.iter().any(|q| q.text.contains("Ada, the agent you started, ended"));
+        assert!(!told(&h), "it was waited for");
+        // Nobody waits for it any more: who started it is told.
+        h.session_mut(boss).unwrap().running = true;
+        h.helpers.0.clear();
+        h.helper_turn_done(ada);
+        assert!(told(&h));
+        // The same name goes on: it is the same session.
+        h.helper(boss, &json!({"name": "Ada", "prompt": "mais"})).unwrap();
+        assert_eq!(h.sessions.iter().filter(|s| s.role == HELPER).count(), 1);
+    }
+
+    #[test]
+    fn it_starts_nobody_and_there_is_an_end_to_how_many() {
+        let (mut h, boss) = host();
+        for n in 0..MOST {
+            h.helper(boss, &json!({"name": format!("A{n}"), "prompt": "x"})).unwrap();
+            let id = of(&h, &format!("A{n}"));
+            h.session_mut(id).unwrap().running = true;
+        }
+        assert!(h.helper(boss, &json!({"name": "mais um", "prompt": "x"})).unwrap_err().contains("wait for one"));
+        let may = |role: &str, tool: &str| crate::orchestra::cards::tool_allowed(role, tool, None, None).is_ok();
+        assert!(may("worker", "agent") && may("coordinator", "agent") && may(HELPER, "run_task") && may(HELPER, "symbols"));
+        for tool in ["agent", "start_session", "board_move", "board_add", "integrate", "adr"] {
+            assert!(!may(HELPER, tool), "{tool}");
+        }
+        assert!(!may("untrusted", "agent"));
+    }
+}
+

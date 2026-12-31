@@ -65,6 +65,9 @@ macro_rules! ph {
     };
 }
 
+/// The role of a session another one started to do a part of its work (card MOE-1510). It is in the lists, with its name.
+pub const HELPER: &str = "helper";
+
 /// A hidden helper session: a side chat, or a bot's helper (card #616, roles `bot` and `bot-board`). Lists, searches and batches skip them.
 /// The bot roles are also the MCP roles `check_role` limits, so they are stored on the session and survive a restart.
 pub fn is_side(role: &str) -> bool {

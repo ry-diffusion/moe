@@ -86,6 +86,10 @@ impl Host {
     /// The project a session works for: its card's, or its folder.
     pub fn project_of(&self, sid: u64) -> Option<PathBuf> {
         let s = self.session(sid)?;
+        // It may be in the worktree of who started it.
+        if let Some(of) = s.parent.filter(|_| s.role == moe_core::HELPER) {
+            return self.project_of(of);
+        }
         // The cards cache is rebuilt on every board change; the database is only asked for a card it lacks.
         let card = s.card_id.and_then(|id| self.cards_by_id.get(&id).cloned().or_else(|| crate::store::read("card", |db| db.card(id))));
         match card {
@@ -190,7 +194,11 @@ impl Host {
         moe_proto::SessionPlace {
             role: s.role.clone(),
             card: s.card_id,
-            project: s.card_id.and_then(|id| self.cards_by_id.get(&id)).map(|c| c.project.clone()),
+            project: match s.card_id {
+                Some(id) => self.cards_by_id.get(&id).map(|c| c.project.clone()),
+                None if s.role == moe_core::HELPER => self.project_of(s.id).map(|p| p.display().to_string()),
+                None => None,
+            },
             archived: s.archived,
             waiting,
             views,

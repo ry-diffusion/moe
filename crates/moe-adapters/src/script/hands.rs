@@ -77,6 +77,8 @@ enum Live {
     Command(Arc<Shell>),
     /// A run of `run_task`, from when it has an id until it ends, and whether this script started it. It goes on without the script.
     Task(Arc<Mutex<Option<String>>>, bool),
+    /// An agent this script waits for, by its name, until it answers.
+    Agent(Arc<Mutex<Option<String>>>),
 }
 
 /// The way back to the script: `(id, json)`. As long as somebody holds one, something may still come.
@@ -146,10 +148,16 @@ impl Hands {
         self.world.names()
     }
 
-    /// The runs it waits for, which go on without it.
+    /// What it waits for and goes on without it, as a script waits for it again.
     pub fn going(&self) -> Vec<String> {
         let live = self.live.borrow();
-        live.values().filter_map(|l| if let Live::Task(run, _) = l { run.lock().unwrap_or_else(PoisonError::into_inner).clone() } else { None }).collect()
+        let name = |of: &Mutex<Option<String>>| of.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|n| json!(n));
+        let again = |l: &Live| match l {
+            Live::Task(run, _) => name(run).map(|id| format!("moe.task({id})")),
+            Live::Agent(who) => name(who).map(|n| format!("agent({{name: {n}}})")),
+            Live::Command(_) => None,
+        };
+        live.values().filter_map(again).collect()
     }
 
     /// `__now`: the answer, as the script reads it.
@@ -523,7 +531,7 @@ impl Hands {
                     let _ = thread(move || drop(world.tool("moe", "run_task", &json!({"action": "cancel", "id": run}))));
                 }
             }
-            Some(Live::Task(_, false)) | None => {}
+            Some(Live::Task(_, false) | Live::Agent(_)) | None => {}
         }
     }
 
@@ -629,6 +637,35 @@ impl Hands {
                     if let Ok(log) = log {
                         tail(Path::new(&log), task, &came, &stop, &run);
                     }
+                })?;
+            }
+            // Another agent of Moe does a part and answers: it is asked for until it has.
+            "agent" => {
+                let mut args = a[0].clone();
+                let who = args["name"].as_str().map(str::to_string);
+                let step = self.step("Agent", &json!({"description": who, "prompt": args["prompt"]}));
+                self.may(&step, "mcp__moe__agent", &args, What::Tool).inspect_err(|e| self.ended(&step, &Err(e.clone())))?;
+                let (waits, world, stop) = (Arc::new(Mutex::new(who)), self.world.clone(), self.stop.clone());
+                self.live.borrow_mut().insert(id, Live::Agent(waits.clone()));
+                thread(move || {
+                    let said = loop {
+                        let is = world.tool("moe", "agent", &args).and_then(|(t, _)| serde_json::from_str::<Value>(&t).map_err(|_| t));
+                        let is = match is {
+                            Ok(is) => is,
+                            Err(e) => break Err(e),
+                        };
+                        match text(&is["state"]) {
+                            "done" => break Ok(text(&is["said"]).to_string()),
+                            "running" | "asks the person" if !stop.load(Ordering::Relaxed) => {
+                                args = json!({"name": args["name"]});
+                                std::thread::sleep(Duration::from_secs(1));
+                            }
+                            how => break Err(format!("{}: {how}. {}", text(&args["name"]), text(&is["said"]))),
+                        }
+                    };
+                    *waits.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    ended(&world, &step, &said);
+                    answer(said.map(Value::String));
                 })?;
             }
             _ => return Err(format!("no function {name}")),

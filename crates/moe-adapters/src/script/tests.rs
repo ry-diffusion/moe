@@ -476,9 +476,13 @@ while read -r line; do
   id=$(printf %s "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
     *'"initialize"'*) r='{"instructions":"Fala do servidor."}' ;;
-    *'"tools/list"'*) r='{"tools":[{"name":"lista","description":"Lista tudo","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}}},{"name":"falha"},{"name":"run_task"},{"name":"symbols"}]}' ;;
+    *'"tools/list"'*) r='{"tools":[{"name":"lista","description":"Lista tudo","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}}},{"name":"falha"},{"name":"run_task"},{"name":"symbols"},{"name":"agent"}]}' ;;
     *cancel*) echo x > "$1/cancelado"; r='{"content":[{"type":"text","text":"ok"}]}' ;;
     *'"id":"build"'*|*'"id":"abc"'*) r='{"content":[{"type":"text","text":"run_task abc `build` accepted before: running.\nlog: '"$log"'"}]}' ;;
+    *'"prompt"'*'"agent"'*) r='{"content":[{"type":"text","text":"{\"state\":\"running\"}"}]}' ;;
+    *Quebra*'"agent"'*) r='{"content":[{"type":"text","text":"{\"state\":\"failed\",\"said\":\"sem rede\"}"}]}' ;;
+    *Demora*'"agent"'*) r='{"content":[{"type":"text","text":"{\"state\":\"running\"}"}]}' ;;
+    *'"agent"'*) r='{"content":[{"type":"text","text":"{\"state\":\"done\",\"said\":\"achei 3\"}"}]}' ;;
     *'"symbols"'*) r='{"content":[{"type":"text","text":"{\"symbols\":[{\"name\":\"soma\",\"kind\":\"function\",\"at\":\"src/a.rs:2\",\"users\":1,\"used_by\":[{\"name\":\"main\",\"at\":\"src/b.rs:9\"}]}]}"}]}' ;;
     *'"falha"'*) r='{"content":[{"type":"text","text":"deu errado"}],"isError":true}' ;;
     *'"run_task"'*) echo "$line" >> "$1/pedidos"; run=$((run+1)); printf '$ x\n# cwd: y\n# run_task abc `build` (z%s)\num\n' $run > "$log"; (sleep 0.5; grep -q "(z$run)" "$log" && printf 'dois\n\n# exit 2\n' >> "$log") & r='{"content":[{"type":"text","text":"run_task abc `build` accepted\nlog: '"$log"'"}]}' ;;
@@ -517,6 +521,12 @@ fn the_tools_of_moe_are_functions_and_a_task_is_followed_to_its_end() {
     // A symbol is a search, and the person reads where it is.
     assert_eq!(t.says("const [s] = await symbols('soma', {uses: true}); s.at + ' ' + s.used_by[0].name"), "src/a.rs:2 main");
     assert_eq!(t.steps().last().unwrap().0, "Grep soma");
+    // Another agent does a part: it is asked for until it answers, and one that goes on after the script is said by its name.
+    assert_eq!(t.says("await agent({name: 'Lê os docs', prompt: 'conte'})"), "achei 3");
+    assert_eq!(t.steps().last().unwrap(), &("Agent: Lê os docs".to_string(), "completed".to_string(), 0));
+    assert!(t.fails("await agent('Quebra', 'conte')").contains("Quebra: failed. sem rede"));
+    let late = run(&t.world, "e", "await agent('Demora', 'conte')", false, &Arc::default(), Duration::from_millis(250));
+    assert!(!late.failed && late.text.contains("goes on: await agent({name: \"Demora\"})"), "{}", late.text);
     // Another script waits for the run, by its task's name, and a script whose time ends says that it goes on.
     assert_eq!(t.says("await moe.run_task({name: 'build'}); const r = await moe.task('build').nothrow(); [r.exitCode, r.output]"), r#"[2,"um\ndois\n"]"#);
     let late = run(&t.world, "d", "await moe.run('build')", false, &Arc::default(), Duration::from_millis(250));
