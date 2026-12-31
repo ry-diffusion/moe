@@ -106,7 +106,11 @@ pub(crate) fn who(s: &State) -> Vec<Who> {
         }
         all.push(Who {
             id: t.session_id.clone(),
-            name: person.unwrap_or_else(|| t.title.clone()),
+            // A helper is called "Davi · Reads the ADRs".
+            name: person.unwrap_or_else(|| {
+                let who = t.title.split_once(" · ").filter(|_| crate::tree::helper(t));
+                who.map_or(t.title.as_str(), |w| w.0).to_string()
+            }),
             n: u8::try_from(n).unwrap_or_default(),
             at: at.clone(),
         });

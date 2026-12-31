@@ -73,7 +73,11 @@ Looked at and left out:
 
 Each one is of use without the next.
 
-Of the first one, these are there since v307: the page in the place of the two, the copies by who works in them, the tree with what changed, the tabs, the marks beside the lines, the conversation at the right and the line at the bottom. These are not yet, and come with the second one: a file as what changed (side by side), folds, the search inside of a file, and the page following a file while an agent writes it. Until then it is read again when it is opened, and when its tab is picked.
+Of the first one, these are there since v307: the page in the place of the two, the copies by who works in them, the tree with what changed, the tabs, the marks beside the lines, the conversation at the right and the line at the bottom. 
+
+Of the second one, since v308: who is at work over the file, their lines in their colour, the dots in the tree, Follow, and a file that is read again when an agent wrote it. What is known of a place comes from the steps: Claude's own `Edit` and Codex's own tools say the file and not the lines (those of a script say both), and only the copies Moe made for the cards are told from the project.
+
+Not yet: an agent in a copy of its own seen in the project's file, a question that takes the selected lines along, who is kept for what they know, a file as what changed (side by side), folds, and the search inside of a file.
 
 ## How anybody checks it
 

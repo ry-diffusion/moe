@@ -31,13 +31,21 @@ struct Called {
     from: u64,
 }
 
+/// The person's name of a helper, and its task: "Davi · Reads the ADRs". One from before the names were drawn is called by its task.
+fn parts(title: &str) -> (&str, &str) {
+    title.split_once(" · ").unwrap_or((title, title))
+}
+
+
 impl Host {
     /// The tool `agent`. With a `prompt` the helper of this name starts, or goes on with what it did before; without one, how it is.
     pub fn helper(&mut self, from: u64, args: &Value) -> Result<Value, String> {
         let name = args["name"].as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= NAME_MAX);
         let name = name.ok_or("name is required: a short one that says what it does, for the person to know it by")?;
         let mine = || self.sessions.iter().filter(|s| s.role == HELPER && s.parent == Some(from));
-        let known = mine().find(|s| s.title == name).map(|s| (s.id, s.working()));
+        // Who started it calls it by its task, as it was given, or by its name.
+        let known = mine().find(|s| parts(&s.title).1 == name).or_else(|| mine().find(|s| parts(&s.title).0.eq_ignore_ascii_case(name)));
+        let known = known.map(|s| (s.id, s.working()));
         let Some(prompt) = args["prompt"].as_str().map(str::trim).filter(|p| !p.is_empty()) else {
             let (id, _) = known.ok_or_else(|| format!("you have no agent called {name}: give it a prompt"))?;
             self.helpers.0.insert(id, Instant::now());
@@ -59,16 +67,18 @@ impl Host {
         Ok(self.helper_is(id))
     }
 
-    fn new_helper(&mut self, from: u64, name: &str, model: Option<&str>) -> Result<u64, String> {
+    fn new_helper(&mut self, from: u64, task: &str, model: Option<&str>) -> Result<u64, String> {
+        let taken: Vec<String> = self.project_of(from).map_or_default(|p| self.named_agents(&p)).into_iter().map(|n| n.0).chain([task.to_string()]).collect();
+        let name = moe_core::persona::draw(&taken).ok_or("every name is taken: archive some of the agents of this project")?;
         let p = self.session(from).ok_or("calling session is gone")?;
         let (agent, cwd, branch, mode) = (p.agent, p.cwd.clone(), p.branch_name.clone(), p.perm_mode.clone());
         let model = model.map(str::to_string).or_else(|| p.model.clone());
         let brief = format!(
-            "You are {name}. Another agent (\"{}\") started you to do one part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder: change only what you were asked to. Another agent of this project is asked by its name, with send_message to \"@Name\".",
+            "You are {name}, and what you do is called \"{task}\". Another agent (\"{}\") started you to do this part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder: change only what you were asked to. Another agent of this project is asked by its name, with send_message to \"@Name\".",
             p.display_title()
         );
         let id = self.insert_session(agent, cwd, Some(from), branch, Level::Off, &mode);
-        self.edit(id, SessionEdit::Assign(Assign { role: Some(HELPER), title: Some(name.to_string()), model, preamble: Some(brief), ..Assign::default() }));
+        self.edit(id, SessionEdit::Assign(Assign { role: Some(HELPER), title: Some(format!("{name} · {task}")), model, preamble: Some(brief), ..Assign::default() }));
         self.save(id);
         tracing::info!(sid = id, from, "a helper started");
         Ok(id)
@@ -85,7 +95,8 @@ impl Host {
         let info = self.session_info(s, None);
         let asks = info.place.as_ref().is_some_and(|p| p.waiting);
         let goes = self.helper_goes(id);
-        let mut is = json!({"session_id": s.key, "name": s.title, "state": match (goes, s.failed) {
+        let (name, task) = parts(&s.title);
+        let mut is = json!({"session_id": s.key, "name": name, "task": task, "state": match (goes, s.failed) {
             (true, _) if asks => "asks the person",
             (true, _) => "running",
             (false, true) => "failed",
@@ -108,7 +119,8 @@ impl Host {
         if self.helper_goes(sid) {
             return;
         }
-        let (parent, name, failed) = (s.parent, s.title.clone(), s.failed);
+        let (name, task) = parts(&s.title);
+        let (parent, name, task, failed) = (s.parent, name.to_string(), task.to_string(), s.failed);
         if let Some(s) = self.session_mut(sid) {
             s.halt_agent();
         }
@@ -116,14 +128,14 @@ impl Host {
         let waited = self.helpers.0.remove(&sid).is_some_and(|at| at.elapsed() < WAITED);
         if let Some(parent) = parent.filter(|_| !waited) {
             let how = if failed { "failed" } else { "ended" };
-            self.task_note(parent, format!("[moe] {name}, the agent you started, {how}. Its answer: await agent({{name: \"{name}\"}})"), true);
+            self.task_note(parent, format!("[moe] {name} ({task}), the agent you started, {how}. Its answer: await agent({{name: \"{task}\"}})"), true);
         }
     }
 
     /// The name an agent is called by: a helper's own, or the one of who works on a card.
     pub(crate) fn name_of(&self, s: &crate::session::Session) -> Option<String> {
         match s.card_id {
-            _ if s.role == HELPER => Some(s.title.clone()),
+            _ if s.role == HELPER => Some(parts(&s.title).0.to_string()),
             Some(card) if s.role == "worker" => self.personas_by_card.get(&card).map(|p| p.name.clone()),
             _ => None,
         }
@@ -221,59 +233,61 @@ mod tests {
     }
 
     fn of(h: &Host, name: &str) -> u64 {
-        h.sessions.iter().find(|s| s.title == name).unwrap().id
+        h.sessions.iter().find(|s| parts(&s.title).1 == name).unwrap().id
     }
 
     #[test]
     fn a_helper_has_the_name_the_folder_and_the_permissions_it_was_given() {
         let (mut h, boss) = host();
         assert!(h.helper(boss, &json!({"prompt": "x"})).unwrap_err().contains("name is required"));
-        assert!(h.helper(boss, &json!({"name": "Ada"})).unwrap_err().contains("no agent called Ada"));
-        h.helper(boss, &json!({"name": " Ada ", "prompt": "conte", "model": "sonnet"})).unwrap();
-        let ada = of(&h, "Ada");
+        assert!(h.helper(boss, &json!({"name": "Conta"})).unwrap_err().contains("no agent called Conta"));
+        h.helper(boss, &json!({"name": " Conta ", "prompt": "conte", "model": "sonnet"})).unwrap();
+        let ada = of(&h, "Conta");
         let s = h.session(ada).unwrap();
         assert_eq!((s.role.as_str(), s.parent, s.perm_mode.as_str(), s.model.as_deref()), (HELPER, Some(boss), "acceptEdits", Some("sonnet")));
         assert_eq!(h.project_of(ada), h.project_of(boss));
-        h.helper(boss, &json!({"name": "Bia", "prompt": "leia"})).unwrap();
-        assert_eq!(h.session(of(&h, "Bia")).unwrap().model.as_deref(), Some("opus"), "the model of who started it");
+        h.helper(boss, &json!({"name": "Leia", "prompt": "leia"})).unwrap();
+        assert_eq!(h.session(of(&h, "Leia")).unwrap().model.as_deref(), Some("opus"), "the model of who started it");
         // Nobody else has it.
         let other = h.insert_session(AgentKind::Claude, "/work/demo".into(), None, None, Level::Off, "default");
-        assert!(h.helper(other, &json!({"name": "Ada"})).is_err());
+        assert!(h.helper(other, &json!({"name": "Conta"})).is_err());
     }
 
     #[test]
     fn its_answer_is_its_last_message_and_its_agent_goes() {
         let (mut h, boss) = host();
-        h.helper(boss, &json!({"name": "Ada", "prompt": "conte"})).unwrap();
-        let ada = of(&h, "Ada");
+        h.helper(boss, &json!({"name": "Conta", "prompt": "conte"})).unwrap();
+        let ada = of(&h, "Conta");
         h.session_mut(ada).unwrap().running = true;
-        assert_eq!(h.helper(boss, &json!({"name": "Ada"})).unwrap()["state"], "running");
-        assert!(h.helper(boss, &json!({"name": "Ada", "prompt": "mais"})).unwrap_err().contains("still at work"));
+        assert_eq!(h.helper(boss, &json!({"name": "Conta"})).unwrap()["state"], "running");
+        assert!(h.helper(boss, &json!({"name": "Conta", "prompt": "mais"})).unwrap_err().contains("still at work"));
         let s = h.session_mut(ada).unwrap();
         s.t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "São 3."}}}));
         (s.running, s.connecting) = (false, false);
         h.helper_turn_done(ada);
-        let is = h.helper(boss, &json!({"name": "Ada"})).unwrap();
+        let is = h.helper(boss, &json!({"name": "Conta"})).unwrap();
         assert_eq!((is["state"].as_str(), is["said"].as_str()), (Some("done"), Some("São 3.")));
-        let told = |h: &Host| h.session(boss).unwrap().queued.iter().any(|q| q.text.contains("Ada, the agent you started, ended"));
+        let told = |h: &Host| h.session(boss).unwrap().queued.iter().any(|q| q.text.contains("(Conta), the agent you started, ended"));
         assert!(!told(&h), "it was waited for");
         // The person calls it from another conversation, and has the answer there.
         let chat = h.insert_session(AgentKind::Claude, "/work/demo".into(), None, None, Level::Off, "default");
         h.session_mut(chat).unwrap().transcript_loaded = true;
-        assert!(h.call_agent(chat, "@Bia, oi").is_none() && h.call_agent(chat, "olhe a @Ada").is_none() && h.call_agent(chat, "@Ada").is_none());
-        assert_eq!(h.call_agent(chat, "@ada, onde você está?").unwrap().unwrap().text, "asked @Ada");
+        let name = h.name_of(h.session(ada).unwrap()).unwrap();
+        assert_eq!(h.session(ada).unwrap().title, format!("{name} · Conta"));
+        assert!(h.call_agent(chat, "@Ninguem, oi").is_none() && h.call_agent(chat, &format!("olhe a @{name}")).is_none() && h.call_agent(chat, &format!("@{name}")).is_none());
+        assert_eq!(h.call_agent(chat, &format!("@{}, onde você está?", name.to_lowercase())).unwrap().unwrap().text, format!("asked @{name}"));
         assert!(h.session(ada).unwrap().t.items.iter().any(|i| matches!(i, Item::User { text, system: None, .. } if text == "onde você está?")) || h.session(ada).unwrap().queued.iter().any(|q| q.text == "onde você está?"));
         let s = h.session_mut(ada).unwrap();
         s.t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Em src."}}}));
         (s.running, s.connecting) = (false, false);
         h.helper_turn_done(ada);
-        let back = |h: &Host| h.session(chat).unwrap().t.items.iter().filter(|i| matches!(i, Item::BotReply { name, .. } if name == "Ada")).count();
+        let back = |h: &Host| h.session(chat).unwrap().t.items.iter().filter(|i| matches!(i, Item::BotReply { name: n, .. } if *n == name)).count();
         assert_eq!(back(&h), 1);
         h.helper_turn_done(ada);
         assert_eq!(back(&h), 1, "once");
         // An agent of the same project calls it by its name, and one of another does not.
-        assert_eq!(h.agent_called(Path::new("/work/demo"), "ADA"), Some(Ok(ada)));
-        assert_eq!(h.agent_called(Path::new("/work/other"), "Ada"), None);
+        assert_eq!(h.agent_called(Path::new("/work/demo"), &name.to_uppercase()), Some(Ok(ada)));
+        assert_eq!(h.agent_called(Path::new("/work/other"), &name), None);
         // Nobody waits for it any more: who started it is told.
         h.session_mut(boss).unwrap().queued.clear();
         h.session_mut(boss).unwrap().running = true;
@@ -281,7 +295,7 @@ mod tests {
         h.helper_turn_done(ada);
         assert!(told(&h));
         // The same name goes on: it is the same session.
-        h.helper(boss, &json!({"name": "Ada", "prompt": "mais"})).unwrap();
+        h.helper(boss, &json!({"name": "Conta", "prompt": "mais"})).unwrap();
         assert_eq!(h.sessions.iter().filter(|s| s.role == HELPER).count(), 1);
     }
 

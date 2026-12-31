@@ -2,7 +2,7 @@
 
 Card MOE-1510. In the code: `moe_host::helper` (`helper`, `helper_is`, `helper_turn_done`, `stop_helpers`), the role `moe_core::HELPER`, and in a script `agent({name, prompt})`.
 
-It is a session as any other, with a name and no card. Who started it is its parent, and only that one has it by its name.
+It is a session as any other, with no card. The parent, who started it, says its task ("Reads the ADRs"), and Moe draws a person's name nobody else in the project has: it is "Davi · Reads the ADRs". The parent asks for it by the task or by the name, and everybody else by the name.
 
 | State | Event | Goes to | Condition | What else happens |
 |---|---|---|---|---|
@@ -17,7 +17,7 @@ It is a session as any other, with a name and no card. Who started it is its par
 
 ## Called by its name
 
-Card MOE-1516. A helper has the name it was given, and the worker of a card the name of who works on it. In one project:
+Card MOE-1516. A helper has the name that was drawn for it, and the worker of a card the name of who works on it. In one project:
 
 | State | Event | Goes to | Condition | What else happens |
 |---|---|---|---|---|

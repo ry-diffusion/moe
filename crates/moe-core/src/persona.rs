@@ -19,14 +19,27 @@ pub const LESSON_CAP: usize = 140;
 /// Areas remembered per persona; the rarest drop first.
 pub const MAX_AREAS: usize = 40;
 
-/// Generic, non-identifying personas seeded for a project (the repo is public): name, character line.
-pub const SEEDS: [(&str, &str); 5] = [
-    ("Wren", "Quick and curious. Reads the surrounding code before touching it and keeps changes small."),
-    ("Moss", "Patient and thorough. Writes the test first and double-checks edge cases before moving on."),
-    ("Juno", "Direct and tidy. Prefers the simplest design that works and removes what it replaces."),
-    ("Sage", "Calm and pragmatic. Asks what could break first, then picks the smallest safe step."),
-    ("Pip", "Careful and methodical. Traces every caller of a change and writes down why a decision was taken."),
+/// How somebody new works, one after the other.
+pub const CHARACTERS: [&str; 5] = [
+    "Quick and curious. Reads the surrounding code before touching it and keeps changes small.",
+    "Patient and thorough. Writes the test first and double-checks edge cases before moving on.",
+    "Direct and tidy. Prefers the simplest design that works and removes what it replaces.",
+    "Calm and pragmatic. Asks what could break first, then picks the smallest safe step.",
+    "Careful and methodical. Traces every caller of a change and writes down why a decision was taken.",
 ];
+
+/// The first names agents are given (MOE-1522).
+const NAMES: &str = include_str!("names.txt");
+
+/// One of them by chance, that nobody in `taken` has. `None`: there is none left.
+pub fn draw(taken: &[String]) -> Option<&'static str> {
+    use std::hash::{BuildHasher, RandomState};
+    let has = |name: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(name));
+    let free: Vec<_> = NAMES.split_whitespace().filter(|n| !has(n)).collect();
+    // Each of these is made with other keys: chance enough for a name.
+    let n = RandomState::new().hash_one(free.len());
+    free.get(usize::try_from(n % free.len().max(1) as u64).ok()?).copied()
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Persona {
@@ -305,11 +318,17 @@ mod tests {
     }
 
     #[test]
-    fn seeds_are_generic_and_distinct() {
-        let mut names: Vec<&str> = SEEDS.iter().map(|s| s.0).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), SEEDS.len());
-        assert!(SEEDS.iter().all(|(n, c)| n.len() <= 8 && c.len() <= 120));
+    fn a_name_is_drawn_and_nobody_else_has_it() {
+        let all: Vec<&str> = NAMES.split_whitespace().collect();
+        let plain = |n: &&str| (2..=9).contains(&n.len()) && n.chars().all(|c| c.is_ascii_alphabetic()) && n.starts_with(char::is_uppercase);
+        assert!(all.len() >= 360 && all.iter().all(plain), "they are written after an @");
+        let mut taken: Vec<String> = Vec::new();
+        while let Some(name) = draw(&taken) {
+            assert!(!taken.iter().any(|t| t.eq_ignore_ascii_case(name)), "{name} twice");
+            taken.push(name.to_lowercase());
+        }
+        assert_eq!(taken.len(), all.len());
+        assert!((0..50).any(|_| draw(&[]) != draw(&[])), "by chance");
+        assert!(CHARACTERS.iter().all(|c| c.len() <= 120));
     }
 }

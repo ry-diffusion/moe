@@ -916,8 +916,8 @@ mod tests {
     #[test]
     fn a_step_says_the_whole_path_of_its_files() {
         let tr = Translate { cwd: "/work".into(), ..translate() };
-        assert_eq!(tr.locations(&json!({"cwd": "/work/sub", "commandActions": [{"type": "read", "path": "a.rs"}]}), "commandActions"), json!([{"path": "/work/sub/a.rs"}]));
-        assert_eq!(tr.locations(&json!({"changes": [{"path": "/work/b.rs"}, {"path": "c.rs"}, {}]}), "changes"), json!([{"path": "/work/b.rs"}, {"path": "/work/c.rs"}]));
+        assert_eq!(tr.locations(&json!({"cwd": "/work/sub", "commandActions": [{"type": "read", "path": "a.rs"}]}), "commandActions"), json!([{"path": Path::new("/work/sub").join("a.rs")}]));
+        assert_eq!(tr.locations(&json!({"changes": [{"path": "/work/b.rs"}, {"path": "c.rs"}, {}]}), "changes"), json!([{"path": "/work/b.rs"}, {"path": Path::new("/work").join("c.rs")}]));
     }
 
     #[test]

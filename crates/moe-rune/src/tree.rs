@@ -333,7 +333,7 @@ fn worker(s: &SessionInfo) -> bool {
 }
 
 /// An agent another one started for a part of its work.
-fn helper(s: &SessionInfo) -> bool {
+pub fn helper(s: &SessionInfo) -> bool {
     let place = s.place.as_ref();
     place.is_some_and(|p| p.role == moe_core::HELPER)
 }

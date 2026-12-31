@@ -42,15 +42,20 @@ pub fn views_by_card(db: &moe_db::Db) -> Result<HashMap<i64, PersonaView>, moe_d
         .collect())
 }
 
-/// Seeds the project's personas on first use, then gives the card its persona (the one it already holds,
-/// else the best match for the paths its spec names). `None` when every persona is busy: the worker then
-/// runs without one, as before.
+/// Gives the card its persona: the one it already holds, else the best match for the paths its spec names, else somebody new, with a name
+/// drawn by chance. `None` when no name is left: the worker then runs without one.
 /// The assignment itself, for a caller that runs it on moe-io (`store::call`) instead of the UI thread.
 pub fn assign_in(db: &mut moe_db::Db, card: &Card) -> moe_db::Result<Option<Persona>> {
     {
-        db.seed_personas(&card.project, &persona::SEEDS)?;
-        let all: Vec<Persona> = db.personas(Some(&card.project))?.iter().map(from_row).collect();
+        let here = |db: &moe_db::Db| Ok::<_, moe_db::DbError>(db.personas(Some(&card.project))?.iter().map(from_row).collect::<Vec<Persona>>());
         let areas = persona::areas_in(&format!("{}\n{}", card.title, card.spec));
+        let mut all = here(db)?;
+        if persona::assign(&all, card.id, &areas).is_none() {
+            let taken: Vec<String> = all.iter().map(|p| p.name.clone()).collect();
+            let Some(name) = persona::draw(&taken) else { return Ok(None) };
+            db.seed_personas(&card.project, &[(name, persona::CHARACTERS[all.len() % persona::CHARACTERS.len()])])?;
+            all = here(db)?;
+        }
         let Some(id) = persona::assign(&all, card.id, &areas) else { return Ok(None) };
         if !db.claim_persona(id, card.id)? {
             return Ok(None);

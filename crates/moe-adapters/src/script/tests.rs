@@ -185,7 +185,7 @@ fn a_refused_step_does_nothing_and_the_script_hears_it() {
     assert!(t.text() == before && !t.dir.join("src/novo").exists());
     let asked = t.asked.lock().unwrap();
     assert_eq!((asked[0]["_meta"]["moe"]["tool"].as_str(), asked[1]["_meta"]["moe"]["tool"].as_str()), (Some("Edit"), Some("Bash")));
-    assert_eq!(asked[0]["rawInput"]["file_path"].as_str(), t.world.cwd.join("src/a.rs").to_str(), "what the rules of permission look at");
+    assert_eq!(asked[0]["rawInput"]["file_path"].as_str(), t.world.cwd.join("src").join("a.rs").to_str(), "what the rules of permission look at");
 }
 
 #[test]

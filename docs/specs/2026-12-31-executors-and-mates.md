@@ -1,6 +1,6 @@
 # Executors and Mates: who works, by name, and what each may do
 
-Cards: none yet. It builds on MOE-1510 (an agent another one started), MOE-1516 (called by its name) and MOE-1506 (where each one is). It changes parts of [ADR 0218](../adr/0218-what-an-agent-hands-to-another-is-a-session-of-moe-with-a-na.md) and [ADR 0046](../adr/0046-workers-get-per-project-personas-that-moe-owns-grows-from-bo.md), so it needs one of its own.
+Cards: MOE-1522. It builds on MOE-1510 (an agent another one started), MOE-1516 (called by its name) and MOE-1506 (where each one is). It changes parts of [ADR 0218](../adr/0218-what-an-agent-hands-to-another-is-a-session-of-moe-with-a-na.md) and [ADR 0046](../adr/0046-workers-get-per-project-personas-that-moe-owns-grows-from-bo.md), so it needs one of its own.
 
 Status: proposed on 2026-12-31.
 
@@ -130,7 +130,7 @@ Tried by hand on macOS 27.3 on 2026-12-31, with one open folder in a closed one:
 
 ## The order
 
-1. The names, for both, and the end of a Mate. Of use alone: "@Davi" for everyone.
+1. The names, for both, and the end of a Mate. Of use alone: "@Davi" for everyone. The names are there since v308 (428 of them, in `moe-core/src/names.txt`; a Mate has it in its title, so nothing new is saved). The end of a Mate is not.
 2. The live line.
 3. The contract in `edit` and `write`, where it is shown, and the check before `validating`.
 4. The shell, the terminal and the tasks. Until this one lands, the line of the shell says "only told".
