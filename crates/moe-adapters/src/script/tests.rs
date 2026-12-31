@@ -365,7 +365,8 @@ fn a_stop_ends_the_commands_before_it_returns() {
 #[test]
 fn a_script_that_waits_for_long_does_not_hold_who_the_person_talks_to() {
     let t = trial("bypassPermissions", "allow");
-    t.world.talks.set(Duration::from_millis(200)).unwrap();
+    // Long enough for a short script on a slow computer.
+    t.world.talks.set(Duration::from_secs(1)).unwrap();
     let s = scripts(&t);
     let (tx, rx) = std::sync::mpsc::channel();
     let call = |id: u32, code: &str| {
@@ -374,7 +375,7 @@ fn a_script_that_waits_for_long_does_not_hold_who_the_person_talks_to() {
         rx.recv_timeout(Duration::from_secs(20)).unwrap()
     };
     assert_eq!(call(1, "'já'"), "já", "a short one answers as always");
-    let left = call(2, "await sleep(1200); 'pronto'");
+    let left = call(2, "await sleep(4000); 'pronto'");
     assert!(left.contains("goes on by itself as number 1") && left.contains("comes to you as a message"), "{left}");
     assert!(call(3, "await result(1)").contains("still runs"), "nobody waits for it");
     let told = || t.told.lock().unwrap().iter().filter_map(|u| u["_meta"]["moe"]["script"].as_object().cloned()).collect::<Vec<_>>();
