@@ -448,6 +448,7 @@ fn the_level_of_detail_opens_thoughts_and_then_steps() {
     for (id, view, open) in [
         ("detail-thinking", TranscriptView::Thinking, (true, false)),
         ("detail-verbose", TranscriptView::Verbose, (true, true)),
+        ("detail-scripts", TranscriptView::Scripts, (false, false)),
         ("detail-normal", TranscriptView::Normal, (false, false)),
     ] {
         w.act(id);

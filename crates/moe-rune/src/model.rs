@@ -1759,7 +1759,7 @@ impl Model {
         };
         let mark = Mark::Item(c.end() - 1);
         // In the other views it stays open whether it is being written or not, so the mark says the same before and after.
-        if !open || !self.running() || self.view != TranscriptView::Normal {
+        if !open || !self.running() || self.view.thought_is_open(false, false) {
             return;
         }
         let marks = self.marks.entry(key.to_string()).or_default();
@@ -1935,9 +1935,12 @@ impl Model {
                 code.is_some_and(|c| c.load.finish(attempt, found))
             }
             Read::Conversation(key) => {
-                let page = answer
-                    .and_then(decode::<TranscriptPage>)
-                    .map(Conversation::of_page);
+                let scripts = self.view == TranscriptView::Scripts;
+                let page = answer.and_then(decode::<TranscriptPage>).map(|page| {
+                    let mut c = Conversation::of_page(page);
+                    c.show_scripts(scripts);
+                    c
+                });
                 let taken = self.conversations.get_mut(key).is_some_and(|f| {
                     let waits = f.load.waiting_for() == Some(attempt);
                     let page = page.map(|new| match f.load.shown_mut().filter(|_| waits) {
@@ -3350,6 +3353,13 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         }
         Event::View(view) => {
             m.view = view;
+            for c in m
+                .conversations
+                .values_mut()
+                .filter_map(|f| f.load.shown_mut())
+            {
+                c.show_scripts(view == TranscriptView::Scripts);
+            }
             Effects::one(Effect::Redraw)
         }
         Event::Did(what) => {

@@ -266,6 +266,7 @@ fn changed(path: &str, old: Option<&str>, new: &str) -> Diff {
         path: format!("/exemplo/proj-a/{path}"),
         old: old.map(Into::into),
         new: new.into(),
+        at: old.map(|_| (98, 98)),
     }
 }
 
@@ -273,7 +274,11 @@ fn changed(path: &str, old: Option<&str>, new: &str) -> Diff {
 fn edit() -> Tool {
     Tool {
         diffs: vec![
-            changed("src/loja.rs", Some("a\nb\n"), "a\nc\nd\n"),
+            changed(
+                "src/loja.rs",
+                Some("fn total() -> u32 {\n    let frete = 7;\n    soma() + frete\n}\n"),
+                "fn total() -> u32 {\n    let frete = frete();\n    let taxa = 2;\n    soma() + frete\n}\n",
+            ),
             changed("src/novo.rs", None, "fn novo() {}\n"),
         ],
         ..tool(

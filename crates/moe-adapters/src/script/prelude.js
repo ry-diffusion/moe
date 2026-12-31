@@ -28,19 +28,31 @@
     get stdout() { return this.output }
     toString() { return this.output }
   }
-  const text = x => typeof x === 'string' ? x : x instanceof Result ? (x.exitCode ? `exit ${x.exitCode}\n` : '') + x.output : JSON.stringify(x) ?? String(x)
+  const text = x => {
+    if (typeof x === 'string') return x
+    if (x instanceof Result) return (x.exitCode ? `exit ${x.exitCode}\n` : '') + x.output
+    if (typeof x?.then === 'function') throw new Error('this is still to come: put await before it')
+    return JSON.stringify(x) ?? String(x)
+  }
   const print = (...all) => { say('print', all.map(text).join(' ')) }
 
   // A path pattern: * and ? stay in one folder, ** crosses them, {a,b} is either.
   const pattern = g => new RegExp('^' + g.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\{([^}]*)\}/g, (_, a) => '(' + a.split(',').join('|') + ')').replace(/\*\*\/?|\*|\?/g, m => m === '*' ? '[^/]*' : m === '?' ? '[^/]' : m.endsWith('/') ? '(.*/)?' : '.*') + '$')
+  const named = (g, list) => { const re = pattern(g); return list.filter(f => f === g || f.startsWith(g + '/') || re.test(f)) }
+  // The project's files, as git knows them. Another folder, or one that git ignores, is looked in when a pattern names it.
   const files = globs => {
     const all = say('files')
     if (globs == null || globs === '.') return all
-    const some = [globs].flat().map(g => String(g).replace(/^\.\//, '').replace(/\/$/, ''))
-    const away = some.find(g => /^(\/|~|\.\.(\/|$))/.test(g))
-    if (away) throw new Error(`${away}: glob and grep only look inside of the project. For another folder use $\`find …\` or $\`grep …\``)
-    const each = some.map(pattern)
-    return all.filter(f => some.some((g, i) => f === g || f.startsWith(g + '/') || each[i].test(f)))
+    return [...new Set([globs].flat().flatMap(g => {
+      g = String(g).replace(/^\.\//, '').replace(/(.)\/$/, '$1')
+      const away = /^(\/|~|\.\.(\/|$))/.test(g), here = away ? [] : named(g, all)
+      const at = g.search(/[*?{]/), dir = at < 0 ? g : g.slice(0, Math.max(0, g.lastIndexOf('/', at)))
+      if (here.length || !dir && !away) return here
+      // The Host looks more loosely, a folder of the path at a time.
+      const rest = g.slice(dir.length), [full, list] = say('named', dir || '/', rest.replace(/\{[^}]*\/.*/, '**').replace(/\{[^}]*\}|\?/g, '*'))
+      const base = away ? full.replace(/\/$/, '') : dir
+      return named(base + rest, list.map(f => f ? base + '/' + f : base))
+    }))]
   }
 
   const file = path => ({
@@ -57,15 +69,29 @@
   }
   const grep = async (what, where) => {
     const o = typeof where === 'string' || Array.isArray(where) ? {glob: where} : where ?? {}
-    const list = files(o.glob ?? o.path ?? o.in)
-    if (!(what instanceof RegExp)) return say('grep', String(what), list)
+    const list = files(o.glob ?? o.path ?? o.in), before = o.before ?? o.context ?? 0, after = o.after ?? o.context ?? 0
+    const more = found => before || after ? around(found, before, after) : found
+    if (!(what instanceof RegExp)) return more(say('grep', String(what), list))
     const re = new RegExp(what.source, what.flags.replace(/[gy]/g, '')), found = []
     for (const path of list) {
       const lines = say('peek', path)?.split('\n') ?? []
       for (let i = 0; i < lines.length; i++) if (re.test(lines[i])) found.push({path, line: i + 1, text: lines[i]})
     }
     say('grepped', String(what), found.length, new Set(found.map(f => f.path)).size, found.slice(0, 20))
-    return found
+    return more(found)
+  }
+  // Each match with the lines around it; two that touch are one.
+  const around = (found, before, after) => {
+    const all = []
+    let path, lines, end
+    for (const f of found) {
+      if (f.path !== path) [path, lines, end] = [f.path, say('peek', f.path).split('\n'), -1]
+      const from = Math.max(0, f.line - 1 - before), to = Math.min(lines.length, f.line + after)
+      if (from <= end) all.at(-1).text += lines.slice(end, to).map(l => '\n' + l).join('')
+      else all.push({...f, text: lines.slice(from, to).join('\n')})
+      end = Math.max(end, to)
+    }
+    return all
   }
 
   // Where the text of an edit that was not found almost is.
@@ -92,7 +118,7 @@
   }
   // As Claude's own Edit: the old text exactly as it is, in one place only, all or nothing.
   const edit = async (path, from, to, o) => {
-    const every = o === true || !!(o?.all ?? o?.replace_all ?? o?.replaceAll), before = say('before', path), shown = []
+    const every = o === true || !!(o?.all ?? o?.replace_all ?? o?.replaceAll), before = say('before', path)
     const crlf = before.includes('\r\n') && !/(^|[^\r])\n/.test(before)
     const plain = s => crlf ? s.split('\r\n').join('\n') : s
     let body = plain(before), count = 0
@@ -106,25 +132,16 @@
       const what = re ? String(old) : JSON.stringify(want.slice(0, 80)), line = i => all.slice(0, i).split('\n').length
       if (!at.length) throw new Error(`text not found in ${path}: ${what}.${re ? '' : near(all, want)} Nothing was changed`)
       if (at.length > 1 && !every && !(re && old.global)) throw new Error(`${at.length} matches in ${path}: ${what}, at lines ${at.slice(0, 8).map(m => line(m.index)).join(', ')}. Nothing was changed; use a longer text, or {all: true}`)
-      let end = 0, hunk
+      let end = 0
       body = ''
       for (const m of at) {
-        const put = re ? instead(all, m, next) : plain(next), stop = m.index + m[0].length
-        body += all.slice(end, m.index) + put
-        end = stop
-        if (!re) continue
-        // A match alone says little: its whole lines are shown.
-        const a = m.index ? all.lastIndexOf('\n', m.index - 1) + 1 : 0, z = all.indexOf('\n', stop)
-        if (hunk && a < hunk.z) hunk.put += all.slice(hunk.end, m.index) + put
-        else shown.push(hunk = {all, a, put: all.slice(a, m.index) + put})
-        hunk.end = stop
-        hunk.z = z < 0 ? all.length : z
+        body += all.slice(end, m.index) + (re ? instead(all, m, next) : plain(next))
+        end = m.index + m[0].length
       }
       body += all.slice(end)
-      if (!re) shown.push([want, plain(next)])
       count += at.length
     }
-    say('edit', path, before, crlf ? body.split('\n').join('\r\n') : body, shown.map(h => Array.isArray(h) ? h : [h.all.slice(h.a, h.z), h.put + h.all.slice(h.end, h.z)]))
+    say('edit', path, before, crlf ? body.split('\n').join('\r\n') : body)
     return count
   }
 
@@ -186,14 +203,22 @@
     return new Task(line, async (id, set) => say('spawn', id, line, set))
   }
 
+  // A task of the project from its start, and one that this conversation started before.
+  const run = (name, args = '', {on} = {}) => new Task(`moe.run(${name})`, id => wait('task', id, {name, args, on}, true))
+  const task = what => new Task(`moe.task(${what})`, id => wait('task', id, {action: 'find', id: String(what)}, false))
+  const none = (server, tool, tools) => {
+    const like = tools.filter(t => t.split('_')[0] === tool.split('_')[0])
+    return new Error(`no tool ${server}.${tool}. There are: ${(like.length ? like : tools).join(', ')}`)
+  }
   const known = {}
   for (const [server, tools] of Object.entries(servers)) {
     const call = tool => (args = {}) => wait('tool', server, tool, args)
+    const mine = Object.fromEntries((tools ?? []).map(t => [t, call(t)]))
+    if (server === 'moe') Object.assign(mine, {run, task})
     // One that did not start yet has not said its tools: any name goes, and it answers.
-    known[server] = tools ? Object.fromEntries(tools.map(t => [t, call(t)])) : new Proxy({}, {get: (o, t) => t in o ? o[t] : typeof t === 'string' && t !== 'then' && t !== 'toJSON' ? call(t) : undefined})
+    known[server] = new Proxy(mine, {get: (o, t) => t in o || typeof t !== 'string' || t === 'then' || t === 'toJSON' ? o[t] : tools ? async () => { throw none(server, t, tools) } : call(t)})
   }
-  known.moe ??= {}
-  known.moe.run = (name, args = '', {on} = {}) => new Task(`moe.run(${name})`, id => wait('task', id, name, args, on))
+  known.moe ??= {run, task}
 
   const settle = async v => {
     v = await v
@@ -212,7 +237,11 @@
     sleep: ms => wait('sleep', ms),
     ask: (...questions) => wait('ask', questions.flat()),
     show: async path => say('show', path),
-    help: name => say('help', String(name)),
+    help: async name => {
+      const [server, tool] = String(name).replace('()', '').split('.'), tools = servers[server]
+      if (tool && tools && !tools.includes(tool)) throw none(server, tool, tools)
+      return say('help', String(name))
+    },
     web: question => new Task('web', async (id, set) => say('spawn', id, String(question), {...set, web: true})).text(),
     result: n => wait('result', n),
     __came: (id, json) => open.get(id)?.(JSON.parse(json)),

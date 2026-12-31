@@ -659,7 +659,7 @@ impl Action {
             "panel-split" => &icons::PLUS,
             "detail-verbose" => &icons::LIST_CHECKS,
             "folder-terminal" => &icons::TERMINAL_WINDOW,
-            "folder-zed" | "folder-code" | "folder-cursor" => &icons::CODE,
+            "folder-zed" | "folder-code" | "folder-cursor" | "detail-scripts" => &icons::CODE,
             "notices" => &icons::BELL,
             "settings" => &icons::GEAR_SIX,
             "devices" => &icons::DEVICE_MOBILE,
@@ -1851,6 +1851,17 @@ pub static ACTIONS: &[Action] = &[
         },
     )
     .on(|s| s.model.view == TranscriptView::Verbose),
+    act(
+        "detail-scripts",
+        Group::Conversation,
+        "",
+        &["detail", "detail-scripts"],
+        &[CONVERSATION],
+        |s, tx| {
+            s.send(tx.clock(), Event::View(TranscriptView::Scripts));
+        },
+    )
+    .on(|s| s.model.view == TranscriptView::Scripts),
     act(
         "message-fork",
         Group::Conversation,

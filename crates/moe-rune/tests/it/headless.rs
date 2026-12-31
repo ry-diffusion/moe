@@ -377,6 +377,7 @@ fn every_state_is_drawn(of: &str) {
         // Each kind of item, closed and open (their parts are in the tree only when they are on screen).
         ("steps", "3", "tool-16"),
         ("steps-open", "3", "output-14"),
+        ("scripts", "3", "tool-13 + input-13 + output-13"),
         ("cards", "3", "2º + Esperando exemplo/proj-a#7"),
         ("finding", "3", "1 / 2"),
         ("find-failed", "3", "A busca falhou + falha de exemplo"),
@@ -493,7 +494,7 @@ fn every_state_is_drawn(of: &str) {
         ),
         ("artifact-switch", "3", "artifact-switch-0"),
         ("plan", "3", "Primeira parte + Medir de novo"),
-        ("detail-menu", "3", "detail-verbose"),
+        ("detail-menu", "3", "detail-verbose + detail-scripts"),
         ("picture", "3", "picture-copy + tela.svg"),
         ("cards-open", "3", "run-8"),
         ("things", "3", "item-18"),
@@ -612,6 +613,7 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "map-stop + 23 de 61 MB + Cancelar",
         ),
+        ("source-map-reading", "3", "map-stop + Lendo o projeto"),
         (
             "source-map-failed",
             "3",

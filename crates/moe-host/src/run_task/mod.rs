@@ -400,6 +400,17 @@ pub fn tracked() -> Vec<Record> {
     v
 }
 
+/// The newest run that the session `key` started in the project of `cwd`, by its id or the name of its task; the ones that ended a while ago are
+/// only on disk.
+pub fn of_session(key: &str, cwd: &Path, what: &str) -> Option<Record> {
+    let mine = |r: &Record| r.session.as_deref() == Some(key) && (r.id == what || r.name == what);
+    let on_disk = || {
+        let files = std::fs::read_dir(project_dir(&project_root(cwd))).ok()?.flatten().map(|f| f.path());
+        files.filter(|p| p.extension().is_some_and(|e| e == "json")).filter_map(|p| read_record(&p)).filter(mine).max_by_key(|r| (r.created, r.id.clone()))
+    };
+    tracked().into_iter().rev().find(mine).or_else(on_disk)
+}
+
 /// The sessions (keys) that have a run not ended yet: they keep their card's lease while it runs.
 pub fn live_sessions() -> Vec<String> {
     with_tracked(|m| m.values().filter(|t| !t.last.state.ended()).filter_map(|t| t.last.session.clone()).collect())

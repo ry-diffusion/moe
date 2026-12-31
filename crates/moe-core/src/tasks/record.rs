@@ -233,6 +233,11 @@ pub fn queued_message(r: &Record) -> String {
     )
 }
 
+/// Where a run of before is, in the words of [`queued_message`]: the call is drawn as the run too.
+pub fn found_message(r: &Record) -> String {
+    format!("run_task {} `{}` accepted before: {}.\nlog: {}\nsummary: {}", r.id, r.name, r.state.word(), r.log, r.summary)
+}
+
 /// The short message for a change of state (None: nothing worth saying, e.g. still queued).
 pub fn state_message(r: &Record, now: i64) -> Option<String> {
     let head = format!("[moe] task {} `{}`", r.id, r.name);

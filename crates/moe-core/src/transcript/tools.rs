@@ -1,4 +1,5 @@
 use super::{Deserialize, Img, Serialize, Value, block_image, block_text};
+use crate::diff::{Kind, between};
 
 /// The raw arguments of an external MCP tool call: arbitrary JSON, opaque to the protocol (ADR 0058). The `Value` is
 /// private and the serde form is transparent, so the wire and the saved SQLite JSON are the bare value as before.
@@ -72,17 +73,31 @@ pub struct Diff {
     pub path: String,
     pub old: Option<String>,
     pub new: String,
+    /// The number of the first line of `old` and of `new` in the file, when who changed it told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<(u32, u32)>,
 }
 
 impl Diff {
-    /// Lines removed and added, by a plain line-set comparison (enough for a summary chip).
-    pub fn stats(&self) -> (usize, usize) {
+    /// Its lines in order: what each is, its number, when that is known, and the line.
+    pub fn lines(&self) -> Vec<(Kind, Option<u32>, &str)> {
         let old: Vec<&str> = self.old.as_deref().unwrap_or("").lines().collect();
         let new: Vec<&str> = self.new.lines().collect();
-        let (old_set, new_set): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = (old.iter().copied().collect(), new.iter().copied().collect());
-        let removed = old.iter().filter(|l| !new_set.contains(*l)).count();
-        let added = new.iter().filter(|l| !old_set.contains(*l)).count();
-        (removed, added)
+        // A file that was not there starts at its first line.
+        let at = self.at.or(self.old.is_none().then_some((1, 1)));
+        let number = |from: u32, n: usize| from.saturating_add(u32::try_from(n).unwrap_or(u32::MAX));
+        let line = |(is, x, y)| match is {
+            Kind::Del => (is, at.map(|a| number(a.0, x)), old[x]),
+            _ => (is, at.map(|a| number(a.1, y)), new[y]),
+        };
+        between(&old, &new).into_iter().map(line).collect()
+    }
+
+    /// Lines removed and added.
+    pub fn stats(&self) -> (usize, usize) {
+        let all = self.lines();
+        let count = |is| all.iter().filter(|l| l.0 == is).count();
+        (count(Kind::Del), count(Kind::Add))
     }
 }
 
@@ -119,6 +134,11 @@ impl Tool {
     /// Its `command` is the code of a script (MOE-1466), and not a line of a shell.
     pub fn is_script(&self) -> bool {
         self.server.is_none() && self.name.as_deref() == Some("script")
+    }
+
+    /// It is a step of a script: `<the script's id>/3`.
+    pub fn of_script(&self) -> bool {
+        self.id.rsplit_once('/').is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     }
 
     pub fn edits(&self) -> bool {
@@ -339,6 +359,7 @@ pub(super) fn fill_tool(t: &mut Tool, u: &Value) {
                     path: c["path"].as_str().unwrap_or_default().to_string(),
                     old: c["oldText"].as_str().map(str::to_string),
                     new: c["newText"].as_str().unwrap_or_default().to_string(),
+                    at: serde_json::from_value(c["_meta"]["moe"]["at"].clone()).ok(),
                 }),
                 _ => {}
             }

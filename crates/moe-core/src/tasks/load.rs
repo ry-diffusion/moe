@@ -99,6 +99,15 @@ pub fn by_hand_in(cwd: &Path, line: &str, guard: bool) -> Option<super::by_hand:
     Some(edit)
 }
 
+/// Whether a `line` of a script only reads files, which its own functions do (MOE-1504), and that is refused: under the same switches.
+pub fn only_reads_in(cwd: &Path, line: &str, guard: bool) -> bool {
+    let only = guard && super::by_hand::only_reads(line, cwd) && enforced(&project_tasks(cwd));
+    if only {
+        tracing::info!(cwd = %cwd.display(), line, "a reading through the shell refused");
+    }
+    only
+}
+
 /// The refusal of [`by_hand_in`] for Claude: it names Claude's own tools.
 pub fn by_hand_refusal(cwd: &Path, line: &str, guard: bool) -> Option<String> {
     by_hand_in(cwd, line, guard).map(|e| super::by_hand::refusal(&e))

@@ -225,7 +225,11 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
         changed = true;
     }
     let thinking = s.model.preferences().is_some_and(|p| p.thinking);
-    if s.model.local && std::mem::replace(&mut s.settings.thinking, thinking) != thinking {
+    // Who chose to see the scripts goes on seeing them.
+    if s.model.local
+        && std::mem::replace(&mut s.settings.thinking, thinking) != thinking
+        && s.model.view != TranscriptView::Scripts
+    {
         let view = if thinking {
             TranscriptView::Thinking
         } else {

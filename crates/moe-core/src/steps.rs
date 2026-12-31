@@ -3,7 +3,7 @@
 
 use moe_i18n::I18n;
 
-use crate::{Diff, Tool, ToolStatus, one_line};
+use crate::{Tool, ToolStatus, one_line};
 
 /// A tool's one-line text; an MCP call reads like Claude's: "Used backboard: list tasks".
 fn tool_text(i: &I18n, t: &Tool, base: &str) -> String {
@@ -272,15 +272,6 @@ pub const OUTPUT_LINES: usize = 400;
 pub fn output_tail(t: &Tool) -> String {
     let lines: Vec<&str> = t.output.lines().collect();
     lines[lines.len().saturating_sub(OUTPUT_LINES)..].join("\n")
-}
-
-/// The lines a change took out and put in, as an open step shows them (at most 40 and 60).
-pub fn changed_lines(d: &Diff) -> (Vec<&str>, Vec<&str>) {
-    let old: Vec<&str> = d.old.as_deref().unwrap_or("").lines().collect();
-    let new: Vec<&str> = d.new.lines().collect();
-    let gone = old.iter().filter(|l| !new.contains(l)).take(40).copied().collect();
-    let come = new.iter().filter(|l| !old.contains(l)).take(60).copied().collect();
-    (gone, come)
 }
 
 #[cfg(test)]

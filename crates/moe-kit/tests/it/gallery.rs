@@ -5,7 +5,7 @@ use std::process::Command;
 
 use moe_kit::gallery::{Gallery, Overlay, Page, STATES, app};
 use moe_kit::motion::{Feel, Moves};
-use moe_kit::values::{IC_MD, LINE, RAD_SM, ROW_LIST, SP_3};
+use moe_kit::values::{IC_MD, LINE, RAD_SM, ROW_LIST};
 use rune::{ElementInfo, Env, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -413,7 +413,7 @@ fn a_press_leaves_a_ripple_where_it_was_and_none_with_reduce_motion() {
 }
 
 #[test]
-fn the_wave_is_cut_by_the_round_corners_of_its_track() {
+fn the_wave_is_cut_with_round_corners() {
     let mut rt = window(Gallery {
         page: Page::Moving,
         ..Gallery::default()
@@ -439,10 +439,7 @@ fn the_wave_is_cut_by_the_round_corners_of_its_track() {
         .map(|i| f32::from_bits(i.fade[3]).abs())
         .collect();
     assert!(!radii.is_empty(), "no wave");
-    assert!(
-        radii.iter().all(|r| (r - SP_3 / 2.0).abs() < 0.5),
-        "{radii:?}"
-    );
+    assert!(radii.iter().all(|r| (r - 2.0).abs() < 0.5), "{radii:?}");
 }
 
 #[test]

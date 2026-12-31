@@ -537,13 +537,19 @@ impl Sheets {
             }
             Command::RemoveWatcher { id } => self.watchers.retain(|w| w.id != *id),
             Command::SetCodeMap { project, on } => {
-                let state = if *on {
+                let failed = |m: &(String, MapState)| {
+                    m.0 == *project && matches!(m.1, MapState::Failed { .. })
+                };
+                let state = if !*on {
+                    MapState::Off
+                } else if self.maps.iter().any(failed) {
+                    // What it needs is already here the second time.
+                    MapState::Reading
+                } else {
                     MapState::Getting {
                         done: 23_000_000,
                         of: 61_000_000,
                     }
-                } else {
-                    MapState::Off
                 };
                 self.map_is(project, state);
             }

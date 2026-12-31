@@ -9,6 +9,8 @@ use std::path::{Component, Path, PathBuf};
 
 use super::shell::{Run, balanced, basename, runs};
 
+/// A file from this size on is not read whole as a text.
+const BIG: u64 = 8 << 20;
 /// From this many files on, a change is a batch.
 const MANY: usize = 4;
 
@@ -69,6 +71,33 @@ pub fn refusal(e: &ByHand) -> String {
         "DO NOT EDIT FILES THROUGH THE SHELL ({}). Use {tool}: the person follows each change as a diff. For several changes, send several Edit calls in one message. The shell is only for the same change over many files.",
         e.files.join(", ")
     )
+}
+
+/// Whether `line` does nothing but show or search files. Not so when it counts, sorts or cuts, follows a file that grows, reads what another
+/// program says, or reads a [`BIG`] one.
+pub fn only_reads(line: &str, cwd: &Path) -> bool {
+    let runs = runs(line);
+    let home = || PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let big = |f: &str| std::fs::metadata(f.strip_prefix("~/").map_or_else(|| cwd.join(f), |f| home().join(f))).is_ok_and(|m| m.is_file() && m.len() > BIG);
+    let mut named = false;
+    for r in &runs {
+        let args = &r.words[1..];
+        // A number is the value of a flag; the first word of a search is what it looks for.
+        let words = args.iter().filter(|a| !a.starts_with('-') && !a.bytes().all(|b| b.is_ascii_digit()));
+        let files: Vec<&String> = match program(r) {
+            "cat" | "head" | "nl" => words.collect(),
+            "tail" if !args.iter().any(|a| matches!(a.as_str(), "-f" | "-F" | "--follow")) => words.collect(),
+            "grep" | "egrep" | "fgrep" | "rg" => words.skip(1).collect(),
+            "sed" if !args.iter().any(|a| in_place(a)) => words.skip(1).collect(),
+            "cd" | "echo" | "ls" | "pwd" | "true" => vec![],
+            _ => return false,
+        };
+        if !r.into.is_empty() || files.iter().any(|f| big(f)) {
+            return false;
+        }
+        named |= !files.is_empty();
+    }
+    named
 }
 
 fn program(r: &Run) -> &str {
@@ -272,6 +301,36 @@ mod tests {
             "echo $((1 << 4)) && cat <<< 'src/a.rs'",
         ] {
             assert_eq!(find(line, &root, &root), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_only_reads_is_known() {
+        let root = project();
+        std::fs::File::create(root.join("huge.log")).unwrap().set_len(BIG + 1).unwrap();
+        for line in [
+            "cat src/a.rs",
+            "sed -n 95,260p src/a.rs",
+            "grep -rn 'fn x' -A45 src | head -20",
+            "cd /tmp && f=$(ls -t *.txt | head -1); echo $f; grep -E 'a|b' $f | tail -20",
+            "ls src; tail -n 5 ~/x.log 2>/dev/null",
+        ] {
+            assert!(only_reads(line, &root), "{line}");
+        }
+        for line in [
+            "ls -t src | head -5",
+            "git log | grep x",
+            "git status && cat src/a.rs",
+            "grep -c x src/a.rs | sort",
+            "tail -f src/a.rs",
+            "cat src/a.rs > /tmp/x",
+            "sed -i '' s/a/b/ src/a.rs",
+            "tail -5 huge.log",
+            "echo oi | grep o",
+            "ls",
+            "ssh x cat /etc/hosts",
+        ] {
+            assert!(!only_reads(line, &root), "{line}");
         }
     }
 

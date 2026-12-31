@@ -107,3 +107,17 @@ Then six cases by Moe's adapter, with a configuration of Codex made for the tria
 Learned on the way: what is given to Codex with `-c` does not reach a thread that has a config of its own, so a trial cannot turn connectors off that way. It needs a `CODEX_HOME` of its own.
 
 **A drawing that failed when the computer was busy.** The release before this one stopped on `every_state_is_drawn_talk`: two pointers were missing from one picture, in one theme. The made-up page behind them was decoded on another thread, and with three builds at once it was not there at the third second. It is waited for now.
+
+## 2026-12-31: how it is used, after 2548 scripts
+
+Read from the transcripts of the conversations that had it (MOE-1504):
+
+| What | How much |
+|---|---|
+| Half of the scripts take | 0.23 s; 80% less than 1 s; 122 more than 60 s |
+| Failed | 4.4%: 19 stopped at ten minutes, all of them waiting for a task; 17 called a tool that does not exist; 12 something that is not a function |
+| Commands by `$` | 3439: 37% git, 20% only read or searched |
+| Scripts that slept and looked again in a loop | 47 |
+
+The agents went back to the shell where the script had no way: to search out of the project, to see the lines around what was found, and to read what a task of another script had said. Each has a function now, and the shell refuses these with its name. A script that reaches ten minutes with a task running ends well and says how to wait for it again.
+

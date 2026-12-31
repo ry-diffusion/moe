@@ -119,7 +119,7 @@ fn each_function_is_a_step_with_the_look_of_the_agents_own_tool() {
     assert_eq!(is(0), ("Grep /\\bum\\b/", "completed", 0));
     assert_eq!(is(1), ("Read src/a.rs", "completed", 0));
     assert_eq!(is(2), ("Edit src/a.rs", "completed", 1));
-    assert_eq!(is(3), ("Edit src/a.rs", "completed", 2));
+    assert_eq!(is(3), ("Edit src/a.rs", "completed", 1), "two that touch are one place");
     assert_eq!(is(4), ("Write novo/b.txt", "completed", 1));
     assert_eq!(is(5), ("echo 'it'\\''s' && ls src", "completed", 0));
     assert_eq!(is(6), ("Glob **/*.txt", "completed", 0));
@@ -140,8 +140,9 @@ fn an_edit_is_exact_and_all_or_nothing() {
     assert_eq!(t.says("await edit('src/a.rs', /(\\w+)\\(\\)/g, '$1(x)')"), "3");
     assert_eq!(t.text(), "fn um(x) {}\nfn dois(x) { um(x) }\n");
     let told = t.told.lock().unwrap();
-    let diffs = told.iter().find_map(|u| u["content"].as_array().filter(|c| c.len() == 2)).unwrap();
-    assert_eq!((diffs[1]["oldText"].as_str(), diffs[1]["newText"].as_str()), (Some("fn dois() { um() }"), Some("fn dois(x) { um(x) }")), "the whole lines of a RegExp's matches");
+    let diffs: Vec<&Value> = told.iter().filter_map(|u| u["content"].as_array()).flatten().filter(|c| c["oldText"].is_string()).collect();
+    let places = [("fn um() {}\nfn dois() { um() }", "fn um(x) {}\nfn dois(x) { um(x) }", json!([1, 1]))];
+    assert_eq!(diffs.iter().map(|d| (d["oldText"].as_str().unwrap(), d["newText"].as_str().unwrap(), d["_meta"]["moe"]["at"].clone())).collect::<Vec<_>>(), places, "whole lines, and where they are");
 }
 
 #[test]
@@ -370,6 +371,54 @@ fn a_script_that_does_not_end_is_stopped() {
     assert!(t.fails("for (;;);").contains("without an await"));
     let short = run(&t.world, "c", "await sleep(5000)", false, &Arc::default(), Duration::from_millis(200));
     assert!(short.failed && short.text.contains("its time"));
+    let from = Instant::now();
+    assert!(t.fails("await sleep(540_000)").contains("await moe.task("), "who waits for a task waits for the task");
+    assert!(from.elapsed() < Duration::from_secs(20));
+}
+
+/// MOE-1504: what sent an agent to the shell. A search goes to any folder and brings the lines around.
+#[test]
+fn a_search_goes_out_of_the_project_and_brings_what_is_around() {
+    let t = trial("bypassPermissions", "allow");
+    let out = moe_tmp::TempPath::dir("moe-script-far");
+    for (f, text) in [("a-1/src/x.rs", "um\ndois\ntres\nquatro\ncinco\n"), ("b-2/src/x.rs", "dois\n"), ("a-1/src/deep/y.txt", "dois\n"), ("log-1.txt", "fim\n")] {
+        std::fs::create_dir_all(out.join(f).parent().unwrap()).unwrap();
+        std::fs::write(out.join(f), text).unwrap();
+    }
+    let at = std::fs::canonicalize(&*out).unwrap().display().to_string();
+    let says = |code: &str| t.says(&code.replace("OUT", &at)).replace(&at, "OUT");
+    assert_eq!(says("await glob('OUT/*/src/*.rs')"), r#"["OUT/a-1/src/x.rs","OUT/b-2/src/x.rs"]"#);
+    assert_eq!(says("await glob('OUT/{a,c}-?/**')"), r#"["OUT/a-1/src/deep/y.txt","OUT/a-1/src/x.rs"]"#);
+    assert_eq!(says("await glob('OUT/{a-1/src,b-2}/**/*.rs')"), r#"["OUT/a-1/src/x.rs","OUT/b-2/src/x.rs"]"#);
+    assert_eq!(says("await glob(['OUT/*.txt', 'src'])"), r#"["OUT/log-1.txt","src/a.rs"]"#);
+    assert_eq!(says("await grep('dois', {glob: 'OUT/a-1/src/x.rs', before: 1, after: 1})"), r#"[{"line":2,"path":"OUT/a-1/src/x.rs","text":"um\ndois\ntres"}]"#);
+    assert_eq!(says("(await grep(/um|tres|cinco/, {glob: 'OUT/a-1/src/*.rs', context: 1})).map(f => f.text)"), r#"["um\ndois\ntres\nquatro\ncinco\n"]"#, "two that touch are one");
+    assert_eq!(says("(await grep('dois', {glob: 'OUT/nada'})).length"), "0");
+    // One git ignores is looked in when it is named, and only then.
+    std::process::Command::new("git").args(["init", "-q"]).current_dir(&*t.dir).status().unwrap();
+    std::fs::create_dir_all(t.dir.join("saida")).unwrap();
+    std::fs::write(t.dir.join(".gitignore"), "saida\n").unwrap();
+    std::fs::write(t.dir.join("saida/r.txt"), "x").unwrap();
+    assert_eq!(says("[await glob('**/*.txt'), await glob('saida/*.txt')]"), r#"[[],["saida/r.txt"]]"#);
+    let asks = trial("default", "reject");
+    assert!(asks.fails(&format!("await grep('dois', {{glob: '{at}'}})")).contains("the person refused"), "another folder asks as its files do");
+}
+
+#[test]
+fn a_command_that_only_reads_is_told_what_to_use() {
+    let mut t = trial("bypassPermissions", "allow");
+    Arc::get_mut(&mut t.world).unwrap().guard = true;
+    assert!(t.fails("await $`grep -n um src/a.rs | head -3`").contains("DO NOT READ FILES THROUGH $. Use file(path)"));
+    assert_eq!(t.says("await $`ls src`"), "a.rs");
+    assert_eq!(t.says("await $`echo b a | tr ' ' '\\n' | sort`"), "a\nb");
+}
+
+#[test]
+fn what_was_not_waited_for_says_so() {
+    let t = trial("bypassPermissions", "allow");
+    assert!(t.fails("print(file('src/a.rs').text())").contains("put await before it"));
+    assert!(t.fails("await write('novo', file('src/a.rs').text())").contains("put await before it"));
+    assert!(!t.dir.join("novo").exists());
 }
 
 #[test]
@@ -424,11 +473,12 @@ fn server(dir: &Path) -> Entry {
     let code = r#"
 log="$1/abc-build.txt"
 while read -r line; do
-  id=$(printf %s "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  id=$(printf %s "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
     *'"initialize"'*) r='{"instructions":"Fala do servidor."}' ;;
     *'"tools/list"'*) r='{"tools":[{"name":"lista","description":"Lista tudo","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}}},{"name":"falha"},{"name":"run_task"}]}' ;;
     *cancel*) echo x > "$1/cancelado"; r='{"content":[{"type":"text","text":"ok"}]}' ;;
+    *'"id":"build"'*|*'"id":"abc"'*) r='{"content":[{"type":"text","text":"run_task abc `build` accepted before: running.\nlog: '"$log"'"}]}' ;;
     *'"falha"'*) r='{"content":[{"type":"text","text":"deu errado"}],"isError":true}' ;;
     *'"run_task"'*) echo "$line" >> "$1/pedidos"; printf '$ x\n# cwd: y\n# run_task abc `build` (z)\num\n' > "$log"; (sleep 0.5; printf 'dois\n\n# exit 2\n' >> "$log") & r='{"content":[{"type":"text","text":"run_task abc `build` accepted\nlog: '"$log"'"}]}' ;;
     *'"tools/call"'*) r='{"content":[{"type":"text","text":"{\"a\":[1,2]}"}]}' ;;
@@ -449,6 +499,9 @@ fn the_tools_of_moe_are_functions_and_a_task_is_followed_to_its_end() {
     assert_eq!(t.says("(await moe.lista({q: 'x'})).a[1]"), "2");
     assert!(t.fails("await moe.falha()").contains("deu errado"));
     assert!(t.says("help('moe.lista')").contains("Lista tudo"));
+    for wrong in ["await moe.lista_tudo()", "await help('moe.lista_tudo')"] {
+        assert_eq!(t.fails(wrong).lines().next(), Some("ERROR no tool moe.lista_tudo. There are: lista"));
+    }
     assert_eq!(t.says("const r = await moe.run('build', '-p x', {on: 'outra'}).nothrow(); [r.exitCode, r.output]"), r#"[2,"um\ndois\n"]"#);
     assert_eq!(t.says("for await (const l of moe.run('build')) { if (l === 'um') break } 'parou'"), "parou");
     let from = Instant::now();
@@ -460,6 +513,10 @@ fn the_tools_of_moe_are_functions_and_a_task_is_followed_to_its_end() {
     assert_eq!(asked, [true, false], "the machine is asked for only when the script names one");
     let titles: Vec<String> = t.steps().into_iter().map(|s| s.0).collect();
     assert_eq!(titles[..3], ["moe: lista", "moe: falha", "moe: run task"], "as the tools alone");
+    // Another script waits for the run, by its task's name, and a script whose time ends says that it goes on.
+    assert_eq!(t.says("await moe.run_task({name: 'build'}); const r = await moe.task('build').nothrow(); [r.exitCode, r.output]"), r#"[2,"um\ndois\n"]"#);
+    let late = run(&t.world, "d", "await moe.run('build')", false, &Arc::default(), Duration::from_millis(250));
+    assert!(!late.failed && late.text.contains("goes on: await moe.task(\"abc\")"), "{}", late.text);
     assert!(instructions(&t.world).ends_with("Fala do servidor."));
     let said = tool(&t.world);
     let words = said["description"].as_str().unwrap();

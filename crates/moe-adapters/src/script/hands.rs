@@ -27,6 +27,10 @@ const SHOWN: usize = 8000;
 const OUTPUT: u64 = 32 << 20;
 /// What the person sees of a command's output: its end.
 const SEEN: usize = 20_000;
+/// How long the sleeps of one script may be together: who sleeps longer waits for something that says by itself when it ends.
+const SLEEP: u64 = 120_000;
+/// The files a search looks in, at most.
+const MOST: usize = 50_000;
 /// The biggest picture the model takes.
 const PICTURE: u64 = 3_700_000;
 const TICK: Duration = Duration::from_millis(100);
@@ -71,8 +75,8 @@ impl Shell {
 /// Something started by a script that may still run.
 enum Live {
     Command(Arc<Shell>),
-    /// A run of `run_task`, once it has an id. It goes on without the script.
-    Task(Arc<Mutex<Option<String>>>),
+    /// A run of `run_task`, from when it has an id until it ends, and whether this script started it. It goes on without the script.
+    Task(Arc<Mutex<Option<String>>>, bool),
 }
 
 /// The way back to the script: `(id, json)`. As long as somebody holds one, something may still come.
@@ -98,6 +102,7 @@ pub(super) struct Hands {
     /// The reads since the last step of another kind, by what each asked: the same one again is the same step.
     again: RefCell<HashMap<String, String>>,
     live: RefCell<HashMap<u32, Live>>,
+    slept: Cell<u64>,
 }
 
 fn text(v: &Value) -> &str {
@@ -132,12 +137,19 @@ impl Hands {
             reads: Cell::new(0),
             again: RefCell::default(),
             live: RefCell::default(),
+            slept: Cell::new(0),
         }
     }
 
     /// The servers' tools, by name: `{"moe": ["board_list", …]}`.
     pub fn names(&self) -> String {
         self.world.names()
+    }
+
+    /// The runs it waits for, which go on without it.
+    pub fn going(&self) -> Vec<String> {
+        let live = self.live.borrow();
+        live.values().filter_map(|l| if let Live::Task(run, _) = l { run.lock().unwrap_or_else(PoisonError::into_inner).clone() } else { None }).collect()
     }
 
     /// `__now`: the answer, as the script reads it.
@@ -164,6 +176,7 @@ impl Hands {
                 Ok(Value::Null)
             }
             "files" => Ok(json!(self.files()?)),
+            "named" => self.named(text(&a[0]), text(&a[1])),
             "peek" => Ok(self.peek(text(&a[0])).map_or(Value::Null, Value::String)),
             "exists" => Ok(json!(self.place(text(&a[0])).0.exists())),
             "read" => self.read(text(&a[0]), a[1].as_u64(), a[2].as_u64()).map(Value::String),
@@ -178,7 +191,7 @@ impl Hands {
                 Ok(Value::Null)
             }
             "before" => Ok(json!(self.whole(text(&a[0]))?)),
-            "edit" => self.edit(text(&a[0]), text(&a[1]), text(&a[2]), &a[3]),
+            "edit" => self.edit(text(&a[0]), text(&a[1]), text(&a[2])),
             "write" => self.write(text(&a[0]), text(&a[1]), a[2] == true),
             "spawn" => self.spawn(a[0].as_u64().unwrap_or_default() as u32, text(&a[1]), &a[2]),
             "stop" => {
@@ -264,7 +277,7 @@ impl Hands {
 
     /// The file a script names, and whether it is in the project (links followed).
     fn place(&self, path: &str) -> (PathBuf, bool) {
-        let path = path.strip_prefix("~/").map_or_else(|| PathBuf::from(path), |p| moe_acp::home_dir().join(p));
+        let path = path.strip_prefix('~').filter(|p| p.is_empty() || p.starts_with('/')).map_or_else(|| PathBuf::from(path), |p| moe_acp::home_dir().join(p.trim_start_matches('/')));
         // `..` goes first: a folder that does not exist yet has no real path.
         let mut full = PathBuf::new();
         for part in self.world.cwd.join(path).components() {
@@ -289,13 +302,37 @@ impl Hands {
             Ok(o) if o.status.success() => o.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).filter(|p| cwd.join(p).exists()).collect(),
             _ => walk(cwd)?,
         };
+        self.keep_readable(cwd, &mut all);
+        Ok(all)
+    }
+
+    /// Without the files of `dir` that the person's settings close, in order.
+    fn keep_readable(&self, dir: &Path, all: &mut Vec<String>) {
         if self.world.denied.iter().any(|r| r.tool == "Read") {
-            let at = cwd.display().to_string();
-            all.retain(|p| decide(&self.world.denied, "", &at, "Read", Some(&cwd.join(p).display().to_string())).is_none());
+            let at = self.world.cwd.display().to_string();
+            all.retain(|p| decide(&self.world.denied, "", &at, "Read", Some(&dir.join(p).display().to_string())).is_none());
         }
         all.sort_unstable();
         all.dedup();
-        Ok(all)
+    }
+
+    /// The files under the folder `dir` that `rest` of a pattern may name, git or not: `[the folder, its files from there]`. A folder out of
+    /// the project asks as the reading of a file of it does.
+    fn named(&self, dir: &str, rest: &str) -> Result<Value, String> {
+        let (full, inside) = self.place(dir);
+        let mode = self.world.mode.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if !free(mode.as_deref(), self.asked, What::Read(inside))? {
+            let input = json!({"file_path": full});
+            let id = self.step("Read", &input);
+            let said = self.may(&id, "Read", &input, What::Read(inside));
+            self.ended(&id, &said.clone().map(|()| String::new()));
+            said?;
+        }
+        let mut found = vec![];
+        below(&full, &rest.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>(), &mut found)?;
+        let mut all: Vec<String> = found.iter().filter_map(|f| f.strip_prefix(&full).ok()).map(|p| p.to_string_lossy().replace('\\', "/")).collect();
+        self.keep_readable(&full, &mut all);
+        Ok(json!([full, all]))
     }
 
     /// The text of a file of the list; none of one that is not text.
@@ -388,11 +425,12 @@ impl Hands {
         String::from_utf8(bytes).map_err(|_| format!("{path} is not UTF-8 text. Nothing was changed"))
     }
 
-    fn edit(&self, path: &str, before: &str, after: &str, shown: &Value) -> Result<Value, String> {
+    fn edit(&self, path: &str, before: &str, after: &str) -> Result<Value, String> {
         let (full, inside) = self.place(path);
         let input = json!({"file_path": full});
         let id = self.step("Edit", &input);
-        let diffs: Vec<Value> = shown.as_array().into_iter().flatten().map(|d| json!({"type": "diff", "path": full, "oldText": d[0], "newText": d[1]})).collect();
+        let places = moe_core::diff::places(before, after, 3).into_iter();
+        let diffs: Vec<Value> = places.map(|p| json!({"type": "diff", "path": full, "oldText": p.old, "newText": p.new, "_meta": {"moe": {"at": p.at}}})).collect();
         (self.world.up)(json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "content": diffs}));
         let said = self.may(&id, "Edit", &input, What::Edit(inside)).and_then(|()| {
             // The person may have taken a while to answer, and others write here too.
@@ -422,7 +460,7 @@ impl Hands {
     // ---- commands and tasks -----------------------------------------------------------------------------------------------------
 
     fn spawn(&self, id: u32, line: &str, set: &Value) -> Result<Value, String> {
-        use moe_core::tasks::load::{by_hand_in, refusal_in};
+        use moe_core::tasks::load::{by_hand_in, only_reads_in, refusal_in};
         let dir = self.place(set["cwd"].as_str().unwrap_or(".")).0;
         // The web is a small Claude that has nothing else: what a page says to it reaches no file.
         let web = set["web"] == true;
@@ -434,6 +472,7 @@ impl Hands {
             let use_ = if edit.new { "write(path, text)" } else { "edit(path, old, new), or edit(path, [[old, new], …])" };
             Some(format!("DO NOT EDIT FILES THROUGH $ ({}). Use {use_}: the person follows each change as a diff.", edit.files.join(", ")))
         });
+        let refused = refused.or_else(|| only_reads_in(&dir, line, guard).then(|| READ.to_string()));
         let begun = refused.map_or(Ok(()), Err).and_then(|()| self.may(&step, name, &input, what)).and_then(|()| {
             let mut cmd = if web {
                 let mut cmd = Command::new(moe_acp::which("claude").ok_or("there is no claude on this computer")?);
@@ -478,13 +517,13 @@ impl Hands {
                 shell.meant.store(true, Ordering::Relaxed);
                 shell.kill();
             }
-            Some(Live::Task(run)) => {
+            Some(Live::Task(run, true)) => {
                 if let Some(run) = run.lock().unwrap_or_else(PoisonError::into_inner).clone() {
                     let world = self.world.clone();
                     let _ = thread(move || drop(world.tool("moe", "run_task", &json!({"action": "cancel", "id": run}))));
                 }
             }
-            None => {}
+            Some(Live::Task(_, false)) | None => {}
         }
     }
 
@@ -518,7 +557,11 @@ impl Hands {
         let answer = move |said: Result<Value, String>| drop(came.send((id, said.map_or_else(|e| json!({"error": e}), |v| json!({"ok": v})).to_string())));
         match name {
             "sleep" => {
-                let ms = a[0].as_u64().unwrap_or_default().min(600_000);
+                let ms = a[0].as_f64().unwrap_or_default() as u64;
+                self.slept.set(self.slept.get().saturating_add(ms));
+                if self.slept.get() > SLEEP {
+                    return Err("a script sleeps 2 minutes at most. await moe.task(\"its name or id\") waits for a task that runs and comes back as it ends; for anything else end your turn".into());
+                }
                 thread(move || {
                     std::thread::sleep(Duration::from_millis(ms));
                     answer(Ok(Value::Null));
@@ -567,14 +610,12 @@ impl Hands {
                 })?;
             }
             "task" => {
-                let mut args = json!({"name": a[1], "args": a[2].as_str().unwrap_or_default()});
-                if a[3].is_string() {
-                    args["on"] = a[3].clone();
-                }
-                let step = self.allowed("moe", "run_task", &args)?;
+                let (args, starts) = (a[1].clone(), a[2] == true);
+                // To look at a run of its own asks nobody.
+                let step = if starts { self.allowed("moe", "run_task", &args)? } else { self.step("mcp__moe__run_task", &args) };
                 let (run, world, came, stop) = (Arc::new(Mutex::new(None)), self.world.clone(), self.came.clone(), self.stop.clone());
                 let task = a[0].as_u64().unwrap_or_default() as u32;
-                self.live.borrow_mut().insert(task, Live::Task(run.clone()));
+                self.live.borrow_mut().insert(task, Live::Task(run.clone(), starts));
                 thread(move || {
                     let said = world.tool("moe", "run_task", &args).map(|(t, _)| t);
                     ended(&world, &step, &said);
@@ -585,7 +626,7 @@ impl Hands {
                     });
                     answer(log.as_ref().map(|_| Value::Null).map_err(Clone::clone));
                     if let Ok(log) = log {
-                        tail(Path::new(&log), task, &came, &stop);
+                        tail(Path::new(&log), task, &came, &stop, &run);
                     }
                 })?;
             }
@@ -602,6 +643,9 @@ impl Hands {
         Ok(step)
     }
 }
+
+/// What a command that only reads is answered with.
+const READ: &str = "DO NOT READ FILES THROUGH $. Use file(path).text() or .lines(from, to), and grep(text or RegExp, {glob, before, after}) to search: both take any folder, and the person sees what was read. The end of a file is (await file(path).text()).split('\\n').slice(-20). What a task printed is (await moe.task(\"its name or id\")).output, which waits for its end.";
 
 fn thread(work: impl FnOnce() + Send + 'static) -> Result<std::thread::JoinHandle<()>, String> {
     std::thread::Builder::new().name("moe-script-step".into()).spawn(work).map_err(|e| format!("no thread for this: {e}"))
@@ -623,6 +667,29 @@ fn question(q: &Value) -> Option<Value> {
     Some(json!({"question": q["question"].as_str()?, "header": q["header"].as_str().unwrap_or_default(), "multiSelect": q["multiSelect"] == true, "options": options}))
 }
 
+/// The files under `at` that `rest` names, a part of the path at a time: only `**` and a folder with nothing after it are walked.
+fn below(at: &Path, rest: &[&str], all: &mut Vec<PathBuf>) -> Result<(), String> {
+    match rest {
+        [] if at.is_file() => all.push(at.into()),
+        [name, rest @ ..] if !name.contains('*') => below(&at.join(name), rest, all)?,
+        [name, rest @ ..] if !name.contains("**") => {
+            for e in std::fs::read_dir(at).into_iter().flatten().flatten().filter(|e| glob(name, &e.file_name().to_string_lossy())) {
+                match rest {
+                    [] if e.path().is_file() => all.push(e.path()),
+                    [] => {}
+                    _ => below(&e.path(), rest, all)?,
+                }
+            }
+        }
+        _ => all.extend(walk(at)?.into_iter().map(|f| at.join(f))),
+    }
+    if all.len() > MOST { Err(too_many(at)) } else { Ok(()) }
+}
+
+fn too_many(dir: &Path) -> String {
+    format!("there are more than {MOST} files in {}: name a smaller folder", dir.display())
+}
+
 /// Every file under `dir`, where git does not say which count.
 fn walk(dir: &Path) -> Result<Vec<String>, String> {
     let (mut all, mut open) = (vec![], vec![dir.to_path_buf()]);
@@ -635,8 +702,8 @@ fn walk(dir: &Path) -> Result<Vec<String>, String> {
                 _ => {}
             }
         }
-        if all.len() > 50_000 {
-            return Err("there are more than 50,000 files here and no git: use $`find …` in the folder you want".into());
+        if all.len() > MOST {
+            return Err(too_many(dir));
         }
     }
     Ok(all)
@@ -713,8 +780,12 @@ fn follow(world: &World, step: &str, id: u32, came: &Came, shell: &Shell, pipes:
 }
 
 /// The log of a run of `run_task`, line by line, until it says how it ended. One that stopped in the queue or whose runner died says it
-/// only in its record.
-fn tail(log: &Path, id: u32, came: &Came, stop: &AtomicBool) {
+/// only in its record. Then `going` is empty.
+fn tail(log: &Path, id: u32, came: &Came, stop: &AtomicBool, going: &Mutex<Option<String>>) {
+    let end = |code: i64| {
+        *going.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let _ = came.send((id, json!({"end": code}).to_string()));
+    };
     let run = log.file_name().and_then(|n| n.to_str()).and_then(|n| n.split('-').next()).unwrap_or_default();
     let record = log.with_file_name(format!("{run}.json"));
     let over = || -> Option<i64> {
@@ -724,8 +795,7 @@ fn tail(log: &Path, id: u32, came: &Came, stop: &AtomicBool) {
     let (mut at, mut rest, mut heading, mut ended) = (0, Vec::new(), true, None);
     while !stop.load(Ordering::Relaxed) {
         if let Some(code) = ended {
-            let _ = came.send((id, json!({"end": code}).to_string()));
-            return;
+            return end(code);
         }
         // Read before the log: what it wrote until it ended is still to come.
         ended = over();
@@ -738,8 +808,7 @@ fn tail(log: &Path, id: u32, came: &Came, stop: &AtomicBool) {
             let line: Vec<u8> = rest.drain(..=n).collect();
             let line = moe_core::ansi::strip_ansi(String::from_utf8_lossy(&line).trim_end());
             if let Some(code) = line.strip_prefix("# exit ") {
-                let _ = came.send((id, json!({"end": code.trim().parse().unwrap_or(1)}).to_string()));
-                return;
+                return end(code.trim().parse().unwrap_or(1));
             }
             // Its first lines are Moe's: the command, the folder and the run.
             if heading {

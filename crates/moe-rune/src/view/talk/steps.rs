@@ -1,13 +1,16 @@
 //! What the agent did: a tool, several in a row, one of Moe's own tools, a run of `run_task`.
 
 use moe_core::ansi::strip_ansi;
+use moe_core::diff::Kind;
 use moe_core::moe_cards::{Lookup, MoeCard, Target, card_of};
+use moe_core::say::TranscriptView;
 use moe_core::steps as said;
 use moe_core::tasks::card::{Body, Slots, Square, TaskCard, card_for, in_words, run_of};
 use moe_core::{Diff, Img, Tool, ToolStatus, code, one_line, say};
 use moe_i18n::I18n;
 use moe_kit::button::quiet_icon;
 use moe_kit::dialog::dialog;
+use moe_kit::diff::Sort;
 use moe_kit::talk::{self as look, Going, Place, Word};
 use moe_kit::{OUTPUT_H, SP_1, SP_2, SP_3, SP_5, SP_6, STEPS_H, WHOLE_W, icons};
 use moe_proto::Item;
@@ -123,7 +126,7 @@ pub(super) fn group(t: Talk<'_>, from: usize, to: usize) -> El {
 /// One tool: its line or its card and, open, what went in and what came out.
 pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> El {
     let mark = Mark::Item(at);
-    let open = t.is_open(mark, None);
+    let open = t.is_open(mark, None) != as_script(t, tool);
     let run = run_of(tool).and_then(|run| {
         let tasks = t.s.model.tasks.shown();
         card_for(t.i(), &run, tasks, || t.c.end_of(at, &run))
@@ -224,6 +227,11 @@ pub(in crate::view) fn whole(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f
     });
 }
 
+/// It is a script, and the scripts are what the person chose to see: open, with all of its code.
+fn as_script(t: Talk<'_>, tool: &Tool) -> bool {
+    t.s.model.view == TranscriptView::Scripts && tool.is_script()
+}
+
 /// Under an open step.
 fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
     let (k, i, base) = (t.k, t.i(), t.folder());
@@ -263,7 +271,12 @@ fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
         };
         parts.push(part_head(t, i.t("tool-input"), whole.take()));
         let is = said::lang_for(tool, &input, true);
-        parts.push(look::input_box(k, &said::fence(&shown, &is)));
+        parts.push(if as_script(t, tool) {
+            let code = look::code(k, &said::fence(&input, &is));
+            look::scroll_box(k, format!("input-{at}"), OUTPUT_H, code)
+        } else {
+            look::input_box(k, &said::fence(&shown, &is))
+        });
     }
     parts.push(part_head(t, i.t("tool-output"), whole.take()));
     let output = strip_ansi(&said::output_tail(tool));
@@ -285,14 +298,22 @@ fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
         parts.push(look::scroll_box(k, format!("output-{at}"), OUTPUT_H, code));
     }
     // What changed and the pictures share a box.
-    let mut brought: Vec<El> = tool
-        .diffs
-        .iter()
-        .map(|d| {
-            let (gone, come) = said::changed_lines(d);
-            look::diff(k, d.path.replace(&base, ""), &gone, &come)
-        })
-        .collect();
+    let mut last = None;
+    let mut brought: Vec<El> = Vec::new();
+    for d in &tool.diffs {
+        let line = |(is, number, l)| {
+            let is = match is {
+                Kind::Add => Sort::Added,
+                Kind::Del => Sort::Removed,
+                _ => Sort::Other,
+            };
+            (is, number, l)
+        };
+        let lines: Vec<_> = d.lines().into_iter().map(line).collect();
+        // The places of one file are under its name.
+        let named = last.replace(&d.path) != Some(&d.path);
+        brought.push(look::diff(k, d.path.replace(&base, ""), named, &lines));
+    }
     let pictures = pictures(t, format!("pictures-{at}"), &named(t, &tool.images));
     brought.extend(pictures.map(|p| col().w_full().padding(SP_3).child(p)));
     if !brought.is_empty() {

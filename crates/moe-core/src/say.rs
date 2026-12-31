@@ -31,11 +31,13 @@ pub enum TranscriptView {
     Thinking,
     /// Thinking and every step group stay open.
     Verbose,
+    /// The code of each script and what it answered, in the place of the steps it took (MOE-1504).
+    Scripts,
 }
 
 impl TranscriptView {
     pub fn thought_is_open(self, writing: bool, turned: bool) -> bool {
-        (writing || self != Self::Normal) != turned
+        (writing || matches!(self, Self::Thinking | Self::Verbose)) != turned
     }
 
     pub fn steps_are_open(self, turned: bool) -> bool {

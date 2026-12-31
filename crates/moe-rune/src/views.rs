@@ -377,7 +377,7 @@ impl Views {
     ) {
         let image = decoder.load(Arc::<[u8]>::from(picture));
         while !image.is_ready() && image.error().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::yield_now();
         }
         (self.of, self.shown) = (Some(view), Some(Picture { view, image, page }));
     }

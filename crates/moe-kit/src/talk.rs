@@ -11,7 +11,7 @@ use crate::button::pressable;
 use crate::check::CUT;
 use crate::containers;
 use crate::controls::{Tone, ink};
-use crate::diff::Inked;
+use crate::diff::{Inked, Sort};
 use crate::icons;
 use crate::motion::{fade, moves};
 use crate::values::*;
@@ -534,37 +534,50 @@ pub fn brought(k: &Kit, parts: Vec<El>) -> El {
     boxed(k).clip_rounded(RAD_MD).children(parts)
 }
 
-/// One changed file: its path and the lines that left and came, in the colours of its language.
-pub fn diff(k: &Kit, path: String, gone: &[&str], come: &[&str]) -> El {
-    let lines = |sign: char, lines: &[&str], ink: Color| {
-        let inked = Inked::new(k, &path, lines.iter().copied());
-        let one = |(n, l): (usize, &&str)| {
-            rich(format!("{sign} {l}"), inked.spans(n, 2, ink))
-                .font(k.ty.mono)
-                .color(k.c.text_base)
-                .wrap()
-                .w_full()
-                .px(SP_3)
-                .fill(ink.alpha(0.10))
-                .selectable(true)
-                .selection_color(k.selection())
+/// How many lines of a change a step shows.
+const DIFF_LINES: usize = 100;
+
+/// A place of a changed file: the file's path when `named`, and its lines in the colours of its language, each with its number in the file
+/// when that is known.
+pub fn diff(k: &Kit, path: String, named: bool, lines: &[(Sort, Option<u32>, &str)]) -> El {
+    let more = lines.len().saturating_sub(DIFF_LINES);
+    let lines = &lines[..lines.len() - more];
+    let inked = Inked::new(k, &path, lines.iter().map(|l| l.2));
+    let widest = lines.iter().filter_map(|l| l.1).max().unwrap_or(0);
+    let wide = widest.to_string().len();
+    let quiet = |s: String| text(s).font(k.ty.mono).color(k.c.text_faint);
+    let one = |(n, (is, number, l)): (usize, &(Sort, Option<u32>, &str))| {
+        let (sign, ink) = match is {
+            Sort::Added => ('+', Some(k.c.success.fg)),
+            Sort::Removed => ('-', Some(k.c.danger.fg)),
+            Sort::Place | Sort::Other => (' ', None),
         };
-        lines.iter().enumerate().map(one).collect::<Vec<_>>()
+        let spans = inked.spans(n, 2, ink.unwrap_or(k.c.text_faint));
+        let words = rich(format!("{sign} {l}"), spans)
+            .font(k.ty.mono)
+            .color(k.c.text_base)
+            .wrap()
+            .grow(1.0)
+            .min_w(0.0)
+            .shrink()
+            .selectable(true)
+            .selection_color(k.selection());
+        row()
+            .w_full()
+            .px(SP_3)
+            .gap(SP_3)
+            .fill(ink.map_or(Color::TRANSPARENT, |ink| ink.alpha(0.10)))
+            .children(number.map(|no| quiet(format!("{no:>wide$}")).a11y_hidden()))
+            .child(words)
     };
-    let gone = lines('-', gone, k.c.danger.fg);
-    let come = lines('+', come, k.c.success.fg);
-    let path = text(path)
-        .font(k.ty.mono)
-        .color(k.c.text_faint)
-        .truncate()
-        .px(SP_3)
-        .py(SP_2);
+    let drawn = lines.iter().enumerate().map(one).collect::<Vec<_>>();
+    let rest = (more > 0).then(|| quiet(format!("… +{more}")).px(SP_3).py(SP_1));
     col()
         .w_full()
         .border_sides([LINE, 0.0, 0.0, 0.0], k.c.border_muted)
-        .child(path)
-        .children(gone)
-        .children(come)
+        .children(named.then(|| quiet(path).truncate().px(SP_3).py(SP_2)))
+        .children(drawn)
+        .children(rest)
 }
 
 /// One call of a subagent.

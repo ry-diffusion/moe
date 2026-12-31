@@ -85,6 +85,11 @@ pub fn own_card(item: &Item) -> bool {
     matches!(item, Item::Tool(t) if is_card(t.server.as_deref(), t.name.as_deref()))
 }
 
+/// A script or a step of one.
+fn is_script(item: &Item) -> bool {
+    matches!(item, Item::Tool(t) if t.is_script() || t.of_script())
+}
+
 /// What a Host says of the items besides the items themselves. An older one says none of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Details {
@@ -109,6 +114,8 @@ pub struct Conversation {
     rev: u64,
     /// The Host said that what is held is no longer the transcript.
     stale: bool,
+    /// Each script has a row, and its steps have none.
+    scripts: bool,
     details: Details,
 }
 
@@ -216,6 +223,18 @@ impl Conversation {
         self.stale = true;
     }
 
+    pub fn show_scripts(&mut self, on: bool) {
+        if std::mem::replace(&mut self.scripts, on) != on {
+            self.cut_start();
+        }
+    }
+
+    /// The rows of `items` that are drawn.
+    fn rows_of(&self, items: ItemWindow<'_>) -> Vec<(usize, usize)> {
+        let rows = rows_in(items, |i| own_card(i) || self.scripts && is_script(i));
+        self.drawn(rows)
+    }
+
     fn cut_start(&mut self) {
         self.cut = 0;
         let rows = rows_in(self.window(), own_card);
@@ -227,9 +246,10 @@ impl Conversation {
         self.cut_rows();
     }
 
-    /// Without what only says again how a run goes: its own card, further up, says it.
+    /// Without what only says again how a run goes: its own card, further up, says it. And with the scripts, without their steps.
     fn drawn(&self, mut rows: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
-        rows.retain(|(at, _)| !self.repeats(*at));
+        let step = |at| matches!(self.window().get(at), Some(Item::Tool(t)) if t.of_script());
+        rows.retain(|(at, _)| !self.repeats(*at) && !(self.scripts && step(*at)));
         rows
     }
 
@@ -249,8 +269,7 @@ impl Conversation {
 
     fn cut_rows(&mut self) {
         let from = self.base + self.cut;
-        let rows = rows_in(ItemWindow::tail(from, &self.items[self.cut..]), own_card);
-        let rows = self.drawn(rows);
+        let rows = self.rows_of(ItemWindow::tail(from, &self.items[self.cut..]));
         let old = std::mem::replace(&mut self.rows, rows);
         let same = old.len() <= self.rows.len()
             && old.iter().zip(&self.rows).all(|(old, new)| old.0 == new.0);
@@ -263,7 +282,7 @@ impl Conversation {
             return self.cut_rows();
         };
         let tail = ItemWindow::tail(from, &self.items[from - self.base..]);
-        let rows = self.drawn(rows_in(tail, own_card));
+        let rows = self.rows_of(tail);
         self.rows.extend(rows);
     }
 

@@ -551,7 +551,12 @@ fn talking(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
     p.starts("conversation-plan");
     assert_eq!(p.w.surface, Some(Surface::Plan));
     p.w.surface = None;
-    for id in ["detail-thinking", "detail-verbose", "detail-normal"] {
+    for id in [
+        "detail-thinking",
+        "detail-verbose",
+        "detail-scripts",
+        "detail-normal",
+    ] {
         p.starts(id);
     }
 

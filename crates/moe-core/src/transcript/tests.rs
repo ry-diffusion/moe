@@ -136,11 +136,11 @@ fn step_counts_count_distinct_files_not_calls() {
     let ok = ToolStatus::Done;
     let edit = |path: &str, old: Option<&str>| {
         let mut t = tool("edit", &format!("Edit {path}"), ok);
-        t.diffs = vec![Diff { path: path.into(), old: old.map(Into::into), new: "x".into() }];
+        t.diffs = vec![Diff { path: path.into(), old: old.map(Into::into), new: "x".into(), at: None }];
         t
     };
     let mut mixed = edit("m.rs", None);
-    mixed.diffs.push(Diff { path: "n.rs".into(), old: Some("1".into()), new: "x".into() });
+    mixed.diffs.push(Diff { path: "n.rs".into(), old: Some("1".into()), new: "x".into(), at: None });
     let ts = [mixed, edit("a.rs", Some("1")), edit("a.rs", Some("2")), edit("a.rs", Some("3")), edit("b.rs", None), tool("read", "Read a.rs", ok), tool("read", "Read a.rs", ok)];
     let refs: Vec<&Tool> = ts.iter().collect();
     let (parts, more) = step_counts(&refs);
@@ -438,10 +438,15 @@ fn empty_thoughts_are_ignored_and_errors_deduplicate_preceding_agent_text() {
 }
 
 #[test]
-fn diff_stats_count_lines_missing_from_the_other_side() {
-    let d = Diff { path: "a".into(), old: Some("a\nb\nc\nc".into()), new: "b\nc\nd\nd".into() };
-    assert_eq!(d.stats(), (1, 2));
-    assert_eq!(Diff { path: "a".into(), old: None, new: "x\ny".into() }.stats(), (0, 2));
+fn a_diff_counts_and_numbers_its_lines() {
+    use crate::diff::Kind::{Add, Ctx, Del};
+    let mut d = Diff { path: "a".into(), old: Some("a\nb\nc\nc".into()), new: "b\nc\nd\nd".into(), at: Some((7, 9)) };
+    assert_eq!(d.stats(), (2, 2));
+    assert_eq!(d.lines()[..4], [(Del, Some(7), "a"), (Ctx, Some(9), "b"), (Ctx, Some(10), "c"), (Del, Some(10), "c")]);
+    d.at = None;
+    assert_eq!(d.lines()[0], (Del, None, "a"), "an older one does not know where it was");
+    let new = Diff { path: "a".into(), old: None, new: "x\ny".into(), at: None };
+    assert_eq!((new.stats(), new.lines()[1]), ((0, 2), (Add, Some(2), "y")));
 }
 
 fn design() -> DesignMeta {

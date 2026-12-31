@@ -1,5 +1,6 @@
 //! Coming back to a page as it was left (MOE-1274), and the code in the search (MOE-1277).
 
+use moe_core::say::TranscriptView;
 use moe_proto::{Event as HostEvent, ViewInfo};
 use moe_rune::actions::find;
 use moe_rune::app::{State, app};
@@ -62,10 +63,12 @@ fn each_project_comes_back_to_the_page_it_was_left_on_and_so_does_the_next_run()
     assert_eq!(rt.state.files.shelf, Some(Shelf::Decisions));
     rt.update(|s, _| (s.board.columns, s.board.only) = (true, Only::Urgent));
     run(&mut rt, 0.1);
+    rt.update(|s, _| s.model.view = TranscriptView::Scripts);
     let left = rt.state.seen().pages.expect("the list is there");
 
     let mut rt = opened(|s| kept::read(s, &left));
     assert!(rt.state.board.columns && rt.state.board.only == Only::Urgent);
+    assert_eq!(rt.state.model.view, TranscriptView::Scripts);
     click(&mut rt, &format!("rail-{B}"));
     assert_eq!(rt.state.files.shelf, Some(Shelf::Decisions));
     assert!(

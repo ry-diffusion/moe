@@ -114,7 +114,7 @@ impl Host {
     }
 
     /// The `run_task` tool for session `sid`: `{name, args?, on?}` starts a run; `{action: "list"}` lists the project's tasks and runs;
-    /// `{action: "cancel", id}` cancels one.
+    /// `{action: "find", id}` says where the log of one is, by its id or its task's name; `{action: "cancel", id}` cancels one.
     pub fn run_task(&mut self, sid: u64, args: &Value) -> Result<String, String> {
         let s = self.session(sid).ok_or("no such session")?;
         let (cwd, key, card, perm_mode) = (s.cwd.clone(), s.key.clone(), s.card_id, s.perm_mode.clone());
@@ -146,6 +146,10 @@ impl Host {
                 text.push_str(&format!("\n\nAll queues: {}", super::status::status_path().display()));
                 Ok(text)
             }
+            "find" => {
+                let what = args["id"].as_str().ok_or("id is required: the run's id, or the name of its task")?;
+                super::of_session(&key, &cwd, what).map(|r| moe_core::tasks::record::found_message(&r)).ok_or_else(|| format!("this conversation started no task {what:?} (action=list shows them)"))
+            }
             "cancel" => {
                 let id = args["id"].as_str().ok_or("id is required to cancel")?;
                 let mine = super::tracked().into_iter().any(|r| r.id == id && r.session.as_deref() == Some(key.as_str()));
@@ -161,7 +165,7 @@ impl Host {
                 let r = super::start(&ask, &self.perm_rules).map_err(|e| e.to_string())?;
                 Ok(with_pending(moe_core::tasks::record::queued_message(&r)))
             }
-            other => Err(format!("unknown action {other:?}: run (default), list or cancel")),
+            other => Err(format!("unknown action {other:?}: run (default), list, find or cancel")),
         }
     }
 }

@@ -1,6 +1,6 @@
 # A script tool, so each step of an agent has a name
 
-Cards: MOE-1466, MOE-1472, MOE-1480. The trials behind it are [in the logbook](../logbook/2026-12-30-a-code-mode-of-our-own.md); how it is built is in [ADR 0213](../adr/0213-the-adapter-serves-script-to-claude-as-its-only-tool.md).
+Cards: MOE-1466, MOE-1472, MOE-1480, MOE-1504. The trials behind it are [in the logbook](../logbook/2026-12-30-a-code-mode-of-our-own.md); how it is built is in [ADR 0213](../adr/0213-the-adapter-serves-script-to-claude-as-its-only-tool.md).
 
 Status: agreed on 2026-12-30, with one change to what was proposed: `script` is not one more tool beside Bash, it is the only one.
 
@@ -16,10 +16,11 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 | Function | The step |
 |---|---|
 | `file(p).text()`, `.lines(a, b)`, `.json()`, `.exists()` | Read, with the lines |
-| `glob(g)`, `grep(text or RegExp, {glob})` | Searched, with how many it found |
+| `glob(g)`, `grep(text or RegExp, {glob, before, after})`, in the project or in any folder that is named | Searched, with how many it found |
 | `edit(p, old, new)`, `edit(p, [[old, new], …])` | Edited, with the diff |
 | `write(p, text)` | Created, with the text |
 | `moe.run(task, args)`, and `for await (const line of it.output())` | the task, in its queue |
+| `moe.task(name or id)` | waits for a task that runs already, started by this script or not |
 | `` $`git status` `` | Ran, as a Bash of today |
 | `show(p)` | a picture, for the agent and the person |
 | `ask({question, options})` | the question, with its buttons |
@@ -27,9 +28,10 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 | `moe.board_move({…})` and every tool of Moe | the tool, as today |
 | `figcraft.export({…})`: the person's own connectors | the tool, as today |
 
-- `edit` works as Claude's Edit: the old text exactly, in one place, all or nothing, and an error says where the text almost is. `write` refuses a file that exists. `$` goes through the same guard as Bash, for tasks and for edits by hand.
+- `edit` works as Claude's Edit: the old text exactly, in one place, all or nothing, and an error says where the text almost is. `write` refuses a file that exists. `$` goes through the same guard as Bash, for tasks and for edits by hand, and a command that only reads or searches is refused with the function to use. A script sleeps two minutes in all at most: what ends is awaited, not looked at in a loop.
 - A step obeys the permission mode of the conversation, one by one. A file of the project is read freely. In plan mode an edit is refused. Where a Bash or an edit would ask, the script waits for the answer. What the person's Claude settings refuse stays refused, and for Codex the commands its rules forbid (`~/.codex/rules`).
 - Stop ends the script and what `$` started. A task of the queue goes on, as it does today.
+- "Show scripts", in the detail menu of a conversation, shows each script as it was written in the place of its steps.
 - The person can write while a script runs: the script answers at once, goes on with a number, and `result(number)` gives what it gave.
 - New conversations have it from the start, unless the setting "Claude and Codex with only the script" is off (MOE-1472; it was off at first).
 - One that exists passes to the script with its next message, unless something its agent left still runs in the background (MOE-1479). It keeps its history, and a line in the conversation says where the tools changed. "Use only the script", in its own menu, changes that one at once, or takes it back, and what the person chose there stays. Not while the agent works. When it left something running in the background, Moe names it and asks first, because the change stops it (MOE-1475).

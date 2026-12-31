@@ -1,6 +1,7 @@
 //! How the pages were left, kept for the next run and for coming back to a project (MOE-1274): the page of each project, how its issues are
 //! shown, and what is folded in the list. What is written and not sent is not here: that is of the conversation.
 
+use moe_core::say::TranscriptView;
 use serde_json::{Map, Value, json};
 
 use rune::Tx;
@@ -97,6 +98,7 @@ pub(crate) fn write(s: &State) -> String {
         "columns": s.board.columns,
         "side": !s.sidebar_hidden, "side_hub": s.side_in_hub,
         "relayed": s.views.relayed, "view_size": s.views.size,
+        "scripts": s.model.view == TranscriptView::Scripts,
     })
     .to_string()
 }
@@ -129,6 +131,9 @@ pub fn read(s: &mut State, kept: &str) {
     s.side_in_hub = v["side_hub"].as_bool().unwrap_or_default();
     s.views.relayed = v["relayed"].as_bool().unwrap_or_default();
     s.views.size = serde_json::from_value(v["view_size"].clone()).unwrap_or_default();
+    if v["scripts"] == true {
+        s.model.view = TranscriptView::Scripts;
+    }
 }
 
 /// Goes to a project, to the page of it that was left.

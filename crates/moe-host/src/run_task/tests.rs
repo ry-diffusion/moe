@@ -159,6 +159,12 @@ fn an_end_moe_did_not_tell_before_a_restart_is_told_after_it() {
     wait_for(&r, "the end", |x| x.state.ended());
     // Moe "restarts" before it looked: nothing in memory, the record on disk.
     with_tracked(HashMap::clear);
+    // MOE-1504: a script finds it by its task or its id, and only the ones of its conversation.
+    let found = |key: &str, what: &str| of_session(key, &p, what).map(|r| r.id);
+    assert_eq!((found("key-a", "lint"), found("key-a", &r.id)), (Some(r.id.clone()), Some(r.id.clone())));
+    assert_eq!((found("key-b", "lint"), found("key-a", "test")), (None, None));
+    let said = moe_core::tasks::record::found_message(&r);
+    assert_eq!(moe_core::tasks::record::accepted(&said), Some((r.id.as_str(), "lint")));
     adopt_from_disk(moe_db::now());
     let told: Vec<State> = poll(moe_db::now()).into_iter().filter_map(|e| match e {
         Event::State { record, .. } if record.id == r.id => Some(record.state),

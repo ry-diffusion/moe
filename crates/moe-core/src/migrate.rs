@@ -444,7 +444,7 @@ mod tests {
             status: ToolStatus::Done,
             command: None,
             output: String::new(),
-            diffs: vec![Diff { path: "src/theme.rs".into(), old: Some(String::new()), new: String::new() }],
+            diffs: vec![Diff { path: "src/theme.rs".into(), old: Some(String::new()), new: String::new(), at: None }],
             images: vec![],
             server: None,
             name: Some("Edit".into()),

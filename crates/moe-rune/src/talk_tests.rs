@@ -262,6 +262,38 @@ fn a_step_that_was_open_stays_open_when_another_joins_it() {
     assert!(m.is_open(Mark::Group(1), None) && m.is_open(Mark::Item(1), None));
 }
 
+/// MOE-1504: with the scripts, each has a row, the steps it took have none, and what came before or comes later obeys too.
+#[test]
+fn a_script_takes_the_place_of_its_steps() {
+    let script = |id: &str| {
+        Item::Tool(moe_core::Tool {
+            name: Some("script".into()),
+            ..fixture::tool(id, "execute", "Ler", ToolStatus::Done)
+        })
+    };
+    let items = vec![
+        ask("a"),
+        script("s1"),
+        tool("s1/1"),
+        tool("s1/2"),
+        script("s2"),
+        tool("s2/1"),
+        say("b"),
+        tool("t"),
+        tool("u"),
+    ];
+    let mut m = open(0, items);
+    assert_eq!(names(&m), [0, 1, 6, 7]);
+    run(&mut m, 1.0, Event::View(TranscriptView::Scripts), 0);
+    assert_eq!(names(&m), [0, 1, 4, 6, 7], "what is of no script stays");
+    run(&mut m, 1.0, new(9, script("s3")), 0);
+    run(&mut m, 1.0, new(10, tool("s3/1")), 0);
+    run(&mut m, 1.0, new(11, tool("v")), 0);
+    assert_eq!(names(&m), [0, 1, 4, 6, 7, 9, 11]);
+    run(&mut m, 1.0, Event::View(TranscriptView::Normal), 0);
+    assert_eq!(names(&m), [0, 1, 6, 7]);
+}
+
 #[test]
 fn a_picture_is_asked_for_once_and_only_near_the_screen() {
     let with = |bytes: &[u8]| {

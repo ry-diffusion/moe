@@ -162,6 +162,7 @@ fn scenario() {
             path: "/exemplo/loja.rs".into(),
             old: Some("antes".into()),
             new: "depois".into(),
+            at: None,
         }];
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="red"/></svg>"#;
         edit.images = vec![moe_core::Img::new("image/svg+xml", svg.to_vec())];

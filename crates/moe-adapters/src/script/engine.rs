@@ -96,7 +96,10 @@ fn play(hands: &Rc<Hands>, inbox: &Receiver<(u32, String)>, code: &str) -> Resul
             if let Some(e) = cut().filter(|_| jobs || hands.stop.load(Ordering::Relaxed)) {
                 return Err(e);
             }
-            let mut next = Some(wait(hands, inbox)?);
+            let mut next = match wait(hands, inbox)? {
+                None => return Ok(goes_on(&hands.going())),
+                next => next,
+            };
             hands.turn.set(Instant::now());
             // Several lines at once, so a long output does not go one by one.
             for _ in 0..1000 {
@@ -111,13 +114,19 @@ fn play(hands: &Rc<Hands>, inbox: &Receiver<(u32, String)>, code: &str) -> Resul
     })
 }
 
-/// The next thing that comes back to the script.
-fn wait(hands: &Hands, inbox: &Receiver<(u32, String)>) -> Result<(u32, String), String> {
+/// What a script says when its time ends before the runs it waits for do.
+fn goes_on(runs: &[String]) -> String {
+    let runs = runs.iter().map(|id| format!("await moe.task(\"{id}\")")).collect::<Vec<_>>().join(", ");
+    format!("[10 minutes passed and this script ended, but what it waited for goes on: {runs}. Do not start it again. End your turn if there is nothing else to do: Moe tells you when it ends, and the same await gives what it printed]")
+}
+
+/// The next thing that comes back to the script. None: its time is over, and a run it waits for is not.
+fn wait(hands: &Hands, inbox: &Receiver<(u32, String)>) -> Result<Option<(u32, String)>, String> {
     loop {
         // Asked before the inbox: who sends lets go only after it sent.
         let alone = Arc::strong_count(&hands.came) == 1;
         match inbox.recv_timeout(if alone { Duration::ZERO } else { TICK }) {
-            Ok(m) => return Ok(m),
+            Ok(m) => return Ok(Some(m)),
             Err(RecvTimeoutError::Timeout) if !alone => {}
             Err(_) => return Err("it waits for something that never comes".into()),
         }
@@ -127,6 +136,9 @@ fn wait(hands: &Hands, inbox: &Receiver<(u32, String)>) -> Result<(u32, String),
         if hands.questions.load(Ordering::Relaxed) > 0 {
             hands.until.set(hands.until.get() + TICK);
         } else if Instant::now() > hands.until.get() {
+            if !hands.going().is_empty() {
+                return Ok(None);
+            }
             return Err("stopped: its time (10 minutes) is over. For something longer call moe.run_task({name, args}) and end your turn: Moe tells you when it ends".into());
         }
     }

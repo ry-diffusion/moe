@@ -8,7 +8,7 @@ use rune_kit::{Kit, Progress};
 
 use crate::loader_shapes::SHAPES;
 use crate::motion::{fade, moves};
-use crate::values::{GLYPH_LG, LEAD_SM, LOADING, LOOP_RATE, RAD_SM, SP_2, SP_3, SP_4, TALK_W};
+use crate::values::{GLYPH_LG, LEAD_SM, LOADING, LOOP_RATE, SP_1, SP_2, SP_3, SP_4, TALK_W};
 
 /// Where something is still coming: Material's loading indicator, in the middle, one for the whole place. What is waited for is said by what is
 /// around it.
@@ -51,8 +51,18 @@ static WAVE: Icon = Icon {
 };
 const TILE: f32 = 80.0;
 /// Pieces of wave laid side by side: the widest bar, and one more to slide by.
-const TILES: usize = 10;
-const TRACK_H: f32 = SP_3;
+const TILES: usize = (TALK_W / TILE) as usize + 2;
+/// Room for the wave, and the line it is drawn with.
+const WAVE_H: f32 = SP_3;
+const TRACK: f32 = 4.0;
+
+/// The piece of wave that goes from one side to the other while how much there is to do is not known.
+static RUN: Icon = Icon {
+    name: "moe-wave-run",
+    view: 240.0,
+    body: r#"<path d="M10 120q5 -6 10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0" stroke="currentColor" stroke-width="4" stroke-linecap="round" fill="none"/>"#,
+};
+const RUN_W: f32 = 240.0;
 
 /// How much of it is done, for [`progress`].
 pub fn share(done: u64, of: u64) -> f32 {
@@ -66,15 +76,6 @@ pub fn progress(k: &Kit, label: &str, value: Option<f32>) -> El {
     let bar = if done || moves(k).reduced {
         el().key("straight").w_full().child(straight())
     } else {
-        let strip = row()
-            .absolute(0.0, (TRACK_H - TILE) / 2.0)
-            .children((0..TILES).map(|_| icon(&WAVE, TILE).color(k.c.text_accent)))
-            // One tile to the right, and the next one is where the first was.
-            .looping(
-                LoopSpec::slide(1.6, [-1.0 / TILES as f32, 0.0], [0.0, 0.0])
-                    .easing(Easing::LINEAR)
-                    .fps(LOOP_RATE),
-            );
         let said = value.map(|v| format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round()));
         let words = |s: String| text(s).font(k.ty.text_small).color(k.c.text_base);
         let head = row()
@@ -83,21 +84,60 @@ pub fn progress(k: &Kit, label: &str, value: Option<f32>) -> El {
             .child(words(label.to_string()))
             .children(said.clone().map(words))
             .a11y_hidden();
-        let window = row()
-            .key("window")
-            .h(TRACK_H)
-            .w_frac(value.map_or(1.0, |v| v.clamp(0.0, 1.0)))
-            .motion(moves(k).base())
-            .clip_rounded(RAD_SM)
-            .child(strip);
-        let track = row()
-            .w_full()
-            .h(TRACK_H)
-            .radius(RAD_SM)
-            .fill(k.c.layer_03)
-            // The window's own corners are smaller than the track's while it is narrower than two of them.
-            .clip_rounded(RAD_SM)
-            .child(window);
+        // What is left is a thin line, apart from the wave, with a dot where it ends.
+        let line = || row().h(TRACK).radius(TRACK / 2.0).fill(k.c.layer_03);
+        let track = if let Some(v) = value {
+            let strip = row()
+                .absolute(0.0, (WAVE_H - TILE) / 2.0)
+                .children((0..TILES).map(|_| icon(&WAVE, TILE).color(k.c.text_accent)))
+                // One tile to the right, and the next one is where the first was.
+                .looping(
+                    LoopSpec::slide(1.6, [-1.0 / TILES as f32, 0.0], [0.0, 0.0])
+                        .easing(Easing::LINEAR)
+                        .fps(LOOP_RATE),
+                );
+            let window = row()
+                .key("window")
+                .h(WAVE_H)
+                .w_frac(v.clamp(0.0, 1.0))
+                .shrink()
+                .motion(moves(k).base())
+                .clip_rounded(TRACK / 2.0)
+                .child(strip);
+            let end = el()
+                .size(TRACK, TRACK)
+                .radius(TRACK / 2.0)
+                .fill(k.c.text_accent);
+            row()
+                .gap(SP_1)
+                .child(window)
+                .child(line().grow(1.0).min_w(TRACK).justify_end().child(end))
+        } else {
+            let run = row()
+                .absolute(0.0, (WAVE_H - RUN_W) / 2.0)
+                .child(icon(&RUN, RUN_W).color(k.c.text_accent));
+            // The line stops where the wave is: this hides it.
+            let hole = row()
+                .absolute(0.0, 0.0)
+                .size(RUN_W, WAVE_H)
+                .fill(k.c.bg_base);
+            let going = row()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h(WAVE_H)
+                .child(hole)
+                .child(run)
+                .looping(
+                    LoopSpec::slide(2.4, [-RUN_W / TALK_W, 0.0], [1.0, 0.0])
+                        .easing(Easing::EASE_IN_OUT)
+                        .fps(LOOP_RATE),
+                );
+            row()
+                .clip_rounded(TRACK / 2.0)
+                .child(line().w_full())
+                .child(going)
+        };
+        let track = track.w_full().h(WAVE_H).items_center();
         let wave = col()
             .key("wave")
             .w_full()

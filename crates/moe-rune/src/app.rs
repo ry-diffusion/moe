@@ -1049,6 +1049,14 @@ pub fn app(state: State) -> App<State> {
             ("steps-open", |s| {
                 fixture::talk(s, Scenario::Steps, fixture::open_all);
             }),
+            ("scripts", |s| {
+                fixture::talk(s, Scenario::Steps, |s, now| {
+                    s.send(
+                        now,
+                        crate::model::Event::View(moe_core::say::TranscriptView::Scripts),
+                    );
+                });
+            }),
             ("cards", |s| {
                 fixture::talk(s, Scenario::Cards, |_, _| ());
             }),
@@ -1427,6 +1435,15 @@ pub fn app(state: State) -> App<State> {
                     s.send(now, Event::Focus(Some("/exemplo/proj-b".into())));
                     crate::files::open(s, now, crate::files::Shelf::Symbols);
                     let project = "/exemplo/proj-b".into();
+                    let made = moe_proto::Command::SetCodeMap { project, on: true };
+                    s.send(now, Event::Write(made));
+                });
+            }),
+            ("source-map-reading", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-c".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Symbols);
+                    let project = "/exemplo/proj-c".into();
                     let made = moe_proto::Command::SetCodeMap { project, on: true };
                     s.send(now, Event::Write(made));
                 });
