@@ -4,7 +4,11 @@ use rune::{Color, El, ScrollSpec, TextEdit, col, el, row, text};
 use rune_kit::syntax::lang_for_path;
 use rune_kit::{CodeEditor, GutterLineFill, Kit};
 
-use crate::values::{ACT_LINE, LINE, SP_1, SP_2, SP_3, SP_4};
+use crate::button::pressable;
+use crate::motion::moves;
+use crate::values::{
+    ACT_LINE, DOT, GUEST_INK, LINE, RAD_SM, SMALL_H, SP_1, SP_2, SP_3, SP_4, guest, roles,
+};
 
 /// What happened to a file, or to some lines of one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +28,101 @@ impl Mark {
     }
 }
 
+/// Somebody at work in the code. Their colour comes from `n`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Somebody {
+    pub key: String,
+    pub n: u8,
+    pub name: String,
+}
+
+/// Where in a file somebody is: the lines, from 1, the last one included, and whether they wrote them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct There {
+    pub who: Somebody,
+    pub lines: (usize, usize),
+    pub wrote: bool,
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a file has a million letters at most"
+)]
+fn high(k: &Kit, lines: usize) -> f32 {
+    k.ty.mono.line_px() * lines as f32
+}
+
+/// The lines somebody is at are on their colour, with the name at the end of the first. It glides to the next ones.
+fn there(k: &Kit, t: &There) -> El {
+    let ((from, to), colour) = (t.lines, guest(t.who.n));
+    let name = text(t.who.name.clone()).font(k.ty.small);
+    let name = row()
+        .pin(None, Some(0.0), Some(SP_2), None)
+        .px(SP_2)
+        .radius(RAD_SM)
+        .fill(colour)
+        .child(name.color(Color::srgb(GUEST_INK)).nowrap());
+    let bar = el().pin(Some(0.0), Some(0.0), None, Some(0.0));
+    el().key(format!("code-there-{}", t.who.key))
+        .pin(
+            Some(0.0),
+            Some(SP_2 + high(k, from.saturating_sub(1))),
+            Some(0.0),
+            None,
+        )
+        .h(high(k, to.saturating_sub(from) + 1))
+        .fill(colour.alpha(if t.wrote { 0.2 } else { 0.1 }))
+        .motion(moves(k).slow())
+        .child(bar.w(ACT_LINE).fill(colour))
+        .child(name)
+        .inert()
+        .a11y_hidden()
+}
+
+/// A dot for each who is in a file.
+pub fn dots(all: impl Iterator<Item = u8>) -> El {
+    let dot = |n| el().size(DOT, DOT).radius(DOT / 2.0).fill(guest(n));
+    row().gap(SP_1).a11y_hidden().children(all.map(dot))
+}
+
+/// Who is at work and where. `on`: the page goes where they go. Add `on_press` to what this returns.
+pub fn person(k: &Kit, who: &Somebody, place: String, on: bool) -> El {
+    let dot = el().size(DOT, DOT).radius(DOT / 2.0).fill(guest(who.n));
+    let word = |said: String, ink| text(said).font(k.ty.small).color(ink).nowrap();
+    let look = row()
+        .h(SMALL_H)
+        .px(SP_2)
+        .gap(SP_1)
+        .items_center()
+        .radius(SMALL_H / 2.0)
+        .role("button")
+        .label(who.name.clone())
+        .a11y_selected(on)
+        .focusable(true)
+        .press_on_return()
+        .child(dot)
+        .child(word(who.name.clone(), k.c.text_base))
+        .child(word(place, k.c.text_faint));
+    let look = if on {
+        look.fill(roles(k).secondary_container)
+    } else {
+        look.hover_fill(k.c.hover)
+    };
+    pressable(&format!("code-who-{}", who.key), look)
+}
+
+/// All of them, in one line that scrolls to the side.
+pub fn people(label: String, all: Vec<El>) -> El {
+    row()
+        .key("code-people")
+        .role("group")
+        .label(label)
+        .min_w(0.0)
+        .shrink()
+        .scroll_x()
+        .child(row().gap(SP_1).items_center().children(all))
+}
+
 /// The text of a file, which is read and not written. `marks` are lines of it, from 1, the last one included. It scrolls by `scroll`, and the
 /// line of the caret has the key `at`.
 pub fn file<S: 'static>(
@@ -32,6 +131,7 @@ pub fn file<S: 'static>(
     (name, path): (String, &str),
     edit: &TextEdit,
     marks: impl Iterator<Item = (usize, usize, Mark)>,
+    who: &[There],
     to: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
 ) -> El {
     let marks = marks.map(|(from, last, mark)| {
@@ -53,20 +153,18 @@ pub fn file<S: 'static>(
         .gutter_line_fills(marks)
         .on_edit(to)
         .build(k);
-    let high = k.ty.mono.line_px();
     let line = edit.text[..edit.focus].matches('\n').count();
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "a file has a million letters at most"
-    )]
-    let down = SP_2 + high * line as f32;
+    // One that is past the end was there before the file got shorter.
+    let last = edit.text.matches('\n').count() + 1;
+    let who = who.iter().filter(|t| t.lines.0 <= last);
     let place = el()
         .key(at.to_string())
-        .pin(Some(0.0), Some(down), None, None)
-        .size(LINE, high)
+        .pin(Some(0.0), Some(SP_2 + high(k, line)), None, None)
+        .size(LINE, high(k, 1))
         .a11y_hidden();
     // A text has its own height, and what is left under it is the page.
     let inside = col().w_full().child(code).child(place);
+    let inside = inside.children(who.map(|t| there(k, t)));
     col()
         .key(scroll.to_string())
         .w_full()

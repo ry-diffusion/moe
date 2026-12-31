@@ -3,7 +3,7 @@
 use moe_rune::files::Shelf;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::{app::State, app::app};
-use rune::{Env, Runtime};
+use rune::{Env, Runtime, WheelEvent};
 
 const FRAME: f64 = 1.0 / 60.0;
 const A: &str = "/exemplo/proj-a";
@@ -105,6 +105,58 @@ fn the_line_that_was_looked_for_comes_in_sight_with_the_caret_in_it() {
     let at = all.iter().find(|e| e.key.as_deref() == Some("code-at"));
     let [_, y, _, h] = at.expect("the line is there").rect;
     assert!(y > 200.0 && y + h < 900.0, "{y}");
+}
+
+/// The agent of this session is there now.
+fn is_at(host: &TestHost, session: usize, path: &str, line: u32, writes: u32) {
+    let mut one = moe_rune::fixture::session(session);
+    let code = one.place.as_mut().and_then(|p| p.code.as_mut());
+    let code = code.expect("it is in the code");
+    (code.path, code.from, code.to, code.writes) = (path.into(), line, line + 1, writes);
+    host.change(one);
+}
+
+#[test]
+fn the_page_goes_with_an_agent_until_the_person_looks_at_something_else() {
+    let (host, mut rt) = page();
+    click(&mut rt, "code-who-s6");
+    assert_eq!(
+        (rt.state.code.copy.as_deref(), open(&rt)),
+        (Some("card-12"), Some("src/loja.rs"))
+    );
+    assert!(there(&rt, "code-there-s6") && says(&rt, "Linha 2, coluna 1"));
+    is_at(&host, 6, "src/loja/pedido.rs", 90, 1);
+    run(&mut rt, 1.0);
+    assert_eq!(open(&rt), Some("src/loja/pedido.rs"));
+    assert!(there(&rt, "code-there-s6") && says(&rt, "Linha 90, coluna 1"));
+    // A file it only passed by leaves no tab.
+    assert_eq!(rt.state.code.tabs, ["src/loja/pedido.rs"]);
+    rt.wheel_event(WheelEvent::new(0.0, -400.0).at(900.0, 500.0));
+    run(&mut rt, 0.5);
+    is_at(&host, 6, "src/loja.rs", 2, 1);
+    run(&mut rt, 1.0);
+    assert_eq!(open(&rt), Some("src/loja/pedido.rs"));
+    // It is in another file now, and in this one no more.
+    assert!(!there(&rt, "code-there-s6") && there(&rt, "code-who-s6"));
+}
+
+#[test]
+fn what_an_agent_writes_is_read_again_and_the_caret_stays() {
+    let (host, mut rt) = page();
+    click(&mut rt, "code-who-s6");
+    rt.update(|s, _| s.code.follows = None);
+    run(&mut rt, 1.5);
+    let caret = rt.state.code.text.focus;
+    host.code_ends("// o fim\n");
+    run(&mut rt, 3.0);
+    assert!(
+        !rt.state.code.text.text.contains("o fim"),
+        "nobody said it wrote"
+    );
+    is_at(&host, 6, "src/loja.rs", 3, 2);
+    run(&mut rt, 2.0);
+    assert!(rt.state.code.text.text.ends_with("// o fim\n"));
+    assert_eq!((rt.state.code.text.focus, caret > 0), (caret, true));
 }
 
 #[test]

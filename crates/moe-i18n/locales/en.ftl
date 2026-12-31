@@ -3226,6 +3226,9 @@ code-works = { $n ->
     [one] 1 at work
    *[other] { $n } at work
 }
+code-people = Who is in the code
+code-follow = Go to { $name } and follow
+code-follow-stop = Stop following { $name }
 code-caret = Line { $line }, column { $letter }
 trees-failed = The copies of the project were not read
 tree-main = project

@@ -264,6 +264,8 @@ pub(super) struct Sheets {
     maps: Vec<(String, MapState)>,
     /// How many times the files were read again for the map.
     map_rev: u64,
+    /// What an agent wrote at the end of every file since.
+    pub(super) wrote: String,
 }
 
 /// A command that reads something of a sheet.
@@ -362,6 +364,7 @@ impl Sheets {
             views: saved_views(),
             maps: code_map::maps(),
             map_rev: 0,
+            wrote: String::new(),
         };
         if !empty {
             return sheets;
@@ -378,6 +381,7 @@ impl Sheets {
             views: sheets.views,
             maps: sheets.maps,
             map_rev: sheets.map_rev,
+            wrote: sheets.wrote,
         }
     }
 
@@ -496,7 +500,7 @@ impl Sheets {
                     ],
                     _ => Vec::new(),
                 };
-                let text = text.into();
+                let text = format!("{text}{}", self.wrote);
                 SourceFile { text, changed }.into()
             }
             Command::GetProjectRules { .. } => ProjectRules {

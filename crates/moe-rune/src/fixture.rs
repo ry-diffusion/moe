@@ -8,13 +8,13 @@ use moe_core::{Cmd, FileRef, ToolStatus, mention};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Delivered, Draft, Envelope,
-    ErrorCode, Event, FoundItems, GithubBoard, GithubPreview, GithubStatus, GroupMember, HubMark,
-    IndexedItem, Item, Lane, LayoutOp, Markdown, Mentions, MessageReply, Notice, NoticesReply,
-    PROTOCOL, Peer, Peers, Places, PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction,
-    QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
-    SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply, SidebarLayout,
-    TaskOutput, TranscriptPage, Watch,
+    BoardSnapshotReply, BranchesReply, CardView, CodeAt, Command, Composer, Delivered, Draft,
+    Envelope, ErrorCode, Event, FoundItems, GithubBoard, GithubPreview, GithubStatus, GroupMember,
+    HubMark, IndexedItem, Item, Lane, LayoutOp, Markdown, Mentions, MessageReply, Notice,
+    NoticesReply, PROTOCOL, Peer, Peers, Places, PlanStatus, PlanStep, ProjectsReply, ProtoError,
+    QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits,
+    SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply,
+    SidebarLayout, TaskOutput, TranscriptPage, Watch,
 };
 use rune::Waker;
 
@@ -1040,6 +1040,11 @@ impl TestHost {
     /// The files were read again for the map, and `total` has one user less.
     pub fn map_reads_again(&self) {
         self.with(|h| h.sheets.map_reads_again());
+    }
+
+    /// Every file of the code ends with this from now on.
+    pub fn code_ends(&self, text: &str) {
+        self.with(|h| h.sheets.wrote = text.into());
     }
 
     /// The map of the symbols of this project is so from now on.
@@ -2097,6 +2102,17 @@ fn ago(minutes: i64) -> i64 {
     since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0)) - minutes * 60
 }
 
+fn code_at(copy: Option<&str>, path: &str, (from, to): (u32, u32), wrote: bool) -> CodeAt {
+    CodeAt {
+        copy: copy.map(String::from),
+        path: path.into(),
+        from,
+        to,
+        wrote,
+        writes: u32::from(wrote),
+    }
+}
+
 pub fn session(i: usize) -> SessionInfo {
     const TITLES: [&str; 6] = [
         "Revisar a navegação",
@@ -2146,6 +2162,12 @@ pub fn session(i: usize) -> SessionInfo {
             failure: (i == 1).then(|| "O agente não respondeu.".into()),
             turn_started: i.is_multiple_of(5).then(|| ago(1)),
             views: if i == 0 { 2 } else { 0 },
+            // One writes in its copy and another reads in the project's own files.
+            code: match i {
+                5 => Some(code_at(None, "src/loja/pedido.rs", (47, 52), false)),
+                6 => Some(code_at(Some("card-12"), "src/loja.rs", (2, 3), true)),
+                _ => None,
+            },
         }),
     }
 }

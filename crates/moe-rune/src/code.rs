@@ -1,18 +1,22 @@
 //! The page of the code (MOE-1505): whose copy of the project is looked at, the folders and the files that are open, and the text of the one
 //! on screen. What it looks like is in `view/code.rs`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use rune::{TextEdit, Tx};
+use moe_proto::CodeAt;
+use rune::{TextEdit, Tx, WakeKey};
+
+use moe_kit::PEOPLE;
 
 use crate::app::State;
 use crate::files::{self, Line, Shelf};
-use crate::model::{Event, Read};
+use crate::model::{CODE_AFTER, Event, Read};
 use crate::sheets::Place;
 
 /// Where the text of the file scrolls, and the line of it the caret is in.
 pub(crate) const SCROLL: &str = "code-scroll";
 pub(crate) const AT: &str = "code-at";
+const AGAIN: WakeKey = WakeKey::new(6);
 
 #[derive(Default)]
 pub struct Code {
@@ -30,6 +34,24 @@ pub struct Code {
     pub text: TextEdit,
     /// What `text` is of.
     shown: Option<Place>,
+    /// The page goes where the agent of this session goes, and this is where it last went (MOE-1506).
+    pub follows: Option<String>,
+    went: Option<CodeAt>,
+    /// The tab that is there only because it was passed by.
+    passing: Option<String>,
+    /// How many times each one wrote in this copy, and when it is read again for that.
+    wrote: BTreeMap<String, u32>,
+    again_at: Option<f64>,
+}
+
+/// An agent at work in the code of the project on the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Who {
+    pub id: String,
+    /// The one of its card, or what its conversation is called.
+    pub name: String,
+    pub n: u8,
+    pub at: CodeAt,
 }
 
 impl Code {
@@ -61,7 +83,83 @@ pub(crate) fn opened(s: &mut State, path: &str) {
         .match_indices('/')
         .map(|(at, _)| path[..at].to_string());
     s.code.folders.extend(parents);
-    s.code.picks = false;
+    (s.code.picks, s.code.follows) = (false, None);
+    s.code.passing.take_if(|p| p == path);
+}
+
+/// Who is in the code now. No two have the same colour while there are colours.
+pub(crate) fn who(s: &State) -> Vec<Who> {
+    let (of, here) = (s.model.grouped(), s.model.focused());
+    let mut all: Vec<Who> = Vec::new();
+    for t in s.model.listed() {
+        let at = t.place.as_ref().and_then(|p| p.code.as_ref());
+        let Some(at) = at.filter(|_| Some(&*crate::tree::project_of(t, of)) == here) else {
+            continue;
+        };
+        let card = crate::tree::card_of(t, s.model.cards.shown());
+        let person = card
+            .and_then(|c| c.persona.as_ref())
+            .map(|p| p.name.clone());
+        let mut n = moe_core::code::colour_of(&t.session_id, PEOPLE);
+        while all.len() < PEOPLE && all.iter().any(|w| usize::from(w.n) == n) {
+            n = (n + 1) % PEOPLE;
+        }
+        all.push(Who {
+            id: t.session_id.clone(),
+            name: person.unwrap_or_else(|| t.title.clone()),
+            n: u8::try_from(n).unwrap_or_default(),
+            at: at.clone(),
+        });
+    }
+    all
+}
+
+/// Goes to where this one is, and with it from then on, until the person goes somewhere else.
+pub(crate) fn go(s: &mut State, now: f64, who: Who) {
+    if s.code.copy != who.at.copy {
+        choose(s, now, who.at.copy.clone());
+    }
+    let path = &who.at.path;
+    if let Some(old) = s.code.passing.take_if(|p| p != path) {
+        s.code.tabs.retain(|t| *t != old);
+    }
+    let passes = s.code.passing.is_some() || !s.code.tabs.contains(path);
+    files::read(s, now, path.clone());
+    s.files.line = usize::try_from(who.at.from).ok().filter(|n| *n > 0);
+    if passes {
+        s.code.passing = Some(path.clone());
+    }
+    (s.code.follows, s.code.went) = (Some(who.id), Some(who.at));
+}
+
+/// What the agents wrote in this copy is read again, once for all that comes together.
+fn keep_up(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let here = who(s).into_iter().filter(|w| w.at.copy == s.code.copy);
+    let wrote = here
+        .filter(|w| w.at.writes > 0)
+        .map(|w| (w.id, w.at.writes));
+    let wrote = wrote.collect();
+    // One that is not here any more ended its turn: what it did last counts too.
+    if s.code.wrote != wrote {
+        s.code.wrote = wrote;
+        s.code.again_at.get_or_insert(now + CODE_AFTER);
+    }
+    let Some(at) = s.code.again_at else {
+        return false;
+    };
+    if now < at {
+        tx.wake_at_key(AGAIN, at);
+        return false;
+    }
+    s.code.again_at = None;
+    let Some(project) = s.model.focused().map(String::from) else {
+        return false;
+    };
+    let copy = s.code.copy.clone();
+    let file = s.files.path.clone();
+    let file = file.map(|path| Read::Source(project.clone(), copy.clone(), path));
+    let all = std::iter::once(Read::Files(project, copy)).chain(file);
+    all.fold(false, |is, read| is | s.send(now, Event::Again(read)))
 }
 
 /// Closes a tab. The one beside it comes when it was on the screen.
@@ -84,7 +182,7 @@ pub(crate) fn choose(s: &mut State, now: f64, copy: Option<String>) {
     let Some(project) = s.model.focused().map(String::from) else {
         return;
     };
-    (s.code.copy, s.code.picks) = (copy, false);
+    (s.code.copy, s.code.picks, s.code.follows) = (copy, false, None);
     enter(s, now, &project);
     if let Some(path) = s.files.path.clone() {
         files::read(s, now, path);
@@ -116,15 +214,24 @@ pub(crate) fn talk_is_over(s: &State) -> bool {
 }
 
 /// The text that came goes in the editor, and the line that was looked for comes in sight.
-pub(crate) fn follow(s: &mut State, tx: &mut Tx) -> bool {
+pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if s.files.shelf != Some(Shelf::Source) {
         return false;
     }
+    let mut changed = keep_up(s, now, tx);
+    if let Some(id) = &s.code.follows {
+        // One that rests is nowhere: the page stays where it was last.
+        let on = who(s).into_iter().find(|w| w.id == *id);
+        if let Some(on) = on.filter(|w| s.code.went.as_ref() != Some(&w.at)) {
+            go(s, now, on);
+            changed = true;
+        }
+    }
     let Some((place, file)) = &s.model.sheets.file else {
-        return false;
+        return changed;
     };
     let Some(file) = file.shown() else {
-        return false;
+        return changed;
     };
     let other = s.code.shown.as_ref() != Some(place);
     let new = other || s.code.text.text != file.text;
@@ -146,7 +253,7 @@ pub(crate) fn follow(s: &mut State, tx: &mut Tx) -> bool {
         tx.scroll_center_in(SCROLL, AT);
         return true;
     }
-    new
+    new || changed
 }
 
 /// The files as a tree: each line with how deep it is, and only what is in the folders that are `open`. A folder is said by its whole path.

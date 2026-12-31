@@ -385,6 +385,7 @@ const MANY: &[Part] = &[
     Part::theirs("inbox-talk-"),
     Part::theirs("inbox-card-"),
     Part::theirs("file-in-"),
+    Part::theirs("code-who-"),
     Part::theirs("folder-in-"),
     // The symbols of a project and who uses them, by their names in the source.
     Part::new("symbols-of-"),

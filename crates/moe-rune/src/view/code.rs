@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use moe_kit::board::{chip, notice};
 use moe_kit::button::{quiet, quiet_icon};
-use moe_kit::code::{self as look, Mark, foot, small};
+use moe_kit::code::{self as look, Mark, Somebody, There, foot, small};
 use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::controls::{Tone, search};
 use moe_kit::nav::Room;
@@ -21,7 +21,7 @@ use super::conversation::{Float, aside, bar_of, framed};
 use super::project::of_read;
 use crate::app::{State, Surface};
 use crate::cards::Card;
-use crate::code::{self, AT, SCROLL};
+use crate::code::{self, AT, SCROLL, Who};
 use crate::files::{self, Line, Shelf};
 use crate::model::Read;
 use crate::project;
@@ -110,6 +110,42 @@ fn card_of<'a>(s: &'a State, of: &str, t: &Worktree) -> Option<&'a Card> {
     all.find(|c| c.project == of && c.branch.is_some() && c.branch == t.branch)
 }
 
+/// Who is at work and in which file: a press goes there and stays with them, and another lets them go.
+fn people(s: &State, k: &Kit, all: &[Who]) -> Option<El> {
+    let i = &s.i18n;
+    let one = |w: &Who| {
+        let on = s.code.follows.as_ref() == Some(&w.id);
+        let name = w.at.path.rsplit('/').next().unwrap_or(&w.at.path);
+        let place = match w.at.from {
+            0 => name.to_string(),
+            line => format!("{name}:{line}"),
+        };
+        let help = if on {
+            "code-follow-stop"
+        } else {
+            "code-follow"
+        };
+        let help = i.ta(help, &[("name", w.name.as_str().into())]);
+        let who = w.clone();
+        look::person(k, &somebody(w), place, on)
+            .help(format!("{help} · {}", w.at.path))
+            .on_press(move |s: &mut State, tx: &mut Tx| match on {
+                true => s.code.follows = None,
+                false => code::go(s, tx.clock(), who.clone()),
+            })
+    };
+    let there = !all.is_empty();
+    there.then(|| look::people(i.t("code-people"), all.iter().map(one).collect()))
+}
+
+fn somebody(w: &Who) -> Somebody {
+    Somebody {
+        key: w.id.clone(),
+        n: w.n,
+        name: w.name.clone(),
+    }
+}
+
 /// Whose copy it is: the one who works on it by name, with the issue.
 fn name_of(s: &State, of: &str, t: &Worktree) -> String {
     if t.main {
@@ -167,6 +203,12 @@ fn side(s: &State, k: &Kit, of: &str) -> El {
         .gap(SP_2)
         .scroll(ScrollSpec::default())
         .child(copy)
+        // Beside the file they are over it; with one at a time, here.
+        .children(
+            (width(k) == Width::Compact)
+                .then(|| people(s, k, &code::who(s)))
+                .flatten(),
+        )
         .child(inside)
 }
 
@@ -203,8 +245,11 @@ fn list(s: &State, k: &Kit, all: &ProjectFiles) -> El {
         let said = text(i.t(id)).font(k.ty.small).color(k.c.text_faint);
         row().key("files-none").px(SP_2).child(said.wrap())
     });
+    let mut who = code::who(s);
+    who.retain(|w| w.at.copy == s.code.copy);
+    let at: Vec<_> = who.iter().map(|w| (w.n, w.at.path.clone())).collect();
     let version = (
-        (words.clone(), s.files.path.clone(), s.code.copy.clone()),
+        (words.clone(), s.files.path.clone(), s.code.copy.clone(), at),
         (lines.len(), all.changed.len(), s.code.folders.len()),
     );
     let (keys, kit, count) = (lines.clone(), k.clone(), lines.len());
@@ -218,7 +263,7 @@ fn list(s: &State, k: &Kit, all: &ProjectFiles) -> El {
             count,
             ROW_LIST,
             move |_: &State, n| Cow::Owned(key(&keys[n].1)),
-            move |s: &State, n| line(s, &kit, &lines[n], looks),
+            move |s: &State, n| line(s, &kit, &lines[n], looks, &who),
         )
         .virtual_rows_version(version);
     let page = col().w_full().gap(SP_2).child(find);
@@ -258,7 +303,7 @@ fn mark_of(s: &State, l: &Line) -> Option<FileMark> {
 }
 
 /// `whole`: among the ones that were found, a file says where it is.
-fn line(s: &State, k: &Kit, (deep, l): &(u8, Line), whole: bool) -> El {
+fn line(s: &State, k: &Kit, (deep, l): &(u8, Line), whole: bool, who: &[Who]) -> El {
     let is = mark_of(s, l).map(mark);
     let dot = is.map(|m| m.0.ink(k));
     let (path, row) = match l {
@@ -304,7 +349,19 @@ fn line(s: &State, k: &Kit, (deep, l): &(u8, Line), whole: bool) -> El {
         Some((_, what)) => format!("{path} · {}", s.i18n.t(what)),
         None => path.clone(),
     };
-    look::inside(row, *deep).help(help)
+    // A folder says who is in it while it is closed: open, their file does.
+    let inside = |w: &&Who| match l {
+        Line::File(path) => w.at.path == *path,
+        Line::Folder(path, _) => {
+            let under = w.at.path.strip_prefix(path.as_str());
+            under.is_some_and(|p| p.starts_with('/')) && !s.code.folders.contains(path)
+        }
+    };
+    let there: Vec<_> = who.iter().filter(inside).collect();
+    let names = there.iter().map(|w| format!(" · {}", w.name));
+    let help = std::iter::once(help).chain(names).collect::<String>();
+    let dots = look::dots(there.iter().map(|w| w.n));
+    look::inside(row.child(dots), *deep).help(help)
 }
 
 /// The files that are open, and the one on the screen.
@@ -338,14 +395,13 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
         let all = s.code.tabs.iter().map(tab).collect();
         panel::tabs("code-tabs", i.t("code-tabs"), all).px(SP_2)
     });
-    let way = path.map(|p| {
-        let said = p.replace('/', " › ");
-        row()
-            .key("code-way")
-            .w_full()
-            .px(SP_3)
-            .py(SP_1)
-            .child(small(k, said))
+    let phone = width(k) == Width::Compact;
+    let who = (!phone).then(|| people(s, k, &code::who(s))).flatten();
+    let way = (path.is_some() || who.is_some()).then(|| {
+        let said = path.unwrap_or_default().replace('/', " › ");
+        let said = small(k, said).grow(1.0).shrink().min_w(0.0);
+        let line = row().key("code-way").w_full().px(SP_3).py(SP_1).gap(SP_3);
+        line.items_center().child(said).children(who)
     });
     let body = path.map_or_else(
         || {
@@ -403,14 +459,27 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
         let marks = all.changed.iter();
         let marks = marks.map(|(from, to, is)| (line(*from), line(*to), mark(*is).0));
         let key = (format!("code-of-{path}"), files::title(path));
+        let who = code::who(s).into_iter();
+        let who = who.filter(|w| w.at.copy == s.code.copy && w.at.path == path && w.at.from > 0);
+        let who = who.map(|w| There {
+            who: somebody(&w),
+            lines: (line(w.at.from), line(w.at.to)),
+            wrote: w.at.wrote,
+        });
         look::file(
             k,
             (&key.0, SCROLL, AT),
             (key.1, path),
             &s.code.text,
             marks,
+            &who.collect::<Vec<_>>(),
             |s: &mut State| &mut s.code.text,
         )
+        // Who scrolls looks at something else.
+        .on_wheel(|s: &mut State, _, _| {
+            s.code.follows = None;
+            false
+        })
     });
     page.grow(1.0).min_h(0.0)
 }

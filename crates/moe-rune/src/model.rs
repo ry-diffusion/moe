@@ -61,6 +61,8 @@ pub const TASKS_AFTER: f64 = 2.0;
 pub const MAP_AFTER: f64 = 1.0;
 /// And, once it is made and while somebody looks at it, after this long: the files may have changed.
 pub const MAP_AGAIN_AFTER: f64 = 8.0;
+/// After an agent wrote in the code that is on the screen it is read again, and what it writes meanwhile comes with it.
+pub const CODE_AFTER: f64 = 0.8;
 /// A tab the agent opened, and the end of one that only follows a task, show after this long.
 pub const TABS_AFTER: f64 = 3.0;
 /// The changes and the file of the tasks are looked at again this often while they are in sight.

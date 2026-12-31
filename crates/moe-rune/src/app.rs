@@ -857,7 +857,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= sheets::follow(s);
     changed |= crate::files::follow_map(s, now);
     changed |= s.send(now, Event::Tick);
-    changed |= crate::code::follow(s, tx);
+    changed |= crate::code::follow(s, now, tx);
     if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
         tx.scroll_center_in(talk_key(key), format!("item-{row}"));
     }

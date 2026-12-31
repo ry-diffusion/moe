@@ -598,6 +598,9 @@ const GUESTS: [u32; 9] = [
 /// The words on them, in both themes.
 pub(crate) const GUEST_INK: u32 = 0x161616;
 
+/// How many of them there are, for who is in the code (MOE-1506).
+pub const PEOPLE: usize = GUESTS.len();
+
 pub(crate) fn guest(n: u8) -> Color {
     Color::srgb(GUESTS[usize::from(n) % GUESTS.len()])
 }
