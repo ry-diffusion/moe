@@ -480,7 +480,7 @@ while read -r line; do
     *cancel*) echo x > "$1/cancelado"; r='{"content":[{"type":"text","text":"ok"}]}' ;;
     *'"id":"build"'*|*'"id":"abc"'*) r='{"content":[{"type":"text","text":"run_task abc `build` accepted before: running.\nlog: '"$log"'"}]}' ;;
     *'"falha"'*) r='{"content":[{"type":"text","text":"deu errado"}],"isError":true}' ;;
-    *'"run_task"'*) echo "$line" >> "$1/pedidos"; printf '$ x\n# cwd: y\n# run_task abc `build` (z)\num\n' > "$log"; (sleep 0.5; printf 'dois\n\n# exit 2\n' >> "$log") & r='{"content":[{"type":"text","text":"run_task abc `build` accepted\nlog: '"$log"'"}]}' ;;
+    *'"run_task"'*) echo "$line" >> "$1/pedidos"; run=$((run+1)); printf '$ x\n# cwd: y\n# run_task abc `build` (z%s)\num\n' $run > "$log"; (sleep 0.5; grep -q "(z$run)" "$log" && printf 'dois\n\n# exit 2\n' >> "$log") & r='{"content":[{"type":"text","text":"run_task abc `build` accepted\nlog: '"$log"'"}]}' ;;
     *'"tools/call"'*) r='{"content":[{"type":"text","text":"{\"a\":[1,2]}"}]}' ;;
     *) continue ;;
   esac
