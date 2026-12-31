@@ -66,6 +66,7 @@ pub fn need(c: &Command) -> Need {
         | Command::GetProjectRules { .. }
         | Command::ListAdrs { .. }
         | Command::GetAdr { .. }
+        | Command::GetDiary { .. }
         // Card MOE-1263: what git ignores is neither listed nor read.
         | Command::ListProjectFiles { .. }
         | Command::GetProjectFile { .. }
@@ -342,6 +343,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::SetProjectRules { project, .. }
         | Command::ListAdrs { project }
         | Command::GetAdr { project, .. }
+        | Command::GetDiary { project }
         | Command::ListProjectFiles { project, .. }
         | Command::GetProjectFile { project, .. }
         | Command::GetSourceFile { project, .. }
@@ -446,9 +448,9 @@ mod tests {
             (Command::GetProjectRules { project: project() }, "project:/work/demo"),
             (Command::ListAdrs { project: project() }, "project:/work/demo"),
             (Command::GetAdr { project: project(), number: 7 }, "project:/work/demo"),
+            (Command::GetDiary { project: project() }, "project:/work/demo"),
             (Command::ListProjectFiles { project: project(), copy: None }, "project:/work/demo"),
             (Command::GetSourceFile { project: project(), copy: Some("card-7".into()), path: "src/a.rs".into() }, "project:/work/demo"),
-            (Command::SaveSourceFile { project: project(), copy: None, path: "src/a.rs".into(), opened: "a".into(), text: "b".into() }, "project:/work/demo"),
             (Command::GetProjectFile { project: project(), path: "docs/plan.md".into() }, "project:/work/demo"),
             (Command::FindSymbols { project: project(), query: "price".into() }, "project:/work/demo"),
             (Command::GetCodeMap { project: project(), query: "price".into(), kind: None }, "project:/work/demo"),
@@ -471,6 +473,7 @@ mod tests {
             (Command::QueueCard { card: 7, position: None }, "card:7"),
             (Command::StopCard { card: 7, reason: Some("SECRET".into()) }, "card:7"),
             (Command::SetCodeMap { project: project(), on: true }, "project:/work/demo"),
+            (Command::SaveSourceFile { project: project(), copy: None, path: "src/a.rs".into(), opened: "a".into(), text: "b".into() }, "project:/work/demo"),
         ];
         let host = [
             (Command::SetStartQueue { project: project(), on: true }, "project:/work/demo"),

@@ -997,11 +997,8 @@ fn projects(p: &mut Person, moe: &Moe, project: &str) {
     p.w.open_source(project, "aviso.txt");
     p.until("the file", |w| w.code.text.text == "um\n");
     p.w.write_source("um\ndois\n");
-    // Somebody else writes at the other end of it: the first save only brings that.
+    // Somebody else writes at the other end of it: both are saved.
     std::fs::write(&mine, "zero\num\n").unwrap();
-    p.starts("code-save");
-    p.until("both", |w| w.code.text.text == "zero\num\ndois\n");
-    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "zero\num\n");
     p.starts("code-save");
     let saved = |_: &Bare| std::fs::read_to_string(&mine).is_ok_and(|t| t == "zero\num\ndois\n");
     p.until("the file on the disk", saved);

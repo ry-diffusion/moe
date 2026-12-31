@@ -33,6 +33,7 @@ pub(crate) mod composer;
 mod contract;
 mod conversation;
 mod create;
+mod diary;
 mod files;
 pub mod github;
 mod group;
@@ -673,6 +674,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::CodeMap(..)
         | Read::Symbol(..)
         | Read::Rules(_)
+        | Read::Diary(_)
         | Read::Machines
         | Read::Engines
         | Read::Frames(_)

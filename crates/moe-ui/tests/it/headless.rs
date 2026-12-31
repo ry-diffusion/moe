@@ -663,6 +663,11 @@ fn every_state_is_drawn(of: &str) {
             "O mapa não funciona neste computador",
         ),
         ("docs-empty", "3", "files-pick + docs/plans"),
+        (
+            "docs-diary",
+            "3",
+            "diary-search + diary-of-done + Hoje · + Ontem · + Os preços vêm do servidor + Falta escolher a cor do botão.",
+        ),
         ("list", "3", "session-s0"),
         ("project", "3", "rail-list"),
         (

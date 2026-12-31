@@ -215,6 +215,34 @@ pub struct Adrs {
     pub adrs: Vec<AdrInfo>,
 }
 
+/// One thing that happened in a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiaryEntry {
+    /// Unix seconds. With `day_only`, noon of that day in UTC, so it is the same day almost everywhere.
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub day_only: bool,
+    /// `started`, `done`, `waits`, `paused`, `decision` or `record`. One that a client does not know is shown as it came.
+    pub kind: String,
+    /// Why the card moved, what was decided, or the title of the file. Empty when nobody said more.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<i64>,
+    /// The file that tells of it, inside the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// `GetDiary`, the last one first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diary {
+    pub entries: Vec<DiaryEntry>,
+    /// There are older ones.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
 /// `ListProjectFiles`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFiles {

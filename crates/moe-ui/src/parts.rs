@@ -409,6 +409,11 @@ const MANY: &[Part] = &[
     Part::theirs("folder-in-"),
     // The symbols of a project and who uses them, by their names in the source.
     Part::new("symbols-of-"),
+    // What happened in a project, by its kinds, who did it and each thing.
+    Part::new("diary-of-"),
+    Part::new("diary-by-"),
+    Part::new("diary-at-"),
+    Part::new("diary-more"),
     Part::new("symbol-used-rest"),
     Part::new("symbol-maybe-rest"),
     Part::new("symbol-tests-rest"),

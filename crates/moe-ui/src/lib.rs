@@ -27,6 +27,7 @@ mod connection;
 mod contract;
 pub mod create;
 pub mod design;
+mod diary;
 pub mod files;
 pub mod fixture;
 pub mod group;

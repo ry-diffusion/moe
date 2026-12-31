@@ -1440,6 +1440,9 @@ web-bad-file = Dá para anexar arquivos de até 8 MB cada e 16 MB no total; arqu
 web-uploading = Uma imagem ainda está subindo; tente de novo em instantes.
 web-close-screen = Voltar para a conversa
 months-short = jan fev mar abr mai jun jul ago set out nov dez
+weekdays = segunda terça quarta quinta sexta sábado domingo
+day-today = Hoje
+day-yesterday = Ontem
 sum-read-named = leu
 sum-edited-named = editou
 sum-created-named = criou
@@ -2874,6 +2877,25 @@ shelf-decisions-about = O que vale para o projeto inteiro, em docs/adr. A mais n
 shelf-specs-about = O que vai ser feito e como deve ficar, em docs/specs.
 shelf-plans-about = O passo a passo de uma especificação, em docs/plans.
 shelf-logbook-about = O que aconteceu, dia a dia, em docs/logbook.
+diary-search = Buscar no diário
+diary-kinds = O que aconteceu
+diary-people = Quem fez
+diary-done = Entregue
+diary-started = Começou
+diary-waits = Espera você
+diary-paused = Pausado
+diary-decision = Decisão
+diary-record = Registro
+diary-n = { $n ->
+    [one] { $n } acontecimento
+   *[other] { $n } acontecimentos
+    }
+diary-none = Nada no diário com isso.
+diary-empty = Nada aconteceu ainda. O que os cards passam, as decisões e os textos de docs/logbook aparecem aqui sozinhos.
+diary-more = Mostrar mais
+diary-old = O que é mais antigo está nos cards e nos arquivos.
+diary-failed = O diário não veio
+diary-wait = Lendo o diário
 shelf-state-machines-about = Os estados de cada parte do projeto, desenhados a partir de docs/state-machines.
 shelf-source-about = Os arquivos que o git conhece. O que ele ignora não aparece.
 shelf-skills-about = O que os agentes sabem fazer neste projeto, em .moe/skills.

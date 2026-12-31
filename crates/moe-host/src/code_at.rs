@@ -186,6 +186,7 @@ mod tests {
         let mut h = host();
         read(&mut h, 1, &json!({"file_path": "/work/demo/src/a.rs"}));
         let told = |h: &Host| h.sessions[0].queued.iter().filter(|q| q.text.contains("The person changed src/a.rs in the editor")).count();
+        h.sessions[0].running = false;
         h.person_saved(std::path::Path::new("/work/demo"), "src/a.rs");
         assert_eq!(told(&h), 0, "it rests");
         h.sessions[0].running = true;

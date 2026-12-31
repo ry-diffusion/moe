@@ -64,8 +64,8 @@ pub struct Code {
     pub base: String,
     /// What the file has now, when somebody else changed the lines the person was changing.
     pub clash: Option<String>,
-    /// What was sent to be saved, until the file is read again.
-    sent: Option<String>,
+    /// A save was refused because the file had changed: it is asked for again once the two are put together.
+    pub(crate) again: bool,
     /// A document is shown as its text, to write in it.
     pub raw: bool,
     /// The tab that is asked about before it closes.
@@ -508,6 +508,9 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let (place, now_there) = (place.clone(), file.text.clone());
         take(s, place, now_there, other);
         s.code.typed_at.get_or_insert(now);
+        if std::mem::take(&mut s.code.again) && !other && can_save(s) {
+            save(s, now);
+        }
     }
     let Some((place, file)) = &s.model.sheets.file else {
         return changed;
@@ -576,18 +579,6 @@ fn take(s: &mut State, place: Place, there: String, other: bool) {
     let (copy, path) = place.clone();
     let mine = s.code.of.clone().map(|of| (of, copy, path));
     let mine = mine.and_then(|k| s.unsaved.get(&k).cloned());
-    // The answer of a save: what was written after it was sent is the only thing of theirs left.
-    let saved = s.code.sent.take_if(|sent| *sent == there).is_some();
-    let mine = mine.map(|m| {
-        if saved {
-            Unsaved {
-                base: there.clone(),
-                ..m
-            }
-        } else {
-            m
-        }
-    });
     let (text, base, clash) = match mine {
         None => (there.clone(), there, None),
         Some(m) => match three(&m.base, &m.text, &there, Keep::Mine) {
@@ -598,7 +589,6 @@ fn take(s: &mut State, place: Place, there: String, other: bool) {
     (s.code.base, s.code.clash) = (base, clash);
     if other {
         s.code.closed.clear();
-        s.code.sent = None;
     }
     put(s, text, other);
     s.code.shown = Some(place);
@@ -699,7 +689,6 @@ pub(crate) fn save(s: &mut State, now: f64) {
         put(s, text.clone(), false);
         note(s);
     }
-    s.code.sent = Some(text.clone());
     let opened = s.code.base.clone();
     let save = Command::SaveSourceFile {
         project,
@@ -709,6 +698,30 @@ pub(crate) fn save(s: &mut State, now: f64) {
         text,
     };
     s.send(now, Event::Write(save));
+}
+
+/// This is what the file has now: what was written after it was sent is all that is left to save.
+pub(crate) fn saved(s: &mut State, now: f64, done: Command) {
+    let Command::SaveSourceFile {
+        project,
+        copy,
+        path,
+        text,
+        ..
+    } = done
+    else {
+        return;
+    };
+    let key = (project, copy, path);
+    let shown = s.code.shown.as_ref();
+    let here = shown.is_some_and(|(copy, path)| (copy, path) == (&key.1, &key.2));
+    if here && s.code.of.as_ref() == Some(&key.0) {
+        s.code.base.clone_from(&text);
+    }
+    if let Some(left) = s.unsaved.remove(&key).filter(|m| m.text != text) {
+        s.unsaved.insert(key, Unsaved { base: text, ..left });
+    }
+    s.code.typed_at.get_or_insert(now);
 }
 
 /// Whose lines stay where both changed them. It is saved by the person, as anything else.

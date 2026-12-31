@@ -233,6 +233,7 @@ fn commands() -> Vec<Command> {
         Command::SetProjectRules { project: s("/work/demo"), text: s("gates = \"make check\"\n") },
         Command::ListAdrs { project: s("/work/demo") },
         Command::GetAdr { project: s("/work/demo"), number: 7 },
+        Command::GetDiary { project: s("/work/demo") },
         Command::ListProjectFiles { project: s("/work/demo"), copy: None },
         Command::GetProjectFile { project: s("/work/demo"), path: s("docs/plan.md") },
         Command::GetSourceFile { project: s("/work/demo"), copy: Some(s("card-7")), path: s("src/a.rs") },
@@ -505,6 +506,13 @@ fn replies() -> Vec<Reply> {
         Reply::CodeMap(CodeMap { state: MapState::Ready { old: true }, symbols: vec![code_symbol("price", 7)], more: true, kinds: vec![(SymbolKind::Function, 12)], rev: 0 }),
         Reply::SymbolUses(SymbolUses { symbol: code_symbol("price", 1), signature: Some(s("(cart: &Cart) -> u64")), about: Some(s("What the cart costs.")), used_by: vec![SymbolUse { symbol: code_symbol("pay", 0), line: 31, maybe: false, test: true }], uses: vec![SymbolUse { symbol: code_symbol("Cart::sum", 2), line: 13, maybe: true, test: false }], more: true }),
         Reply::Adrs(Adrs { adrs: vec![AdrInfo { number: 7, title: s("Use a flag"), status: s("accepted") }] }),
+        Reply::Diary(Diary {
+            entries: vec![
+                DiaryEntry { at: 1_798_700_000, day_only: false, kind: s("done"), text: s("it is live"), card: Some(7), path: None },
+                DiaryEntry { at: 1_798_632_000, day_only: true, kind: s("record"), text: s("The night it fell"), card: None, path: Some(s("docs/logbook/2026-12-30-night.md")) },
+            ],
+            more: true,
+        }),
         Reply::Migrating(Migrating { sessions: vec![s("abc")] }),
         Reply::GithubStatus(GithubStatus { board: github_board(), synced_at: Some(1_780_000_000), problem: Some(s("no network")) }),
         Reply::GithubPreview(GithubPreview { out: vec![s("create the issue DEMO-7 Add the thing")], back: vec![s("DEMO-8: lane → done, by @ana")], held: vec![s("DEMO-9: it has a word of the private list")] }),

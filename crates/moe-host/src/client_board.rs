@@ -76,6 +76,7 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::SetProjectRules { .. }
             | Command::ListAdrs { .. }
             | Command::GetAdr { .. }
+            | Command::GetDiary { .. }
             | Command::ListProjectFiles { .. }
             | Command::GetProjectFile { .. }
             | Command::GetSourceFile { .. }
@@ -351,6 +352,12 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             let dir = on(h, move |h| h.listed(&project)).await?;
             let text = smol::unblock(move || list_adrs(&dir).into_iter().find(|(n, ..)| *n == number).and_then(|(_, _, _, file)| std::fs::read_to_string(file).ok())).await;
             text.map(|markdown| Markdown { markdown }.into()).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::AdrNotFound, format!("the project has no ADR {number:04}")))
+        }
+        Command::GetDiary { project } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let key = project_key(&dir);
+            let events = store::read_async("diary", move |db| db.diary(&key, crate::diary::EVENTS)).await.ok_or_else(closing)?;
+            Ok(smol::unblock(move || crate::diary::of(&dir, &events)).await.into())
         }
         Command::ListProjectFiles { project, copy } => {
             use crate::project_files::{changed, copy_of, list};

@@ -6,11 +6,11 @@ use moe_core::consequences::{Affected, Axis, Report};
 use moe_core::machines::{ProjectLoad, Usage};
 use moe_proto::{
     Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, CodeMap, Command,
-    CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
-    FileMark, FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, MapState, ModelOpt,
-    PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, SavedStep, SavedSteps,
-    SavedView, SavedViews, SourceFile, StartState, SymbolAt, Symbols, WatcherView, Watchers,
-    Worktree, Worktrees,
+    CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Diary, DiaryEntry, Engine,
+    Engines, ErrorCode, FileMark, FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList,
+    MapState, ModelOpt, PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply,
+    SavedStep, SavedSteps, SavedView, SavedViews, SourceFile, StartState, SymbolAt, Symbols,
+    WatcherView, Watchers, Worktree, Worktrees,
 };
 
 use super::{PROJECTS, Scenario, ago, cards, code_map};
@@ -290,6 +290,7 @@ pub(super) fn is_of_sheets(cmd: &Command) -> bool {
             | Command::ListSavedViews { .. }
             | Command::GetSavedView { .. }
             | Command::GetProjectRules { .. }
+            | Command::GetDiary { .. }
             | Command::ListEngines
     )
 }
@@ -515,6 +516,7 @@ impl Sheets {
                 let text = format!("{text}{}", self.wrote);
                 SourceFile { text, changed, was }.into()
             }
+            Command::GetDiary { .. } => diary(),
             Command::GetProjectRules { .. } => ProjectRules {
                 text: self.rules.clone(),
             }
@@ -653,6 +655,54 @@ impl Sheets {
             m.projects.get_or_insert_default().push(p);
         }
     }
+}
+
+/// Two days of a shop.
+fn diary() -> Reply {
+    const DAY: i64 = 24 * 60;
+    let of_card = |minutes, card, kind: &str, text: &str| DiaryEntry {
+        at: ago(minutes),
+        day_only: false,
+        kind: kind.into(),
+        text: text.into(),
+        card: Some(card),
+        path: None,
+    };
+    let file = |minutes, kind: &str, text: &str, path: &str| DiaryEntry {
+        card: None,
+        path: Some(path.into()),
+        day_only: true,
+        ..of_card(minutes, 0, kind, text)
+    };
+    let entries = vec![
+        of_card(12, 12, "waits", "Falta escolher a cor do botão."),
+        of_card(
+            50,
+            13,
+            "done",
+            "No ar desde as dez. Os testes passaram nos dois sistemas.",
+        ),
+        of_card(95, 12, "started", ""),
+        of_card(DAY, 13, "started", ""),
+        file(
+            DAY + 5,
+            "decision",
+            "Os preços vêm do servidor",
+            "docs/adr/0002-precos.md",
+        ),
+        of_card(DAY + 30, 14, "paused", "Fica para depois da entrega."),
+        file(
+            DAY + 60,
+            "record",
+            "A noite em que a loja caiu",
+            "docs/logbook/2026-12-26-noite.md",
+        ),
+    ];
+    Diary {
+        entries,
+        more: false,
+    }
+    .into()
 }
 
 fn task(name: &str, waits: bool) -> MachineTask {

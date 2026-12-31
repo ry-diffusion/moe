@@ -1434,6 +1434,9 @@ web-bad-file = Files up to 8 MB each and 16 MB in all can be attached; empty fil
 web-uploading = A picture is still uploading; try again in a moment.
 web-close-screen = Back to the conversation
 months-short = jan feb mar apr may jun jul aug sep oct nov dec
+weekdays = Monday Tuesday Wednesday Thursday Friday Saturday Sunday
+day-today = Today
+day-yesterday = Yesterday
 sum-read-named = read
 sum-edited-named = edited
 sum-created-named = created
@@ -2868,6 +2871,25 @@ shelf-decisions-about = What holds for the whole project, in docs/adr. The newes
 shelf-specs-about = What will be made and how it should be, in docs/specs.
 shelf-plans-about = The steps of a spec, in docs/plans.
 shelf-logbook-about = What happened, day by day, in docs/logbook.
+diary-search = Search the log book
+diary-kinds = What happened
+diary-people = Who did it
+diary-done = Done
+diary-started = Started
+diary-waits = Waits for you
+diary-paused = Paused
+diary-decision = Decision
+diary-record = Record
+diary-n = { $n ->
+    [one] { $n } event
+   *[other] { $n } events
+    }
+diary-none = Nothing in the log book with that.
+diary-empty = Nothing happened yet. What the cards go through, the decisions and the texts of docs/logbook show here by themselves.
+diary-more = Show more
+diary-old = What is older is in the cards and in the files.
+diary-failed = The log book did not come
+diary-wait = Reading the log book
 shelf-state-machines-about = The states of each part of the project, drawn from docs/state-machines.
 shelf-source-about = The files git knows. What it ignores is not here.
 shelf-skills-about = What agents know how to do in this project, in .moe/skills.

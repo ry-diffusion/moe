@@ -78,6 +78,8 @@ pub const LOADING: f32 = 72.0;
 /// The icon of the system's menu bar, in its own points: it does not follow the scale of the window.
 pub const TRAY_ICON: f32 = 18.0;
 pub const DOT: f32 = z(8.0);
+/// An hour, "14:05", beside what happened then.
+pub const HOUR_W: f32 = z(36.0);
 pub const LINE: f32 = 1.0;
 
 // The frame: `chrome.rs`, `sidebar_tabs.rs` (its switch is in `kit.rs`) and `sidebar_footer.rs`.

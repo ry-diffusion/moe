@@ -181,6 +181,7 @@ fn what_is_written_is_saved_and_the_mark_goes() {
     assert_eq!(saved(&host), [(SHOP.into(), mine.clone())]);
     assert!(!there(&rt, "code-save") && !says(&rt, "loja.rs •"));
     // What is written after goes from what was saved, and the caret stayed.
+    assert_eq!(rt.state.code.text.focus, "// Oi\n".len());
     write(&mut rt, "// E aqui\n");
     command(&mut rt, "s");
     let more = format!("// Oi\n// E aqui\n{SHOP}");
@@ -194,16 +195,41 @@ fn what_is_written_is_saved_and_the_mark_goes() {
 fn what_an_agent_wrote_meanwhile_is_put_together_with_it() {
     let (host, mut rt) = shop();
     write(&mut rt, "// Oi\n");
-    // The page did not hear of it: the save is refused, and nothing is lost.
+    // The page did not hear of it: the save is refused, and asked again with the two together.
     host.code_ends("// Dela\n");
     command(&mut rt, "s");
     let both = format!("// Oi\n{SHOP}// Dela\n");
     assert_eq!(rt.state.code.text.text, both);
-    assert!(rt.state.code.clash.is_none() && there(&rt, "code-save"));
-    command(&mut rt, "s");
+    assert!(rt.state.code.clash.is_none());
+    assert!(rt.state.model.notices.is_empty(), "nobody has to know");
     let theirs = format!("{SHOP}// Dela\n");
     assert_eq!(saved(&host)[1], (theirs, both));
     assert!(!there(&rt, "code-save"));
+}
+
+#[test]
+fn a_file_is_saved_while_the_person_looks_at_another() {
+    let (host, mut rt) = shop();
+    write(&mut rt, "// Oi\n");
+    host.set(Scenario::HoldsWrites);
+    let mods = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Text("s".into()),
+        mods,
+    });
+    rt.frame(FRAME);
+    click(&mut rt, "file-in-Cargo.toml");
+    host.set(Scenario::Board);
+    host.release(false);
+    run(&mut rt, 1.0);
+    assert_eq!(open(&rt), Some("Cargo.toml"));
+    let place = rt.state.model.sheets.file.as_ref().map(|f| f.0.1.as_str());
+    assert_eq!(place, Some("Cargo.toml"), "the other one stays");
+    assert_eq!(saved(&host).len(), 1);
+    assert!(rt.state.unsaved.is_empty() && !says(&rt, "loja.rs •"));
 }
 
 #[test]

@@ -780,6 +780,11 @@ impl State {
                     crate::session::would_stop(self, now, command, what);
                     redraw = true;
                 }
+                Effect::Saved(file) => {
+                    crate::code::saved(self, now, file);
+                    redraw = true;
+                }
+                Effect::SaveAgain => self.code.again = true,
                 Effect::Reach(row) => self.reach = Some(row),
                 Effect::Keep(file, bytes) => acts::came(self, now, &file, bytes),
                 Effect::OpenHost => {
@@ -1574,6 +1579,12 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
                     crate::files::open(s, now, crate::files::Shelf::Servers);
+                });
+            }),
+            ("docs-diary", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Logbook);
                 });
             }),
             ("docs-empty", |s| {
