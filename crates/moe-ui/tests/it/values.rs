@@ -182,6 +182,17 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The files of `moe-app` that are about the window.
+const WINDOW: [&str; 7] = [
+    "engine.rs",
+    "main.rs",
+    "owner.rs",
+    "person.rs",
+    "system.rs",
+    "web.rs",
+    "window.rs",
+];
+
 #[test]
 fn no_value_is_written_outside_moe_kit() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -190,10 +201,18 @@ fn no_value_is_written_outside_moe_kit() {
         sources(&crates.join(name).join("src"), &mut files);
     }
     assert!(files.len() > 5, "{files:?}");
+    for name in WINDOW {
+        assert!(files.iter().any(|f| f.ends_with(name)), "{name} is gone");
+    }
     for file in files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         // Tests, which count time and points in made-up numbers.
         if name.ends_with("_tests.rs") {
+            continue;
+        }
+        // Of the program, only what is about the window: the rest talks to the system and to plugins, with numbers and colours of theirs.
+        let program = file.components().any(|c| c.as_os_str() == "moe-app");
+        if program && !WINDOW.contains(&name.as_str()) {
             continue;
         }
         let mut source = std::fs::read_to_string(&file).unwrap();
@@ -202,7 +221,7 @@ fn no_value_is_written_outside_moe_kit() {
         }
         let mut found = loose(&source);
         // The binary draws nothing: its only `Duration` is how long the network may take to answer.
-        if file.components().any(|c| c.as_os_str() == "moe-app") {
+        if program {
             found.retain(|f| f != "Duration");
         }
         assert!(

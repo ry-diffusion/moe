@@ -32,7 +32,6 @@ rmp-serde = "1"
 # The daemon's WebSocket server (card #488): sync, no runtime, one thread per connection.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 moe-acp = { path = "crates/moe-acp" }
-moe-app = { path = "crates/moe-app" }
 moe-core = { path = "crates/moe-core" }
 moe-i18n = { path = "crates/moe-i18n" }
 moe-kit = { path = "crates/moe-kit" }

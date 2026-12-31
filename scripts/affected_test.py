@@ -45,7 +45,7 @@ class Plan(unittest.TestCase):
         d = affected.plan(["crates/moe-proto/src/lib.rs"], META)
         self.assertEqual(d["mode"], "subset")
         self.assertEqual(d["touched"], ["moe-proto"])
-        self.assertEqual(d["affected"], ["moe-daemon", "moe-host", "moe-proto", "moe-ui", "moe-app", "moe-ui-web"])
+        self.assertEqual(d["affected"], ["moe-app", "moe-daemon", "moe-host", "moe-proto", "moe-ui", "moe-ui-web"])
 
     def test_a_leaf_crate_affects_only_itself(self):
         d = affected.plan(["crates/moe-ui-web/src/main.rs"], META)
