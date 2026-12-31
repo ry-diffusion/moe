@@ -15,16 +15,11 @@ const NAMES: usize = 8;
 pub(crate) struct Moment<'a> {
     pub of: &'a DiaryEntry,
     pub card: Option<&'a Card>,
+    /// Who works on the card. Nobody wrote down who decided or who put it aside.
+    pub who: Option<String>,
 }
 
 impl Moment<'_> {
-    /// Who works on the card. Nobody wrote down who decided or who put it aside.
-    pub fn who(&self) -> Option<&str> {
-        let did = matches!(self.of.kind.as_str(), "started" | "done" | "waits");
-        let who = self.card.filter(|_| did)?.persona.as_ref()?;
-        Some(&who.name)
-    }
-
     pub fn title(&self) -> String {
         match self.card {
             Some(c) if self.of.path.is_none() => format!("{} · {}", c.code, c.title),
@@ -43,7 +38,10 @@ impl Moment<'_> {
 pub(crate) fn all<'a>(s: &'a State, diary: &'a Diary) -> Vec<Moment<'a>> {
     let one = |of: &'a DiaryEntry| {
         let card = of.card.and_then(|id| s.model.card_of(id));
-        (card.is_some() || of.path.is_some()).then_some(Moment { of, card })
+        let did = matches!(of.kind.as_str(), "started" | "done" | "waits");
+        let who = card.filter(|_| did);
+        let who = who.and_then(|c| crate::board::who(s, c));
+        (card.is_some() || of.path.is_some()).then_some(Moment { of, card, who })
     };
     diary.entries.iter().filter_map(one).collect()
 }
@@ -53,8 +51,13 @@ pub(crate) fn chosen<'m, 'a>(s: &State, all: &'m [Moment<'a>]) -> Vec<&'m Moment
     let finds = crate::actions::has_words(&s.files.query.text);
     let (who, what) = (s.files.who.as_deref(), s.files.what.as_deref());
     let is = |m: &&Moment| {
-        let words = [m.title().as_str(), m.said(), m.who().unwrap_or_default()].join(" ");
-        who.is_none_or(|w| m.who() == Some(w))
+        let words = [
+            m.title().as_str(),
+            m.said(),
+            m.who.as_deref().unwrap_or_default(),
+        ]
+        .join(" ");
+        who.is_none_or(|w| m.who.as_deref() == Some(w))
             && what.is_none_or(|w| m.of.kind == w)
             && finds(&words)
     };
@@ -77,7 +80,7 @@ pub(crate) fn counts<'m>(
         .into_iter()
         .collect();
     kinds.sort_by_key(|(kind, _)| order(kind).unwrap_or(KINDS.len()));
-    let mut who: Vec<_> = count(all.iter().filter_map(Moment::who))
+    let mut who: Vec<_> = count(all.iter().filter_map(|m| m.who.as_deref()))
         .into_iter()
         .collect();
     who.sort_by_key(|(_, n)| std::cmp::Reverse(*n));

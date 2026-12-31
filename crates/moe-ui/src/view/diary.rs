@@ -129,7 +129,8 @@ pub(super) fn days(s: &State, k: &Kit, of: &str) -> El {
 
 fn line(s: &State, k: &Kit, m: &Moment) -> El {
     let hour = u64::try_from(m.of.at).ok().filter(|_| !m.of.day_only);
-    let who = m.who().map(|name| (name.to_string(), colour(name)));
+    let who = m.who.as_deref();
+    let who = who.map(|name| (name.to_string(), colour(name)));
     let what = look::Moment {
         hour: hour.and_then(hour_now),
         who,
