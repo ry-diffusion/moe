@@ -1,0 +1,12 @@
+{
+  "data": {
+    "copy": "card-7",
+    "opened": "fn a() {}\n",
+    "path": "src/a.rs",
+    "project": "/work/demo",
+    "text": "fn b() {}\n"
+  },
+  "id": "c-1",
+  "type": "save_source_file",
+  "v": 1
+}

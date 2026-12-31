@@ -70,7 +70,7 @@ fn what_happened_is_by_its_days_and_a_filter_narrows_it() {
     click(&mut rt, "diary-by-Lia");
     click(&mut rt, "diary-search");
     for c in "pagamento".chars() {
-        rt.key(KeyEvent::from(Key::Text(c.to_string().into())));
+        rt.key(KeyEvent::from(Key::Text(c.to_string())));
         rt.frame(FRAME);
     }
     run(&mut rt, 0.3);

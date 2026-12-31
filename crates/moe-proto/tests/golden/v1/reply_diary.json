@@ -1,0 +1,28 @@
+{
+  "data": {
+    "data": {
+      "entries": [
+        {
+          "at": 1798700000,
+          "card": 7,
+          "kind": "done",
+          "text": "it is live"
+        },
+        {
+          "at": 1798632000,
+          "day_only": true,
+          "kind": "record",
+          "path": "docs/logbook/2026-12-30-night.md",
+          "text": "The night it fell"
+        }
+      ],
+      "more": true
+    },
+    "id": "c-1",
+    "kind": "diary"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

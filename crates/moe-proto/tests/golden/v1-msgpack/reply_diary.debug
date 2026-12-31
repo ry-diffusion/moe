@@ -1,0 +1,39 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Diary(
+            Diary {
+                entries: [
+                    DiaryEntry {
+                        at: 1798700000,
+                        day_only: false,
+                        kind: "done",
+                        text: "it is live",
+                        card: Some(
+                            7,
+                        ),
+                        path: None,
+                    },
+                    DiaryEntry {
+                        at: 1798632000,
+                        day_only: true,
+                        kind: "record",
+                        text: "The night it fell",
+                        card: None,
+                        path: Some(
+                            "docs/logbook/2026-12-30-night.md",
+                        ),
+                    },
+                ],
+                more: true,
+            },
+        ),
+    },
+}

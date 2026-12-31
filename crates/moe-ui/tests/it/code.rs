@@ -127,7 +127,7 @@ fn write(rt: &mut Runtime<State>, words: &str) {
     for c in words.chars() {
         rt.key(KeyEvent::from(match c {
             '\n' => Key::Enter,
-            c => Key::Text(c.to_string().into()),
+            c => Key::Text(c.to_string()),
         }));
         rt.frame(FRAME);
     }
