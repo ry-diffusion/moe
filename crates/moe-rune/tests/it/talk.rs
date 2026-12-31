@@ -97,7 +97,19 @@ fn tools_diffs_pictures_and_subagents_say_what_they_say_today() {
         run(&mut rt, 0.5);
     }
     says(&rt, &["Entrada", "~/…/proj-a $ ls", "Saída", "Cargo.toml"]);
-    says(&rt, &["- b", "+ c", "+ d", "src/novo.rs", "+ fn novo() {}"]);
+    // A change has the number of each line and what is around it.
+    says(
+        &rt,
+        &[
+            "98",
+            "fn total() -> u32 {",
+            "-     let frete = 7;",
+            "100",
+            "+     let taxa = 2;",
+            "102",
+        ],
+    );
+    says(&rt, &["src/novo.rs", "+ fn novo() {}"]);
     says(&rt, &["Imagem 1"]);
     says(&rt, &["Grep", "Bash", "Achei dois lugares."]);
     says(&rt, &["erro: não compila", "Aguardando o resultado"]);
