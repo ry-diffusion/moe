@@ -26,7 +26,7 @@ fn trial_with(mode: &str, says: &'static str, servers: Vec<Slot>) -> Trial {
     let (t, a) = (told.clone(), asked.clone());
     let world = World {
         agent: AgentKind::Claude,
-        cwd: std::fs::canonicalize(&*dir).unwrap(),
+        cwd: hands::real(&dir).unwrap(),
         guard: false,
         denied: vec![],
         mode: Arc::new(Mutex::new(Some(mode.into()))),
@@ -72,7 +72,10 @@ impl Trial {
         for u in self.told.lock().unwrap().iter() {
             let id = u["toolCallId"].as_str().unwrap().to_string();
             let i = *at.entry(id).or_insert_with(|| {
-                all.push((u["title"].as_str().unwrap().replace(&format!("{}/", self.world.cwd.display()), ""), String::new(), 0));
+                let title = u["title"].as_str().unwrap().replace(&format!("{}{}", self.world.cwd.display(), std::path::MAIN_SEPARATOR), "");
+                // A command keeps its own.
+                let of_file = ["Read ", "Edit ", "Write "].iter().any(|v| title.starts_with(v));
+                all.push((if cfg!(windows) && of_file { title.replace('\\', "/") } else { title }, String::new(), 0));
                 all.len() - 1
             });
             if let Some(s) = u["status"].as_str() {
@@ -385,7 +388,7 @@ fn a_search_goes_out_of_the_project_and_brings_what_is_around() {
         std::fs::create_dir_all(out.join(f).parent().unwrap()).unwrap();
         std::fs::write(out.join(f), text).unwrap();
     }
-    let at = std::fs::canonicalize(&*out).unwrap().display().to_string();
+    let at = hands::real(&out).unwrap().display().to_string().replace('\\', "/");
     let says = |code: &str| t.says(&code.replace("OUT", &at)).replace(&at, "OUT");
     assert_eq!(says("await glob('OUT/*/src/*.rs')"), r#"["OUT/a-1/src/x.rs","OUT/b-2/src/x.rs"]"#);
     assert_eq!(says("await glob('OUT/{a,c}-?/**')"), r#"["OUT/a-1/src/deep/y.txt","OUT/a-1/src/x.rs"]"#);

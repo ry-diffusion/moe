@@ -44,8 +44,11 @@
     const all = say('files')
     if (globs == null || globs === '.') return all
     return [...new Set([globs].flat().flatMap(g => {
-      g = String(g).replace(/^\.\//, '').replace(/(.)\/$/, '$1')
-      const away = /^(\/|~|\.\.(\/|$))/.test(g), here = away ? [] : named(g, all)
+      g = String(g)
+      // A folder of Windows, by its letter.
+      if (/^[a-z]:\\/i.test(g)) g = g.replaceAll('\\', '/')
+      g = g.replace(/^\.\//, '').replace(/(.)\/$/, '$1')
+      const away = /^(\/|~|\.\.(\/|$)|[a-z]:\/)/i.test(g), here = away ? [] : named(g, all)
       const at = g.search(/[*?{]/), dir = at < 0 ? g : g.slice(0, Math.max(0, g.lastIndexOf('/', at)))
       if (here.length || !dir && !away) return here
       // The Host looks more loosely, a folder of the path at a time.

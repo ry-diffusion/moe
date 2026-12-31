@@ -219,7 +219,7 @@ impl Scripts {
         } else {
             denied(&[settings(), cwd.join(".claude/settings.json"), cwd.join(".claude/settings.local.json")])
         };
-        let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+        let cwd = hands::real(cwd).unwrap_or_else(|| cwd.to_path_buf());
         tracing::info!(cwd = %cwd.display(), denied = denied.len(), servers = servers.len(), ?agent, "this conversation works by scripts");
         let servers = servers.into_iter().map(|(e, own)| Slot::new(e, own)).collect();
         Self { world: Arc::new(World { agent, cwd, guard, denied, mode, always, up, ask, servers, left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }

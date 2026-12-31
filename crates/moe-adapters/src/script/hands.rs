@@ -295,7 +295,7 @@ impl Hands {
                 part => full.push(part),
             }
         }
-        let real = full.ancestors().find_map(|p| std::fs::canonicalize(p).ok());
+        let real = full.ancestors().find_map(real);
         let inside = real.is_some_and(|r| r.starts_with(&self.world.cwd));
         (full, inside)
     }
@@ -340,7 +340,7 @@ impl Hands {
         below(&full, &rest.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>(), &mut found)?;
         let mut all: Vec<String> = found.iter().filter_map(|f| f.strip_prefix(&full).ok()).map(|p| p.to_string_lossy().replace('\\', "/")).collect();
         self.keep_readable(&full, &mut all);
-        Ok(json!([full, all]))
+        Ok(json!([with_slashes(&full), all]))
     }
 
     /// The text of a file of the list; none of one that is not text.
@@ -696,6 +696,19 @@ fn symbols_in_words(said: &str) -> String {
         lines.extend(s["used_by"].as_array().into_iter().flatten().map(|u| format!("    {}: {}", text(&u["at"]), text(&u["name"]))));
     }
     lines.join("\n")
+}
+
+/// A path with its links followed, as people write it: Windows gives it back as `\\?\C:\…`, which no pattern and no person expects.
+pub(super) fn real(path: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(path).ok()?;
+    let short = real.to_str().and_then(|p| p.strip_prefix(r"\\?\")).filter(|p| p.as_bytes().get(1) == Some(&b':'));
+    Some(short.map_or_else(|| real.clone(), PathBuf::from))
+}
+
+/// As a pattern of a script has it, on every system.
+fn with_slashes(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) { path.replace('\\', "/") } else { path.into_owned() }
 }
 
 /// What a command that only reads is answered with.
