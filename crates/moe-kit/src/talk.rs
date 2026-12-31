@@ -14,6 +14,7 @@ use crate::controls::{Tone, ink};
 use crate::diff::{Inked, Sort};
 use crate::icons;
 use crate::motion::{fade, moves};
+use crate::nav::{Room, bar_h};
 use crate::values::*;
 
 mod chart;
@@ -1312,7 +1313,7 @@ pub fn find_bar(k: &Kit, field: El, count: String, ends: Vec<El>, trouble: Optio
     let bar = col()
         .key("find-bar")
         .role("search")
-        .w(FIND_W)
+        .w(FIND_W.min(k.ext::<Room>().0 - 2.0 * SP_4))
         .px(SP_2)
         .py(SP_1)
         .gap(SP_1)
@@ -1321,7 +1322,8 @@ pub fn find_bar(k: &Kit, field: El, count: String, ends: Vec<El>, trouble: Optio
         .child(line)
         .children(trouble);
     k.elevate(bar, &k.elevation.floating)
-        .pin(None, Some(SP_3), Some(SP_4), None)
+        // Under the bar, whose pieces float over the first lines.
+        .pin(None, Some(bar_h(k) + SP_2), Some(SP_4), None)
         .transition(fade())
 }
 

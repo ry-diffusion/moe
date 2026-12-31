@@ -3099,6 +3099,7 @@ home-morning = Bom dia, { $name }
 home-afternoon = Boa tarde, { $name }
 home-evening = Boa noite, { $name }
 home-looking = Vendo o que espera você…
+home-unknown = Não deu para ver o que espera você
 home-now = { $waits ->
     [0] Nada espera você
     [one] 1 coisa espera você
@@ -3113,6 +3114,9 @@ home-works = Trabalhando agora
 home-ended = Terminou
 home-chats = Conversas recentes
 home-projects = Projetos
+home-first = Comece pelo primeiro projeto
+home-first-why = Um projeto é uma pasta do seu computador. Os agentes trabalham dentro dela, e as issues dela ficam juntas aqui.
+home-open-unknown = as issues ainda não vieram
 home-open = { $n ->
     [0] nenhuma issue aberta
     [one] 1 issue aberta

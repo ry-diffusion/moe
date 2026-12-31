@@ -135,6 +135,9 @@ pub(crate) fn computers(s: &State, k: &Kit) -> Option<El> {
     Some(col().w_full().gap(SP_2).child(all).children(missing))
 }
 
+/// The line about the connection.
+pub(crate) const BAR: &str = "connection-bar";
+
 /// What is wrong with the connection. While it connects the loaders already say that something is on its way.
 pub(crate) fn trouble(s: &State, k: &Kit) -> Option<El> {
     let i = &s.i18n;
@@ -156,7 +159,7 @@ pub(crate) fn trouble(s: &State, k: &Kit) -> Option<El> {
     };
     let said = text(trouble).font(k.ty.small).color(ink).wrap().w_full();
     let mut bar = col()
-        .key("connection-bar")
+        .key(BAR)
         .w_full()
         .px(SP_4)
         .pb(SP_2)

@@ -8,10 +8,10 @@ use crate::check::LINE_OF_LIST;
 use crate::controls::{Tone, ink};
 use crate::icons;
 use crate::motion::{fade, grow, moves};
-use crate::nav::{Width, width};
+use crate::nav::{Room, Width, width};
 use crate::values::{
-    DIALOG_W, GLYPH_LG, HANDLE, HANDLE_INK, IC_MD, LEAD_MD, LEAD_TITLE, RAD_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4,
-    TOAST_BOTTOM, TOAST_INDENT, TOAST_W,
+    DIALOG_W, GLYPH_LG, HANDLE, HANDLE_INK, IC_MD, LEAD_MD, LEAD_TITLE, RAD_LG, RAD_MD, RAD_SM,
+    SP_1, SP_2, SP_3, SP_4, TOAST_BOTTOM, TOAST_INDENT, TOAST_W,
 };
 
 /// Never smaller than this: from there it reads as growing without the words being squeezed.
@@ -54,7 +54,11 @@ pub fn dialog(
     };
     let phone = width(k) == Width::Compact;
     let made = dress(Dialog::new(key, title).width(DIALOG_W).fit());
-    let made = if phone { made.width(window.0).layer_margin(0.0) } else { made };
+    let made = if phone {
+        made.width(window.0).layer_margin(0.0)
+    } else {
+        made
+    };
     made.open(true).build(k, layer);
     // The last thing it puts in the layer is the box that centres the panel, as large as the window, and the panel is that box's only child.
     // The box carries the motion: it is what leaves the tree, and Rune plays the exit of nothing under it.
@@ -198,7 +202,8 @@ pub fn notice(k: &Kit, t: Toast) -> El {
     let rise = rune::Transition::move_edge(rune::Edge::Bottom)
         .combined(fade())
         .springs(rune::SpringPair::new(base, base));
-    t.width(TOAST_W)
+    // The same room at both of its sides where there is not enough for all of it.
+    t.width(TOAST_W.min(k.ext::<Room>().0 - 2.0 * SP_4))
         .build(k)
         .padding(SP_2)
         .px(SP_3)

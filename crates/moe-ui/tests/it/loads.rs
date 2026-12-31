@@ -4,7 +4,7 @@ use moe_proto::Event;
 use moe_proto::client::{Link, Refusal};
 use moe_ui::app::{State, app};
 use moe_ui::bare::Bare;
-use moe_ui::fixture::{ITEMS, Scenario, TestHost, item, session, window};
+use moe_ui::fixture::{ITEMS, Scenario, TestHost, item, session, state, window};
 use moe_ui::load::Load;
 use moe_ui::model::Event as Do;
 use rune::{Env, Runtime};
@@ -152,6 +152,89 @@ fn a_lost_link_keeps_what_is_shown_and_catches_up_when_it_is_back() {
         &rt,
         &[&last()],
         &["conversation-loading", "connection-trouble"],
+    );
+}
+
+const PHONE: (f32, f32) = (390.0, 844.0);
+
+fn on_a_phone(state: State) -> Runtime<State> {
+    let mut rt = app(state).headless_runtime(PHONE, Env::new(false, 1.0));
+    run(&mut rt, 1.0);
+    rt
+}
+
+/// One of the scenes that are drawn, on a phone.
+fn scene(name: &str) -> Runtime<State> {
+    let scenes = app(state(Scenario::Ready)).spec.scenes;
+    let mut state = state(Scenario::Ready);
+    scenes.iter().find(|s| s.0 == name).unwrap().1(&mut state);
+    on_a_phone(state)
+}
+
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    let all = rt.elements();
+    let one = all.iter().find(|e| e.key.as_deref() == Some(key));
+    one.unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+#[test]
+fn on_a_phone_the_words_about_the_connection_have_their_own_place() {
+    let title = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        let one = all
+            .iter()
+            .find(|e| e.text.as_deref() == Some("Revisar a navegação 1"));
+        one.expect("the bar has the name").rect[1]
+    };
+    let before = title(&scene("refused"));
+    let rt = scene("lost-link");
+    let [_, y, _, h] = rect(&rt, "connection-bar");
+    let bar = title(&rt);
+    assert!(bar > before && bar >= y + h - 1.0, "{before} {bar} {y} {h}");
+}
+
+#[test]
+fn a_list_that_did_not_come_is_not_said_to_be_empty() {
+    let host = TestHost::new(Scenario::Fails);
+    let mut rt = on_a_phone(window(vec![host.named("a")]));
+    see(
+        &rt,
+        &["Não deu para ver o que espera você", "home-failed"],
+        &["Nada espera você", "nenhuma issue aberta"],
+    );
+    host.set(Scenario::Ready);
+    rt.click("sessions-retry");
+    run(&mut rt, 1.0);
+    see(&rt, &[], &["home-failed", "Não deu para ver"]);
+}
+
+#[test]
+fn with_no_project_the_start_has_the_way_to_the_first() {
+    let host = TestHost::new(Scenario::Empty);
+    let rt = on_a_phone(window(vec![host.named("a")]));
+    see(&rt, &["home-project-add", "home-create-app"], &[]);
+    let host = TestHost::new(Scenario::Ready);
+    let rt = on_a_phone(window(vec![host.named("a")]));
+    see(&rt, &[], &["home-project-add"]);
+}
+
+#[test]
+fn a_notice_fits_in_a_phone() {
+    let rt = scene("refused");
+    let all = rt.elements();
+    let words = |w: &str| {
+        let one = all.iter().find(|e| e.text.as_deref() == Some(w));
+        one.unwrap_or_else(|| panic!("no {w}")).rect
+    };
+    let close = all
+        .iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("dismiss-")));
+    let close = close.map(|e| e.rect).next().expect("it is told");
+    // The dot is before the title.
+    let title = words("O projeto não foi movido");
+    assert!(
+        title[0] > 20.0 && close[0] + close[2] < PHONE.0 - 10.0,
+        "{title:?} {close:?}"
     );
 }
 

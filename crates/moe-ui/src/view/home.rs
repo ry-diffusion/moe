@@ -16,7 +16,7 @@ use super::sidebar::logo_of;
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::commands::action_button;
-use crate::model::Event;
+use crate::model::{Event, Read};
 use crate::project;
 use crate::tree::{folder, in_chats, project_of, unix_now};
 
@@ -40,15 +40,25 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         None => i.t("home-hello"),
     };
     let calls = all.asks.len() + all.cards.len();
-    // Before the first answer nobody knows whether something waits.
-    let said = if s.model.grouped().is_some() {
+    // Before the first answer nobody knows whether something waits, and when it does not come nobody will.
+    let list = &s.model.sessions;
+    let known = s.model.grouped().is_some() && list.load.shown().is_some();
+    let lost = list.load.error().filter(|_| !known);
+    let said = if known {
         i.ta(
             "home-now",
             &[("waits", calls.into()), ("works", all.works.len().into())],
         )
+    } else if lost.is_some() {
+        i.t("home-unknown")
     } else {
         i.t("home-looking")
     };
+    // With a list beside it, that says it.
+    let lost = lost.filter(|_| super::alone(s, k)).map(|why| {
+        let words = "ui-failed-sessions";
+        super::failure(s, k, "home-failed", words, why, Read::Sessions)
+    });
     let hello = look::hello(k, hello, said, calls > 0).grow(1.0).shrink();
     // With no list beside it, the settings are at the top, as in any app of a phone.
     let gear = width(k) == Width::Compact;
@@ -59,12 +69,24 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let computers = computers
         .then(|| crate::connection::computers(s, k))
         .flatten();
+    // With no project there is nothing to work on: the ways to the first one are here, and not only in a menu.
+    let none = known && s.model.grouped().is_some_and(|p| p.projects.is_empty());
     let ways = [
-        ("session-new", true),
+        ("session-new", !none),
         ("board-orchestrator", false),
         ("search", false),
         ("views", false),
     ];
+    let first = [("project-add", true), ("create-app", false)];
+    let first = first
+        .into_iter()
+        .filter_map(|(id, main)| way(s, k, id, main));
+    let first: Vec<El> = first.filter(|_| none).collect();
+    let first = (!first.is_empty()).then(|| {
+        let why = moe_kit::settings::said(k, i.t("home-first-why"), k.c.text_muted);
+        let ways = row().w_full().flex_wrap().gap(SP_2).children(first);
+        part(k, "home-first", i.t("home-first"), [why, ways])
+    });
     let ways = ways
         .into_iter()
         .filter_map(|(id, main)| way(s, k, id, main));
@@ -90,6 +112,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(row().w_full().items_start().child(hello).children(gear))
                 .children(computers)
                 .children(super::first_wait(s, k))
+                .children(lost)
+                .children(first)
                 .children(asks(s, k))
                 .child(row().w_full().flex_wrap().gap(SP_2).children(ways))
                 .children(calling(s, k, &all))
@@ -251,7 +275,11 @@ pub(super) fn cards(s: &State, k: &Kit, key: &str) -> Option<El> {
             name: project::name(s, path),
             folder: folder(path),
             logo: logo_of(s, path),
-            said: s.i18n.ta("home-open", &[("n", open.into())]),
+            // Before the issues came nobody knows how many there are.
+            said: match s.model.cards.shown() {
+                Some(_) => s.i18n.ta("home-open", &[("n", open.into())]),
+                None => s.i18n.t("home-open-unknown"),
+            },
             calls: (calls > 0).then(|| s.i18n.ta("home-calls", &[("n", calls.into())])),
             works,
         };

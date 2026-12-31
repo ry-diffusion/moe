@@ -61,6 +61,13 @@ pub(crate) use conversation::{rows_key, talk_key};
 pub(crate) use sidebar::arrows;
 pub(crate) use talk::{is_group, typed};
 
+/// What is wrong with the connection, under the bar of a page with no list to say it. On a phone it is over every page.
+fn trouble_under(s: &State, k: &Kit) -> Option<El> {
+    let here = alone(s, k) && width(k) != Width::Compact;
+    let trouble = here.then(|| crate::connection::trouble(s, k)).flatten()?;
+    Some(trouble.pt(SP_2).fill(k.c.bg_base))
+}
+
 /// Whether the page has no list beside it.
 fn alone(s: &State, k: &Kit) -> bool {
     crate::hub::no_list(s) || width(k) != Width::Expanded
@@ -89,7 +96,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // A finger is wider than a pointer, and a page goes up to the edge of the screen.
     if wide == Width::Compact {
         k = k.with_touch_controls(true);
-        k.set_ext(Above(above));
+    }
+    // On a phone what is wrong with the connection has a line of its own over the bar, and every page starts under it.
+    let trouble = (wide == Width::Compact).then(|| crate::connection::trouble(s, &k));
+    let trouble = trouble.flatten().map(|t| t.pt(SP_2));
+    if wide == Width::Compact {
+        let line = trouble
+            .as_ref()
+            .and_then(|_| cx.layout_size(crate::connection::BAR));
+        k.set_ext(Above(above + line.map_or(0.0, |[_, h]| h)));
     }
     // What a keyboard of glass covers: all there is stands over it.
     let typing = cx.keyboard_inset();
@@ -215,6 +230,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .fill(k.c.bg_base)
             .child(base.grow(1.0).min_h(0.0))
             .children(places)
+            .children(trouble.map(|t| {
+                let top = col().pin(Some(0.0), Some(0.0), Some(0.0), None);
+                top.pt(above).fill(k.c.bg_base).child(t)
+            }))
             .on_edge_drag(SwipeEdge::Left, EDGE, crate::swipe::edge)
     } else {
         base

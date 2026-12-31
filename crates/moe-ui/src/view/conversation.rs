@@ -90,14 +90,11 @@ pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, end
 /// A page of the app. It is as the conversation is: what it shows passes under a bar that is only the pieces that float over it. What scrolls in
 /// `inside` starts with [`BAR_H`] of room for it.
 pub(super) fn framed(s: &State, k: &Kit, key: &str, bar: El, inside: El) -> El {
-    // With no sidebar to say it, the trouble with the connection is said here.
-    let trouble = super::alone(s, k).then(|| crate::connection::trouble(s, k));
-    let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     let head = col()
         .key("head")
         .pin(Some(0.0), Some(0.0), Some(0.0), None)
         .child(bar)
-        .children(trouble);
+        .children(super::trouble_under(s, k));
     col()
         .key(key.to_string())
         .grow(1.0)
@@ -230,9 +227,6 @@ pub(super) fn conversation(
     float: Float,
     window: (f32, f32),
 ) -> El {
-    // With no sidebar to say it, the trouble with the connection is said here.
-    let trouble = super::alone(s, k).then(|| crate::connection::trouble(s, k));
-    let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     if let Some(pane) = crate::panel::page(s)
         && let Some((key, _)) = s.model.conversation()
     {
@@ -244,7 +238,7 @@ pub(super) fn conversation(
     let head = col()
         .pin(Some(0.0), Some(0.0), Some(0.0), None)
         .child(bar(s, &on_glass(&glass), layer))
-        .children(trouble);
+        .children(super::trouble_under(s, k));
     let area = col()
         .key("conversation")
         .grow(1.0)
