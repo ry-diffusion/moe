@@ -93,8 +93,10 @@ pub struct Files {
     pub query: TextEdit,
     /// Of the symbols, only the ones of this kind.
     pub kind: Option<SymbolKind>,
-    /// All of who uses it is shown, and not only the first of them.
-    pub whole: bool,
+    /// How many times more of who uses it was asked for.
+    pub pages: usize,
+    /// Only who uses it in this part of the project.
+    pub part: Option<String>,
     /// What was here when something on it was followed: from one symbol to another, or to its source.
     pub from: Option<Box<Files>>,
 }
@@ -219,7 +221,7 @@ pub(crate) fn enter(s: &mut State, folder: String) {
 pub(crate) fn read(s: &mut State, now: f64, path: String) {
     if let Some(project) = s.model.focused().map(String::from) {
         (s.files.path, s.files.line) = (Some(path.clone()), None);
-        (s.files.from, s.files.whole) = (None, false);
+        (s.files.from, s.files.pages, s.files.part) = (None, 0, None);
         let read = match s.files.shelf {
             Some(Shelf::Symbols) => Read::Symbol(project, path),
             _ => Read::Source(project, path),

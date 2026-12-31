@@ -64,6 +64,26 @@ fn one_goes_to_who_uses_a_symbol_and_to_its_line_and_comes_back_the_same_way() {
 }
 
 #[test]
+fn a_part_of_the_project_shows_only_who_is_in_it() {
+    let (_host, mut rt) = page_of(A);
+    click(&mut rt, "symbol-Item");
+    let in_file = |rt: &Runtime<State>, path: &str| there(rt, &format!("symbol-used-in-{path}"));
+    assert!(in_file(&rt, "src/bin/relatorio.rs") && !in_file(&rt, "src/loja/vitrine.rs"));
+    rt.wheel(1000.0, 700.0, -400.0);
+    run(&mut rt, 0.6);
+    click(&mut rt, "symbol-used-rest");
+    assert!(in_file(&rt, "src/loja/vitrine.rs") && !there(&rt, "symbol-used-rest"));
+    rt.wheel(1000.0, 700.0, 2000.0);
+    run(&mut rt, 0.6);
+    click(&mut rt, "symbol-part-src/loja");
+    assert!(in_file(&rt, "src/loja/carrinho.rs") && !in_file(&rt, "src/bin/relatorio.rs"));
+    assert!(!there(&rt, "symbol-tests") && !there(&rt, "symbol-maybe"));
+    // Another symbol starts whole.
+    click(&mut rt, "symbol-total");
+    assert_eq!((&rt.state.files.part, rt.state.files.pages), (&None, 0));
+}
+
+#[test]
 fn a_map_is_made_when_it_is_asked_for_and_the_page_follows_it_to_the_end() {
     let (host, mut rt) = page_of(B);
     assert!(there(&rt, "map-make") && !there(&rt, "symbols-search"));

@@ -13,6 +13,8 @@ use super::Tests;
 
 /// The most symbols that are listed, and of each end of the uses of one.
 const LIST_MAX: usize = 200;
+/// Who uses one symbol, and what it uses: the page counts them by file and by part of the project, so all of them go.
+const USES_MAX: usize = 2_000;
 /// The longest words of a source that are sent.
 const WORDS_MAX: usize = 600;
 
@@ -267,9 +269,9 @@ impl Graph {
             all
         };
         let (mut used_by, mut uses) = (side(&self.used_by[n as usize], true), side(&self.uses[n as usize], false));
-        let more = used_by.len() > LIST_MAX || uses.len() > LIST_MAX;
-        used_by.truncate(LIST_MAX);
-        uses.truncate(LIST_MAX);
+        let more = used_by.len() > USES_MAX || uses.len() > USES_MAX;
+        used_by.truncate(USES_MAX);
+        uses.truncate(USES_MAX);
         Some(SymbolUses { symbol: self.symbol(n), signature: node.signature.clone(), about: node.about.clone(), used_by, uses, more })
     }
 

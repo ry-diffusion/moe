@@ -1,6 +1,6 @@
 # A map of the symbols of a project
 
-Card: MOE-1444. The decision is [ADR 0210](../adr/0210-the-map-of-symbols-is-made-by-a-pinned-codegraph-for-the-per.md), the trial before it is [in the logbook](../logbook/2026-12-29-codegraph-on-moe.md), and the states are in [code-map](../state-machines/code-map.md).
+Cards: MOE-1444, MOE-1508 (the page of a symbol). The decision is [ADR 0210](../adr/0210-the-map-of-symbols-is-made-by-a-pinned-codegraph-for-the-per.md), the trial before it is [in the logbook](../logbook/2026-12-29-codegraph-on-moe.md), and the states are in [code-map](../state-machines/code-map.md).
 
 Status: built. The person asked for it on 2026-12-29, after the trial: to see how Dune shows it, do it in Moe and make that screen better.
 
@@ -12,7 +12,8 @@ The person accepts changes that agents make. Before that they ask one thing: wha
 
 - A project may have a map of its symbols: its functions, methods, types and values, and who uses each. It is made only when the person asks, project by project.
 - **Símbolos** is a page of the project, under Código. It lists the symbols, the most used first, and looks for a name or a file, of one kind or of all.
-- A symbol says who uses it before anything else, in this order: who uses it for sure, who may use it (only the name is the same), the tests, and what it uses itself. Each goes to its own page or to its line in the source, and back.
+- A symbol says how far a change of it goes before anything else: how many uses may break, in how many files, how many are tests, and how many only have the same name. All of them are counted. The parts of the project they are in are a choice that leaves only that part.
+- Then who uses it, by file, in this order: for sure, in the tests, who may use it (only the name is the same), and last what it uses itself. Each goes to its own page or to its line in the source, and back.
 - With a map, the impact panel goes by symbol: each name that changed, with who uses it and was not changed too. The files that use it for sure and are not tests make the risk. Without a map it goes on comparing words, says so, and has the way to the map.
 - The report that goes to a reviewer, and the consequences of a card, are made from the same map.
 

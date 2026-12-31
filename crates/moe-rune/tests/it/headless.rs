@@ -599,14 +599,18 @@ fn every_state_is_drawn(of: &str) {
         (
             "source-symbols",
             "3",
-            "symbols-search + symbols-of-struct + symbol-total + 4 usam + sem uso + symbols-pick",
+            "symbols-search + symbols-of-struct + symbol-total + 6 usam + sem uso + Os mais usados primeiro + symbols-pick",
         ),
         (
             "source-symbol",
             "3",
-            "symbol-source + symbol-used-Pedido::fechar + Direto no arquivo + Talvez usem · 1 + Nos testes · 2 + symbol-uses-Item",
+            "symbol-source + symbol-used-Pedido::fechar + 6 usos podem quebrar, em 5 arquivos + Talvez usem · 1 + Nos testes · 2 + symbol-uses-Item",
         ),
-        ("source-symbol-many", "3", "Quem usa · 60 + Mostrar mais 35"),
+        (
+            "source-symbol-many",
+            "3",
+            "61 usos podem quebrar, em 5 arquivos + 10 são testes + src/loja 36 + Quem usa · 51 + Mostrar mais 26 + Fora de função",
+        ),
         ("source-map-off", "3", "map-make + 60 MB"),
         (
             "source-map-getting",

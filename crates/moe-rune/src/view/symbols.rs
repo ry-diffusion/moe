@@ -1,20 +1,22 @@
 //! The map of the symbols of a project: how it is, the names in it and, of the one that is open, who uses it.
 //!
-//! The first question is "what breaks if I change this": who uses it comes first, for sure and then maybe, and what it uses comes last.
+//! The first question is "what breaks if I change this": how far it reaches comes first, all counted, then who uses it by file, for sure and
+//! then maybe, and what it uses comes last.
 
 use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use moe_core::text::cut_chars;
 use moe_kit::beside::pick;
 use moe_kit::board::{chip, part};
 use moe_kit::button::{button, quiet, quiet_icon};
-use moe_kit::containers::{ListRow, empty, list_row};
+use moe_kit::containers::{ListRow, card, empty, list_row};
 use moe_kit::controls::{Tone, search};
 use moe_kit::diff::hint;
 use moe_kit::feedback::{progress, share};
 use moe_kit::talk::code;
-use moe_kit::{IC_SM, ROW_TWO, SP_1, SP_2, SP_4, Width, icons, width};
+use moe_kit::{IC_SM, ROW_TWO, SP_1, SP_2, SP_3, SP_4, Width, icons, width};
 use moe_proto::{
     CodeMap, CodeSymbol, Command, MapFailure, MapState, SymbolKind, SymbolUse, SymbolUses,
 };
@@ -26,8 +28,9 @@ use crate::app::State;
 use crate::files;
 use crate::model::{Event, Read};
 
-/// Of who uses a symbol, this many are there before the rest is asked for.
+/// Of who uses a symbol, this many are there at first, and then this many more each time they are asked for.
 const FIRST: usize = 25;
+const MORE: usize = 100;
 
 /// The name of the open symbol, for the bar over the page. Before it comes there is none.
 pub(super) fn title(s: &State, id: &str) -> String {
@@ -152,10 +155,21 @@ fn kind_slug(kind: SymbolKind) -> &'static str {
     }
 }
 
-/// Where it is, short enough for a narrow list: the folder says which of two files with one name.
+/// Where it is, short enough for a narrow list: `crates/moe-rune/src/view/app.rs` is `moe-rune/…/view/app.rs`.
 fn place(path: &str, line: u32) -> String {
-    let from = path.rmatch_indices('/').nth(1).map_or(0, |(n, _)| n + 1);
-    format!("{}:{line}", &path[from..])
+    let all: Vec<&str> = path.split('/').collect();
+    match all[..] {
+        [_, part, folder, file] => format!("{part}/{folder}/{file}:{line}"),
+        [_, part, _, .., folder, file] => format!("{part}/…/{folder}/{file}:{line}"),
+        _ => format!("{path}:{line}"),
+    }
+}
+
+/// The part of the project a file is in: its first two folders. One that is in no folder has none.
+fn part_of(path: &str) -> &str {
+    let folder = path.rsplit_once('/').map_or("", |p| p.0);
+    let end = folder.match_indices('/').nth(1);
+    end.map_or(folder, |(n, _)| &folder[..n])
 }
 
 /// The names, with what is looked for over them.
@@ -188,13 +202,14 @@ fn names(s: &State, k: &Kit, of: &str, map: &CodeMap) -> El {
     let kinds = map.kinds.iter().copied().chain(lost.map(|k| (k, 0)));
     let kinds = kinds.map(|(kind, n)| one(Some(kind), n));
     let kinds: Vec<_> = std::iter::once(one(None, all)).chain(kinds).collect();
-    // In one line: more than fit scroll sideways.
     let kinds = row()
         .key("symbols-kinds")
         .w_full()
-        .scroll_x()
-        .child(row().gap(SP_1).children(kinds));
-    let looks = !s.files.query.text.trim().is_empty() || s.files.kind.is_some();
+        .gap(SP_1)
+        .flex_wrap()
+        .children(kinds);
+    let finds = !s.files.query.text.trim().is_empty();
+    let looks = finds || s.files.kind.is_some();
     let none = map.symbols.is_empty().then(|| {
         let id = if looks {
             "symbols-none"
@@ -205,9 +220,17 @@ fn names(s: &State, k: &Kit, of: &str, map: &CodeMap) -> El {
     });
     let old = matches!(map.state, MapState::Ready { old: true });
     let old = old.then(|| hint(k, i.t("map-old"), false));
-    let cut = map.more.then(|| {
-        let n = [("n", map.symbols.len().into())];
-        hint(k, i.ta("symbols-cut", &n), false)
+    let order = (!map.symbols.is_empty()).then(|| {
+        let mut said = i.t(if finds {
+            "symbols-order-words"
+        } else {
+            "symbols-order-used"
+        });
+        if map.more {
+            let n = [("n", map.symbols.len().into())];
+            said = format!("{said} {}", i.ta("symbols-cut", &n));
+        }
+        hint(k, said, false)
     });
     let to = of.to_string();
     let away = Button::new(i.t("map-remove"))
@@ -245,7 +268,7 @@ fn names(s: &State, k: &Kit, of: &str, map: &CodeMap) -> El {
         .child(find)
         .child(kinds)
         .children(old)
-        .children(cut)
+        .children(order)
         .children(none)
         .child(rows)
         .child(row().child(quiet(k, "map-remove", away)))
@@ -330,38 +353,35 @@ fn told(s: &State, k: &Kit, all: &SymbolUses) -> El {
         let said = text(cut_chars(said, ABOUT_MAX)).font(k.ty.ui);
         said.color(k.c.text_muted).wrap().w_full()
     });
-    let (maybe, sure): (Vec<_>, Vec<_>) = all.used_by.iter().partition(|u| u.maybe);
+    let part_on = s.files.part.as_deref();
+    let here = |u: &&SymbolUse| part_on.is_none_or(|p| part_of(&u.symbol.path) == p);
+    let (maybe, sure): (Vec<_>, Vec<_>) = all.used_by.iter().filter(here).partition(|u| u.maybe);
     let (tests, sure): (Vec<_>, Vec<_>) = sure.into_iter().partition(|u| u.test);
-    let nobody = sure.is_empty().then(|| {
-        let id = match (tests.is_empty(), maybe.is_empty()) {
-            (false, _) => "symbol-only-tests",
-            (true, false) => "symbol-only-maybe",
-            (true, true) => "symbol-nobody",
-        };
-        hint(k, i.t(id), false)
-    });
-    let uses: Vec<_> = all.uses.iter().collect();
     // `first` comes before the rows. `theirs`: these are who uses it.
     let group = |key: &'static str, first: Option<El>, some: Vec<&SymbolUse>, theirs: bool| {
         let count = some.len();
-        let shown = if s.files.whole { count } else { FIRST };
-        let rows = some.iter().take(shown).map(|u| end(s, k, key, u, theirs));
-        let mut body = Vec::from_iter(first);
-        body.push(col().w_full().children(rows));
-        if count > shown {
-            let name = i.ta("symbol-rest", &[("n", (count - shown).into())]);
-            let look = Button::new(name).on_press(|s: &mut State| s.files.whole = true);
+        let mut room = FIRST + s.files.pages * MORE;
+        let rest = count.saturating_sub(room);
+        let files = some.chunk_by(|a, b| a.symbol.path == b.symbol.path);
+        let files = files.map_while(|all| {
+            let few = &all[..all.len().min(room)];
+            room -= few.len();
+            (!few.is_empty()).then(|| in_file(s, k, key, all.len(), few, theirs))
+        });
+        let files = col().w_full().gap(SP_2).children(files);
+        let mut body: Vec<El> = first.into_iter().chain([files]).collect();
+        if rest > 0 {
+            let name = i.ta("symbol-rest", &[("n", rest.min(MORE).into())]);
+            let look = Button::new(name).on_press(|s: &mut State| s.files.pages += 1);
             body.push(row().child(quiet(k, &format!("{key}-rest"), look)));
         }
-        part(k, key, i.ta(key, &[("n", count.into())]), body)
+        (count > 0).then(|| part(k, key, i.ta(key, &[("n", count.into())]), body))
     };
-    let used = group("symbol-used", nobody, sure, true);
-    let maybe = (!maybe.is_empty()).then(|| {
-        let why = hint(k, i.t("symbol-maybe-why"), false);
-        group("symbol-maybe", Some(why), maybe, true)
-    });
-    let tests = (!tests.is_empty()).then(|| group("symbol-tests", None, tests, true));
-    let uses = (!uses.is_empty()).then(|| group("symbol-uses", None, uses, false));
+    let used = group("symbol-used", None, sure, true);
+    let why = hint(k, i.t("symbol-maybe-why"), false);
+    let maybe = group("symbol-maybe", Some(why), maybe, true);
+    let tests = group("symbol-tests", None, tests, true);
+    let uses = group("symbol-uses", None, all.uses.iter().collect(), false);
     let more = all.more.then(|| hint(k, i.t("symbol-cut"), false));
     col()
         .w_full()
@@ -375,16 +395,122 @@ fn told(s: &State, k: &Kit, all: &SymbolUses) -> El {
         )
         .children(signature)
         .children(about)
-        .child(used)
-        .children(maybe)
+        .child(reach(s, k, all))
+        .children(used)
         .children(tests)
+        .children(maybe)
         .children(uses)
         .children(more)
         .child(hint(k, i.t("map-limits"), false))
 }
 
+/// How far a change of it goes: how many use it, in how many files, and the parts of the project they are in, to see one alone.
+fn reach(s: &State, k: &Kit, all: &SymbolUses) -> El {
+    let i = &s.i18n;
+    let certain = || all.used_by.iter().filter(|u| !u.maybe);
+    let tests = certain().filter(|u| u.test).count();
+    let maybe = all.used_by.len() - certain().count();
+    // When not all of them came, the map still knows how many there are.
+    let count = certain().count();
+    let count = if all.more {
+        count.max(all.symbol.users as usize)
+    } else {
+        count
+    };
+    let files: HashSet<&str> = certain().map(|u| u.symbol.path.as_str()).collect();
+    let said = match (count - tests, tests, maybe) {
+        (0, 0, 0) => i.t("symbol-nobody"),
+        (0, 0, _) => i.t("symbol-only-maybe"),
+        (0, ..) => i.t("symbol-only-tests"),
+        _ => {
+            let n = [("n", count.into()), ("files", files.len().into())];
+            i.ta("symbol-reach", &n)
+        }
+    };
+    let also = |id: &str, n: usize| (n > 0).then(|| i.ta(id, &[("n", n.into())]));
+    let also: Vec<String> = also("symbol-reach-tests", tests)
+        .into_iter()
+        .chain(also("symbol-reach-maybe", maybe))
+        .collect();
+    let also = (!also.is_empty()).then(|| {
+        let said = text(also.join(" · ")).font(k.ty.small);
+        said.color(k.c.text_muted).wrap()
+    });
+    let mut parts: BTreeMap<&str, usize> = BTreeMap::new();
+    for u in certain() {
+        *parts.entry(part_of(&u.symbol.path)).or_default() += 1;
+    }
+    let mut parts: Vec<_> = parts.into_iter().collect();
+    parts.sort_by_key(|p| std::cmp::Reverse(p.1));
+    let one = |part: Option<&str>, n: usize| {
+        let name = match part {
+            None => i.t("symbols-of-all"),
+            Some("") => i.t("symbol-part-root"),
+            Some(part) => part.to_string(),
+        };
+        let name = format!("{name} {}", i.ta("symbols-n", &[("n", n.into())]));
+        let key = format!("symbol-part-{}", part.unwrap_or("all"));
+        let to = part.map(String::from);
+        pick(k, key, name, s.files.part.as_deref() == part).on_press(move |s: &mut State| {
+            (s.files.part, s.files.pages) = (to.clone(), 0);
+        })
+    };
+    // One part alone is no choice.
+    let choice = (parts.len() > 1).then(|| {
+        let all = one(None, count);
+        let parts = parts.iter().map(|(part, n)| one(Some(part), *n));
+        row()
+            .key("symbol-parts")
+            .w_full()
+            .gap(SP_1)
+            .flex_wrap()
+            .children(std::iter::once(all).chain(parts))
+    });
+    let head = text(i.t("symbol-reach-head")).font(k.ty.small);
+    let said = moe_kit::board::title(k, said);
+    let body = col()
+        .w_full()
+        .gap(SP_2)
+        .child(head.color(k.c.text_faint))
+        .child(said.wrap())
+        .children(also)
+        .children(choice);
+    card(k, body).key("symbol-reach")
+}
+
 /// The longest words of a source over the ones that use it.
 const ABOUT_MAX: usize = 400;
+
+/// The ends that are in one file, under its name. `count`: how many there are, these or more.
+fn in_file(s: &State, k: &Kit, group: &str, count: usize, few: &[&SymbolUse], theirs: bool) -> El {
+    let path = &few[0].symbol.path;
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let faint = |said: String| text(said).font(k.ty.small).color(k.c.text_faint);
+    let head = row()
+        .w_full()
+        .px(SP_3)
+        .gap(SP_2)
+        .items_center()
+        .child(
+            text(name.to_string())
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(
+            faint(folder.into())
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(faint(count.to_string()));
+    let ends = few.iter().map(|u| end(s, k, group, u, theirs));
+    col()
+        .key(format!("{group}-in-{path}"))
+        .w_full()
+        .child(head)
+        .children(ends)
+}
 
 /// One end of a use: a press goes to it, and the button beside it to the line. `theirs`: it is who uses, so the line is of its file.
 fn end(s: &State, k: &Kit, group: &str, of: &SymbolUse, theirs: bool) -> El {
@@ -399,7 +525,6 @@ fn end(s: &State, k: &Kit, group: &str, of: &SymbolUse, theirs: bool) -> El {
     };
     let look = ListRow {
         title,
-        detail: Some(at.clone()),
         ..ListRow::default()
     };
     let key = format!("{group}-{}", to.id);
@@ -407,7 +532,11 @@ fn end(s: &State, k: &Kit, group: &str, of: &SymbolUse, theirs: bool) -> El {
     let source = move |s: &mut State, tx: &mut Tx| {
         files::source(s, tx.clock(), path.clone(), line);
     };
-    let row_of = list_row(k, group, &key, look).help(at.clone());
+    let number = text(s.i18n.ta("changes-line", &[("n", line.into())]));
+    let number = number.font(k.ty.small).color(k.c.text_faint);
+    let row_of = list_row(k, group, &key, look)
+        .child(number)
+        .help(at.clone());
     if is_file {
         return row_of.on_press(source);
     }
@@ -423,4 +552,31 @@ fn end(s: &State, k: &Kit, group: &str, of: &SymbolUse, theirs: bool) -> El {
         .items_center()
         .child(row().grow(1.0).shrink().min_w(0.0).child(row_of))
         .child(quiet_icon(k, &format!("{key}-line"), look).help(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_says_its_part_of_the_project() {
+        let said = [
+            (
+                "crates/moe-rune/src/view/talk/steps.rs",
+                "crates/moe-rune",
+                "moe-rune/…/talk/steps.rs:7",
+            ),
+            (
+                "crates/moe-rune/src/app.rs",
+                "crates/moe-rune",
+                "moe-rune/src/app.rs:7",
+            ),
+            ("src/loja/item.rs", "src/loja", "src/loja/item.rs:7"),
+            ("src/main.rs", "src", "src/main.rs:7"),
+            ("build.rs", "", "build.rs:7"),
+        ];
+        for (path, part, short) in said {
+            assert_eq!((part_of(path), place(path, 7).as_str()), (part, short));
+        }
+    }
 }

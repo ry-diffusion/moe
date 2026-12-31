@@ -122,7 +122,13 @@ pub(super) fn page(
         let column = column.children(back).child(e);
         let page = col().grow(1.0).shrink().min_w(0.0).px(SP_5);
         let page = page.pt(bar_h(k) + SP_2).scroll_margin(bar_h(k)).pb(SP_4);
-        scrolls("files-file", page.items_center().child(column))
+        // Who uses a symbol is read beside the names, and not in the middle of a wide window.
+        let page = if names {
+            page.items_start()
+        } else {
+            page.items_center()
+        };
+        scrolls("files-file", page.child(column))
     });
     let inside = match (both, file) {
         (true, file) => {

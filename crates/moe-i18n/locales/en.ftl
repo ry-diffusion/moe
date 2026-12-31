@@ -3185,8 +3185,24 @@ symbol-nobody = Nobody uses it, as far as the map sees.
 symbol-only-tests = Outside the tests, nobody uses it for sure.
 symbol-only-maybe = Nobody uses it for sure.
 symbol-rest = Show { $n } more
-symbol-cut = There is more than fits here: these are the first 200 of each side.
-symbol-of-file = Straight in the file
+symbol-cut = There is more than fits here: these are the first 2000 of each side.
+symbol-reach-head = If this changes
+symbol-reach = { $n ->
+    [one] 1 use may break
+   *[other] { $n } uses may break
+    }, in { $files ->
+    [one] 1 file
+   *[other] { $files } files
+    }
+symbol-reach-tests = { $n } { $n ->
+    [one] is a test
+   *[other] are tests
+    }
+symbol-reach-maybe = { $n } more with only the same name
+symbol-part-root = Root
+symbols-order-used = The most used first.
+symbols-order-words = The best matches first.
+symbol-of-file = Outside of functions
 symbol-failed = The symbol did not open
 symbol-wait = Looking for who uses it.
 shelf-worktrees = Worktrees

@@ -27,10 +27,10 @@ const MANY: u32 = 60;
 fn symbols() -> Vec<CodeSymbol> {
     use SymbolKind::{Constant, Enum, Function, Method, Struct, Trait};
     let all = [
-        ("Item", Struct, "src/loja/item.rs", 5, MANY),
+        ("Item", Struct, "src/loja/item.rs", 5, MANY + 1),
         ("Pedido", Struct, "src/loja/pedido.rs", 8, 6),
         ("Estado", Enum, "src/loja/pedido.rs", 22, 5),
-        ("total", Function, "src/loja.rs", 2, 4),
+        ("total", Function, "src/loja.rs", 2, 6),
         ("Pedido::fechar", Method, "src/loja/pedido.rs", 41, 3),
         ("vitrine", Function, "src/loja/vitrine.rs", 12, 2),
         ("Preco", Trait, "src/loja/item.rs", 30, 2),
@@ -146,9 +146,27 @@ pub(super) fn symbol(id: &str) -> Result<Reply, ProtoError> {
             its.uses = vec![known("Item", 2), known("Preco", 3)];
         }
         "Item" => {
-            let one = |n| other(&format!("lista_{n}"), SymbolKind::Function, "src/a.rs", n);
+            let one = |n| {
+                let path = match n {
+                    1..=9 => "src/bin/relatorio.rs",
+                    10..=14 => "src/loja.rs",
+                    15..=31 => "src/loja/carrinho.rs",
+                    32..=50 => "src/loja/vitrine.rs",
+                    _ => "tests/loja.rs",
+                };
+                SymbolUse {
+                    test: path.starts_with("tests"),
+                    ..other(&format!("lista_{n}"), SymbolKind::Function, path, n)
+                }
+            };
             its.used_by = (1..=MANY).map(one).collect();
-            its.more = true;
+            let top = other("loja.rs", SymbolKind::File, "src/loja.rs", 1);
+            its.used_by.insert(9, top);
+            let same = other("Nota::item", SymbolKind::Method, "src/nota.rs", 12);
+            its.used_by.push(SymbolUse {
+                maybe: true,
+                ..same
+            });
         }
         _ => {}
     }
