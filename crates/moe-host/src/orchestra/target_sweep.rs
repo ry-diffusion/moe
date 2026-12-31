@@ -249,8 +249,9 @@ pub fn own_units_pass(targets: &[(PathBuf, PathBuf)], members: &std::collections
     total
 }
 
-/// The targets [`own_units_pass`] may touch for `project`: the same ones as [`prune_pass`].
-fn own_unit_targets(project: &Path, cards: &[(String, CardRef)], integrate_busy: bool) -> Vec<(PathBuf, PathBuf)> {
+/// The targets [`own_units_pass`] may touch for `project`: the same ones as [`prune_pass`], and with the disk almost full the build folder
+/// that its copies share (card MOE-1327). That one has the person's own builds too, so what goes is only what is worth more than building it again.
+fn own_unit_targets(project: &Path, cards: &[(String, CardRef)], integrate_busy: bool, urgent: bool) -> Vec<(PathBuf, PathBuf)> {
     let mut targets: Vec<(PathBuf, PathBuf)> = cards
         .iter()
         .filter(|(p, c)| Path::new(p) == project && prune_lane(&c.lane))
@@ -260,18 +261,21 @@ fn own_unit_targets(project: &Path, cards: &[(String, CardRef)], integrate_busy:
     if !integrate_busy && integrate.is_dir() {
         targets.push((integrate.clone(), integrate));
     }
+    if let Some(shared) = urgent.then(|| super::worktree::shared_build_dir(project)).flatten() {
+        targets.push((shared.clone(), shared));
+    }
     targets
 }
 
 /// [`own_units_pass`] for every project of the board that sets `prune_own_units = true`.
-fn prune_own_units(cards: &[(String, CardRef)], now: u64, integrate_busy: bool) -> u64 {
+fn prune_own_units(cards: &[(String, CardRef)], now: u64, integrate_busy: bool, urgent: bool) -> u64 {
     let projects: std::collections::BTreeSet<&str> = cards.iter().map(|c| c.0.as_str()).collect();
     let mut total = 0;
     for project in projects.into_iter().map(Path::new) {
         if !super::worktree::worktree_scripts(project).and_then(|s| s.prune_own_units).unwrap_or(false) {
             continue;
         }
-        let targets = own_unit_targets(project, cards, integrate_busy);
+        let targets = own_unit_targets(project, cards, integrate_busy, urgent);
         if targets.is_empty() {
             continue;
         }
@@ -316,7 +320,7 @@ pub fn sweep_stale_targets(now: u64, policy: Policy, integrate_busy: bool) -> u6
     let alive = |d: &Path| build_alive(d, open.as_deref());
     let freed = sweep(&cards, &root, now, policy, integrate_busy, &alive).bytes();
     let pruned = prune_pass(&cards, &root, now, policy, integrate_busy, &alive, super::unit_prune::prune_enabled());
-    freed + pruned + prune_own_units(&by_project, now, integrate_busy)
+    freed + pruned + prune_own_units(&by_project, now, integrate_busy, policy == Policy::URGENT)
 }
 
 /// For the low-disk notice: the urgent sweep, now, whatever the hourly schedule says.
@@ -678,6 +682,21 @@ mod tests {
             drop(ours);
             assert!(!cargo_lock_held(&wt), "{name}: released");
         }
+    }
+
+    #[test]
+    fn the_shared_build_folder_is_swept_only_when_the_disk_is_almost_full() {
+        let d = moe_tmp::TempPath::dir("moe-sweep-shared");
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::create_dir_all(d.join(".cargo")).unwrap();
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"mine\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n").unwrap();
+        std::fs::write(d.join("src/lib.rs"), "").unwrap();
+        std::fs::write(d.join(".cargo/config.toml"), "[build]\nbuild-dir = \"{workspace-root}/shared\"\n").unwrap();
+        std::fs::create_dir_all(d.join("shared/debug/build/mine")).unwrap();
+        assert_eq!(own_unit_targets(&d, &[], true, false), []);
+        let urgent = own_unit_targets(&d, &[], true, true);
+        assert_eq!(urgent.len(), 1);
+        assert_eq!(urgent[0].1.canonicalize().unwrap(), d.join("shared").canonicalize().unwrap());
     }
 
     #[cfg(target_os = "macos")]
