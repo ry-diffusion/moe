@@ -3,25 +3,19 @@
 
 use crate::display_command as display_cmd;
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
 
+use crate::rpc::Rpc;
 use crate::script::{self, Entry, Scripts};
 use crate::{Acp, AdapterError, Backend, Choice, Done, Result, permission_options};
 
-type Reply = Box<dyn FnOnce(std::result::Result<Value, String>) + Send>;
-
 pub struct Codex {
-    stdin: Mutex<ChildStdin>,
+    rpc: Rpc,
     child: Mutex<Child>,
-    next: AtomicU64,
-    waiting: Mutex<HashMap<u64, Reply>>,
     thread: Mutex<String>,
     turn: Mutex<Option<String>>,
     done: Arc<Mutex<Option<Done>>>,
@@ -39,37 +33,6 @@ pub struct Codex {
 }
 
 impl Codex {
-    fn try_send(&self, v: &Value) -> std::io::Result<()> {
-        let mut w = self.stdin.lock().unwrap();
-        writeln!(w, "{v}").and_then(|()| w.flush())
-    }
-
-    fn send(&self, v: &Value) {
-        if let Err(e) = self.try_send(v) {
-            tracing::warn!(error = %e, "write to codex failed");
-        }
-    }
-
-    fn request(&self, method: &str, params: Value, reply: Reply) {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.waiting.lock().unwrap().insert(id, reply);
-        if let Err(e) = self.try_send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
-            // Nothing will ever answer: fail the request now instead of leaving it waiting.
-            tracing::warn!(error = %e, method, "write to codex failed");
-            let reply = self.waiting.lock().unwrap().remove(&id);
-            if let Some(reply) = reply {
-                reply(Err(e.to_string()));
-            }
-        }
-    }
-
-    /// Blocking request, for setup on the adapter's main thread.
-    fn call(&self, method: &str, params: Value) -> Result<Value> {
-        let (tx, rx) = mpsc::channel();
-        self.request(method, params, Box::new(move |r| drop(tx.send(r))));
-        rx.recv_timeout(Duration::from_secs(60)).map_err(|_| AdapterError::Backend(format!("codex did not answer {method}")))?.map_err(AdapterError::Backend)
-    }
-
     pub fn start(acp: Acp, sid: String, cwd: &Path, mcp: &[(String, String, Vec<String>, Vec<(String, String)>)], choice: &Choice) -> Result<Arc<Self>> {
         let bin = moe_acp::which("codex").ok_or(AdapterError::NotFound("codex"))?;
         let mut cmd = Command::new(&bin);
@@ -80,10 +43,8 @@ impl Codex {
         let stdin = child.stdin.take().ok_or(AdapterError::Backend("codex has no stdin".into()))?;
         let stdout = child.stdout.take().ok_or(AdapterError::Backend("codex has no stdout".into()))?;
         let me = Arc::new(Codex {
-            stdin: Mutex::new(stdin),
+            rpc: Rpc::new("codex", stdin),
             child: Mutex::new(child),
-            next: AtomicU64::new(1),
-            waiting: Mutex::new(HashMap::new()),
             thread: Mutex::new(String::new()),
             turn: Mutex::new(None),
             done: Arc::new(Mutex::new(None)),
@@ -109,11 +70,7 @@ impl Codex {
             move || {
                 tracing::warn!("codex exited");
                 if let Some(me) = weak_end.upgrade() {
-                    // Callbacks run unlocked: one that re-enters the adapter must not deadlock.
-                    let waiting: Vec<Reply> = me.waiting.lock().unwrap().drain().map(|(_, r)| r).collect();
-                    for r in waiting {
-                        r(Err("codex exited".into()));
-                    }
+                    me.rpc.end();
                     let done = me.done.lock().unwrap().take();
                     if let Some(d) = done {
                         d(Err("codex exited".into()));
@@ -124,29 +81,29 @@ impl Codex {
 
         // `environments` is one of its experimental fields.
         let capabilities = choice.script.then(|| json!({"experimentalApi": true}));
-        me.call("initialize", json!({"clientInfo": {"name": "moe", "title": "Moe", "version": moe_core::version::short()}, "capabilities": capabilities}))?;
-        me.send(&json!({"jsonrpc": "2.0", "method": "initialized"}));
+        me.rpc.call("initialize", json!({"clientInfo": {"name": "moe", "title": "Moe", "version": moe_core::version::short()}, "capabilities": capabilities}))?;
+        me.rpc.send(&json!({"jsonrpc": "2.0", "method": "initialized"}));
         let config = if choice.script { me.open_scripts(&acp_for_resume, &sid_for_resume, cwd, mcp, choice)? } else { thread_config(mcp) };
         let bypass = choice.permission_mode.as_deref() == Some("bypassPermissions");
         let (approval, sandbox) = if bypass { ("never", "danger-full-access") } else { ("on-request", "workspace-write") };
         let t = match &choice.resume {
             Some(id) => {
                 tracing::info!(thread = %id, approval, sandbox, "resuming codex thread");
-                me.call("thread/resume", json!({"threadId": id, "cwd": cwd, "approvalPolicy": approval, "sandbox": sandbox, "config": config}))?
+                me.rpc.call("thread/resume", json!({"threadId": id, "cwd": cwd, "approvalPolicy": approval, "sandbox": sandbox, "config": config}))?
             }
             None => {
                 let mut params = json!({"cwd": cwd, "approvalPolicy": approval, "sandbox": sandbox, "config": config});
                 if choice.script {
                     params["environments"] = json!([]);
                 }
-                me.call("thread/start", params)?
+                me.rpc.call("thread/start", params)?
             }
         };
         let thread = t["thread"]["id"].as_str().ok_or(AdapterError::Backend("thread/start returned no thread id".into()))?.to_string();
         tracing::info!(%thread, "codex thread ready");
         acp_for_resume.resume_token(&sid_for_resume, &thread);
         *me.thread.lock().unwrap() = thread;
-        let listed = match me.call("model/list", json!({})) {
+        let listed = match me.rpc.call("model/list", json!({})) {
             Ok(v) => models_from_list(&v),
             Err(e) => {
                 tracing::warn!(error = %e, "codex model/list failed; falling back to local models_cache.json");
@@ -167,7 +124,7 @@ impl Codex {
 
     /// Opens the scripts of the conversation, and gives the thread's config with them.
     fn open_scripts(&self, acp: &Acp, sid: &str, cwd: &Path, mcp: &[Entry], choice: &Choice) -> Result<Value> {
-        let own = self.call("config/read", json!({"cwd": cwd, "includeLayers": false})).unwrap_or_else(|e| {
+        let own = self.rpc.call("config/read", json!({"cwd": cwd, "includeLayers": false})).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "codex config/read failed; the person's servers stay with codex");
             Value::Null
         });
@@ -240,7 +197,7 @@ impl Backend for Codex {
             };
         }
         let done = self.done.clone();
-        self.request(
+        self.rpc.request(
             "turn/start",
             params,
             Box::new(move |r| {
@@ -271,7 +228,7 @@ impl Backend for Codex {
         let notice = blocks.first().is_some_and(|b| b["text"].as_str().is_some_and(|t| t.starts_with("[moe] ")));
         let scripts = self.script.get().filter(|_| !notice).cloned();
         // A turn that already ended answers with an error; the client then queues the message.
-        self.request(
+        self.rpc.request(
             "turn/steer",
             steer_params(&thread, &turn, blocks, &self.skills.lock().unwrap()),
             Box::new(move |r| {
@@ -291,7 +248,7 @@ impl Backend for Codex {
             s.stop();
         }
         if let Some(turn) = turn {
-            self.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Box::new(|_| {}));
+            self.rpc.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Box::new(|_| {}));
         }
     }
 }
@@ -361,7 +318,7 @@ struct Translate {
 /// Asks for the skills (the "/" list) and sends them as the agent's commands; again on `skills/changed`.
 fn ask_skills(me: &Arc<Codex>, acp: Acp, sid: String, reload: bool) {
     let weak = Arc::downgrade(me);
-    me.request(
+    me.rpc.request(
         "skills/list",
         json!({"forceReload": reload}),
         Box::new(move |r| match r {
@@ -571,7 +528,7 @@ impl Translate {
         let method = v["method"].as_str();
         match (method, v.get("id")) {
             (None, Some(id)) => {
-                if let Some(r) = id.as_u64().and_then(|i| me.waiting.lock().unwrap().remove(&i)) {
+                if let Some(r) = id.as_u64().and_then(|i| me.rpc.waiting.lock().unwrap().remove(&i)) {
                     r(match v.get("error") {
                         Some(e) => Err(codex_quota_error(e).unwrap_or_else(|| e["message"].as_str().unwrap_or("error").to_string())),
                         None => Ok(v["result"].clone()),
@@ -589,26 +546,26 @@ impl Translate {
             "mcpServer/elicitation/request" => {
                 let Some((tool_call, options, session)) = mcp_approval(p, &id) else {
                     tracing::warn!("codex MCP elicitation requires an unsupported form; cancelled");
-                    me.send(&json!({"jsonrpc": "2.0", "id": id, "result": {"action": "cancel", "content": null, "_meta": null}}));
+                    me.rpc.send(&json!({"jsonrpc": "2.0", "id": id, "result": {"action": "cancel", "content": null, "_meta": null}}));
                     return;
                 };
                 if me.choice.lock().unwrap().permission_mode.as_deref() == Some("bypassPermissions")
                     && p["_meta"]["codex_strict_auto_review"] != true
                     && p["_meta"]["codex_requires_user_input"] != true
                 {
-                    me.send(&json!({"jsonrpc": "2.0", "id": id, "result": mcp_approval_response(Some("allow"), false)}));
+                    me.rpc.send(&json!({"jsonrpc": "2.0", "id": id, "result": mcp_approval_response(Some("allow"), false)}));
                     return;
                 }
                 let weak = Arc::downgrade(me);
                 self.acp.ask_permission(&self.sid, tool_call, options, move |choice, _| {
                     if let Some(me) = weak.upgrade() {
-                        me.send(&json!({"jsonrpc": "2.0", "id": id, "result": mcp_approval_response(choice.as_deref(), session)}));
+                        me.rpc.send(&json!({"jsonrpc": "2.0", "id": id, "result": mcp_approval_response(choice.as_deref(), session)}));
                     }
                 });
             }
             "item/commandExecution/requestApproval" if self.refuse_direct(me, p["itemId"].as_str(), p["command"].as_str()) => {
                 // Card #824: a declared task run directly is declined without asking; the refusal went into the turn.
-                me.send(&json!({"jsonrpc": "2.0", "id": id, "result": {"decision": "decline"}}));
+                me.rpc.send(&json!({"jsonrpc": "2.0", "id": id, "result": {"decision": "decline"}}));
             }
             "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
                 let tool_call = approval_tool_call(method, p);
@@ -621,13 +578,13 @@ impl Translate {
                     };
                     tracing::info!(decision, "codex approval answered");
                     if let Some(me) = weak.upgrade() {
-                        me.send(&json!({"jsonrpc": "2.0", "id": id, "result": {"decision": decision}}));
+                        me.rpc.send(&json!({"jsonrpc": "2.0", "id": id, "result": {"decision": decision}}));
                     }
                 });
             }
             other => {
                 tracing::warn!(method = other, "codex request not supported");
-                me.send(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("moe does not handle {other}")}}));
+                me.rpc.send(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("moe does not handle {other}")}}));
             }
         }
     }
@@ -642,7 +599,7 @@ impl Translate {
                 // Stop pressed before this turn id existed: cancel() had nothing to interrupt.
                 if let (true, Some(turn)) = (*me.cancelled.lock().unwrap(), turn) {
                     let thread = me.thread.lock().unwrap().clone();
-                    me.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Box::new(|_| {}));
+                    me.rpc.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Box::new(|_| {}));
                 }
             }
             "hook/started" | "hook/completed" => tracing::debug!(method, id = %p["run"]["id"], status = %p["run"]["status"], "codex hook"),
@@ -846,6 +803,9 @@ fn approval_tool_call(method: &str, p: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -990,10 +950,8 @@ mod tests {
     fn codex_cmd(mut child: Child) -> Arc<Codex> {
         let stdin = child.stdin.take().unwrap();
         Arc::new(Codex {
-            stdin: Mutex::new(stdin),
+            rpc: Rpc::new("codex", stdin),
             child: Mutex::new(child),
-            next: AtomicU64::new(1),
-            waiting: Mutex::new(HashMap::new()),
             thread: Mutex::new("th".into()),
             turn: Mutex::new(None),
             done: Arc::new(Mutex::new(None)),
@@ -1059,14 +1017,14 @@ mod tests {
         me.child.lock().unwrap().wait().unwrap();
         let rx = prompt_err(&me);
         assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap().is_err());
-        assert!(me.waiting.lock().unwrap().is_empty());
+        assert!(me.rpc.waiting.lock().unwrap().is_empty());
     }
 
     #[test]
     fn a_turn_start_error_ends_the_prompt() {
         let me = codex_sink();
         let rx = prompt_err(&me);
-        let id = *me.waiting.lock().unwrap().keys().next().unwrap();
+        let id = *me.rpc.waiting.lock().unwrap().keys().next().unwrap();
         translate().on(&me, &json!({"id": id, "error": {"message": "model gone"}}));
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap_err(), "model gone");
     }
@@ -1075,7 +1033,7 @@ mod tests {
     fn a_codex_quota_rejection_at_turn_start_is_replayable() {
         let me = codex_sink();
         let rx = prompt_err(&me);
-        let id = *me.waiting.lock().unwrap().keys().next().unwrap();
+        let id = *me.rpc.waiting.lock().unwrap().keys().next().unwrap();
         translate().on(&me, &json!({"id": id, "error": {"message": "Plan exhausted", "data": {"codexErrorInfo": "usageLimitExceeded"}}}));
         let result = rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
         assert_eq!(result["_meta"]["moe"]["quotaError"]["message"], "Codex usage limit: Plan exhausted");

@@ -679,6 +679,7 @@ pub(crate) fn apply(change: &Preference, p: &mut Preferences) {
         Preference::PushAddress(v) => p.push = v.is_some(),
         // These are of the computer, and the list of machines has them.
         Preference::HeavySlots(_) | Preference::GateSlots(_) | Preference::BuildCores(_) => {}
+        Preference::Welcomed(on) => p.welcome = !on,
     }
 }
 

@@ -664,6 +664,17 @@ fn every_state_is_drawn(of: &str) {
         ),
         ("docs-empty", "3", "files-pick + docs/plans"),
         (
+            "welcome",
+            "3",
+            "welcome-with-claude + Pronto + Falta entrar + Não instalado + home-project-add + welcome-done",
+        ),
+        (
+            "welcome-install",
+            "3",
+            "curl -fsSL https://exemplo.invalid/agy.sh | bash + welcome-copy",
+        ),
+        ("welcome-sign-in", "3", "codex login + welcome-copy"),
+        (
             "docs-diary",
             "3",
             "diary-search + diary-of-done + Hoje · + Ontem · + Os preços vêm do servidor + Falta escolher a cor do botão.",

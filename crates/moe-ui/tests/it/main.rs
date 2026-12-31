@@ -30,3 +30,4 @@ mod talk;
 mod ui;
 mod values;
 mod walk;
+mod welcome;

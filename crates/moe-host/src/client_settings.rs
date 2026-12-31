@@ -157,6 +157,8 @@ pub async fn settings_command(h: &HostHandle, cmd: &Command) -> Answer {
                     EngineAccounts {
                         agent: e.agent.code().into(),
                         name: e.agent.name().into(),
+                        install: e.path.is_none().then(|| accounts::install_command(e.agent).into()),
+                        sign_in: (e.path.is_some() && e.signed_in.is_none()).then(|| accounts::sign_in_command(e.agent).into()),
                         path: e.path,
                         signed_in: e.signed_in,
                         limits: left(e.agent, None),
@@ -234,11 +236,19 @@ fn small(text: Option<&str>) -> Result<(), ProtoError> {
     if text.is_some_and(|t| t.len() > FILE_MAX) { Err(refuse(ErrorCode::BadRequest, Reason::FileTooLarge, "the file is too big to edit here")) } else { Ok(()) }
 }
 
+const WELCOMED: &str = "welcomed";
+
+/// Whether a window begins by how to begin: nobody chose an engine or added a project here yet, or somebody asked to see it again.
+fn welcome(chose: bool, projects: &[PathBuf]) -> bool {
+    crate::store::setting(WELCOMED).map_or(!chose && projects.is_empty(), |said| said == "off")
+}
+
 /// Every value in force. A setting nobody chose is what the app starts with.
 async fn preferences(h: &HostHandle) -> Result<Preferences, ProtoError> {
     // In order after every save queued before this.
     let stored = crate::store::call("read the settings", |db| db.setting("app")).await.ok_or_else(closing)?;
     let saved = smol::unblock(move || stored.map_or_else(Settings::load, |t| Settings::from_json(&t))).await;
+    let chose = saved.agent.is_some();
     let (live, projects, default_agent, first) = on(h, move |h| {
         let agent = saved.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(AgentKind::Claude);
         let known = |v: Option<String>, all: &[&str]| v.filter(|v| all.contains(&v.as_str())).unwrap_or_else(|| all[0].into());
@@ -281,6 +291,7 @@ async fn preferences(h: &HostHandle) -> Result<Preferences, ProtoError> {
         script_only: script_only::enabled(),
         unbatched_projects: projects.iter().filter(|p| !notices::batching_enabled(p)).map(of).collect(),
         notice_minutes: u32::try_from(notices::batch_minutes()).unwrap_or(u32::MAX),
+        welcome: welcome(chose, &projects),
         ..live
     })
 }
@@ -376,7 +387,8 @@ fn in_the_file(p: &Preference) -> Result<Option<(&'static str, Value, Apply)>, P
         | Preference::NoticeMinutes(_)
         | Preference::HeavySlots(_)
         | Preference::GateSlots(_)
-        | Preference::BuildCores(_) => return Ok(None),
+        | Preference::BuildCores(_)
+        | Preference::Welcomed(_) => return Ok(None),
     }))
 }
 
@@ -472,6 +484,10 @@ async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError>
         Preference::BuildCores(n) => {
             let n = in_range(n, 0, jobserver::MAX_TOKENS)?;
             crate::store::set_setting("build cores", jobserver::TOKENS_KEY, &n.to_string());
+            Ok(())
+        }
+        Preference::Welcomed(on) => {
+            crate::store::set_setting("welcomed", WELCOMED, if on { "on" } else { "off" });
             Ok(())
         }
         // Answered above: they are in the settings file.

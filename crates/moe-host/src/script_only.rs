@@ -1,4 +1,4 @@
-//! Whether a conversation of Claude or Codex works only by `script` (MOE-1466, MOE-1480). The setting decides for a new one, which keeps it
+//! Whether a conversation works only by `script` (MOE-1466, MOE-1480, MOE-1550). The setting decides for a new one, which keeps it
 //! until the person changes that one (MOE-1472). One from before the script passes to it with its next message (MOE-1479).
 
 use moe_acp::AgentKind;
@@ -16,9 +16,9 @@ pub fn set_enabled(on: bool) {
     store::set_setting("script only", SETTING, if on { "on" } else { "off" });
 }
 
-/// The agents Moe's own adapter runs: the script is there.
-pub fn has(agent: AgentKind) -> bool {
-    matches!(agent, AgentKind::Claude | AgentKind::Codex)
+/// Whether a conversation that began may pass to the script, or leave it. One of agy keeps the tools it began with.
+pub fn changes(agent: AgentKind) -> bool {
+    agent != AgentKind::Agy
 }
 
 /// What was kept for the conversation of `session_key`.

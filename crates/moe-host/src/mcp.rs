@@ -238,7 +238,7 @@ impl Host {
             doing: doing(s).map(str::to_string),
             edited: s.edited().cloned(),
             contract: s.held(),
-            agent_from: s.agent_from.clone().filter(|_| crate::script_only::has(s.agent)),
+            agent_from: s.agent_from.clone(),
         }
     }
 
@@ -269,7 +269,7 @@ impl Host {
                 || p.doing.as_deref() != doing(s)
                 || p.edited.as_ref() != s.edited()
                 || p.contract.as_ref() != s.contract.as_ref().or_else(|| (s.role == moe_core::HELPER).then_some(&NOTHING))
-                || p.agent_from.as_ref() != s.agent_from.as_ref().filter(|_| crate::script_only::has(s.agent))
+                || p.agent_from != s.agent_from
         })
     }
 

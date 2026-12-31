@@ -12,7 +12,7 @@ use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
 use crate::{
     board, changes, code, create, files, group, manager, project, session, sheets, side, tasks,
-    term,
+    term, welcome,
 };
 use moe_proto::{Command, MigrateScope, Slot};
 
@@ -426,6 +426,12 @@ impl Bare {
             s.code.text.replace_text(words);
             code::typed(s, tx);
         });
+        self.turn();
+    }
+
+    /// Goes on from how to begin.
+    pub fn begin(&mut self) {
+        self.0.update(welcome::done);
         self.turn();
     }
 

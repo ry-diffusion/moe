@@ -1,15 +1,18 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
-//! Moe's own ACP adapters: `moe acp claude` and `moe acp codex` speak ACP on stdio
+//! Moe's own ACP adapters: `moe acp claude`, `moe acp codex` and `moe acp agy` speak ACP on stdio
 //! and drive the installed CLIs through their native protocols, the same ones their
 //! desktop apps use:
 //! - Claude Code: `claude -p` with stream-json in/out and `--permission-prompt-tool stdio`
 //!   (Claude Desktop / Agent SDK control protocol).
 //! - Codex: `codex app-server` (JSON-RPC, threads/turns/items).
+//! - Antigravity: `agy acp`, which speaks ACP already and gets Moe's script here.
 //!
 //! No Node, no third-party adapter packages.
 
+mod agy;
 mod claude;
 mod codex;
+mod rpc;
 mod script;
 
 use std::collections::HashMap;
@@ -23,7 +26,7 @@ use serde_json::{Value, json};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdapterError {
-    #[error("unknown adapter {0} (expected claude or codex)")]
+    #[error("unknown adapter {0} (expected claude, codex or agy)")]
     Unknown(String),
     #[error("{0} not found on PATH")]
     NotFound(&'static str),
@@ -43,6 +46,10 @@ pub trait Backend: Send + Sync {
     /// `choice` is Moe's model/effort pick for this turn (`_meta.moe`), when it changed.
     fn prompt(&self, blocks: &[Value], choice: &Choice, done: Done);
     fn cancel(&self);
+    /// One of the choices of the agent itself, by the request ACP has for it.
+    fn configure(&self, _params: &Value, done: Done) {
+        done(Err("this agent takes its choices with each prompt".into()));
+    }
     /// Models this agent offers, as ACP `SessionModelState`-like JSON.
     fn models(&self) -> Value;
     /// A press on a plugin UI button (Claude Code mods' `press` handle).
@@ -180,7 +187,7 @@ pub fn mcp_entries(servers: &Value) -> Vec<(String, String, Vec<String>, Vec<(St
 
 /// Runs an adapter until stdin closes.
 pub fn serve(kind: &str) -> Result<()> {
-    if !matches!(kind, "claude" | "codex") {
+    if !matches!(kind, "claude" | "codex" | "agy") {
         return Err(AdapterError::Unknown(kind.into()));
     }
     tracing::info!(kind, "adapter starting");
@@ -209,6 +216,7 @@ pub fn serve(kind: &str) -> Result<()> {
                 tracing::info!(?choice, "session/new");
                 let made: Result<Arc<dyn Backend>> = match kind {
                     "claude" => claude::Claude::start(acp.clone(), sid.clone(), &cwd, &mcp, &choice).map(|b| b as Arc<dyn Backend>),
+                    "agy" => agy::Agy::start(acp.clone(), sid.clone(), &cwd, &mcp, &choice).map(|b| b as Arc<dyn Backend>),
                     _ => codex::Codex::start(acp.clone(), sid.clone(), &cwd, &mcp, &choice).map(|b| b as Arc<dyn Backend>),
                 };
                 match made {
@@ -234,6 +242,13 @@ pub fn serve(kind: &str) -> Result<()> {
                     None => acp.reply(&id, Err(format!("unknown session {sid}"))),
                 }
             }
+            ("session/set_config_option", Some(id)) => match sessions.get(p["sessionId"].as_str().unwrap_or_default()) {
+                Some(b) => {
+                    let acp2 = acp.clone();
+                    b.configure(p, Box::new(move |r| acp2.reply(&id, r)));
+                }
+                None => acp.reply(&id, Err("unknown session".into())),
+            },
             // Moe extension: a message for the turn in progress.
             ("_moe/steer", Some(id)) => {
                 let sid = p["sessionId"].as_str().unwrap_or_default();

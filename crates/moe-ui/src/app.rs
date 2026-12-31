@@ -343,6 +343,8 @@ pub struct State {
     pub code: crate::code::Code,
     /// What was written in files and not saved, and how it is kept for the next run.
     pub unsaved: crate::code::AllUnsaved,
+    /// How to begin, on a Moe nobody used yet.
+    pub welcome: crate::welcome::Welcome,
     pub(crate) unsaved_kept: Option<Arc<str>>,
     /// The contract of the agent on the screen is open.
     pub contract_open: bool,
@@ -526,6 +528,7 @@ impl State {
             files: Default::default(),
             code: Default::default(),
             unsaved: Default::default(),
+            welcome: Default::default(),
             unsaved_kept: None,
             contract_open: false,
             back_to: None,
@@ -882,6 +885,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.send(now, Event::Tick);
     changed |= crate::code::follow(s, now, tx);
     crate::code::keep(s, now, tx);
+    changed |= crate::welcome::follow(s, now, tx);
     if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
         tx.scroll_center_in(talk_key(key), format!("item-{row}"));
     }
@@ -961,6 +965,15 @@ pub fn app(state: State) -> App<State> {
                 fixture::scene(s, Scenario::ConversationFails, true)
             }),
             ("empty", |s| fixture::scene(s, Scenario::Empty, false)),
+            ("welcome", |s| fixture::scene(s, Scenario::New, false)),
+            ("welcome-install", |s| {
+                fixture::scene(s, Scenario::New, false);
+                s.welcome.engine = Some("agy".into());
+            }),
+            ("welcome-sign-in", |s| {
+                fixture::scene(s, Scenario::New, false);
+                s.welcome.engine = Some("codex".into());
+            }),
             ("conversation-empty", |s| {
                 fixture::scene(s, Scenario::ConversationEmpty, true)
             }),

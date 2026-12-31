@@ -127,7 +127,7 @@ impl Host {
 
     /// The same to its agent, when there is one that can hold it.
     pub(crate) fn tell_contract(&self, sid: u64) {
-        let Some(s) = self.session(sid).filter(|s| crate::script_only::has(s.agent)) else { return };
+        let Some(s) = self.session(sid) else { return };
         let (Some(contract), Some(client), Some(acp)) = (s.held(), &s.client, &s.acp_id) else { return };
         let told = client.contract(acp, &json!(contract));
         self.runtime

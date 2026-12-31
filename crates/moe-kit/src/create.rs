@@ -1,8 +1,11 @@
 //! "What do you want to create?" (`moe-ui`: `create.rs`): one column in the middle, the idea, the plan, and the steps left to the person.
 
-use rune::{El, TextStyle, col, icon, row, text};
+use rune::{El, TextStyle, col, el, icon, row, text};
 use rune_kit::Kit;
 
+use crate::board::chip;
+use crate::button::pressable;
+use crate::controls::Tone;
 use crate::icons;
 use crate::values::*;
 
@@ -58,6 +61,54 @@ pub fn line(parts: Vec<El>) -> El {
         .flex_wrap()
         .items_center()
         .children(parts)
+}
+
+/// One of a few to pick from: its name, who is in it, how it is, and whether it is the one. Add `on_press` to what this returns.
+pub fn choice(
+    k: &Kit,
+    key: &str,
+    name: String,
+    who: Option<String>,
+    (is, tone): (String, Tone),
+    on: bool,
+) -> El {
+    let r = roles(k);
+    let ring = if on { k.c.text_accent } else { k.c.icon_muted };
+    let dot = on.then(|| el().size(DOT, DOT).radius(DOT / 2.0).fill(k.c.text_accent));
+    let radio = row().size(IC_MD, IC_MD).radius(IC_MD / 2.0).center();
+    let radio = radio.border(LINE * 2.0, ring).children(dot).a11y_hidden();
+    let words = text(name.clone()).font(k.ty.ui_medium).color(k.c.text_base);
+    let who = who.map(|who| {
+        let who = text(who).font(k.ty.small).color(k.c.text_muted);
+        who.truncate()
+    });
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(words)
+        .children(who);
+    let look = row()
+        .w_full()
+        .min_h(ROW_TWO)
+        .px(SP_3)
+        .gap(SP_3)
+        .items_center()
+        .radius(RAD_MD)
+        .role("radio")
+        .label(name)
+        .a11y_selected(on)
+        .focusable(true)
+        .press_on_return()
+        .child(radio)
+        .child(words)
+        .child(chip(k, None, is, tone));
+    let look = if on {
+        look.fill(r.container_high)
+    } else {
+        look.hover_fill(k.c.hover)
+    };
+    pressable(key, k.focus_ring_state(look, 2.0, -2.0, false))
 }
 
 /// The place of a step in its order.

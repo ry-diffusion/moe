@@ -419,6 +419,7 @@ fn the_short_forms_of_the_settings_commands_match_their_fixtures() {
     set("command_set_preference_heavy_slots", Preference::HeavySlots(4));
     set("command_set_preference_gate_slots", Preference::GateSlots(2));
     set("command_set_preference_build_cores", Preference::BuildCores(0));
+    set("command_set_preference_welcomed", Preference::Welcomed(true));
     golden("command_start_chat_group", &cmd(Command::StartChat { project: None, message: s("Good morning") }));
     golden("command_plan_project_default", &cmd(Command::PlanProject { idea: s("a site for my bakery"), parent: None }));
     golden("command_edit_machines_edit", &cmd(Command::EditMachines { edit: MachineEdit::Edit { from: machine("box"), to: machine("bigger-box") } }));
@@ -596,7 +597,7 @@ fn replies() -> Vec<Reply> {
         Reply::PluginActed(PluginActed { effects: vec![PluginEffect::Copy { text: s("abc") }, PluginEffect::Open { target: s("https://example.com") }, PluginEffect::ShowView { plugin: s("deploys"), id: s("main") }] }),
         Reply::SideChat(SideChat { session_id: Some(s("d4e5f6")) }),
         Reply::Preferences(preferences()),
-        Reply::Accounts(Accounts { engines: vec![EngineAccounts { agent: s("claude"), name: s("Claude Code"), path: Some(s("/usr/local/bin/claude")), signed_in: Some(s("ana@example.com")), limits: vec![plan_window()], many: true, signs: true, accounts: vec![AccountInfo { id: s("claude-2"), label: s("Work"), signed_in: None, limits: vec![] }] }] }),
+        Reply::Accounts(Accounts { engines: vec![EngineAccounts { agent: s("claude"), name: s("Claude Code"), path: Some(s("/usr/local/bin/claude")), signed_in: Some(s("ana@example.com")), limits: vec![plan_window()], install: None, sign_in: None, many: true, signs: true, accounts: vec![AccountInfo { id: s("claude-2"), label: s("Work"), signed_in: None, limits: vec![] }] }] }),
         Reply::RuleFiles(RuleFiles { files: vec![RuleFileInfo { path: s("/work/demo/CLAUDE.md"), project: Some(s("/work/demo")), exists: true }] }),
         Reply::RuleFile(RuleFileText { path: s("/work/demo/CLAUDE.md"), text: Some(s("Use tabs.\n")) }),
         Reply::RemoteAccess(RemoteAccess {

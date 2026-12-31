@@ -201,7 +201,7 @@ impl Host {
             }
             Err(e) => {
                 tracing::warn!(sid, error = %e, "sessions MCP not offered");
-                // An engine that does not run from Moe's binary (agy) connects anyway, without its Moe tools: say why.
+                // Say why the agent is without its Moe tools.
                 self.park_ui_effect(crate::agent_event::UiEffect::NeedsYou { text: e.to_string() });
             }
         }
@@ -247,14 +247,14 @@ impl Host {
         let attribution = crate::attribution::effective(Some(&signature_project)).to_meta();
         let Some(Edited::Meta(m)) = self.edit(sid, SessionEdit::ConnectMeta) else { return };
         // Only the script holds a contract.
-        let script = crate::script_only::has(agent) && (m.contract.is_some() || crate::script_only::of(&m.key, m.resume.is_none()));
+        let held = m.contract.is_some() && (m.resume.is_none() || crate::script_only::changes(agent));
+        let script = held || crate::script_only::of(&m.key, m.resume.is_none());
         if script {
             crate::script_only::keep(&m.key, true);
         }
         let meta = serde_json::json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution, "script": script, "talks": m.talks, "contract": m.contract, "commits": m.commits});
         let key = m.key;
         let (tx, rx) = futures::channel::mpsc::unbounded::<Event>();
-        let loaded = tx.clone();
         let runtime = self.runtime.executor();
         #[cfg(any(test, feature = "test-support"))]
         let fake_agent = self.agent_command.clone();
@@ -306,7 +306,6 @@ impl Host {
                 let opened = async {
                     let c = client?;
                     let (id, result) = c.open_session_within(connect_timeout(agent), &cwd, mcp, meta).await?;
-                    let _ = loaded.unbounded_send(Event::Loaded);
                     Ok::<_, AcpError>((c, id, result))
                 }
                 .await;
@@ -457,11 +456,7 @@ impl Host {
                 }
                 s.client = Some(c);
                 s.agent_from = None;
-                s.acp_id = Some(id.clone());
-                // Antigravity's own session id is its resume token.
-                if s.agent == AgentKind::Agy {
-                    s.t.resume = Some(id);
-                }
+                s.acp_id = Some(id);
                 let discovered = (!is_placeholder_models(&models)).then_some((agent, models));
                 // The picker's list for this engine is the one the agent just gave (card #514: the Host owns it, the snapshot publishes it).
                 if let Some((agent, models)) = &discovered {
@@ -489,14 +484,10 @@ impl Host {
             s.last_seq = n;
             return Applied::Quiet;
         }
-        if s.replaying && !matches!(ev, Event::Loaded | Event::Exited(_)) {
-            return Applied::Quiet;
-        }
         let mut retry_connect = false;
         let mut late_answer = false;
         let mut ended = None;
         match ev {
-            Event::Loaded => s.replaying = false,
             Event::Seq(_) => {}
             Event::Update(params) => {
                 let update = &params["update"];
@@ -730,19 +721,15 @@ mod tests {
     }
 
     #[test]
-    fn events_move_the_replay_point_and_replay_is_dropped_until_loaded() {
+    fn events_move_the_replay_point_and_reach_only_their_session() {
         let mut h = host();
         let none = |_: &mut Session, _| false;
         assert_eq!(h.apply_agent_event(1, Event::Seq(7), none), Applied::Quiet);
         assert_eq!(h.sessions[0].last_seq, 7);
-        h.sessions[0].replaying = true;
-        let chunk = json!({"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "old"}}});
-        assert_eq!(h.apply_agent_event(1, Event::Update(chunk.clone()), none), Applied::Quiet);
-        assert!(h.sessions[0].t.items.is_empty(), "replayed history is dropped");
-        h.apply_agent_event(1, Event::Loaded, none);
-        assert_eq!(h.apply_agent_event(1, Event::Update(chunk), none), Applied::Taken { retry_connect: false });
+        let chunk = || Event::Update(json!({"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "new"}}}));
+        assert_eq!(h.apply_agent_event(1, chunk(), none), Applied::Taken { retry_connect: false });
         assert_eq!(h.sessions[0].t.items.len(), 1);
-        assert_eq!(h.apply_agent_event(9, Event::Loaded, none), Applied::Gone);
+        assert_eq!(h.apply_agent_event(9, chunk(), none), Applied::Gone);
     }
 
     /// Card #574: the rest of an answer that arrives after the turn's end joins the answer and is written at once.

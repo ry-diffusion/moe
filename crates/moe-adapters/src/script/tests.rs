@@ -93,6 +93,26 @@ impl Trial {
     }
 }
 
+/// MOE-1550: what comes by agy's door does not say which call it is; agy told of it before, with its code.
+#[test]
+fn a_call_of_agy_is_the_one_it_told_of() {
+    let t = trial("bypassPermissions", "allow");
+    let scripts = scripts(&t);
+    scripts.told_of("call_1", "'um'");
+    scripts.told_of("call_2", "'dois'");
+    let (tx, rx) = std::sync::mpsc::channel();
+    scripts.on(1, &json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "script", "arguments": {"code": "'dois'"}}}), move |r| drop(tx.send(r)));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap()["result"]["content"][0]["text"], "dois");
+    assert_eq!(*scripts.told_of.lock().unwrap(), [("call_1".to_string(), "'um'".to_string())]);
+}
+
+#[test]
+fn what_agy_refuses_the_script_refuses_too() {
+    let settings = json!({"permissions": {"allow": ["command(ls)"], "deny": ["command(git push)", "write_file(/etc/**)", "read_file(.env)", "command(regex:rm.*)", "mcp(x/y)"]}});
+    let labels: Vec<String> = refused_by_agy(&settings).iter().map(PermRule::label).collect();
+    assert_eq!(labels, ["Bash(git push*)", "Edit(/etc/**)", "Write(/etc/**)", "Read(.env)"]);
+}
+
 #[test]
 fn the_last_expression_is_the_answer_and_what_is_printed_comes_before() {
     let t = trial("bypassPermissions", "allow");
@@ -548,7 +568,7 @@ fn nothing_a_script_started_outlives_it() {
 
 /// The scripts of a trial, as an adapter has them.
 fn scripts(t: &Trial) -> Scripts {
-    Scripts { world: t.world.clone(), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
+    Scripts { world: t.world.clone(), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new(), told_of: Mutex::default() }
 }
 
 #[cfg(unix)]

@@ -43,6 +43,8 @@ pub enum Scenario {
     ConversationFails,
     /// There is no session.
     Empty,
+    /// Nobody used it yet, and of the engines one works, one has nobody signed in and one is not there.
+    New,
     ConversationEmpty,
     /// It answers the conversation, and then the link is gone.
     LosesLink,
@@ -279,7 +281,7 @@ const LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height
 /// What this Host has of projects and sessions.
 fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
     match scenario {
-        Scenario::Empty => (ProjectsReply::default(), Vec::new()),
+        Scenario::Empty | Scenario::New => (ProjectsReply::default(), Vec::new()),
         Scenario::Many => {
             let path = |i: usize| format!("/exemplo/proj-{i:02}");
             let projects = ProjectsReply {
@@ -1018,10 +1020,10 @@ impl TestHost {
                 scenario == Scenario::BesideEmpty,
                 scenario == Scenario::Beside,
             ),
-            kept: if scenario == Scenario::SettingsEmpty {
-                settings::Kept::bare()
-            } else {
-                settings::Kept::new()
+            kept: match scenario {
+                Scenario::SettingsEmpty => settings::Kept::bare(),
+                Scenario::New => settings::Kept::fresh(),
+                _ => settings::Kept::new(),
             },
             sheets: board::Sheets::new(scenario),
             wrote: Vec::new(),
@@ -1117,6 +1119,11 @@ impl TestHost {
             wake();
         }
         done
+    }
+
+    /// An engine was installed on its computer, or somebody signed in.
+    pub fn engine(&self, agent: &str, there: bool, signed: bool) {
+        self.with(|h| h.kept.engine(agent, there, signed));
     }
 
     /// How it treats the requests from now on.

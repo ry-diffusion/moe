@@ -102,6 +102,19 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
     }
 }
 
+/// MOE-1550: a window begins by how to begin where nobody chose an engine or added a project, and until the person goes on from it.
+#[test]
+fn only_a_moe_nobody_used_is_shown_how_to_begin() {
+    let mut r = rig("1550-welcome", false);
+    assert!(!prefs(&mut r).welcome, "it has a project");
+    r.host(|h| h.projects.clear());
+    assert!(prefs(&mut r).welcome);
+    r.ok(set(Preference::Welcomed(true)));
+    assert!(!prefs(&mut r).welcome);
+    r.ok(set(Preference::Welcomed(false)));
+    assert!(prefs(&mut r).welcome, "asked for again");
+}
+
 #[test]
 fn a_conversation_keeps_the_tools_it_began_with() {
     use moe_host::script_only::{keep, of};

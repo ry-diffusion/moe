@@ -384,6 +384,14 @@ fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
     p.w.find_and_do("help");
     assert_eq!(p.w.surface, Some(Surface::Help));
     p.w.surface = None;
+    p.starts("welcome");
+    p.until("the engines", |w| {
+        w.model.set.accounts.load.shown().is_some()
+    });
+    assert!(moe_ui::welcome::is_open(&p.w));
+    p.w.begin();
+    p.taken("welcome");
+    assert!(!moe_ui::welcome::is_open(&p.w));
     p.starts("settings");
     p.until("the settings", |w| w.model.preferences().is_some());
     p.starts("devices");
