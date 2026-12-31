@@ -7,6 +7,7 @@ use moe_proto::{Command, GithubBoard};
 use moe_ui::actions::{ACTIONS, Group, find, search};
 use moe_ui::app::{State, Surface, app};
 use moe_ui::bare::Bare;
+use moe_ui::code::Unsaved;
 use moe_ui::fixture::{Scenario, TestHost, state, window};
 use moe_ui::panel;
 use rune::{ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
@@ -156,7 +157,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         _ if id == "card-limit" => Scenario::MachinesFull,
         Some("run" | "watch") => Scenario::Cards,
         Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
-        Some("board" | "card") => Scenario::Board,
+        Some("board" | "card" | "code") => Scenario::Board,
         _ => Scenario::Ready,
     });
     let host = if ["account-page", "account-leave"].contains(&id) {
@@ -203,6 +204,28 @@ fn ready_for(id: &str) -> Runtime<State> {
     if (of_open.iter().any(|p| id.starts_with(p)) && !apart) || id == "chat-bot" {
         rt.click("session-s0");
         run(&mut rt, 1.0);
+    }
+    if id == "code-save" {
+        // Something is written in a file and not saved.
+        let shop = ("/exemplo/proj-a".into(), None, "Cargo.toml".into());
+        let base = "/// A loja.\npub fn total(itens: &[Item]) -> u64 {\n    itens.iter().map(|i| i.preco).sum()\n}\n";
+        let (base, text) = (base.to_string(), format!("{base}// Mais\n"));
+        rt.update(|s, _| {
+            s.unsaved.insert(shop, Unsaved { base, text });
+        });
+        rt.click("rail-/exemplo/proj-a");
+        run(&mut rt, 1.0);
+        let all = rt.elements();
+        if !all.iter().any(|e| e.key.as_deref() == Some("go-source")) {
+            let mut keys = all.iter().filter_map(|e| e.key.clone());
+            let part = keys.find(|k| k.starts_with("part-code"));
+            rt.click(&part.expect("the part is there"));
+            run(&mut rt, 1.0);
+        }
+        for key in ["go-source", "file-in-Cargo.toml"] {
+            rt.click(key);
+            run(&mut rt, 1.0);
+        }
     }
     if id == "hub-old-chats" {
         rt.click("rail-hub");

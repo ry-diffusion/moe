@@ -10,7 +10,10 @@ use crate::app::{State, Surface, app};
 use crate::commands;
 use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
-use crate::{board, changes, create, group, manager, project, session, sheets, side, tasks, term};
+use crate::{
+    board, changes, code, create, files, group, manager, project, session, sheets, side, tasks,
+    term,
+};
 use moe_proto::{Command, MigrateScope, Slot};
 
 pub struct Bare(Runtime<State>);
@@ -140,6 +143,7 @@ impl Bare {
             Some(Surface::EditProject) => project::save(s, tx.clock()),
             Some(Surface::NameGroup) => project::save_group(s, tx.clock()),
             Some(Surface::Contract) => crate::contract::save(s, tx.clock()),
+            Some(Surface::CodeShut) => crate::code::drop_it(s, tx.clock()),
             Some(Surface::CardAccept | Surface::CardStop | Surface::CardIntegrate) => {
                 board::yes(s, tx.clock())
             }
@@ -403,6 +407,25 @@ impl Bare {
     /// The room its screen has, in columns and rows.
     pub fn terminal_fits(&mut self, size: (u16, u16)) {
         self.0.state.model.panes.fits(size);
+        self.turn();
+    }
+
+    /// Opens a file in the page of the code of this project.
+    pub fn open_source(&mut self, project: &str, path: &str) {
+        self.send(Event::Focus(Some(project.into())));
+        self.0.update(|s, tx| {
+            files::open(s, tx.clock(), files::Shelf::Source);
+            files::read(s, tx.clock(), path.into());
+        });
+        self.turn();
+    }
+
+    /// Writes this in the open file, in the place of all it has.
+    pub fn write_source(&mut self, words: &str) {
+        self.0.update(|s, tx| {
+            s.code.text.replace_text(words);
+            code::typed(s, tx);
+        });
         self.turn();
     }
 

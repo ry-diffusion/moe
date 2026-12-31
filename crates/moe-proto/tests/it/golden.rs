@@ -236,6 +236,7 @@ fn commands() -> Vec<Command> {
         Command::ListProjectFiles { project: s("/work/demo"), copy: None },
         Command::GetProjectFile { project: s("/work/demo"), path: s("docs/plan.md") },
         Command::GetSourceFile { project: s("/work/demo"), copy: Some(s("card-7")), path: s("src/a.rs") },
+        Command::SaveSourceFile { project: s("/work/demo"), copy: Some(s("card-7")), path: s("src/a.rs"), opened: s("fn a() {}\n"), text: s("fn b() {}\n") },
         Command::FindSymbols { project: s("/work/demo"), query: s("price") },
         Command::GetCodeMap { project: s("/work/demo"), query: s("price"), kind: Some(SymbolKind::Function) },
         Command::GetSymbol { project: s("/work/demo"), id: s("function:1a2b") },

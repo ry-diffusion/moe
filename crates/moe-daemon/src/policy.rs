@@ -163,6 +163,8 @@ pub fn need(c: &Command) -> Need {
         | Command::ActOnQueued { .. }
         | Command::SetSessionModel { .. }
         | Command::SetPermMode { .. }
+        // Card MOE-1509: who may tell an agent to change a file may change it.
+        | Command::SaveSourceFile { .. }
         | Command::SetContract { .. }
         | Command::ClearSession { .. }
         | Command::SendSuggestion { .. }
@@ -343,6 +345,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ListProjectFiles { project, .. }
         | Command::GetProjectFile { project, .. }
         | Command::GetSourceFile { project, .. }
+        | Command::SaveSourceFile { project, .. }
         | Command::FindSymbols { project, .. }
         | Command::GetCodeMap { project, .. }
         | Command::GetSymbol { project, .. }
@@ -445,6 +448,7 @@ mod tests {
             (Command::GetAdr { project: project(), number: 7 }, "project:/work/demo"),
             (Command::ListProjectFiles { project: project(), copy: None }, "project:/work/demo"),
             (Command::GetSourceFile { project: project(), copy: Some("card-7".into()), path: "src/a.rs".into() }, "project:/work/demo"),
+            (Command::SaveSourceFile { project: project(), copy: None, path: "src/a.rs".into(), opened: "a".into(), text: "b".into() }, "project:/work/demo"),
             (Command::GetProjectFile { project: project(), path: "docs/plan.md".into() }, "project:/work/demo"),
             (Command::FindSymbols { project: project(), query: "price".into() }, "project:/work/demo"),
             (Command::GetCodeMap { project: project(), query: "price".into(), kind: None }, "project:/work/demo"),

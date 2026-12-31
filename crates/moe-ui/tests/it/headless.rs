@@ -601,6 +601,21 @@ fn every_state_is_drawn(of: &str) {
             "folder-in-docs + files-search + code-tabs + src › loja.rs + Linha 1, coluna 1",
         ),
         (
+            "source-edit",
+            "3",
+            "loja.rs • + code-save + Item::preco + Linha 1, coluna 1",
+        ),
+        (
+            "source-clash",
+            "3",
+            "code-keep-mine + code-keep-theirs + code-keep-both + Item::preco",
+        ),
+        (
+            "source-shut",
+            "3",
+            "Fechar “loja.rs” sem salvar? + code-shut-no + code-shut-yes",
+        ),
+        (
             "source-compare",
             "3",
             "code-diff + code-compare + i.valor + i.preco",

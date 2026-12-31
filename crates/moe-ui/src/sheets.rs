@@ -294,6 +294,15 @@ impl Sheets {
                 vec![Read::Machines]
             }
             Command::WatchPr { project, .. } => vec![Read::Watchers(project.clone())],
+            Command::SaveSourceFile {
+                project,
+                copy,
+                path,
+                ..
+            } => vec![
+                Read::Source(project.clone(), copy.clone(), path.clone()),
+                Read::Files(project.clone(), copy.clone()),
+            ],
             Command::SetCodeMap { project, on } if self.of.as_ref() == Some(project) => {
                 // Of a map that is gone nothing is true any more.
                 if !on {

@@ -37,6 +37,7 @@ pub mod say;
 pub mod search;
 pub mod sidebar_layout;
 pub mod mention;
+pub mod merge;
 pub mod slash;
 pub mod sleep;
 pub mod starter;

@@ -95,6 +95,8 @@ impl Face for Nobody {
 const LAST_VIEW: &str = "last_view";
 /// The one with how its pages were left. The name is from before the window was called `moe-ui`: under another, what is kept would be lost.
 const PAGES: &str = "rune_pages";
+/// The one with what the person wrote in files and did not save.
+const UNSAVED: &str = "unsaved_code";
 
 fn place_of(saved: &str) -> Option<Place> {
     match saved.lines().next()?.split_once('\t')? {
@@ -144,6 +146,11 @@ pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
     if let Some(pages) = &pages {
         moe_ui::kept::read(state, pages);
     }
+    let unsaved = store::setting(UNSAVED);
+    if let Some(unsaved) = &unsaved {
+        moe_ui::code::read_unsaved(state, unsaved);
+    }
+    let unsaved = RefCell::new(unsaved.map(Arc::from));
     let pages = RefCell::new(pages);
     let kept = RefCell::new(None);
     state.watch = Some(Box::new(move |seen: &Seen| {
@@ -157,6 +164,11 @@ pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
             && pages.replace(Some(now.clone())).as_ref() != Some(now)
         {
             store::set_setting("the pages", PAGES, now);
+        }
+        if let Some(now) = &seen.unsaved
+            && unsaved.replace(Some(now.clone())).as_ref() != Some(now)
+        {
+            store::set_setting("what is not saved", UNSAVED, now);
         }
         if let Some(place) = &seen.place {
             let now = saved(place, seen.scroll.as_ref(), seen.focus.as_deref());

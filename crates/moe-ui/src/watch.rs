@@ -31,6 +31,8 @@ pub struct Seen {
     pub focus: Option<String>,
     /// How the pages were left (`kept.rs`), in its own words. `None` until the list came.
     pub pages: Option<String>,
+    /// What the person wrote in files and did not save (`code.rs`). `None` until something of it changed.
+    pub unsaved: Option<std::sync::Arc<str>>,
 }
 
 pub type Watch = Box<dyn Fn(&Seen)>;
@@ -66,6 +68,7 @@ impl State {
         };
         Seen {
             focus: m.focus.clone(),
+            unsaved: self.unsaved_kept.clone(),
             pages: (!m.rows.is_empty()).then(|| crate::kept::write(self)),
             scroll: scroll.filter(|_| !m.rows.is_empty()),
             writing: m.writes() || typed.into_iter().any(|t| !t.text.trim().is_empty()),
