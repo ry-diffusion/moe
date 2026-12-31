@@ -156,7 +156,11 @@ pub fn file<S: 'static>(
     let line = edit.text[..edit.focus].matches('\n').count();
     // One that is past the end was there before the file got shorter.
     let last = edit.text.matches('\n').count() + 1;
-    let who = who.iter().filter(|t| t.lines.0 <= last);
+    let who = who.iter().filter(|t| t.lines.0 <= last).cloned();
+    let who = who.map(|t| There {
+        lines: (t.lines.0, t.lines.1.clamp(t.lines.0, last)),
+        ..t
+    });
     let place = el()
         .key(at.to_string())
         .pin(Some(0.0), Some(SP_2 + high(k, line)), None, None)
@@ -164,7 +168,7 @@ pub fn file<S: 'static>(
         .a11y_hidden();
     // A text has its own height, and what is left under it is the page.
     let inside = col().w_full().child(code).child(place);
-    let inside = inside.children(who.map(|t| there(k, t)));
+    let inside = inside.children(who.map(|t| there(k, &t)));
     col()
         .key(scroll.to_string())
         .w_full()
