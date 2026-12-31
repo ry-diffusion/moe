@@ -43,6 +43,7 @@ fn no_file(no: crate::project_files::NoFile) -> ProtoError {
         NoFile::NotListed => refuse(ErrorCode::NotFound, Reason::FileNotListed, "it is not a file of this project".to_string()),
         NoFile::TooLarge => refuse(ErrorCode::BadRequest, Reason::FileTooLarge, "it is larger than 1 MB".to_string()),
         NoFile::NotText => refuse(ErrorCode::BadRequest, Reason::FileUnreadable, "it is not text".to_string()),
+        NoFile::Disk(why) => refuse(ErrorCode::Internal, Reason::SystemFailed, why),
     }
 }
 
@@ -75,9 +76,11 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::SetProjectRules { .. }
             | Command::ListAdrs { .. }
             | Command::GetAdr { .. }
+            | Command::GetDiary { .. }
             | Command::ListProjectFiles { .. }
             | Command::GetProjectFile { .. }
             | Command::GetSourceFile { .. }
+            | Command::SaveSourceFile { .. }
             | Command::FindSymbols { .. }
             | Command::GetCodeMap { .. }
             | Command::GetSymbol { .. }
@@ -350,6 +353,12 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             let text = smol::unblock(move || list_adrs(&dir).into_iter().find(|(n, ..)| *n == number).and_then(|(_, _, _, file)| std::fs::read_to_string(file).ok())).await;
             text.map(|markdown| Markdown { markdown }.into()).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::AdrNotFound, format!("the project has no ADR {number:04}")))
         }
+        Command::GetDiary { project } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let key = project_key(&dir);
+            let events = store::read_async("diary", move |db| db.diary(&key, crate::diary::EVENTS)).await.ok_or_else(closing)?;
+            Ok(smol::unblock(move || crate::diary::of(&dir, &events)).await.into())
+        }
         Command::ListProjectFiles { project, copy } => {
             use crate::project_files::{changed, copy_of, list};
             let dir = on(h, move |h| h.listed(&project)).await?;
@@ -421,6 +430,23 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
                 source(&at, &base, &path)
             };
             smol::unblock(read).await.map(Into::into).map_err(no_file)
+        }
+        Command::SaveSourceFile { project, copy, path, opened, text } => {
+            use crate::project_files::{NoFile, copy_of, save};
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let file = path.clone();
+            let write = move || {
+                let (at, _) = copy_of(&dir, copy.as_deref()).ok_or(NoFile::NotListed)?;
+                Ok(save(&at, &file, &opened, &text)?.then_some(at))
+            };
+            let Some(at) = smol::unblock(write).await.map_err(no_file)? else {
+                return Err(refuse(ErrorCode::Conflict, Reason::FileChanged, "the file changed after it was opened"));
+            };
+            on(h, move |h| {
+                h.person_saved(&at, &path);
+                Ok(Reply::Ack)
+            })
+            .await
         }
         Command::SetBaseBranch { project, branch } => {
             let dir = on(h, move |h| h.listed(&project)).await?;

@@ -16,6 +16,7 @@ pub mod containers;
 pub mod controls;
 pub mod create;
 pub mod dialog;
+pub mod diary;
 pub mod diff;
 pub mod feedback;
 pub mod floating;

@@ -90,6 +90,9 @@ pub struct Files {
     pub pages: usize,
     /// Only who uses it in this part of the project.
     pub part: Option<String>,
+    /// Of the diary, only what this one did, and only what is of this kind.
+    pub who: Option<String>,
+    pub what: Option<String>,
     /// The reading of the map that the open symbol is from.
     pub rev: u64,
     /// What was here when something on it was followed: from one symbol to another, or to its source.
@@ -186,6 +189,7 @@ pub(crate) fn open(s: &mut State, now: f64, shelf: Shelf) {
             None => return,
         },
         Shelf::Symbols => Read::CodeMap(project, String::new(), None),
+        Shelf::Logbook => Read::Diary(project),
         _ => Read::Files(project, None),
     };
     s.send(now, Event::Again(read));

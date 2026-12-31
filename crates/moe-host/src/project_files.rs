@@ -1,6 +1,7 @@
 //! The files of a project as its repository knows them, for the docs and the source of its pages (card MOE-1263). What git ignores is not
 //! there: a private folder or a file of secrets is neither listed nor read.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use moe_core::diff::{Kind, between};
@@ -25,6 +26,14 @@ pub enum NoFile {
     TooLarge,
     /// It is not text.
     NotText,
+    /// What the system said when it was written.
+    Disk(String),
+}
+
+impl NoFile {
+    fn disk(e: std::io::Error) -> Self {
+        Self::Disk(e.to_string())
+    }
 }
 
 /// Their paths inside the project, in order, and whether there are more.
@@ -56,6 +65,32 @@ pub fn read(dir: &Path, path: &str) -> Result<String, NoFile> {
         return Err(NoFile::TooLarge);
     }
     std::fs::read_to_string(file).map_err(|_| NoFile::NotText)
+}
+
+/// Writes one of them, as the person left it. False: it has something else than `opened` now, and nothing was written. The new text is whole
+/// on the disk before it takes the place of the old one, so a full disk or a fall leaves the file as it was.
+pub fn save(dir: &Path, path: &str, opened: &str, text: &str) -> Result<bool, NoFile> {
+    if text.len() as u64 > FILE_MAX {
+        return Err(NoFile::TooLarge);
+    }
+    if read(dir, path)? != opened {
+        return Ok(false);
+    }
+    let file = dir.join(path).canonicalize().map_err(NoFile::disk)?;
+    let (folder, name) = file.parent().zip(file.file_name()).ok_or(NoFile::NotListed)?;
+    let new = folder.join(format!(".{}.moe-{}", name.to_string_lossy(), std::process::id()));
+    let write = || {
+        let mut to = std::fs::OpenOptions::new().write(true).create_new(true).open(&new)?;
+        to.write_all(text.as_bytes())?;
+        to.set_permissions(file.metadata()?.permissions())?;
+        to.sync_all()?;
+        drop(to);
+        std::fs::rename(&new, &file)
+    };
+    write().map(|()| true).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        NoFile::disk(e)
+    })
 }
 
 /// The folder of one copy of the project, by its name in [`worktrees`], and the commit what is there is compared with: where an agent began,
@@ -175,6 +210,44 @@ pub fn symbols(dir: &Path, query: &str) -> moe_proto::Symbols {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_written_only_when_it_is_what_was_opened() {
+        let dir = moe_tmp::TempPath::dir("moe-project-save");
+        for args in [&["init", "-q"][..], &["config", "user.email", "a@b.c"], &["config", "user.name", "a"]] {
+            git(&dir, args).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let file = dir.join("src/ação.sh");
+        std::fs::write(&file, "um\n").unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let now = || std::fs::read_to_string(&file).unwrap();
+        assert_eq!(save(&dir, "src/ação.sh", "um\n", "dois\n"), Ok(true));
+        assert_eq!(now(), "dois\n");
+        assert_eq!(save(&dir, "src/ação.sh", "um\n", "tres\n"), Ok(false), "somebody wrote in it since");
+        assert_eq!(now(), "dois\n");
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777, 0o755, "it still runs");
+        assert_eq!(save(&dir, "src/ação.sh", "dois\n", &"a".repeat(FILE_MAX as usize + 1)), Err(NoFile::TooLarge));
+        // What is not read is not written either.
+        std::fs::write(dir.join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(dir.join(".env"), "S=1").unwrap();
+        for no in [".env", "../x", "/etc/hosts", "src", "novo.rs", ""] {
+            assert_eq!(save(&dir, no, "S=1", "x"), Err(NoFile::NotListed), "{no}");
+        }
+        // One that cannot be written stays as it was, with nothing left beside it.
+        #[cfg(unix)]
+        {
+            let mode = |m| std::fs::set_permissions(dir.join("src"), std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
+            mode(0o555);
+            let said = save(&dir, "src/ação.sh", "dois\n", "quatro\n");
+            mode(0o755);
+            assert!(matches!(said, Err(NoFile::Disk(_))), "{said:?}");
+        }
+        assert_eq!(now(), "dois\n");
+        assert_eq!(std::fs::read_dir(dir.join("src")).unwrap().count(), 1);
+    }
 
     #[test]
     fn the_lines_that_changed_have_a_mark() {

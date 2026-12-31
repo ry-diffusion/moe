@@ -80,10 +80,17 @@ pub(super) fn page(
         return framed(s, k, "files", bar, page.scroll(ScrollSpec::default()));
     }
     let names = shelf == Shelf::Symbols;
+    let both = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
+    // The diary is beside what it is looked for by, or under it.
+    let told = shelf == Shelf::Logbook && s.files.path.is_none();
     let asked = Some(&s.model.sheets.files);
     let read = Read::Files(of.into(), None);
     let list = if names {
         super::symbols::list(s, k, of)
+    } else if shelf == Shelf::Logbook {
+        let days = (told && !both).then(|| super::diary::days(s, k, of));
+        let all = col().w_full().gap(SP_4).child(super::diary::filters(s, k));
+        all.children(days)
     } else {
         of_read(s, k, asked, ("files-failed", "files-wait"), read, |all| {
             list(s, k, shelf, all)
@@ -93,7 +100,6 @@ pub(super) fn page(
         let e = e.key(key.to_string()).h_full().min_h(0.0);
         e.scroll(ScrollSpec::default())
     };
-    let both = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
     let list = scrolls(
         "files-list",
         col()
@@ -107,6 +113,7 @@ pub(super) fn page(
         true => super::symbols::symbol(s, k, of, path),
         false => file(s, k, of, path),
     });
+    let file = file.or_else(|| (told && both).then(|| super::diary::days(s, k, of)));
     let file = file.map(|e| {
         let back = super::symbols::back(s, k);
         let column = col().w_full().max_w(TALK_W).gap(SP_2);

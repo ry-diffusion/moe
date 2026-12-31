@@ -123,6 +123,209 @@ fn a_block_is_closed_and_opens_for_what_is_looked_for_in_it() {
     assert!(says(&rt, "1 / 1") && !rt.state.code.folds[0].collapsed);
 }
 
+fn write(rt: &mut Runtime<State>, words: &str) {
+    for c in words.chars() {
+        rt.key(KeyEvent::from(match c {
+            '\n' => Key::Enter,
+            c => Key::Text(c.to_string().into()),
+        }));
+        rt.frame(FRAME);
+    }
+    run(rt, 0.3);
+}
+
+fn command(rt: &mut Runtime<State>, letter: &str) {
+    let mods = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Text(letter.into()),
+        mods,
+    });
+    run(rt, 0.5);
+}
+
+/// `loja.rs` is open, with the keyboard in it.
+fn shop() -> (TestHost, Runtime<State>) {
+    let (host, mut rt) = page();
+    click(&mut rt, "folder-in-src");
+    click(&mut rt, "file-in-src/loja.rs");
+    // The first thing that takes the keyboard in it is what folds a block.
+    rt.focus_by_role("textbox", "loja.rs");
+    rt.update(|s, _| s.code.text.set_caret(0));
+    run(&mut rt, 0.3);
+    (host, rt)
+}
+
+fn saved(host: &TestHost) -> Vec<(String, String)> {
+    let all = host.wrote().into_iter();
+    let one = |c| match c {
+        Command::SaveSourceFile { opened, text, .. } => Some((opened, text)),
+        _ => None,
+    };
+    all.filter_map(one).collect()
+}
+
+const SHOP: &str = "/// A loja.\npub fn total(itens: &[Item]) -> u64 {\n    itens.iter().map(|i| i.preco).sum()\n}\n";
+
+#[test]
+fn what_is_written_is_saved_and_the_mark_goes() {
+    let (host, mut rt) = shop();
+    assert!(!there(&rt, "code-save"));
+    write(&mut rt, "// Oi\n");
+    let mine = format!("// Oi\n{SHOP}");
+    assert_eq!(rt.state.code.text.text, mine);
+    assert!(there(&rt, "code-save") && says(&rt, "loja.rs •"));
+    command(&mut rt, "s");
+    assert_eq!(saved(&host), [(SHOP.into(), mine.clone())]);
+    assert!(!there(&rt, "code-save") && !says(&rt, "loja.rs •"));
+    // What is written after goes from what was saved, and the caret stayed.
+    assert_eq!(rt.state.code.text.focus, "// Oi\n".len());
+    write(&mut rt, "// E aqui\n");
+    command(&mut rt, "s");
+    let more = format!("// Oi\n// E aqui\n{SHOP}");
+    assert_eq!(saved(&host)[1], (mine, more));
+    // With nothing to save, the keys do nothing.
+    command(&mut rt, "s");
+    assert_eq!(saved(&host).len(), 2);
+}
+
+#[test]
+fn what_an_agent_wrote_meanwhile_is_put_together_with_it() {
+    let (host, mut rt) = shop();
+    write(&mut rt, "// Oi\n");
+    // The page did not hear of it: the save is refused, and asked again with the two together.
+    host.code_ends("// Dela\n");
+    command(&mut rt, "s");
+    let both = format!("// Oi\n{SHOP}// Dela\n");
+    assert_eq!(rt.state.code.text.text, both);
+    assert!(rt.state.code.clash.is_none());
+    assert!(rt.state.model.notices.is_empty(), "nobody has to know");
+    let theirs = format!("{SHOP}// Dela\n");
+    assert_eq!(saved(&host)[1], (theirs, both));
+    assert!(!there(&rt, "code-save"));
+}
+
+#[test]
+fn a_file_is_saved_while_the_person_looks_at_another() {
+    let (host, mut rt) = shop();
+    write(&mut rt, "// Oi\n");
+    host.set(Scenario::HoldsWrites);
+    let mods = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Text("s".into()),
+        mods,
+    });
+    rt.frame(FRAME);
+    click(&mut rt, "file-in-Cargo.toml");
+    host.set(Scenario::Board);
+    host.release(false);
+    run(&mut rt, 1.0);
+    assert_eq!(open(&rt), Some("Cargo.toml"));
+    let place = rt.state.model.sheets.file.as_ref().map(|f| f.0.1.as_str());
+    assert_eq!(place, Some("Cargo.toml"), "the other one stays");
+    assert_eq!(saved(&host).len(), 1);
+    assert!(rt.state.unsaved.is_empty() && !says(&rt, "loja.rs •"));
+}
+
+#[test]
+fn where_both_changed_the_same_lines_the_person_says_whose_stay() {
+    let (host, mut rt) = shop();
+    let end = SHOP.len();
+    rt.update(move |s, _| s.code.text.set_caret(end));
+    write(&mut rt, "// Minha\n");
+    host.code_ends("// Dela\n");
+    command(&mut rt, "s");
+    assert!(there(&rt, "code-keep-both") && !there(&rt, "code-save"));
+    assert!(
+        rt.state.code.text.text.ends_with("// Minha\n"),
+        "nothing is lost"
+    );
+    assert!(
+        says(&rt, "// Minha") && says(&rt, "// Dela"),
+        "both are seen"
+    );
+    command(&mut rt, "s");
+    assert_eq!(saved(&host).len(), 1, "it is decided first");
+    click(&mut rt, "code-keep-both");
+    assert!(!there(&rt, "code-keep-both"));
+    command(&mut rt, "s");
+    let both = format!("{SHOP}// Minha\n// Dela\n");
+    assert_eq!(saved(&host)[1].1, both);
+}
+
+#[test]
+fn a_tab_with_something_that_is_not_saved_asks_before_it_closes() {
+    let (_host, mut rt) = shop();
+    write(&mut rt, "// Oi\n");
+    // It is still there after another file and another page.
+    click(&mut rt, "file-in-Cargo.toml");
+    click(&mut rt, "code-tab-src/loja.rs");
+    assert!(rt.state.code.text.text.starts_with("// Oi\n"));
+    click(&mut rt, "code-tab-close");
+    click(&mut rt, "code-shut-no");
+    assert_eq!(open(&rt), Some("src/loja.rs"));
+    click(&mut rt, "code-tab-close");
+    click(&mut rt, "code-shut-yes");
+    assert_eq!(open(&rt), Some("Cargo.toml"));
+    click(&mut rt, "file-in-src/loja.rs");
+    assert_eq!(rt.state.code.text.text, SHOP);
+    assert!(!there(&rt, "code-save"));
+}
+
+#[test]
+fn what_is_not_saved_is_there_in_the_next_run() {
+    let (_host, mut rt) = shop();
+    write(&mut rt, "// Oi\n");
+    run(&mut rt, 3.0);
+    let kept = rt.state.seen().unsaved.expect("it is kept");
+    let (_host, mut rt) = page();
+    moe_ui::code::read_unsaved(&mut rt.state, &kept);
+    click(&mut rt, "folder-in-src");
+    click(&mut rt, "file-in-src/loja.rs");
+    assert_eq!(rt.state.code.text.text, format!("// Oi\n{SHOP}"));
+    assert!(there(&rt, "code-save"));
+}
+
+#[test]
+fn a_document_is_written_as_its_text_and_read_as_its_words() {
+    let (host, mut rt) = page();
+    click(&mut rt, "folder-in-docs");
+    click(&mut rt, "folder-in-docs/specs");
+    click(&mut rt, "file-in-docs/specs/carrinho.md");
+    assert!(!there(&rt, "code-of-docs/specs/carrinho.md"));
+    click(&mut rt, "code-raw");
+    rt.update(|s, tx| {
+        s.code.text.set_caret(0);
+        tx.focus("code-of-docs/specs/carrinho.md", true);
+    });
+    write(&mut rt, "Um aviso novo.\n\n");
+    click(&mut rt, "code-raw");
+    assert!(says(&rt, "Um aviso novo."), "before it is saved too");
+    click(&mut rt, "code-raw");
+    command(&mut rt, "s");
+    assert!(
+        saved(&host)[0]
+            .1
+            .starts_with("Um aviso novo.\n\n# Os preços")
+    );
+}
+
+#[test]
+fn the_line_that_is_written_stays_in_sight() {
+    let (_host, mut rt) = shop();
+    write(&mut rt, &"\n".repeat(90));
+    run(&mut rt, 1.0);
+    let all = rt.elements();
+    let at = all.iter().find(|e| e.key.as_deref() == Some("code-at"));
+    let [_, y, _, h] = at.expect("the line is there").rect;
+    assert!(y > 60.0 && y + h < 1000.0, "{y}");
+}
+
 #[test]
 fn who_works_in_a_copy_is_seen_in_the_file_of_the_project_too() {
     let (_host, mut rt) = page();

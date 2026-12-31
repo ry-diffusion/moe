@@ -1,6 +1,6 @@
 //! A file of a project as an editor shows it (MOE-1505): its numbers, its colours, and what happened to its lines beside them.
 
-use rune::{Color, El, ScrollSpec, Span, TextEdit, col, el, row, text};
+use rune::{Color, El, ScrollSpec, Span, TextEdit, Tx, col, el, row, text};
 use rune_kit::diff::{DiffLabel, DiffState, DiffView};
 use rune_kit::syntax::lang_for_path;
 use rune_kit::{CodeEditor, FoldMap, FoldRange, GutterLineFill, Kit};
@@ -8,8 +8,8 @@ use rune_kit::{CodeEditor, FoldMap, FoldRange, GutterLineFill, Kit};
 use crate::button::pressable;
 use crate::motion::moves;
 use crate::values::{
-    ACT_LINE, DOT, FOUND_LINE, GUEST_INK, LINE, RAD_SM, SMALL_H, SP_1, SP_2, SP_3, SP_4, guest,
-    roles,
+    ACT_LINE, CODE_WAY_W, DOT, FOUND_LINE, GUEST_INK, LINE, RAD_SM, SMALL_H, SP_1, SP_2, SP_3,
+    SP_4, guest, roles,
 };
 
 /// What happened to a file, or to some lines of one.
@@ -61,11 +61,16 @@ fn there(k: &Kit, t: &There) -> El {
     let ((from, to), colour) = (t.lines, guest(t.who.n));
     let name = text(t.who.name.clone()).font(k.ty.small);
     let name = row()
-        .pin(None, Some(0.0), Some(SP_2), None)
         .px(SP_2)
         .radius(RAD_SM)
         .fill(colour.alpha(if t.away { 0.6 } else { 1.0 }))
         .child(name.color(Color::srgb(GUEST_INK)).nowrap());
+    // The letters under it are not read through it.
+    let name = row()
+        .pin(None, Some(0.0), Some(SP_2), None)
+        .radius(RAD_SM)
+        .fill(k.c.bg_base)
+        .child(name);
     let bar = el().pin(Some(0.0), Some(0.0), None, Some(0.0));
     el().key(format!("code-there-{}", t.who.key))
         .pin(
@@ -131,7 +136,7 @@ pub fn people(label: String, all: Vec<El>) -> El {
         .child(row().gap(SP_1).items_center().children(all))
 }
 
-/// The text of a file, which is read and not written. `marks` are lines of it, from 1, the last one included. It scrolls by `scroll`, and the
+/// The text of a file, to read and to write in: `typed` hears of each change. `marks` are lines of it, from 1, the last one included. It scrolls by `scroll`, and the
 /// line of the caret has the key `at`. `folds`: its blocks, which `turn` closes and opens. `found`: where the words that are looked for
 /// start and end, and whether the person is at this one.
 pub fn file<S: 'static>(
@@ -145,9 +150,10 @@ pub fn file<S: 'static>(
     ),
     marks: impl Iterator<Item = (usize, usize, Mark)>,
     who: &[There],
-    (to, turn): (
+    (to, turn, typed): (
         impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
         impl Fn(&mut S, usize) + 'static,
+        impl Fn(&mut S, &mut Tx) + 'static,
     ),
 ) -> El {
     let marks = marks.map(|(from, last, mark)| {
@@ -167,7 +173,7 @@ pub fn file<S: 'static>(
         .key(key)
         .label(name)
         .language_opt(lang_for_path(path).map(String::from))
-        .read_only(true)
+        .on_change(typed)
         .plain()
         .rows(1)
         .pad_y(SP_2)
@@ -267,7 +273,12 @@ pub fn foot(label: String, all: Vec<El>) -> El {
         .children(all)
 }
 
-/// Some words of it, or the way to the file over its text.
+/// The way to the file, over its text. What is beside it goes away before the end of its name does.
+pub fn way(k: &Kit, said: String) -> El {
+    small(k, said).grow(1.0).shrink().min_w(CODE_WAY_W)
+}
+
+/// Some words of it.
 pub fn small(k: &Kit, said: String) -> El {
     text(said).font(k.ty.small).color(k.c.text_faint).truncate()
 }

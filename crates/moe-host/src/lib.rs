@@ -45,6 +45,7 @@ pub mod connect;
 pub mod contract;
 pub mod deliver;
 pub mod design_link;
+pub mod diary;
 pub mod edit;
 pub mod files;
 pub mod github;

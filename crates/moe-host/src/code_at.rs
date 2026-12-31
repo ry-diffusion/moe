@@ -96,6 +96,18 @@ fn inside(path: &Path, project: &Path, copies: &Path) -> Option<(Option<String>,
 }
 
 impl Host {
+    /// The person wrote `path` of the folder `at` in Moe's editor (MOE-1509). Who works in that file there now is told; the others find out as
+    /// with any change of somebody else: an edit finds the old text exactly, or changes nothing.
+    pub(crate) fn person_saved(&mut self, at: &std::path::Path, path: &str) {
+        let real = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let at = real(at);
+        let there = self.sessions.iter().filter(|s| s.working() && s.code_at().is_some_and(|c| c.path == path) && real(&s.cwd) == at);
+        let all: Vec<u64> = there.map(|s| s.id).collect();
+        for id in all {
+            self.task_note(id, format!("[moe] The person changed {path} in the editor. Read it again before you change it: what is there now is theirs."), false);
+        }
+    }
+
     /// Goes with the agent of `sid` to the file a step of it ended in. One outside of its project is told to nobody.
     pub(crate) fn follow_step(&mut self, sid: u64, (path, (from, to), wrote): Ended) {
         let Some(project) = self.listed_project_of(sid).map(PathBuf::from) else { return };
@@ -167,6 +179,22 @@ mod tests {
             input["file_path"] = json!("/work/demo/src/a.rs");
             assert_eq!(read(&mut h, 1, &input), Some(at("src/a.rs", from, to)));
         }
+    }
+
+    #[test]
+    fn who_works_in_a_file_is_told_that_the_person_wrote_in_it() {
+        let mut h = host();
+        read(&mut h, 1, &json!({"file_path": "/work/demo/src/a.rs"}));
+        let told = |h: &Host| h.sessions[0].queued.iter().filter(|q| q.text.contains("The person changed src/a.rs in the editor")).count();
+        h.sessions[0].running = false;
+        h.person_saved(std::path::Path::new("/work/demo"), "src/a.rs");
+        assert_eq!(told(&h), 0, "it rests");
+        h.sessions[0].running = true;
+        h.person_saved(std::path::Path::new("/work/demo"), "src/b.rs");
+        h.person_saved(std::path::Path::new("/work/other"), "src/a.rs");
+        assert_eq!(told(&h), 0, "another file, and the same one of another copy");
+        h.person_saved(std::path::Path::new("/work/demo"), "src/a.rs");
+        assert_eq!(told(&h), 1);
     }
 
     #[test]

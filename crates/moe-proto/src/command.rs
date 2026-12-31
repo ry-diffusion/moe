@@ -519,6 +519,8 @@ pub enum Command {
     ListAdrs { project: String },
     /// One of them. Answered with `Markdown`.
     GetAdr { project: String, number: u32 },
+    /// What happened in the project: what its cards went through, its decisions and its log book. Answered with `Diary`.
+    GetDiary { project: String },
     /// The files of the project its repository knows (what git ignores is not there), as paths inside it.
     ListProjectFiles {
         project: String,
@@ -534,6 +536,16 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         copy: Option<String>,
         path: String,
+    },
+    /// Writes one of those files, as the person left it. `opened` is what the file had when they began: with anything else in it now, the answer
+    /// is the conflict `FileChanged` and nothing is written. Additive in v1 (MOE-1509).
+    SaveSourceFile {
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copy: Option<String>,
+        path: String,
+        opened: String,
+        text: String,
     },
     /// The copies of the project where work goes on, each on a branch of its own.
     ListWorktrees { project: String },
@@ -909,7 +921,7 @@ impl Command {
         "list_devices", "revoke_device", "grant_scope", "ping",
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "list_design_files", "install_design_editor", "open_design_file", "save_design_file", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
-        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "list_project_files", "get_project_file", "get_source_file", "find_symbols", "get_code_map", "get_symbol", "set_code_map", "list_worktrees", "list_saved_views", "get_saved_view", "remove_saved_view", "set_base_branch", "migrate_sessions",
+        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "get_diary", "list_project_files", "get_project_file", "get_source_file", "save_source_file", "find_symbols", "get_code_map", "get_symbol", "set_code_map", "list_worktrees", "list_saved_views", "get_saved_view", "remove_saved_view", "set_base_branch", "migrate_sessions",
         "list_machine_workers", "set_machine_worker_limit", "list_engines",
         "get_composer", "find_in_session", "find_mentions", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
         "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "set_contract", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "wake_session", "migrate_session",
@@ -1026,9 +1038,11 @@ impl Command {
             Command::SetProjectRules { .. } => "set_project_rules",
             Command::ListAdrs { .. } => "list_adrs",
             Command::GetAdr { .. } => "get_adr",
+            Command::GetDiary { .. } => "get_diary",
             Command::ListProjectFiles { .. } => "list_project_files",
             Command::GetProjectFile { .. } => "get_project_file",
             Command::GetSourceFile { .. } => "get_source_file",
+            Command::SaveSourceFile { .. } => "save_source_file",
             Command::FindSymbols { .. } => "find_symbols",
             Command::GetCodeMap { .. } => "get_code_map",
             Command::GetSymbol { .. } => "get_symbol",

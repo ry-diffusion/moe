@@ -133,6 +133,11 @@ const CONVERSATION: Need = Need {
     shown: false,
 };
 /// A conversation, or a file of the code, has words to look for.
+const CAN_SAVE: Need = Need {
+    met: crate::code::can_save,
+    why: "act-no-unsaved",
+    shown: false,
+};
 const HAS_WORDS: Need = Need {
     met: |s| s.model.open.is_some() || crate::code::has_text(s),
     why: "act-no-conversation",
@@ -1865,6 +1870,14 @@ pub static ACTIONS: &[Action] = &[
         &["conversation-find"],
         &[HAS_WORDS],
         acts::find,
+    ),
+    act(
+        "code-save",
+        Group::Conversation,
+        "mod+s",
+        &["code-save"],
+        &[CAN_SAVE],
+        |s, tx| crate::code::save(s, tx.clock()),
     ),
     act(
         "conversation-plan",

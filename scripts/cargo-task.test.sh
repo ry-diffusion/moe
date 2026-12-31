@@ -29,6 +29,13 @@ is "[cargo][test][--manifest-path][$bin/own/Cargo.toml][-p][x] in the copy" carg
 is "[cargo][test][--manifest-path=$bin/own/Cargo.toml] in the copy" cargo test --manifest-path="$bin/own/Cargo.toml"
 is "[cargo][test][--manifest-path][$bin/plain/Cargo.toml]" cargo test --manifest-path "$bin/plain/Cargo.toml"
 is "[cargo][test][--][--manifest-path=$bin/own/Cargo.toml]" cargo test -- --manifest-path="$bin/own/Cargo.toml"
+# A copy of Moe with none gives its own crates a number that no other copy has: the folder where they are built is one for all.
+for c in one two; do mkdir -p "$bin/$c/crates/moe-features" "$bin/$c/crates/moe-ui"; : > "$bin/$c/.git"; : > "$bin/$c/crates/moe-features/Cargo.toml"; : > "$bin/$c/crates/moe-ui/Cargo.toml"; done
+number() { sh "$here/cargo-task.sh" cargo test --manifest-path "$bin/$1/Cargo.toml" -p moe-ui -- -p x | sed -n 's/.*package.moe-ui.codegen-units=\([0-9]*\).*/\1/p'; }
+n=$(number one)
+[ "$n" -ge 1000 ] && [ "$n" != "$(number two)" ] && [ "$n" = "$(number one)" ] || { echo "FAIL: the numbers of the copies: '$n' and '$(number two)'"; fail=1; }
+is "[cargo][test][-p][moe-features][--config][profile.dev.package.moe-features.codegen-units=$n][--config][profile.dev.package.moe-ui.codegen-units=$n][--manifest-path][$bin/one/Cargo.toml][-p][moe-ui][--][-p][x]" cargo test --manifest-path "$bin/one/Cargo.toml" -p moe-ui -- -p x
+is "[cargo][check][-p][moe-features][--manifest-path=$bin/one/Cargo.toml][--config][build.build-dir=\"x\"][-p][moe-ui]" cargo check --manifest-path="$bin/one/Cargo.toml" --config 'build.build-dir="x"' -p moe-ui
 # Incremental only for a worker's check or test of some packages, on Linux.
 on Linux
 is "[cargo][check][-p][moe-features][-p][moe-ui] incremental=1" cargo check -p moe-ui

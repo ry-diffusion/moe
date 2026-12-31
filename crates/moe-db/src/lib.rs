@@ -1864,6 +1864,16 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The last moves and decisions of all the cards of a project, the last one first: what its diary is made of.
+    pub fn diary(&self, project: &str, most: usize) -> Result<Vec<CardEvent>> {
+        let mut st = self.conn.prepare(
+            "SELECT e.id, e.card_id, e.at, e.kind, e.text FROM card_events e JOIN cards c ON c.id = e.card_id
+             WHERE c.project = ?1 AND e.kind IN ('move', 'decision') ORDER BY e.id DESC LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![project, i64::try_from(most).unwrap_or(i64::MAX)], |r| Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The project's cards that count as WIP ([`Card::in_wip`]).
     pub fn wip(&self, project: &str) -> Result<i64> {
         // Same predicate as `Card::in_wip`, counted in SQL instead of loading every card.

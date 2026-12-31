@@ -4,7 +4,9 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 
+use moe_core::merge::Keep;
 use moe_i18n::{I18n, Lang};
+use moe_kit::beside::banner;
 use moe_kit::board::{chip, notice};
 use moe_kit::button::{button, quiet, quiet_icon, turn_icon};
 use moe_kit::code::{self as look, Mark, Somebody, There, foot, small};
@@ -22,6 +24,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use super::conversation::{Float, aside, bar_of, framed};
 use super::project::of_read;
+use super::session::{Ask, question};
 use crate::app::{State, Surface};
 use crate::cards::Card;
 use crate::code::{self, AT, Follows, SCROLL, Who};
@@ -413,8 +416,15 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
         let on = path == Some(open);
         let name = open.rsplit('/').next().unwrap_or(open).to_string();
         let to = open.clone();
-        let tab = panel::tab(k, &format!("code-tab-{open}"), None, name.clone(), on);
-        let tab = tab.help(open.clone());
+        // A dot as in any editor, and in words where there is room for them.
+        let (shown, help) = if code::is_unsaved(s, open) {
+            let help = format!("{open} · {}", i.t("code-unsaved"));
+            (format!("{name} •"), help)
+        } else {
+            (name.clone(), open.clone())
+        };
+        let tab = panel::tab(k, &format!("code-tab-{open}"), None, shown, on);
+        let tab = tab.help(help);
         let tab = tab.on_press(move |s: &mut State, tx: &mut Tx| {
             files::read(s, tx.clock(), to.clone());
         });
@@ -426,7 +436,7 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
             );
             let look = IconButton::new(&icons::X).label(name.clone());
             let look = look.on_press(move |s: &mut State, tx: &mut Tx| {
-                code::shut(s, tx.clock(), &to);
+                code::leave(s, tx.clock(), &to);
             });
             quiet_icon(k, "code-tab-close", look).help(name)
         });
@@ -440,7 +450,7 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
     let who = (!phone).then(|| people(s, k, &code::who(s))).flatten();
     let way = (path.is_some() || who.is_some()).then(|| {
         let said = path.unwrap_or_default().replace('/', " › ");
-        let said = small(k, said).grow(1.0).shrink().min_w(0.0);
+        let said = look::way(k, said);
         let line = row().key("code-way").w_full().px(SP_3).py(SP_1).gap(SP_3);
         let find = code::has_text(s).then(|| {
             let name = i.t("code-find");
@@ -453,9 +463,22 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
             let look = look.on_press(|s: &mut State| s.code.compare = !s.code.compare);
             turn_icon(k, "code-compare", look, on).help(name)
         });
+        let raw = path
+            .filter(|p| p.ends_with(".md") && s.code.has(p))
+            .map(|_| {
+                let (on, name) = (s.code.raw, i.t("code-raw"));
+                let look = IconButton::new(&icons::PENCIL_SIMPLE).label(name.clone());
+                let look = look.on_press(|s: &mut State| s.code.raw = !s.code.raw);
+                turn_icon(k, "code-raw", look, on).help(name)
+            });
+        let save = code::can_save(s).then(|| {
+            moe_kit::button::small(k, "code-save", i.t("act-code-save"), |b| {
+                b.on_press(|s: &mut State, tx: &mut Tx| code::save(s, tx.clock()))
+            })
+        });
         // There is no line under the page there.
         let ask = phone.then(|| ask(s, k)).flatten();
-        let ends = [who, ask, compare, find].into_iter().flatten();
+        let ends = [who, ask, save, raw, compare, find].into_iter().flatten();
         line.items_center().child(said).children(ends)
     });
     let body = path.map_or_else(
@@ -587,9 +610,25 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
     let read = Read::Source(of.into(), s.code.copy.clone(), path.into());
     let words = ("file-failed", "file-wait");
     let page = of_read(s, k, asked.map(|f| &f.1), words, read, |all| {
+        let compared = || {
+            let lang = s.i18n.lang;
+            let words = move |l: DiffLabel<'_>| diff_words(lang, l);
+            look::compare(
+                k,
+                s,
+                words,
+                |s: &State| &s.code.diff,
+                |s: &mut State| &mut s.code.diff,
+            )
+        };
+        if s.code.has(path) && s.code.clash.is_some() {
+            return compared();
+        }
         // A document is read as its words, as on the pages of the documents.
-        if path.ends_with(".md") {
-            let said = super::files::document(k, path, &all.text);
+        if path.ends_with(".md") && !(s.code.raw && s.code.has(path)) {
+            // With what the person wrote in it, also before it is saved.
+            let here = s.code.has(path).then_some(&s.code.text.text);
+            let said = super::files::document(k, path, here.unwrap_or(&all.text));
             let page = col()
                 .key(format!("code-page-{path}"))
                 .w_full()
@@ -605,15 +644,7 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
             return col();
         }
         if code::compares(s) {
-            let lang = s.i18n.lang;
-            let words = move |l: DiffLabel<'_>| diff_words(lang, l);
-            return look::compare(
-                k,
-                s,
-                words,
-                |s: &State| &s.code.diff,
-                |s: &mut State| &mut s.code.diff,
-            );
+            return compared();
         }
         let line = |n: u32| usize::try_from(n).unwrap_or(usize::MAX);
         let marks = all.changed.iter();
@@ -652,12 +683,7 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
             (&s.code.text, &s.code.folds, found),
             marks,
             &who.collect::<Vec<_>>(),
-            (
-                |s: &mut State| &mut s.code.text,
-                |s: &mut State, line| {
-                    rune_kit::code_editor::toggle_fold(&mut s.code.folds, line);
-                },
-            ),
+            (|s: &mut State| &mut s.code.text, code::fold, code::typed),
         )
         // Who scrolls looks at something else.
         .on_wheel(|s: &mut State, _, _| {
@@ -667,7 +693,46 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
     });
     let page = page.grow(1.0).min_h(0.0);
     let all = col().w_full().grow(1.0).min_h(0.0);
-    all.children(find_bar(s, k)).child(page)
+    all.children(find_bar(s, k))
+        .children(clash(s, k))
+        .child(page)
+}
+
+/// Somebody else changed the lines the person was changing: whose stay.
+fn clash(s: &State, k: &Kit) -> Option<El> {
+    let i = &s.i18n;
+    s.code.clash.as_ref()?;
+    let one = |key: &str, keep| {
+        moe_kit::button::small(k, key, i.t(key), |b| {
+            b.on_press(move |s: &mut State, tx: &mut Tx| code::settle(s, tx.clock(), keep))
+        })
+    };
+    let ends = vec![
+        one("code-keep-mine", Keep::Mine),
+        one("code-keep-theirs", Keep::Theirs),
+        one("code-keep-both", Keep::Both),
+    ];
+    let why = Some(i.t("code-clash-why"));
+    let said = banner(k, i.t("code-clash"), why, k.c.warning.fg, ends);
+    Some(row().w_full().px(SP_3).py(SP_1).child(said))
+}
+
+/// Before a tab closes with something in it that was not saved.
+pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let i = &s.i18n;
+    let path = s.code.shutting.as_deref();
+    let name = path.and_then(|p| p.rsplit('/').next()).unwrap_or_default();
+    let ask = Ask {
+        surface: Surface::CodeShut,
+        key: "code-shut",
+        title: i.ta("ask-code-shut", &[("name", name.into())]),
+        lost: i.t("ask-code-shut-lost"),
+        yes: i.t("ask-code-shut-yes"),
+        act: |s, tx| code::drop_it(s, tx.clock()),
+        danger: true,
+    };
+    let back = "code-tab-close".into();
+    question(s, k, layer, window, ask, path.is_some(), back);
 }
 
 /// Asks about the lines that are selected, while some are.
@@ -719,7 +784,7 @@ fn under(s: &State, k: &Kit, of: &str) -> El {
     let works = small(k, i.ta("code-works", &[("n", works.count().into())]));
     let path = s.files.path.as_deref();
     let caret = path
-        .filter(|p| s.code.has(p) && !p.ends_with(".md") && !code::compares(s))
+        .filter(|_| code::has_text(s) && !code::compares(s))
         .map(|_| {
             let (line, letter) = code::caret(&s.code.text);
             small(

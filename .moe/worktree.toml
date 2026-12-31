@@ -8,6 +8,8 @@ setup = "env MOE_WARM_FILTER=1 sh scripts/worktree-setup.sh"
 gates = "cargo build --workspace --quiet && cargo test --workspace --quiet && cargo test -p moe-daemon --quiet && cargo clippy --workspace --all-targets --quiet -- -D warnings && cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui-web --quiet && sh scripts/check-linux.sh"
 # Autopilot starts no worker and integrates nothing below this much free disk (GB). Default: cold worker build (4) + 2.
 min_free_gb = 6
+# Below that, old builds of Moe's own crates go, also from the build folder the copies share (cards #1087, MOE-1327). What is newest of each stays.
+prune_own_units = true
 # Seconds a gate run may take (default 1200). A cold card target compiles every phase in ~855 s on this machine (wasm 215 s, linux
 # 247 s) before any test runs, so 1200 s killed cold gates under load (#604, #628, #630 on 2026-12-14).
 gates_timeout = 2400

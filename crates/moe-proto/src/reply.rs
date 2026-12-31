@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::{
-    Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, GithubPreview,
+    Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, Diary, GithubPreview,
     GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, SavedSteps, SavedViews, SourceFile, Symbols, Watchers, Worktrees,
 };
 use crate::code_map::{CodeMap, SymbolUses};
@@ -59,6 +59,7 @@ pub enum Reply {
     CouncilDecisions(CouncilDecisions),
     ProjectRules(ProjectRules),
     Adrs(Adrs),
+    Diary(Diary),
     ProjectFiles(ProjectFiles),
     Symbols(Symbols),
     CodeMap(CodeMap),
@@ -165,6 +166,7 @@ impl Reply {
         "council_decisions",
         "project_rules",
         "adrs",
+        "diary",
         "project_files",
         "symbols",
         "code_map",
@@ -267,6 +269,7 @@ impl Reply {
             Reply::CouncilDecisions(_) => "council_decisions",
             Reply::ProjectRules(_) => "project_rules",
             Reply::Adrs(_) => "adrs",
+            Reply::Diary(_) => "diary",
             Reply::ProjectFiles(_) => "project_files",
             Reply::Symbols(_) => "symbols",
             Reply::CodeMap(_) => "code_map",
@@ -400,6 +403,7 @@ responses! {
     CouncilDecisions(CouncilDecisions) = "council_decisions",
     ProjectRules(ProjectRules) = "project_rules",
     Adrs(Adrs) = "adrs",
+    Diary(Diary) = "diary",
     ProjectFiles(ProjectFiles) = "project_files",
     Symbols(Symbols) = "symbols",
     CodeMap(CodeMap) = "code_map",

@@ -3,16 +3,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use moe_proto::CodeAt;
+use moe_core::merge::{Keep, three};
+use moe_proto::{CodeAt, Command};
 use rune::{TextEdit, Tx, WakeKey};
 use rune_kit::FoldRange;
 use rune_kit::diff::{DiffMode, DiffState, FileDiff, LineRef, Side};
 
 use moe_kit::PEOPLE;
 
-use crate::app::State;
+use crate::app::{State, Surface};
 use crate::files::{self, Line, Shelf};
-use crate::model::{CODE_AFTER, EDIT_AFTER, Event, Read};
+use crate::model::{CODE_AFTER, EDIT_AFTER, Event, KEEP_AFTER, Read};
 use crate::sheets::Place;
 
 /// Where the text of the file scrolls, and the line of it the caret is in.
@@ -22,6 +23,17 @@ pub(crate) const AT: &str = "code-at";
 pub(crate) const FIND: &str = "code-find-words";
 const AGAIN: WakeKey = WakeKey::new(6);
 const NEXT: WakeKey = WakeKey::new(7);
+const KEEP: WakeKey = WakeKey::new(8);
+
+/// What the person wrote in a file and did not save: the text it had when they began, and theirs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsaved {
+    pub base: String,
+    pub text: String,
+}
+
+/// By the project, the copy of it and the path.
+pub type AllUnsaved = BTreeMap<(String, Option<String>, String), Unsaved>;
 
 /// Whose work the page goes with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -48,6 +60,16 @@ pub struct Code {
     /// A conversation of the project is beside the file.
     pub talk: bool,
     pub text: TextEdit,
+    /// What the file has, as far as it is known here. With anything else in `text`, the person wrote it.
+    pub base: String,
+    /// What the file has now, when somebody else changed the lines the person was changing.
+    pub clash: Option<String>,
+    /// A save was refused because the file had changed: it is asked for again once the two are put together.
+    pub(crate) again: bool,
+    /// A document is shown as its text, to write in it.
+    pub raw: bool,
+    /// The tab that is asked about before it closes.
+    pub shutting: Option<String>,
     /// The file is shown as what changed of it, while that is known: beside what it was where the page is `wide`.
     pub compare: bool,
     pub wide: std::cell::Cell<bool>,
@@ -56,6 +78,8 @@ pub struct Code {
     was: Option<String>,
     /// The blocks of the file, by their lines from 0, and which ones are closed.
     pub folds: Vec<FoldRange>,
+    /// The first lines of the closed ones.
+    closed: BTreeSet<(String, usize)>,
     /// The words that are looked for in the file, while that is open.
     pub find: Option<Find>,
     /// What `text` is of.
@@ -69,6 +93,8 @@ pub struct Code {
     /// How many times each one wrote in this copy, and when it is read again for that.
     wrote: BTreeMap<String, u32>,
     again_at: Option<f64>,
+    /// When something that is not saved changed last, until it is kept.
+    typed_at: Option<f64>,
 }
 
 /// The search in the file on the screen.
@@ -95,11 +121,13 @@ fn places(text: &str, words: &str) -> Vec<usize> {
     all
 }
 
-/// The file on the screen is one whose text can be searched: a document is read as its words.
+/// The file on the screen is one whose text is there, to write and to search in: a document is read as its words, and one that somebody else
+/// changed at the same lines is decided first.
 pub(crate) fn has_text(s: &State) -> bool {
     let path = s.files.path.as_deref();
     s.files.shelf == Some(Shelf::Source)
-        && path.is_some_and(|p| s.code.has(p) && !p.ends_with(".md"))
+        && s.code.clash.is_none()
+        && path.is_some_and(|p| s.code.has(p) && (s.code.raw || !p.ends_with(".md")))
 }
 
 /// The file on the screen changed, and what it was is here.
@@ -195,8 +223,14 @@ impl Code {
 /// The page was opened: what was open in this project the last time is still there.
 pub(crate) fn enter(s: &mut State, now: f64, project: &str) {
     if s.code.of.as_deref() != Some(project) {
+        // What was not saved is still open.
+        let mine = s.unsaved.keys();
+        let mine = mine.filter(|(of, copy, _)| of == project && copy.is_none());
         s.code = Code {
             of: Some(project.into()),
+            tabs: mine.map(|(_, _, path)| path.clone()).collect(),
+            // What was typed just before is still to be kept.
+            typed_at: s.code.typed_at,
             ..Code::default()
         };
     }
@@ -215,6 +249,7 @@ pub(crate) fn opened(s: &mut State, path: &str) {
         .map(|(at, _)| path[..at].to_string());
     s.code.folders.extend(parents);
     (s.code.picks, s.code.follows) = (false, Follows::Nobody);
+    s.code.raw &= s.code.has(path);
     s.code.passing.take_if(|p| p == path);
 }
 
@@ -334,6 +369,31 @@ fn keep_up(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     all.fold(false, |is, read| is | s.send(now, Event::Again(read)))
 }
 
+/// Closes a tab, or asks first when something in it was not saved.
+pub(crate) fn leave(s: &mut State, now: f64, path: &str) {
+    if is_unsaved(s, path) {
+        (s.code.shutting, s.surface) = (Some(path.into()), Some(Surface::CodeShut));
+    } else {
+        shut(s, now, path);
+    }
+}
+
+/// The person said yes: what they wrote there is gone.
+pub(crate) fn drop_it(s: &mut State, now: f64) {
+    s.surface = None;
+    let Some(path) = s.code.shutting.take() else {
+        return;
+    };
+    if let Some(key) = key(s, &path) {
+        s.unsaved.remove(&key);
+        s.code.typed_at = Some(now);
+    }
+    if s.code.has(&path) {
+        s.code.shown = None;
+    }
+    shut(s, now, &path);
+}
+
 /// Closes a tab. The one beside it comes when it was on the screen.
 pub(crate) fn shut(s: &mut State, now: f64, path: &str) {
     let Some(at) = s.code.tabs.iter().position(|t| t == path) else {
@@ -441,26 +501,27 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return changed;
     };
     let other = s.code.shown.as_ref() != Some(place);
-    let new = other || s.code.text.text != file.text;
+    // While both changed the same lines, what is there is known and waits for the person.
+    let known = s.code.clash.as_ref().unwrap_or(&s.code.base);
+    let new = other || *known != file.text;
     if new {
-        // The same file, as an agent left it: the caret stays where it was.
-        let at = if other { 0 } else { s.code.text.focus };
-        // What is closed stays so in the same file, wherever its first line is now.
-        let shut = if other {
-            BTreeSet::new()
-        } else {
-            closed(&s.code.text.text, &s.code.folds)
-        };
-        s.code.folds = blocks(&file.text);
-        shut_again(&file.text, &mut s.code.folds, &shut);
-        s.code.text = TextEdit::new(file.text.clone());
-        s.code.text.set_caret(file.text.floor_char_boundary(at));
-        s.code.shown = Some(place.clone());
-        if let Some(find) = s.code.find.as_mut().filter(|_| other) {
-            find.at = 0;
+        let (place, now_there) = (place.clone(), file.text.clone());
+        take(s, place, now_there, other);
+        s.code.typed_at.get_or_insert(now);
+        if std::mem::take(&mut s.code.again) && !other && can_save(s) {
+            save(s, now);
         }
     }
-    if s.code.compare && (new || s.code.was != file.was) {
+    let Some((place, file)) = &s.model.sheets.file else {
+        return changed;
+    };
+    let Some(file) = file.shown() else {
+        return changed;
+    };
+    if let Some(theirs) = s.code.clash.as_ref().filter(|_| new) {
+        let both = FileDiff::from_texts(place.1.clone(), &s.code.text.text, theirs);
+        (s.code.diff, s.code.was) = (DiffState::new(vec![both]), None);
+    } else if s.code.clash.is_none() && s.code.compare && (new || s.code.was != file.was) {
         s.code.was.clone_from(&file.was);
         let all = file.was.as_ref();
         let all = all.map(|was| FileDiff::from_texts(place.1.clone(), was, &file.text));
@@ -495,6 +556,214 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return true;
     }
     new || changed
+}
+
+fn key(s: &State, path: &str) -> Option<(String, Option<String>, String)> {
+    Some((s.code.of.clone()?, s.code.copy.clone(), path.into()))
+}
+
+/// The person wrote in this file, and it is not on the disk.
+pub(crate) fn is_unsaved(s: &State, path: &str) -> bool {
+    key(s, path).is_some_and(|k| s.unsaved.contains_key(&k))
+}
+
+/// The file on the screen has something to save, and nothing to decide first.
+pub(crate) fn can_save(s: &State) -> bool {
+    let path = s.files.path.as_deref();
+    has_text(s) && path.is_some_and(|p| is_unsaved(s, p))
+}
+
+/// What the file has is `there` now. With nothing of the person's in it, that is what is shown; else the two are put together, and where both
+/// changed the same lines the person says whose stay.
+fn take(s: &mut State, place: Place, there: String, other: bool) {
+    let (copy, path) = place.clone();
+    let mine = s.code.of.clone().map(|of| (of, copy, path));
+    let mine = mine.and_then(|k| s.unsaved.get(&k).cloned());
+    let (text, base, clash) = match mine {
+        None => (there.clone(), there, None),
+        Some(m) => match three(&m.base, &m.text, &there, Keep::Mine) {
+            (text, 0) => (text, there, None),
+            _ => (m.text, m.base, Some(there)),
+        },
+    };
+    (s.code.base, s.code.clash) = (base, clash);
+    if other {
+        s.code.closed.clear();
+    }
+    put(s, text, other);
+    s.code.shown = Some(place);
+    if let Some(find) = s.code.find.as_mut().filter(|_| other) {
+        find.at = 0;
+    }
+    note(s);
+    refind(s);
+}
+
+/// Another text in the editor. In the same file the caret stays by the words it was at. What was done before is not undone past this: that
+/// would take away what somebody else wrote.
+fn put(s: &mut State, text: String, other: bool) {
+    if s.code.text.text != text || other {
+        let at = if other {
+            0
+        } else {
+            moved(&s.code.text.text, &text, s.code.text.focus)
+        };
+        let at = text.floor_char_boundary(at);
+        s.code.text = TextEdit::new(text);
+        s.code.text.set_caret(at);
+    }
+    refold(s);
+}
+
+/// Where a place of a text is in another one that has the same words before it, or after it.
+fn moved(was: &str, is: &str, at: usize) -> usize {
+    let same = was.bytes().zip(is.bytes()).take_while(|(a, b)| a == b);
+    if at <= same.count() {
+        return at;
+    }
+    let after = was.len() - at;
+    let same = was.bytes().rev().zip(is.bytes().rev());
+    if after <= same.take_while(|(a, b)| a == b).count() {
+        is.len() - after
+    } else {
+        at.min(is.len())
+    }
+}
+
+fn refold(s: &mut State) {
+    s.code.folds = blocks(&s.code.text.text);
+    shut_again(&s.code.text.text, &mut s.code.folds, &s.code.closed);
+}
+
+/// Closes the block of this line, or opens it.
+pub(crate) fn fold(s: &mut State, line: usize) {
+    rune_kit::code_editor::toggle_fold(&mut s.code.folds, line);
+    s.code.closed = closed(&s.code.text.text, &s.code.folds);
+}
+
+/// Takes note of what is not saved in the file on the screen.
+fn note(s: &mut State) {
+    let (Some(of), Some((copy, path))) = (s.code.of.clone(), s.code.shown.clone()) else {
+        return;
+    };
+    let key = (of, copy, path);
+    if s.code.text.text == s.code.base {
+        s.unsaved.remove(&key);
+    } else {
+        let (base, text) = (s.code.base.clone(), s.code.text.text.clone());
+        s.unsaved.insert(key, Unsaved { base, text });
+    }
+}
+
+/// The person wrote: the page stays where they are.
+pub(crate) fn typed(s: &mut State, tx: &mut Tx) {
+    s.code.follows = Follows::Nobody;
+    s.code.passing = None;
+    refold(s);
+    refind(s);
+    note(s);
+    s.code.typed_at = Some(tx.clock());
+    tx.scroll_into_view_in(SCROLL, AT);
+}
+
+/// `text` with the ends of lines of Windows, when `base` has only those.
+fn with_ends(base: &str, text: &str) -> String {
+    let windows = base.contains("\r\n") && !base.replace("\r\n", "").contains('\n');
+    if windows {
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        text.into()
+    }
+}
+
+pub(crate) fn save(s: &mut State, now: f64) {
+    let (true, Some(path)) = (can_save(s), s.files.path.clone()) else {
+        return;
+    };
+    let Some((project, copy, path)) = key(s, &path) else {
+        return;
+    };
+    // What was typed ends its lines as the file does.
+    let text = with_ends(&s.code.base, &s.code.text.text);
+    if text != s.code.text.text {
+        put(s, text.clone(), false);
+        note(s);
+    }
+    let opened = s.code.base.clone();
+    let save = Command::SaveSourceFile {
+        project,
+        copy,
+        path,
+        opened,
+        text,
+    };
+    s.send(now, Event::Write(save));
+}
+
+/// This is what the file has now: what was written after it was sent is all that is left to save.
+pub(crate) fn saved(s: &mut State, now: f64, done: Command) {
+    let Command::SaveSourceFile {
+        project,
+        copy,
+        path,
+        text,
+        ..
+    } = done
+    else {
+        return;
+    };
+    let key = (project, copy, path);
+    let shown = s.code.shown.as_ref();
+    let here = shown.is_some_and(|(copy, path)| (copy, path) == (&key.1, &key.2));
+    if here && s.code.of.as_ref() == Some(&key.0) {
+        s.code.base.clone_from(&text);
+    }
+    if let Some(left) = s.unsaved.remove(&key).filter(|m| m.text != text) {
+        s.unsaved.insert(key, Unsaved { base: text, ..left });
+    }
+    s.code.typed_at.get_or_insert(now);
+}
+
+/// Whose lines stay where both changed them. It is saved by the person, as anything else.
+pub(crate) fn settle(s: &mut State, now: f64, keep: Keep) {
+    let Some(there) = s.code.clash.take() else {
+        return;
+    };
+    let (text, _) = three(&s.code.base, &s.code.text.text, &there, keep);
+    s.code.base = there;
+    put(s, text, false);
+    note(s);
+    refind(s);
+    s.code.typed_at = Some(now);
+}
+
+/// What is not saved goes to who keeps it for the next run, a while after the last key.
+pub(crate) fn keep(s: &mut State, now: f64, tx: &mut Tx) {
+    let Some(at) = s.code.typed_at.map(|at| at + KEEP_AFTER) else {
+        return;
+    };
+    if now < at {
+        tx.wake_at_key(KEEP, at);
+        return;
+    }
+    s.code.typed_at = None;
+    let one = |((of, copy, path), u): (&(String, Option<String>, String), &Unsaved)| serde_json::json!({"of": of, "copy": copy, "path": path, "base": u.base, "text": u.text});
+    let all: Vec<_> = s.unsaved.iter().map(one).collect();
+    s.unsaved_kept = Some(serde_json::Value::from(all).to_string().into());
+}
+
+/// Puts back what [`keep`] kept. What it cannot read is left out.
+pub fn read_unsaved(s: &mut State, kept: &str) {
+    let all: Vec<serde_json::Value> = serde_json::from_str(kept).unwrap_or_default();
+    let one = |v: &serde_json::Value| {
+        let said = |key: &str| v[key].as_str().map(String::from);
+        let (base, text) = (said("base")?, said("text")?);
+        Some((
+            (said("of")?, said("copy"), said("path")?),
+            Unsaved { base, text },
+        ))
+    };
+    s.unsaved = all.iter().filter_map(one).collect();
 }
 
 /// The blocks of a text: a line, and all after it that is further in. It goes by the spaces before the words, so it is the same for every
@@ -596,6 +865,25 @@ pub(crate) fn caret(edit: &TextEdit) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_keeps_the_ends_of_its_lines() {
+        let file = "um\r\ndois\r\n";
+        assert_eq!(
+            with_ends(file, "um\r\nmeio\ndois\r\n"),
+            "um\r\nmeio\r\ndois\r\n"
+        );
+        assert_eq!(with_ends("um\n", "um\ndois\n"), "um\ndois\n");
+        // One that has both stays as it is written.
+        assert_eq!(with_ends("um\r\ndois\n", "tres\n"), "tres\n");
+    }
+
+    #[test]
+    fn the_caret_stays_by_its_words_when_the_text_changes_around_it() {
+        assert_eq!(moved("ab\ncd\n", "ab\nnew\ncd\n", 6), 10);
+        assert_eq!(moved("ab\ncd\n", "ab\ncd\nnew\n", 2), 2);
+        assert_eq!(moved("abcdef", "x", 3), 1);
+    }
 
     #[test]
     fn a_folder_that_is_open_has_its_own_under_it() {

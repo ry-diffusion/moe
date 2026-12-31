@@ -327,6 +327,27 @@ pub fn hour_now(at: u64) -> Option<String> {
     Some(format!("{:02}:{:02}", t.hour(), t.minute()))
 }
 
+/// The day something happened on, for what is told day by day: "Hoje · quarta, 31 dez", or "sexta, 5 dez 2025" of another year.
+fn day_at(i: &I18n, at: i64, now: &ZonedDateTime) -> Option<String> {
+    let day = Timestamp::from_second(at).ok()?.to_zoned_datetime(now.time_zone().clone()).date();
+    let (weeks, months) = (i.t("weekdays"), i.t("months-short"));
+    let nth = |words: &str, n: i8| words.split_whitespace().nth(usize::try_from(n - 1).unwrap_or_default()).unwrap_or_default().to_string();
+    let week = nth(&weeks, day.weekday().to_monday_one_offset());
+    let year = if day.year() == now.year() { String::new() } else { format!(" {}", day.year()) };
+    let said = format!("{week}, {} {}{year}", day.day(), nth(&months, day.month()));
+    let near = match now.date() {
+        today if today == day => Some("day-today"),
+        today if today.yesterday().ok() == Some(day) => Some("day-yesterday"),
+        _ => None,
+    };
+    Some(near.map_or_else(|| said.clone(), |id| format!("{} · {said}", i.t(id))))
+}
+
+/// [`day_at`] on this computer's clock.
+pub fn day_now(i: &I18n, at: i64) -> Option<String> {
+    day_at(i, at, &ZonedDateTime::now())
+}
+
 /// [`sent_at`] on this computer's clock. `None` for a message that has no time.
 pub fn sent_now(i: &I18n, at: u64) -> Option<String> {
     (at > 0).then(|| sent_at(i, at, &ZonedDateTime::now()))
@@ -348,6 +369,19 @@ mod usage_tests {
         assert_eq!((context_part(&i, "MCP tools (deferred)"), context_part(&i, "Novo")), ("Ferramentas MCP (carregamento adiado)".into(), "Novo".into()));
         assert_eq!((limit_resets(&i, Some(3_600), 0), limit_resets(&i, Some(1), 2)), (Some("renova em 1h".into()), None));
         assert_eq!(session_stats(&i, Some(&(1.5, "EUR".into())), 0, 1, 0), "1.50 EUR · 1 turno");
+    }
+
+    #[test]
+    fn a_day_is_called_by_its_name_and_the_near_ones_by_theirs() {
+        let i = I18n::new(Lang::PtBr);
+        // 2026-12-31 22:00 UTC.
+        let at = 1_798_754_400;
+        let now = Timestamp::from_second(at).unwrap().to_zoned_datetime(jiff::tz::TimeZone::UTC);
+        let day = 86_400;
+        assert_eq!(day_at(&i, at, &now).unwrap(), "Hoje · quinta, 31 dez");
+        assert_eq!(day_at(&i, at - day, &now).unwrap(), "Ontem · quarta, 30 dez");
+        assert_eq!(day_at(&i, at - 2 * day, &now).unwrap(), "terça, 29 dez");
+        assert_eq!(day_at(&i, at - 366 * day, &now).unwrap(), "terça, 30 dez 2025");
     }
 
     #[test]

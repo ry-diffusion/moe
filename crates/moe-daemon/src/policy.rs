@@ -66,6 +66,7 @@ pub fn need(c: &Command) -> Need {
         | Command::GetProjectRules { .. }
         | Command::ListAdrs { .. }
         | Command::GetAdr { .. }
+        | Command::GetDiary { .. }
         // Card MOE-1263: what git ignores is neither listed nor read.
         | Command::ListProjectFiles { .. }
         | Command::GetProjectFile { .. }
@@ -163,6 +164,8 @@ pub fn need(c: &Command) -> Need {
         | Command::ActOnQueued { .. }
         | Command::SetSessionModel { .. }
         | Command::SetPermMode { .. }
+        // Card MOE-1509: who may tell an agent to change a file may change it.
+        | Command::SaveSourceFile { .. }
         | Command::SetContract { .. }
         | Command::ClearSession { .. }
         | Command::SendSuggestion { .. }
@@ -340,9 +343,11 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::SetProjectRules { project, .. }
         | Command::ListAdrs { project }
         | Command::GetAdr { project, .. }
+        | Command::GetDiary { project }
         | Command::ListProjectFiles { project, .. }
         | Command::GetProjectFile { project, .. }
         | Command::GetSourceFile { project, .. }
+        | Command::SaveSourceFile { project, .. }
         | Command::FindSymbols { project, .. }
         | Command::GetCodeMap { project, .. }
         | Command::GetSymbol { project, .. }
@@ -443,6 +448,7 @@ mod tests {
             (Command::GetProjectRules { project: project() }, "project:/work/demo"),
             (Command::ListAdrs { project: project() }, "project:/work/demo"),
             (Command::GetAdr { project: project(), number: 7 }, "project:/work/demo"),
+            (Command::GetDiary { project: project() }, "project:/work/demo"),
             (Command::ListProjectFiles { project: project(), copy: None }, "project:/work/demo"),
             (Command::GetSourceFile { project: project(), copy: Some("card-7".into()), path: "src/a.rs".into() }, "project:/work/demo"),
             (Command::GetProjectFile { project: project(), path: "docs/plan.md".into() }, "project:/work/demo"),
@@ -467,6 +473,7 @@ mod tests {
             (Command::QueueCard { card: 7, position: None }, "card:7"),
             (Command::StopCard { card: 7, reason: Some("SECRET".into()) }, "card:7"),
             (Command::SetCodeMap { project: project(), on: true }, "project:/work/demo"),
+            (Command::SaveSourceFile { project: project(), copy: None, path: "src/a.rs".into(), opened: "a".into(), text: "b".into() }, "project:/work/demo"),
         ];
         let host = [
             (Command::SetStartQueue { project: project(), on: true }, "project:/work/demo"),

@@ -83,6 +83,8 @@ Since v316: a file as what changed of it, beside what it was where there is room
 
 Since v318: the blocks of a file close and open beside their numbers, by how far in the lines are, and stay closed when an agent writes in the file; and an agent in a copy of its own is seen in the project's file too, fainter and with "in another copy". It is at the number the line has in that copy, so it may be some lines away.
 
+Since v320: the person writes. ⌘S saves, a dot in the tab says what is not saved, and closing such a tab asks first. Nothing goes to the disk before that. A save says what the file had when the person began: with anything else in it now the Host refuses, the page reads the file again, puts the two together line by line and saves that. Where both changed the same lines the page shows it and nothing is saved until the person says mine, the file's or both. An agent that is in the file the person saved is told of it. What is not saved is kept for the next run on the Mac; on the web it is there until the page is loaded again. A document is written as its text, with the pencil over it. What was done before somebody else's lines came in is not undone past that.
+
 Not yet: who is kept for what they know.
 
 ## How anybody checks it

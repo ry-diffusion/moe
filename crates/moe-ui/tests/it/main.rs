@@ -6,6 +6,7 @@ mod beside;
 mod board;
 mod boundary;
 mod code;
+mod diary;
 mod composer;
 mod create;
 mod glass;

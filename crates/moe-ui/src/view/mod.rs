@@ -33,6 +33,7 @@ pub(crate) mod composer;
 mod contract;
 mod conversation;
 mod create;
+mod diary;
 mod files;
 pub mod github;
 mod group;
@@ -233,6 +234,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     contract::over(s, &k, &mut layer, cx.window_size());
+    code::over(s, &k, &mut layer, cx.window_size());
     panel::over(s, &k, &mut layer, cx.window_size());
     settings::sheet(s, &k, &mut layer, cx.window_size());
     settings::question(s, &k, &mut layer, cx.window_size());
@@ -672,6 +674,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::CodeMap(..)
         | Read::Symbol(..)
         | Read::Rules(_)
+        | Read::Diary(_)
         | Read::Machines
         | Read::Engines
         | Read::Frames(_)

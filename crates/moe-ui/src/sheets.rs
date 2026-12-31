@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use moe_proto::{
-    BoardSettings, CodeMap, Command, CouncilDecisionView, CouncilDecisions, CouncilPick, Engine,
-    Engines, MachineWorkers, MachineWorkersList, MapState, MigrateScope, ProjectFiles,
+    BoardSettings, CodeMap, Command, CouncilDecisionView, CouncilDecisions, CouncilPick, Diary,
+    Engine, Engines, MachineWorkers, MachineWorkersList, MapState, MigrateScope, ProjectFiles,
     ProjectRules, Reply, SettingsValues, SourceFile, SymbolKind, SymbolUses, TeamPick, WatcherView,
     Watchers, Worktrees,
 };
@@ -39,6 +39,7 @@ pub struct Sheets {
     pub watchers: Fetch<Vec<WatcherView>>,
     pub council: Fetch<Vec<CouncilDecisionView>>,
     pub rules: Fetch<String>,
+    pub diary: Fetch<Diary>,
     pub files: Fetch<ProjectFiles>,
     /// The copy they are of.
     copy: Option<String>,
@@ -85,6 +86,10 @@ impl Sheets {
             Read::Rules(p) => {
                 self.about(p);
                 self.rules.begin(attempt, now, quiet);
+            }
+            Read::Diary(p) => {
+                self.about(p);
+                self.diary.begin(attempt, now, quiet);
             }
             Read::Trees(p) => {
                 self.about(p);
@@ -152,6 +157,10 @@ impl Sheets {
                 let text = answer.and_then(decode::<ProjectRules>).map(|r| r.text);
                 self.rules.load.finish(attempt, text)
             }
+            Read::Diary(_) => {
+                let all = answer.and_then(decode::<Diary>);
+                self.diary.load.finish(attempt, all)
+            }
             Read::Trees(_) => {
                 let all = answer.and_then(decode::<Worktrees>);
                 self.trees.load.finish(attempt, all)
@@ -176,6 +185,33 @@ impl Sheets {
             }
             _ => false,
         }
+    }
+
+    /// The file has what was sent, before it is read again: with the old text here, the page would go back to it for a moment.
+    pub(crate) fn saved(&mut self, save: &Command) {
+        let open = self.open_file(save).is_some();
+        let file = self.file.as_mut().filter(|_| open);
+        if let Command::SaveSourceFile { text, .. } = save
+            && let Some(file) = file.and_then(|f| f.1.load.shown_mut())
+        {
+            file.text.clone_from(text);
+        }
+    }
+
+    /// The file this save is of, to read it again while it is the open one: any other would take its place.
+    pub(crate) fn open_file(&self, save: &Command) -> Option<Read> {
+        let Command::SaveSourceFile {
+            project,
+            copy,
+            path,
+            ..
+        } = save
+        else {
+            return None;
+        };
+        let open = &self.file.as_ref()?.0;
+        let is = self.of.as_ref() == Some(project) && (&open.0, &open.1) == (copy, path);
+        is.then(|| Read::Source(project.clone(), copy.clone(), path.clone()))
     }
 
     pub(crate) fn tick(&mut self, now: f64) -> bool {
@@ -227,6 +263,7 @@ impl Sheets {
                 Read::Files(of.clone(), self.copy.clone()),
             ),
             (self.trees.load.is_offline(), Read::Trees(of.clone())),
+            (self.diary.load.is_offline(), Read::Diary(of.clone())),
             (self.machines.load.is_offline(), Read::Machines),
             (self.engines.load.is_offline(), Read::Engines),
             (self.watchers.load.is_offline(), Read::Watchers(of.clone())),
@@ -294,6 +331,11 @@ impl Sheets {
                 vec![Read::Machines]
             }
             Command::WatchPr { project, .. } => vec![Read::Watchers(project.clone())],
+            Command::SaveSourceFile { project, copy, .. } => {
+                let listed = self.of.as_ref() == Some(project) && self.copy == *copy;
+                let all = listed.then(|| Read::Files(project.clone(), copy.clone()));
+                all.into_iter().chain(self.open_file(cmd)).collect()
+            }
             Command::SetCodeMap { project, on } if self.of.as_ref() == Some(project) => {
                 // Of a map that is gone nothing is true any more.
                 if !on {

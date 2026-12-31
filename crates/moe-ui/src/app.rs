@@ -1,6 +1,7 @@
 //! The window: its state, the turn that moves messages between the Host and the [`model`](crate::model), and the Rune app around them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use moe_core::Img;
@@ -127,6 +128,8 @@ pub enum Surface {
     NameGroup,
     /// The files the agent of the open conversation may change.
     Contract,
+    /// The question before a file closes with what was not saved in it.
+    CodeShut,
     /// What the Host told the person lately.
     Notices,
     /// The slowest operations, under their warning.
@@ -338,6 +341,9 @@ pub struct State {
     pub pages: std::collections::BTreeMap<String, crate::kept::Page>,
     pub files: crate::files::Files,
     pub code: crate::code::Code,
+    /// What was written in files and not saved, and how it is kept for the next run.
+    pub unsaved: crate::code::AllUnsaved,
+    pub(crate) unsaved_kept: Option<Arc<str>>,
     /// The contract of the agent on the screen is open.
     pub contract_open: bool,
     /// What the last run left on the screen.
@@ -519,6 +525,8 @@ impl State {
             pages: Default::default(),
             files: Default::default(),
             code: Default::default(),
+            unsaved: Default::default(),
+            unsaved_kept: None,
             contract_open: false,
             back_to: None,
             reading: Reading::default(),
@@ -772,6 +780,11 @@ impl State {
                     crate::session::would_stop(self, now, command, what);
                     redraw = true;
                 }
+                Effect::Saved(file) => {
+                    crate::code::saved(self, now, file);
+                    redraw = true;
+                }
+                Effect::SaveAgain => self.code.again = true,
                 Effect::Reach(row) => self.reach = Some(row),
                 Effect::Keep(file, bytes) => acts::came(self, now, &file, bytes),
                 Effect::OpenHost => {
@@ -868,6 +881,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= crate::files::follow_map(s, now);
     changed |= s.send(now, Event::Tick);
     changed |= crate::code::follow(s, now, tx);
+    crate::code::keep(s, now, tx);
     if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
         tx.scroll_center_in(talk_key(key), format!("item-{row}"));
     }
@@ -1445,6 +1459,34 @@ pub fn app(state: State) -> App<State> {
                     });
                 });
             }),
+            ("source-edit", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    let was = "itens.iter().map(|i| i.preco).sum()";
+                    unsaved(s, was, "itens.iter().map(Item::preco).sum()");
+                    crate::files::open(s, now, crate::files::Shelf::Source);
+                    crate::files::read(s, now, "src/loja.rs".into());
+                });
+            }),
+            ("source-clash", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    let was = "itens.iter().map(|i| i.valor).sum()";
+                    unsaved(s, was, "itens.iter().map(Item::preco).sum()");
+                    crate::files::open(s, now, crate::files::Shelf::Source);
+                    crate::files::read(s, now, "src/loja.rs".into());
+                });
+            }),
+            ("source-shut", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    let was = "itens.iter().map(|i| i.preco).sum()";
+                    unsaved(s, was, "itens.iter().map(Item::preco).sum()");
+                    crate::files::open(s, now, crate::files::Shelf::Source);
+                    crate::files::read(s, now, "src/loja.rs".into());
+                    crate::code::leave(s, now, "src/loja.rs");
+                });
+            }),
             ("source-symbols", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
@@ -1537,6 +1579,12 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
                     crate::files::open(s, now, crate::files::Shelf::Servers);
+                });
+            }),
+            ("docs-diary", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Logbook);
                 });
             }),
             ("docs-empty", |s| {
@@ -2252,6 +2300,16 @@ pub fn app(state: State) -> App<State> {
 
 /// Another number of frames a second in the place of [`AMBIENT_RATE`], to measure with; `0` draws everything at the screen's rate again.
 const RATE_OVERRIDE: &str = "MOE_AMBIENT_FPS";
+
+/// A shop with a line of it written again and not saved, by somebody who opened it when that line was `was`.
+fn unsaved(s: &mut State, was: &str, is: &str) {
+    let all = |line: &str| {
+        format!("/// A loja.\npub fn total(itens: &[Item]) -> u64 {{\n    {line}\n}}\n")
+    };
+    let of = ("/exemplo/proj-a".into(), None, "src/loja.rs".into());
+    let (base, text) = (all(was), all(is));
+    s.unsaved.insert(of, crate::code::Unsaved { base, text });
+}
 
 /// Caps what moves with nobody touching it. What the person moves stays at the screen's rate, and a covered or minimized window draws
 /// nothing at all: Rune does both by itself.

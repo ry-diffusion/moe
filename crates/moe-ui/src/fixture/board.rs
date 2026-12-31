@@ -1,14 +1,16 @@
 //! The made-up board: a card in each lane, and each sign a card can have.
 
+use std::collections::BTreeMap;
+
 use moe_core::consequences::{Affected, Axis, Report};
 use moe_core::machines::{ProjectLoad, Usage};
 use moe_proto::{
     Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, CodeMap, Command,
-    CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
-    FileMark, FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, MapState, ModelOpt,
-    PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, SavedStep, SavedSteps,
-    SavedView, SavedViews, SourceFile, StartState, SymbolAt, Symbols, WatcherView, Watchers,
-    Worktree, Worktrees,
+    CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Diary, DiaryEntry, Engine,
+    Engines, ErrorCode, FileMark, FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList,
+    MapState, ModelOpt, PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply,
+    SavedStep, SavedSteps, SavedView, SavedViews, SourceFile, StartState, SymbolAt, Symbols,
+    WatcherView, Watchers, Worktree, Worktrees,
 };
 
 use super::{PROJECTS, Scenario, ago, cards, code_map};
@@ -266,6 +268,8 @@ pub(super) struct Sheets {
     map_rev: u64,
     /// What an agent wrote at the end of every file since.
     pub(super) wrote: String,
+    /// The files the person saved, by the copy and the path.
+    saved: BTreeMap<(Option<String>, String), String>,
 }
 
 /// A command that reads something of a sheet.
@@ -286,6 +290,7 @@ pub(super) fn is_of_sheets(cmd: &Command) -> bool {
             | Command::ListSavedViews { .. }
             | Command::GetSavedView { .. }
             | Command::GetProjectRules { .. }
+            | Command::GetDiary { .. }
             | Command::ListEngines
     )
 }
@@ -310,6 +315,7 @@ pub(super) fn is_setting(cmd: &Command) -> bool {
             | Command::RemoveSavedView { .. }
             | Command::CouncilOverturn { .. }
             | Command::SetCodeMap { .. }
+            | Command::SaveSourceFile { .. }
     )
 }
 
@@ -365,6 +371,7 @@ impl Sheets {
             maps: code_map::maps(),
             map_rev: 0,
             wrote: String::new(),
+            saved: BTreeMap::new(),
         };
         if !empty {
             return sheets;
@@ -382,6 +389,7 @@ impl Sheets {
             maps: sheets.maps,
             map_rev: sheets.map_rev,
             wrote: sheets.wrote,
+            saved: sheets.saved,
         }
     }
 
@@ -482,7 +490,10 @@ impl Sheets {
             }
             Command::GetSymbol { id, .. } => code_map::symbol(id, self.map_rev > 0)?,
             Command::GetSourceFile { path, copy, .. } => {
-                let text = if path.starts_with("docs/state-machines/") {
+                let saved = self.saved.get(&(copy.clone(), path.clone()));
+                let text = if let Some(saved) = saved {
+                    saved
+                } else if path.starts_with("docs/state-machines/") {
                     "# Um pedido\n\nUm pedido está em um estado por vez.\n\n| Estado | Evento | Vai para | O que mais acontece |\n|---|---|---|---|\n| aberto | o pagamento entra | pago | a loja é avisada |\n| aberto | passam 3 dias | cancelado | o estoque volta |\n| pago | a loja separa | enviado | o cliente recebe o código |\n| pago, enviado | o cliente desiste | devolvido | |\n| enviado | chega na casa | entregue | |\n| entregue | há defeito | devolvido | |\n| qualquer | alguém comenta | qualquer | |\n\n## O que não encaixa\n\n- Um pagamento repetido é devolvido.\n"
                 } else if path.ends_with(".md") {
                     "# Os preços vêm do servidor\n\nDuas telas mostravam totais diferentes.\n\n## Decisão\n\nO servidor soma, e as telas só mostram.\n"
@@ -505,6 +516,7 @@ impl Sheets {
                 let text = format!("{text}{}", self.wrote);
                 SourceFile { text, changed, was }.into()
             }
+            Command::GetDiary { .. } => diary(),
             Command::GetProjectRules { .. } => ProjectRules {
                 text: self.rules.clone(),
             }
@@ -542,6 +554,32 @@ impl Sheets {
         let gone = || super::refusal(cmd);
         crate::sheets::apply(cmd, PROJECTS[0], &mut self.settings);
         match cmd {
+            Command::SaveSourceFile {
+                project,
+                copy,
+                path,
+                opened,
+                text,
+            } => {
+                let read = Command::GetSourceFile {
+                    project: project.clone(),
+                    copy: copy.clone(),
+                    path: path.clone(),
+                };
+                let there = self.answer(&read)?.into_response::<SourceFile>();
+                if there.is_ok_and(|f| f.text != *opened) {
+                    let why = "the file changed";
+                    return Err(ProtoError::because(
+                        ErrorCode::Conflict,
+                        Reason::FileChanged,
+                        why,
+                    ));
+                }
+                // What the agent wrote is in it already.
+                self.wrote.clear();
+                self.saved
+                    .insert((copy.clone(), path.clone()), text.clone());
+            }
             Command::SetMachineWorkerLimit { machine, limit } => {
                 let mut all = self.machines.iter_mut();
                 all.find(|m| m.machine == *machine).ok_or_else(gone)?.limit = *limit;
@@ -617,6 +655,54 @@ impl Sheets {
             m.projects.get_or_insert_default().push(p);
         }
     }
+}
+
+/// Two days of a shop.
+fn diary() -> Reply {
+    const DAY: i64 = 24 * 60;
+    let of_card = |minutes, card, kind: &str, text: &str| DiaryEntry {
+        at: ago(minutes),
+        day_only: false,
+        kind: kind.into(),
+        text: text.into(),
+        card: Some(card),
+        path: None,
+    };
+    let file = |minutes, kind: &str, text: &str, path: &str| DiaryEntry {
+        card: None,
+        path: Some(path.into()),
+        day_only: true,
+        ..of_card(minutes, 0, kind, text)
+    };
+    let entries = vec![
+        of_card(12, 12, "waits", "Falta escolher a cor do botão."),
+        of_card(
+            50,
+            13,
+            "done",
+            "No ar desde as dez. Os testes passaram nos dois sistemas.",
+        ),
+        of_card(95, 12, "started", ""),
+        of_card(DAY, 13, "started", ""),
+        file(
+            DAY + 5,
+            "decision",
+            "Os preços vêm do servidor",
+            "docs/adr/0002-precos.md",
+        ),
+        of_card(DAY + 30, 14, "paused", "Fica para depois da entrega."),
+        file(
+            DAY + 60,
+            "record",
+            "A noite em que a loja caiu",
+            "docs/logbook/2026-12-26-noite.md",
+        ),
+    ];
+    Diary {
+        entries,
+        more: false,
+    }
+    .into()
 }
 
 fn task(name: &str, waits: bool) -> MachineTask {

@@ -360,7 +360,7 @@ pub fn worktree_scripts(dir: &Path) -> Option<WorktreeScripts> {
 /// The project's cargo build-dir, when it is set apart from its target/ and one of the project's own crates was built in it
 /// (card #1087): with a shared `build.build-dir` the checkout's target/ has only the finished programs, and the shared folder
 /// may hold only other projects' units.
-fn shared_build_dir(project: &Path) -> Option<PathBuf> {
+pub(super) fn shared_build_dir(project: &Path) -> Option<PathBuf> {
     if !project.join("Cargo.toml").is_file() {
         return None;
     }

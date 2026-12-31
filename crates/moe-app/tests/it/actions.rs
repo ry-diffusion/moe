@@ -992,6 +992,21 @@ fn projects(p: &mut Person, moe: &Moe, project: &str) {
     let head = std::fs::read_to_string(Path::new(project).join(".git/HEAD")).unwrap();
     assert!(head.contains("outra"), "{head}");
 
+    let mine = Path::new(project).join("aviso.txt");
+    std::fs::write(&mine, "um\n").unwrap();
+    p.w.open_source(project, "aviso.txt");
+    p.until("the file", |w| w.code.text.text == "um\n");
+    p.w.write_source("um\ndois\n");
+    // Somebody else writes at the other end of it: both are saved.
+    std::fs::write(&mine, "zero\num\n").unwrap();
+    p.starts("code-save");
+    let saved = |_: &Bare| std::fs::read_to_string(&mine).is_ok_and(|t| t == "zero\num\ndois\n");
+    p.until("the file on the disk", saved);
+    p.until("nothing left to save", |w| w.unsaved.is_empty());
+    std::fs::remove_file(&mine).unwrap();
+    p.w.files = Default::default();
+    p.w.send(Event::Focus(None));
+
     p.starts("project-edit");
     p.w.name("Vitrine");
     p.w.code("VIT");

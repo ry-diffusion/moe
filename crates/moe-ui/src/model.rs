@@ -63,6 +63,8 @@ pub const MAP_AFTER: f64 = 1.0;
 pub const MAP_AGAIN_AFTER: f64 = 8.0;
 /// After an agent wrote in the code that is on the screen it is read again, and what it writes meanwhile comes with it.
 pub const CODE_AFTER: f64 = 0.8;
+/// What the person writes in a file is kept for the next run after they stop for this long.
+pub const KEEP_AFTER: f64 = 1.0;
 /// How long an edit stays on the screen, at the least, for who follows all the agents.
 pub const EDIT_AFTER: f64 = 2.0;
 /// A tab the agent opened, and the end of one that only follows a task, show after this long.
@@ -170,6 +172,8 @@ pub enum Read {
     Symbol(String, String),
     /// The rules of this project, as they are written.
     Rules(String),
+    /// What happened in this project.
+    Diary(String),
     /// The workers of each machine.
     Machines,
     /// The engines and their models.
@@ -317,6 +321,9 @@ impl Read {
                 id: id.clone(),
             },
             Read::Rules(project) => Command::GetProjectRules {
+                project: project.clone(),
+            },
+            Read::Diary(project) => Command::GetDiary {
                 project: project.clone(),
             },
             Read::Machines => Command::ListMachineWorkers,
@@ -894,6 +901,10 @@ pub enum Effect {
     Plugin(PluginEffect),
     /// This change would stop what is named here, one a line: the person says whether it does.
     Stops(Command, String),
+    /// The file that was sent is on the disk.
+    Saved(Command),
+    /// The open file changed before it was saved: it is on its way, and then it is saved again.
+    SaveAgain,
     /// What is on screen changed.
     Redraw,
 }
@@ -1394,6 +1405,7 @@ impl Model {
             | Read::CodeMap(..)
             | Read::Symbol(..)
             | Read::Rules(_)
+            | Read::Diary(_)
             | Read::Machines
             | Read::Engines => self.sheets.begin(&read, attempt, now),
             Read::SavedViews(_) => self.saved.all.begin(attempt, now, Patience::Quiet),
@@ -2205,6 +2217,7 @@ impl Model {
             | Read::Source(..)
             | Read::Symbol(..)
             | Read::Rules(_)
+            | Read::Diary(_)
             | Read::Machines
             | Read::Engines => self.sheets.finish(&read, attempt, answer),
             Read::CodeMap(..) => {
@@ -2506,6 +2519,14 @@ impl Model {
             {
                 self.boxes.kept = Some(*message);
             }
+            // What is in the file now is put together with what the person wrote. One that is not open any more is only told of.
+            if error.reason == Some(Reason::FileChanged)
+                && let Some(read) = self.sheets.open_file(&command)
+            {
+                let mut effects = Effects::one(Effect::SaveAgain);
+                effects.extend(self.ask(now, read));
+                return effects;
+            }
             if error.reason == Some(Reason::WorkInBackground) {
                 return Effects::one(Effect::Stops(command, error.message));
             }
@@ -2612,6 +2633,12 @@ impl Model {
                 Ok(draft) => self.fill(session_id, draft),
                 Err(error) => tracing::warn!(?error, "a message came back unreadable"),
             },
+            // The file says it: its dot is gone.
+            Command::SaveSourceFile { .. } => {
+                self.sheets.saved(&command);
+                effects.push(Effect::Saved(command));
+                return effects;
+            }
             Command::DeleteSessions { ref session_ids } => self.forget(session_ids),
             // Where it ended is only in the answer: it may wait in line, or for somebody to accept the consequences.
             Command::StartCard { .. } | Command::QueueCard { .. } => {
