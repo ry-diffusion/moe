@@ -1,7 +1,7 @@
 //! The MCP servers of a conversation, for the script: their tools are functions of it, so the agent sees one tool only.
 
 use std::collections::HashMap;
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufReader, Write as _};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Sender, channel};
@@ -35,7 +35,7 @@ impl Server {
         let waiting = Waiting::default();
         let answers = waiting.clone();
         let listen = move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for line in moe_acp::lines(BufReader::new(stdout)) {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
                 if let Some(tx) = v["id"].as_u64().and_then(|id| answers.lock().unwrap_or_else(PoisonError::into_inner).remove(&id)) {
                     let _ = tx.send(v);

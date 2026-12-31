@@ -319,8 +319,7 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
     {
         let state = state.clone();
         std::thread::Builder::new().name("moe-hold-stdout".into()).spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
+            for line in crate::lines(BufReader::new(stdout)) {
                 let (seq, target) = {
                     let mut st = state.lock().unwrap();
                     if st.exit.is_some() {

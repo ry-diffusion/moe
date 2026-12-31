@@ -368,7 +368,7 @@ impl Host {
     /// connection that was superseded meanwhile (stopped, migrated) changes nothing and parks nothing. The shell only listens to
     /// the event stream of the attach that won, and flushes what queued while it was in flight.
     pub fn reattach(&mut self, sid: u64) {
-        let Some(ReattachPlan { sock, from, generation, connection }) = self.begin_reattach(sid) else { return };
+        let Some(ReattachPlan { sock, from, generation, connection }) = self.begin_reattach(sid) else { return self.say_cut(sid) };
         let Some(me) = self.mailbox.clone() else {
             self.reattach_superseded(sid, generation);
             return;
@@ -379,6 +379,20 @@ impl Host {
                 me.post_named("reattach_landed", move |h| h.reattach_landed(sid, generation, attached));
             })
             .detach();
+    }
+
+    /// The agent of a message nobody answered is gone, with the computer or by a fall: said once, where the answer would be (MOE-1555).
+    fn say_cut(&mut self, sid: u64) {
+        let text = self.i18n.t("turn-cut");
+        let Some(s) = self.session_mut(sid) else { return };
+        let busy = s.client.is_some() || s.reattaching || s.connecting || s.running;
+        if busy || !s.transcript_loaded || s.acp_id.is_none() || !s.t.awaiting_turn_end() {
+            return;
+        }
+        tracing::warn!(sid, "a turn was cut: its agent is gone");
+        s.t.items.push(Item::Error { text });
+        s.acp_id = None;
+        self.save(sid);
     }
 
     /// The attach answered. `None`: the connection was no longer current when the attach would have started.
@@ -688,6 +702,22 @@ mod tests {
         assert!(!h.sessions[0].reattaching);
         h.sessions[0].transcript_loaded = false;
         assert!(h.begin_reattach(1).is_none());
+    }
+
+    #[test]
+    fn a_turn_whose_agent_is_gone_is_said_once() {
+        let mut h = host();
+        h.sessions[0].transcript_loaded = true;
+        let said = |h: &Host| h.sessions[0].t.items.iter().filter(|i| matches!(i, Item::Error { .. })).count();
+        h.reattach(1);
+        h.sessions[0].t.push_user("oi".into(), vec![]);
+        h.reattach(1);
+        assert_eq!(said(&h), 0, "no agent ever had it");
+        h.sessions[0].acp_id = Some("acp".into());
+        h.reattach(1);
+        h.reattach(1);
+        assert_eq!(said(&h), 1);
+        assert!(!h.sessions[0].t.awaiting_turn_end());
     }
 
     /// ADR 0031/0033: the callbacks of a replaced connection change nothing.

@@ -169,6 +169,12 @@ pub fn is_plan_limit(text: &str) -> bool {
     !is_context_limit(text) && t.contains("hit your") && t.contains("limit") || t.contains("usage limit") || t.contains("limit reached")
 }
 
+/// The servers are busy or too many requests came at once: it passes by itself, and says nothing of the plan.
+pub fn is_passing(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    !is_plan_limit(text) && !t.contains("quota") && (t.contains("overloaded") || t.contains("529") || t.contains("429"))
+}
+
 /// The request did not fit the model's context window (card #566): not a plan limit, so no sleep, retry or migration.
 pub fn is_context_limit(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
@@ -580,6 +586,16 @@ mod tests {
     }
 
     /// Card #566: "Prompt is too long" is a context limit, never a plan limit, even when its token count holds "429".
+    #[test]
+    fn a_busy_server_passes_and_a_limit_does_not() {
+        for busy in ["API Error: 529 overloaded_error", "429 Too Many Requests"] {
+            assert!(is_passing(busy), "{busy}");
+        }
+        for limit in ["You've hit your 5-hour limit", "429 RESOURCE_EXHAUSTED: quota exceeded", "rate limit exceeded", "x"] {
+            assert!(!is_passing(limit), "{limit}");
+        }
+    }
+
     #[test]
     fn a_prompt_too_long_is_a_context_limit_not_a_plan_limit() {
         let e = "Prompt is too long · the request is ~1142937 tokens (limit 1000000) but this conversation is only ~629969 tokens";
