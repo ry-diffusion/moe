@@ -52,6 +52,7 @@ queue-images = { $n ->
 image-loading = Loading image…
 image-failed = Image unavailable
 queue-label = Queued
+queue-starting = Waiting for the agent to start
 queue-joining = Joins after this step
 queue-asleep = Goes at { $at }, when the limit is back
 queue-edit = Edit

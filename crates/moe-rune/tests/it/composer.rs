@@ -590,6 +590,20 @@ fn what_was_picked_for_one_conversation_does_not_go_to_another() {
 }
 
 #[test]
+fn what_is_sent_to_an_agent_that_starts_says_that_it_waits_for_it() {
+    let host = TestHost::new(Scenario::Starting);
+    let mut rt = opened(&host, "s0");
+    write(&mut rt, "s0", "comece por aqui");
+    rt.click("composer-send");
+    run(&mut rt, 1.0);
+    assert!(part(&rt, "queued-100").is_some(), "{:?}", rt.elements());
+    let all = format!("{:?}", rt.elements());
+    assert!(all.contains("Esperando para iniciar o agente") && !all.contains("Na fila"));
+    // It goes by itself when the agent is there.
+    assert!(part(&rt, "queue-now-100").is_none() && part(&rt, "queue-remove-100").is_some());
+}
+
+#[test]
 fn what_is_sent_to_a_sleeping_agent_waits_in_the_conversation() {
     let host = TestHost::new(Scenario::Asleep);
     let mut rt = opened(&host, "s1");

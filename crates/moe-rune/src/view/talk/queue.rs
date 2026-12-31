@@ -5,7 +5,7 @@ use moe_core::sleep;
 use moe_kit::SP_2;
 use moe_kit::button::small;
 use moe_kit::talk as look;
-use moe_proto::{Command, ImageRef, QueuedAction, QueuedMessage};
+use moe_proto::{Command, ImageRef, QueuedAction, QueuedMessage, SessionStatus};
 use rune::{El, Tx, col};
 use rune_kit::ButtonVariant;
 
@@ -94,7 +94,10 @@ fn message(t: Talk<'_>, m: &QueuedMessage) -> El {
     // What the agent is reading already has nothing left to send. The other two are the same there.
     // Nothing is sent into a sleeping agent.
     let asleep = t.s.model.about.as_ref().and_then(|a| a.asleep_until);
-    let now = (!m.steering && asleep.is_none()).then(|| act("queue-now", QueuedAction::SendNow));
+    // Nor into one that is not there yet: it gets the message as soon as it starts.
+    let starts = (t.info).is_some_and(|i| i.status == SessionStatus::Connecting);
+    let now = !m.steering && asleep.is_none() && !starts;
+    let now = now.then(|| act("queue-now", QueuedAction::SendNow));
     let edit = act("queue-edit", QueuedAction::Edit);
     let acts = now
         .into_iter()
@@ -103,6 +106,7 @@ fn message(t: Talk<'_>, m: &QueuedMessage) -> El {
     let label = match asleep {
         _ if m.steering => i.t("queue-joining"),
         Some(until) => i.ta("queue-asleep", &[("at", sleep::clock(until, None).into())]),
+        None if starts => i.t("queue-starting"),
         None => i.t("queue-label"),
     };
     look::queued(k, format!("queued-{id}"), bubble, acts, label)

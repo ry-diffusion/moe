@@ -1522,7 +1522,7 @@ impl Inner {
                 images,
                 ..
             } => {
-                let works = of.is_some_and(|at| self.sessions[at].status == SessionStatus::Running);
+                let works = of.is_some_and(|at| crate::tree::running(&self.sessions[at]));
                 // A Host holds what is sent while the account sleeps.
                 let waits = works || self.composer.asleep_until.is_some();
                 let delivery = if waits { "queued" } else { "sent" };
