@@ -230,6 +230,14 @@ impl Backend for Agy {
     }
 }
 
+impl Drop for Agy {
+    fn drop(&mut self) {
+        let mut child = self.child.lock().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,13 +274,5 @@ mod tests {
         std::fs::write(&at, "old").unwrap();
         put_agent(&home).unwrap();
         assert_eq!(std::fs::read_to_string(&at).unwrap(), AGENT_FILE);
-    }
-}
-
-impl Drop for Agy {
-    fn drop(&mut self) {
-        let mut child = self.child.lock().unwrap();
-        let _ = child.kill();
-        let _ = child.wait();
     }
 }

@@ -79,6 +79,7 @@ Envelope {
                         builtin: false,
                     },
                 ],
+                welcome: false,
             },
         ),
     },

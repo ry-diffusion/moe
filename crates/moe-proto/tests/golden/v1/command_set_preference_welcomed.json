@@ -1,0 +1,11 @@
+{
+  "data": {
+    "preference": {
+      "key": "welcomed",
+      "value": true
+    }
+  },
+  "id": "c-1",
+  "type": "set_preference",
+  "v": 1
+}

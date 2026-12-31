@@ -29,6 +29,8 @@ Envelope {
                                 ),
                             },
                         ],
+                        install: None,
+                        sign_in: None,
                         many: true,
                         signs: true,
                         accounts: [
