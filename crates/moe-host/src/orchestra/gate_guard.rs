@@ -185,14 +185,16 @@ mod tests {
         let mut c = std::process::Command::new("/bin/sh");
         c.args(["-c", &script]).process_group(0);
         let mut child = c.spawn().unwrap();
-        // The shell may exec the subshell; wait until the table shows it.
+        // On a Mac `sh` becomes another program right after it starts, and for that moment the table has no words of it: more than one try.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while card_gate_pids(&process_table(), card).is_empty() {
-            assert!(std::time::Instant::now() < until, "the shell is not in the table");
+        let status = loop {
+            cancel_card(card);
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(std::time::Instant::now() < until, "the cancel did not reach the shell");
             std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        cancel_card(card);
-        let status = child.wait().unwrap();
+        };
         assert!(!status.success(), "killed by the cancel");
     }
 }
