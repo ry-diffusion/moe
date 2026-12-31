@@ -108,6 +108,25 @@ pub struct EngineLook {
     pub profiles: Vec<(String, Option<String>)>,
 }
 
+/// The command that installs it on this computer, as the pages of each one say (looked at on 2026-12-31).
+pub fn install_command(agent: AgentKind) -> &'static str {
+    match agent {
+        AgentKind::Claude if cfg!(windows) => "irm https://claude.ai/install.ps1 | iex",
+        AgentKind::Claude => "curl -fsSL https://claude.ai/install.sh | bash",
+        AgentKind::Codex => "npm install -g @openai/codex",
+        AgentKind::Agy if cfg!(windows) => "irm https://antigravity.google/cli/install.ps1 | iex",
+        AgentKind::Agy => "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    }
+}
+
+pub fn sign_in_command(agent: AgentKind) -> &'static str {
+    match agent {
+        AgentKind::Claude => "claude auth login",
+        AgentKind::Codex => "codex login",
+        AgentKind::Agy => "agy login",
+    }
+}
+
 /// Looks at every engine. It walks `PATH` and reads the engines' files: never on the UI thread or the actor.
 pub fn look(profiles: &[AgentProfile]) -> Vec<EngineLook> {
     let one = |agent: AgentKind| {

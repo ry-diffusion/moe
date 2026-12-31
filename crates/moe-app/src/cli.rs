@@ -92,7 +92,7 @@ pub fn subcommand(args: &[String]) -> Option<Result<()>> {
                 [kind] => moe_adapters::serve(kind).wrap_err_with(|| format!("{kind} adapter failed")),
                 // What Codex starts as its server: the way to the adapter's scripts.
                 [relay, door] if relay == "script" => moe_adapters::relay(door.as_ref()).wrap_err("the way to the scripts failed"),
-                _ => Err(eyre!("usage: moe acp <claude|codex>")),
+                _ => Err(eyre!("usage: moe acp <claude|codex|agy>")),
             }
         }
         "hold" => {

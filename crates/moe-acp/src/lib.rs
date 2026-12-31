@@ -102,14 +102,9 @@ impl AgentKind {
                 return (bin, parts.collect());
             }
         }
-        match self {
-            AgentKind::Agy => ("agy".into(), vec!["acp".into()]),
-            // Moe's own adapters (crate moe-adapters), run as `moe acp <agent>`.
-            AgentKind::Claude | AgentKind::Codex => {
-                let exe = std::env::current_exe().map_or_else(|_| "moe".into(), |p| p.display().to_string());
-                (exe, vec!["acp".into(), self.code().into()])
-            }
-        }
+        // Moe's own adapters (crate moe-adapters), run as `moe acp <agent>`.
+        let exe = std::env::current_exe().map_or_else(|_| "moe".into(), |p| p.display().to_string());
+        (exe, vec!["acp".into(), self.code().into()])
     }
 }
 
@@ -122,8 +117,6 @@ pub enum Event {
     Permission { id: Value, params: Value },
     /// The process ended; the text is the tail of its stderr.
     Exited(String),
-    /// `session/load` finished: updates before this were history being replayed.
-    Loaded,
     /// A response to a request id this client never sent (e.g. the `session/prompt`
     /// result of a turn that ended while Moe was away).
     Orphan(Value),

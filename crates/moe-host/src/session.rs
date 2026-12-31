@@ -77,8 +77,6 @@ pub struct Session {
     pub key: String,
     /// Hidden from the sidebar (Archive).
     pub archived: bool,
-    /// Agent history being replayed by session/load: drop it, we have ours.
-    pub replaying: bool,
     /// Forked: the first message carries the earlier conversation.
     pub fork_context: bool,
     /// Set by a migration: the next message carries `.moe/memory.md` although the chat has history.
@@ -405,7 +403,6 @@ impl Session {
             connect_retried: false,
             key: crate::store::new_key(),
             archived: false,
-            replaying: false,
             fork_context: false,
             inject_memory: false,
             perm_mode: "default".into(),
@@ -472,7 +469,6 @@ impl Session {
             connect_retried: self.connect_retried,
             key: self.key.clone(),
             archived: self.archived,
-            replaying: self.replaying,
             fork_context: self.fork_context,
             inject_memory: self.inject_memory,
             perm_mode: self.perm_mode.clone(),

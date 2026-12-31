@@ -206,6 +206,26 @@ fn forbidden(dirs: &[PathBuf]) -> Vec<PermRule> {
     text.split("prefix_rule(").skip(1).filter(|r| r.contains("\"forbidden\"")).filter_map(pattern).flat_map(lines).filter_map(rule).collect()
 }
 
+/// The refusals of agy's settings: `command(git push)` is any command that starts so. One by a regular expression has no rule here that says
+/// the same, and is only in the log.
+fn refused_by_agy(settings: &Value) -> Vec<PermRule> {
+    let rules = |said: &str| {
+        let (action, target) = said.strip_suffix(')').and_then(|s| s.split_once('(')).unwrap_or((said, ""));
+        let rules: &[String] = &match action {
+            _ if target.starts_with("regex:") => vec![],
+            "command" => vec![format!("Bash({target}*)")],
+            "read_file" => vec![format!("Read({target})")],
+            "write_file" => vec![format!("Edit({target})"), format!("Write({target})")],
+            _ => vec![],
+        };
+        if rules.is_empty() {
+            tracing::warn!(rule = said, "a refusal of agy's settings that the script cannot hold");
+        }
+        rules.iter().filter_map(|r| PermRule::deny(r)).collect::<Vec<_>>()
+    };
+    settings["permissions"]["deny"].as_array().into_iter().flatten().filter_map(Value::as_str).flat_map(rules).collect()
+}
+
 /// Adds the person's own servers for this folder to `servers`, as Claude would start them: theirs, the folder's and, of the project's
 /// `.mcp.json`, the ones they approved. `mine` is their `.claude.json`.
 pub(crate) fn connectors(servers: &mut Map<String, Value>, cwd: &Path, mine: &Path, settings: &Path) {
@@ -256,13 +276,17 @@ pub(crate) struct Scripts {
     asked: Mutex<HashSet<String>>,
     /// The socket of [`Scripts::listen`].
     door: OnceLock<PathBuf>,
+    /// The calls agy told of, each with its code: what comes by the door says neither which one it is.
+    told_of: Mutex<Vec<(String, String)>>,
 }
 
 impl Scripts {
     /// `servers`: each one, and whether it is Moe's own.
     #[allow(clippy::too_many_arguments)]
     pub fn new(agent: AgentKind, cwd: &Path, servers: Vec<(Entry, bool)>, guard: bool, mode: Arc<Mutex<Option<String>>>, always: Arc<Mutex<HashSet<String>>>, up: Box<dyn Fn(Value) + Send + Sync>, ask: Box<dyn Fn(Value, Value, Answered) + Send + Sync>) -> Self {
-        let denied = if agent == AgentKind::Codex {
+        let denied = if agent == AgentKind::Agy {
+            refused_by_agy(&read(&moe_acp::home_dir().join(".gemini/antigravity-cli/settings.json")))
+        } else if agent == AgentKind::Codex {
             let own = std::env::var_os("CODEX_HOME").map_or_else(|| moe_acp::home_dir().join(".codex"), PathBuf::from);
             forbidden(&[own, cwd.join(".codex")])
         } else {
@@ -271,7 +295,7 @@ impl Scripts {
         let cwd = hands::real(cwd).unwrap_or_else(|| cwd.to_path_buf());
         tracing::info!(cwd = %cwd.display(), denied = denied.len(), servers = servers.len(), ?agent, "this conversation works by scripts");
         let servers = servers.into_iter().map(|(e, own)| Slot::new(e, own)).collect();
-        Self { world: Arc::new(World { agent, cwd, guard, denied, mode, contract: Mutex::default(), commits: AtomicBool::default(), always, up, ask, servers, talks: OnceLock::new(), replies: Mutex::default(), left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
+        Self { world: Arc::new(World { agent, cwd, guard, denied, mode, contract: Mutex::default(), commits: AtomicBool::default(), always, up, ask, servers, talks: OnceLock::new(), replies: Mutex::default(), left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new(), told_of: Mutex::default() }
     }
 
     /// The person talks to this agent while it works.
@@ -293,6 +317,16 @@ impl Scripts {
     /// Claude asked whether the call `id` may go on: it may, and its steps ask for themselves.
     pub fn asked(&self, id: &str) {
         self.asked.lock().unwrap_or_else(PoisonError::into_inner).insert(id.into());
+    }
+
+    /// agy told of the call `id`, which runs this code.
+    pub fn told_of(&self, id: &str, code: &str) {
+        self.told_of.lock().unwrap_or_else(PoisonError::into_inner).push((id.into(), code.into()));
+    }
+
+    /// All the words about the tool, for an agent that is not shown the ones of its servers' tools.
+    pub fn words(&self) -> String {
+        format!("{}\n\n{}", instructions(&self.world), tool(&self.world)["description"].as_str().unwrap_or_default())
     }
 
     /// The commands end here and not when each script sees its flag: the adapter may close right after.
@@ -331,7 +365,12 @@ impl Scripts {
         };
         let work: Box<dyn FnOnce() + Send> = if method == "tools/call" {
             let codex = params["_meta"]["callId"].as_str();
-            let call = params["_meta"]["claudecode/toolUseId"].as_str().or(codex).map_or_else(|| format!("script-{key}"), str::to_string);
+            let agy = || {
+                let mut all = self.told_of.lock().unwrap_or_else(PoisonError::into_inner);
+                let at = all.iter().position(|(_, code)| params["arguments"]["code"] == **code)?;
+                Some(all.remove(at).0)
+            };
+            let call = params["_meta"]["claudecode/toolUseId"].as_str().or(codex).map(str::to_string).or_else(agy).unwrap_or_else(|| format!("script-{key}"));
             if codex.is_some() {
                 // Codex tells of the call by its own way, which may be later than the first step.
                 (self.world.up)(told(&json!(call), &params["arguments"]));
@@ -424,11 +463,11 @@ fn tool(world: &World) -> Value {
     let tasks = moe_core::tasks::names(&moe_core::tasks::load::project_tasks(&world.cwd).tasks).join(", ");
     let known = world.own().iter().flat_map(|s| s.signatures()).collect::<Vec<_>>().join("\n");
     let others = world.servers.iter().filter(|s| !s.own).map(|s| s.entry.0.as_str()).collect::<Vec<_>>().join(", ");
-    // Codex looks on the web by itself, and is told where its skills are.
-    let (only, web, skills) = if world.agent == AgentKind::Codex {
-        ("You have no shell and no apply_patch: this is how you read, change and run things.", "", "")
-    } else {
-        ("It is your only tool.", include_str!("web.md"), " The skills the person names are in ~/.claude/skills/<name>/SKILL.md.")
+    // Codex looks on the web by itself, and is told where its skills are, as agy is.
+    let (only, web, skills) = match world.agent {
+        AgentKind::Codex => ("You have no shell and no apply_patch: this is how you read, change and run things.", "", ""),
+        AgentKind::Agy => ("It is your only tool, and it is of the MCP server `moe`: call_mcp_tool with ServerName \"moe\", ToolName \"script\" and Arguments {\"code\": …, \"description\": …}. No other name of a tool exists here, whatever a skill says.", "", ""),
+        AgentKind::Claude => ("It is your only tool.", include_str!("web.md"), " The skills the person names are in ~/.claude/skills/<name>/SKILL.md."),
     };
     let words = include_str!("tool.md").replace("{only}", only).replace("{web}", web).replace("{skills}", skills).replace("{leaves}", if world.talks.get().is_some() { LEAVES } else { STAYS }).replace("{tasks}", if tasks.is_empty() { "none" } else { &tasks }).replace("{others}", if others.is_empty() { "none" } else { &others }).replace("{known}", &known);
     json!({

@@ -412,7 +412,7 @@ impl Host {
     pub fn pass_to_script(&mut self, sid: u64) {
         let passes = self.session(sid).is_some_and(|s| {
             let rests = !s.working() && !s.idle_compacting && !s.t.tasks_running();
-            rests && crate::script_only::has(s.agent) && s.t.resume.is_some() && crate::script_only::enabled() && crate::script_only::kept(&s.key).is_none()
+            rests && crate::script_only::changes(s.agent) && s.t.resume.is_some() && crate::script_only::enabled() && crate::script_only::kept(&s.key).is_none()
         });
         if passes {
             self.set_session_script(sid, true);
@@ -421,7 +421,7 @@ impl Host {
 
     /// Its agent was started by an older Moe, and what was mended since is not in it (MOE-1536).
     pub(crate) fn agent_is_old(&self, sid: u64) -> bool {
-        self.session(sid).is_some_and(|s| s.agent_from.is_some() && crate::script_only::has(s.agent) && s.t.resume.is_some())
+        self.session(sid).is_some_and(|s| s.agent_from.is_some() && s.t.resume.is_some())
     }
 
     /// Such an agent starts again with the next message, when that costs nothing: nothing of it runs, and the provider forgot its history

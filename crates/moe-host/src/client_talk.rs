@@ -383,7 +383,8 @@ impl Host {
             watches: self.watchers_of_session(&s.key).into_iter().map(|w| Watch { id: w.id, target: w.target, state: w.state.into() }).collect(),
             branch: s.branch_name.clone(),
             context: Some(self.context_of(s)),
-            script: crate::script_only::has(s.agent).then(|| crate::script_only::of(&s.key, s.t.resume.is_none())),
+            // One that began keeps what it has where the engine cannot change it: without the script there is nothing to choose.
+            script: Some(crate::script_only::of(&s.key, s.t.resume.is_none())).filter(|on| *on || s.unstarted() || crate::script_only::changes(s.agent)),
         }
         .into())
     }
@@ -456,15 +457,16 @@ impl Host {
             }
         }
         if let Some(on) = script {
-            if !crate::script_only::has(to.unwrap_or(s.agent)) {
-                return Err(refuse(ErrorCode::BadRequest, Reason::EngineUnknown, "only Claude and Codex have the script"));
+            let now = crate::script_only::of(&s.key, s.t.resume.is_none());
+            if now != on && !s.unstarted() && !crate::script_only::changes(s.agent) {
+                return Err(refuse(ErrorCode::Conflict, Reason::AlreadyStarted, "a conversation of Antigravity keeps the tools it began with"));
             }
             // The agent stops to change its tools.
             if s.working() || s.idle_compacting {
                 return Err(refuse(ErrorCode::Conflict, Reason::TurnRunning, "the agent is working; wait for it to finish"));
             }
             let left = s.t.running_titles();
-            let changes = crate::script_only::of(&s.key, s.t.resume.is_none()) != on || self.agent_is_old(sid);
+            let changes = now != on || self.agent_is_old(sid);
             if !stop && !left.is_empty() && changes {
                 return Err(refuse(ErrorCode::Conflict, Reason::WorkInBackground, left.join("\n")));
             }

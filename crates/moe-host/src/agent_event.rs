@@ -186,6 +186,6 @@ mod tests {
         let mut h = host();
         let chunk = Event::Update(json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"}}}));
         assert_eq!(h.observe_agent_event(1, &chunk), vec![]);
-        assert_eq!(h.observe_agent_event(9, &Event::Loaded), vec![]);
+        assert_eq!(h.observe_agent_event(9, &chunk), vec![]);
     }
 }
