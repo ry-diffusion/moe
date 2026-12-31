@@ -4,8 +4,11 @@ Prefer the named functions over $: the person sees each one as a step (read, sea
 
 file(path).text() | .lines(from, to) | .json() | .exists()   // lines are 1-based and come as one string; ~/ and other folders work too
 glob("crates/**/*.rs"): string[]                             // a folder works too, in the project or out of it ("~/x/**/*.rs"); ignored files only when their folder is named
-grep(textOrRegExp, {glob?, before?, after?}): {path, line, text}[]   // JavaScript RegExp, line by line, in the files of glob; before and after put that many lines around each match in its text
-symbols("Host::save", {uses?, kind?, limit?}): {name, kind, at, users, signature?, about?, used_by?, uses?}[]   // from an index of the code, so with no noise: "where is X" and, with uses, "who calls X" ({name, at, maybe?, test?}[]; maybe: only the name is the same). It has the project's own checkout, not a worktree
+grep(textOrRegExp, {glob?, before?, after?}): {path, line, text}[]   // for text that is no name of the code. JavaScript RegExp, line by line, in the files of glob; before and after put that many lines around each match in its text
+graph.find("Host::save", {kind?, limit?}): {name, kind, at, users}[]   // the names of the code (functions, methods, types, constants), from an index that follows the files: where is X
+graph.users("Host::save"): {name, at, maybe?, test?}[]       // who calls it. maybe: only the name is the same
+graph.read("Host::save"): string                             // all of its text, under its path and lines: no guessing of lines, no whole file
+graph.rename("Host::save", "store"): {files, lines, left}    // it and every use the index is sure of, all or none, each a diff. left: {path, line, text}[], the same word elsewhere (comments, macros, other things): look at each, and run the check after
 edit(path, old, new, {all?})                                 // or edit(path, [[old, new], ...]); old is text or a RegExp; throws and changes nothing when old is missing, or repeated without all
 write(path, text)                                            // a new file; an existing one is changed with edit
 $`command ${arg}`                                            // shell, for what has no function here (git, curl, ls), never to read, search or edit a file; arguments are quoted for you
@@ -20,10 +23,13 @@ All of them are async, but for print. $, moe.run and moe.task give a task: await
   for await (const line of moe.run("build").output()) if (line.includes("error")) { print(line); break }   // leaving the loop stops it
 Awaiting them is the wait: several at once are await Promise.all([moe.run(…), moe.run(…)]). Never sleep or read a log in a loop to see whether something ended.
 
-Example:
-  const uses = await grep(/\bretryPolicy\b/, {glob: "src/**/*.ts"});
-  for (const path of new Set(uses.map(u => u.path))) await edit(path, /\bretryPolicy\b/g, "retryRule");
-  ({files: new Set(uses.map(u => u.path)).size, tests: moe.run("test").nothrow()})
+Ask graph first for what has a name in the code: it answers in one step what takes a grep, a guess of the lines and two reads. Two with one name: say the whole name, or {in: "path"}. In a worktree it knows the project's own checkout: what is new in yours is not in it.
+
+Examples:
+  print(await graph.read("retryPolicy"), await graph.users("retryPolicy"))   // before a change: what it is and who it touches
+  const r = await graph.rename("retryPolicy", "retryRule");
+  for (const f of r.left.filter(f => f.path.endsWith(".md"))) await edit(f.path, /\bretryPolicy\b/g, "retryRule");
+  ({r, tests: moe.run("test").nothrow()})
 
 A script has 10 minutes, and what $ started ends with it. {leaves} A task that takes longer goes on without the script, which says so: end your turn, and Moe tells you when it ends; a server that has to stay goes in moe.run_in_terminal.
 Text with backslashes or ${ is safest in String.raw`...` or a quoted string.{skills}

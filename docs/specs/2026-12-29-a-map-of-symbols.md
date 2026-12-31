@@ -16,7 +16,7 @@ The person accepts changes that agents make. Before that they ask one thing: wha
 - Then who uses it, by file, in this order: for sure, in the tests, who may use it (only the name is the same), and last what it uses itself. Each goes to its own page or to its line in the source, and back.
 - With a map, the impact panel goes by symbol: each name that changed, with who uses it and was not changed too. The files that use it for sure and are not tests make the risk. Without a map it goes on comparing words, says so, and has the way to the map.
 - It follows the files. The page looks again every 8 seconds while it is open, and the symbol that is open too.
-- An agent has it in a script: `symbols("name", {uses: true})` says where it is, who uses it and what it uses, and what is only a guess.
+- An agent has it in a script, by the name of a thing (MOE-1535): `graph.find` says where it is, `graph.users` who uses it and what is only a guess, `graph.read` gives all of its text, and `graph.rename` changes the name there and on every line it is used on for sure, all or none; the same word elsewhere is told and not touched. Measured on Moe on 2026-12-31: of 11 987 names that are used, 11 936 had every use on the line the map says, and most of the others are lines that say `Self`. In two days of about 8 000 scripts `symbols` was asked 31 times and `grep` 3 533, a third of them for where something is declared: so the words that teach the tools name `graph` first, and a script that looks for a declaration with `grep` is told once.
 - The report that goes to a reviewer, and the consequences of a card, are made from the same map.
 
 What each state says and offers:

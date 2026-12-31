@@ -95,6 +95,11 @@ fn who_uses_what_and_how_sure_it_is() {
     assert_eq!(of("Lane").0, [s("main", 8, false, false)]);
     assert_eq!(of("Cart::pay").1, [s("price", 18, false, false), s("Cart::close", 19, false, false)]);
     assert!(graph.uses_of("src/main.rs#src/main.rs", &tests).is_none() && graph.uses_of("src/shop.rs#Lane::Open", &tests).is_none());
+    // Every line, and not the first of each: also where it calls itself and where it is brought in.
+    let places = |id: &str| graph.places_of(&format!("src/shop.rs#{id}")).unwrap();
+    assert_eq!(places("price"), (6, vec![("src/main.rs", 1, false), ("src/main.rs", 6, false), ("src/main.rs", 7, false), ("src/shop.rs", 5, false), ("src/shop.rs", 18, false), ("src/shop.rs", 32, false)]));
+    assert_eq!(places("Cart::close").1, [("src/main.rs", 8, true), ("src/shop.rs", 19, false)]);
+    assert_eq!(places("Lane").1, [("src/main.rs", 8, true)], "the line has the name of one of it, and maybe not its own");
     let price = graph.uses_of("src/shop.rs#price", &tests).unwrap();
     assert_eq!((price.signature.as_deref(), price.about.as_deref(), price.symbol.users), (Some("(cart: &Cart) -> u64"), Some("What the cart costs."), 3));
 
@@ -159,6 +164,8 @@ fn a_map_is_made_read_again_and_thrown_away() {
     let price = &ask(json!({"query": "price", "uses": true}))["symbols"];
     assert_eq!((price[0]["at"].as_str(), price[0]["users"].as_u64(), price[1]["used_by"].is_null()), (Some("src/shop.rs:3"), Some(3), true), "{price}");
     assert_eq!(price[0]["used_by"][2], json!({"name": "prices_add_up", "at": "src/shop.rs:32", "test": true}));
+    let places = &ask(json!({"query": "price", "places": true}))["symbols"];
+    assert_eq!((places[0]["end"].as_u64(), places[0]["places"].as_array().map(Vec::len), places[1]["places"].is_null()), (Some(6), Some(6), true), "{places}");
     let pay = ask(json!({"query": "pay", "uses": true, "kind": "method", "limit": 1}));
     assert_eq!((pay["symbols"][0]["name"].as_str(), pay["symbols"][0]["uses"][1]["at"].as_str()), (Some("Cart::pay"), Some("src/shop.rs:22")));
     assert!(answer(&dir, &json!({"query": " "}), false).is_err() && answer(&dir, &json!({"query": "a", "kind": "nada"}), false).is_err());

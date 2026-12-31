@@ -349,7 +349,7 @@ pub fn symbol(dir: &Path, id: &str) -> Option<SymbolUses> {
 }
 
 /// What the tool `symbols` answers: where the symbols with these words are and, with `uses`, who uses the ones of that very name and what they
-/// use. A map that is not there yet is made first. `away`: who asks works in another copy of the project.
+/// use; with `places`, where the ones of that very name end and every line they are used on. A map that is not there yet is made first. `away`: who asks works in another copy of the project.
 pub fn answer(dir: &Path, args: &Value, away: bool) -> Result<String, String> {
     let query = args["query"].as_str().map(str::trim).filter(|q| !q.is_empty()).ok_or("query is required: a name, or a part of it")?;
     let kind = match &args["kind"] {
@@ -385,8 +385,14 @@ pub fn answer(dir: &Path, args: &Value, away: bool) -> Result<String, String> {
         }
         it
     };
+    let graph = (args["places"] == true).then(|| fresh(dir)).flatten().map(|f| f.0);
     let one = |s: &CodeSymbol| {
         let mut it = json!({"name": s.name, "kind": s.kind, "at": format!("{}:{}", s.path, s.line), "users": s.users});
+        if args["places"] == true && own(s) && let Some((end, places)) = graph.as_ref().and_then(|g| g.places_of(&s.id)) {
+            it["end"] = end.into();
+            let places = places.iter().map(|(path, line, maybe)| json!({"at": format!("{path}:{line}"), "maybe": maybe}));
+            it["places"] = places.collect();
+        }
         if let Some(all) = named.contains(&s.id).then(|| symbol(dir, &s.id)).flatten() {
             it["signature"] = json!(all.signature);
             it["about"] = json!(all.about);

@@ -70,7 +70,16 @@
     say('globbed', text(globs ?? '.'), found.length, found.slice(0, 20))
     return found
   }
+  // Who looks for where a name is declared is told once in a script that the map has it.
+  let taught = !servers.moe?.includes('symbols')
+  const teach = what => {
+    const name = /(?:^|[^\w\\])(?:fn|struct|enum|trait|class|def|function|interface|type|const|impl)(?: |\\s[+*]?)+(\w{3,})/.exec(what instanceof RegExp ? what.source : String(what))?.[1]
+    if (taught || !name) return
+    taught = true
+    print(`(graph.read("${name}") gives all of it, and graph.users("${name}") who calls it, with no grep)`)
+  }
   const grep = async (what, where) => {
+    teach(what)
     const o = typeof where === 'string' || Array.isArray(where) ? {glob: where} : where ?? {}
     const list = files(o.glob ?? o.path ?? o.in), before = o.before ?? o.context ?? 0, after = o.after ?? o.context ?? 0
     const more = found => before || after ? around(found, before, after) : found
@@ -87,6 +96,73 @@
   const agent = async (who, prompt) => wait('agent', typeof who === 'string' ? {name: who, prompt} : who)
   // From Moe's index of the code: where the ones with this name are and, with {uses: true}, who uses them.
   const symbols = async (query, o) => (await wait('tool', 'moe', 'symbols', {...o, query: text(query)})).symbols
+  const own = name => name.split(/::|\./).at(-1)
+  const place = at => { const i = at.lastIndexOf(':'); return [at.slice(0, i), +at.slice(i + 1)] }
+  const word = name => new RegExp('(?<![\\p{L}\\p{N}_$])' + name.replace(/[$]/g, '\\$&') + '(?![\\p{L}\\p{N}_$])', 'gu')
+  // The only one with this name. Of a whole name and the end of others, the whole one is meant.
+  const one = async (name, {in: where, ...o} = {}) => {
+    name = text(name)
+    const all = (await symbols(name, {limit: 200, ...o})).filter(s => (s.name === name || own(s.name) === name) && (!where || s.at.startsWith(where)))
+    const whole = all.filter(s => s.name === name), found = whole.length ? whole : all
+    if (found.length === 1) return found[0]
+    if (!found.length) throw new Error(`the map of the code has nothing called ${name}${where ? ' in ' + where : ''}. It has functions, methods, types and constants: for any other text use grep`)
+    throw new Error(`${found.length} are called ${name}: ${found.slice(0, 12).map(s => `${s.name} (${s.at})`).join(', ')}. Say the whole name, or which with {in: "path"}`)
+  }
+  // The line with this name nearest to where the map has it: a file may have changed since, or be of another copy.
+  const nearest = (lines, re, line) => {
+    const has = n => lines[n - 1]?.search(re) >= 0
+    for (let off = 0; off < 400; off++) for (const n of [line + off, line - off]) if (has(n)) return n
+  }
+  // The code by its names (MOE-1535).
+  const graph = {
+    find: (name, o) => symbols(name, o),
+    users: async (name, o) => (await one(name, {...o, uses: true})).used_by ?? [],
+    // All of one, under where it is.
+    read: async (name, o) => {
+      const s = await one(name, {...o, places: true}), [path, line] = place(s.at)
+      const from = nearest(say('peek', path)?.split('\n') ?? [], word(own(s.name)), line)
+      if (!from) throw new Error(`${s.name} was at ${s.at} and is not there any more`)
+      const to = from + s.end - line
+      return `${path}:${from}-${to}\n${say('read', path, from, to)}`
+    },
+    // The name of one, where it is and in every line the map is sure of: all of them, or none. The same word elsewhere is told, not touched.
+    rename: async (name, to, o) => {
+      if (!/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(to ?? '')) throw new Error(`graph.rename(name, to): ${JSON.stringify(to)} is no name. Give only the new last part: graph.rename("Host::save", "store")`)
+      const s = await one(name, {...o, places: true}), was = own(s.name), re = word(was)
+      if (was === to) throw new Error(`it is called ${to} already`)
+      const there = (await symbols(s.name.slice(0, s.name.length - was.length) + to, {limit: 50})).find(x => x.name === s.name.slice(0, s.name.length - was.length) + to)
+      if (there) throw new Error(`there is a ${there.name} already, at ${there.at}. Nothing was changed`)
+      const sure = new Map(), lost = []
+      for (const at of [s.at, ...s.places.filter(p => !p.maybe).map(p => p.at)]) {
+        const [path, line] = place(at)
+        sure.set(path, (sure.get(path) ?? new Set()).add(line))
+      }
+      const next = [], done = new Set()
+      for (const [path, lines] of sure) {
+        const before = say('peek', path), all = before?.split('\n') ?? [], at = new Set(), away = []
+        for (const line of lines) {
+          // A use that takes several lines is told by the first.
+          let n = line
+          while (n < line + 30 && all[n - 1] !== undefined && all[n - 1].search(re) < 0 && !/[;}]\s*$/.test(all[n - 1])) n++
+          all[n - 1]?.search(re) >= 0 ? at.add(n) : away.push(`${path}:${line}`)
+        }
+        for (const n of at) { all[n - 1] = all[n - 1].replace(re, () => to); done.add(`${path}:${n}`) }
+        // A line without the name says it otherwise (Self, another name it was given). With the name still in the file, it is the map that is behind.
+        if (all.some(l => l.search(re) >= 0 && !/^\s*(\/\/|#|\*)/.test(l))) lost.push(...away)
+        next.push([path, before, all.join('\n')])
+      }
+      if (lost.length) throw new Error(`${was} is not where the map has it: ${lost.slice(0, 8).join(', ')}. The files changed a moment ago, or this is another copy of the project. Nothing was changed: ask again, or use edit`)
+      const made = []
+      try {
+        for (const [path, before, after] of next) { say('edit', path, say('before', path) === before ? before : (() => { throw new Error(`${path} changed meanwhile`) })(), after); made.push([path, before, after]) }
+      } catch (e) {
+        for (const [path, before, after] of made.reverse()) say('edit', path, after, before)
+        throw new Error(`${e.message}. Nothing was changed`)
+      }
+      const left = say('grep', was, files()).filter(f => f.text.search(re) >= 0 && !done.has(`${f.path}:${f.line}`))
+      return {files: next.length, lines: done.size, left: left.slice(0, 40), ...(left.length > 40 && {more: left.length - 40})}
+    },
+  }
   // Each match with the lines around it; two that touch are one.
   const around = (found, before, after) => {
     const all = []
@@ -239,7 +315,7 @@
   }
   const wrong = e => e instanceof Error ? `${e.name === 'Error' ? '' : e.name + ': '}${e.message}${/script\.js:\d+/.exec(e.stack ?? '')?.[0].replace('script.js:', '\n  at line ') ?? ''}` : text(e)
   Object.assign(globalThis, known, {
-    file, write, edit, glob, grep, symbols, agent, $, print,
+    file, write, edit, glob, grep, graph, symbols, agent, $, print,
     console: {log: print, error: print, warn: print, info: print},
     sleep: ms => wait('sleep', ms),
     ask: (...questions) => wait('ask', questions.flat()),

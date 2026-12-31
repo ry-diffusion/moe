@@ -43,6 +43,8 @@ pub struct Graph {
     by_id: HashMap<String, u32>,
     used_by: Vec<Vec<Use>>,
     uses: Vec<Vec<Use>>,
+    /// Every line each is used on, where `used_by` has the first of each user: in which of `nodes`, the line, and whether it is only maybe.
+    places: Vec<Vec<Use>>,
 }
 
 fn open(index: &Path) -> rusqlite::Result<Connection> {
@@ -131,6 +133,8 @@ impl Graph {
                 inside.insert(id, r.get(1)?);
             }
         }
+        // The name of one of an enum is not the name of the enum, though it counts for it.
+        let members: HashSet<String> = paths.iter().map(|p| p.0.clone()).collect();
         for (id, path) in paths {
             let mut at = &id;
             // As deep as names go; no circle is followed for ever.
@@ -162,6 +166,7 @@ impl Graph {
         // (who, whom): where, and whether only the name is the same.
         let mut uses: HashMap<(u32, u32), (u32, bool)> = HashMap::new();
         let mut brought: Vec<(u32, u32, u32)> = vec![];
+        graph.places = vec![vec![]; graph.nodes.len()];
         let mut rows = db.prepare(
             "SELECT source, target, kind = 'imports', ifnull(line, 0), json_extract(metadata, '$.resolvedBy'), ifnull(json_extract(metadata, '$.confidence'), 0), \
              ifnull(instr(json_extract(metadata, '$.refName'), '.'), 0) FROM edges WHERE kind <> 'contains'",
@@ -170,12 +175,15 @@ impl Graph {
         while let Some(r) = rows.next()? {
             let at = |n: usize| -> rusqlite::Result<Option<u32>> { Ok(all.get(r.get_ref(n)?.as_str()?).copied().flatten()) };
             let (Some(who), Some(whom)) = (at(0)?, at(1)?) else { continue };
-            let line = r.get(3)?;
-            if r.get(2)? {
+            let (line, imports): (u32, bool) = (r.get(3)?, r.get(2)?);
+            let by: Option<String> = r.get(4)?;
+            let maybe = !imports && !sure(by.as_deref(), r.get(5)?, r.get::<_, i64>(6)? > 0);
+            let member = members.contains(r.get_ref(1)?.as_str()?);
+            graph.places[whom as usize].push(Use { other: who, line, maybe: maybe || member });
+            if imports {
                 brought.push((who, whom, line));
             } else {
-                let by: Option<String> = r.get(4)?;
-                graph.found(&mut uses, who, whom, line, !sure(by.as_deref(), r.get(5)?, r.get::<_, i64>(6)? > 0));
+                graph.found(&mut uses, who, whom, line, maybe);
             }
         }
         // `self.go()` that was not found, though what it is of has a `go`: Codegraph does not look there when the name is common.
@@ -192,6 +200,7 @@ impl Graph {
             let here = near(&graph.nodes[who as usize].path);
             let from_here = |n: &&u32| same.len() == 1 || near(&graph.nodes[**n as usize].path) == here;
             for whom in same.iter().filter(from_here) {
+                graph.places[*whom as usize].push(Use { other: who, line: r.get(2)?, maybe: false });
                 graph.found(&mut uses, who, *whom, r.get(2)?, false);
             }
         }
@@ -283,6 +292,17 @@ impl Graph {
         used_by.truncate(USES_MAX);
         uses.truncate(USES_MAX);
         Some(SymbolUses { symbol: self.symbol(n), signature: node.signature.clone(), about: node.about.clone(), used_by, uses, more })
+    }
+
+    /// Where the text of one ends, and every line it is used on, by file: for sure or maybe.
+    pub fn places_of(&self, id: &str) -> Option<(u32, Vec<(&str, u32, bool)>)> {
+        let n = *self.by_id.get(id)? as usize;
+        let at = |u: &Use| (self.nodes[u.other as usize].path.as_str(), u.line, u.maybe);
+        let mut all: Vec<_> = self.places[n].iter().filter(|u| u.line > 0).map(at).collect();
+        all.sort_unstable();
+        // Of two on one line, the one that is for sure.
+        all.dedup_by_key(|p| (p.0, p.1));
+        Some((self.nodes[n].end, all))
     }
 
     /// The symbols of a file.

@@ -534,6 +534,78 @@ done"#;
     ("moe".into(), "/bin/sh".into(), vec!["-c".into(), code.into(), "sh".into(), dir.display().to_string()], vec![])
 }
 
+/// The map of a small project: the answer to each name is in a file of `dir`.
+#[cfg(unix)]
+fn map_of(dir: &Path, all: &[(&str, Value)]) -> Entry {
+    for (name, symbols) in all {
+        let said = json!({"content": [{"type": "text", "text": json!({"symbols": symbols}).to_string()}]});
+        std::fs::write(dir.join(name), said.to_string()).unwrap();
+    }
+    let code = r#"
+while read -r line; do
+  id=$(printf %s "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  name=$(printf %s "$line" | sed -n 's/.*"query":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"initialize"'*) r='{}' ;;
+    *'"tools/list"'*) r='{"tools":[{"name":"symbols"}]}' ;;
+    *'"tools/call"'*) r=$(cat "$1/$name" 2>/dev/null || printf %s '{"content":[{"type":"text","text":"{\"symbols\":[]}"}]}') ;;
+    *) continue ;;
+  esac
+  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$r"
+done"#;
+    ("moe".into(), "/bin/sh".into(), vec!["-c".into(), code.into(), "sh".into(), dir.display().to_string()], vec![])
+}
+
+#[cfg(unix)]
+#[test]
+fn the_code_is_read_and_renamed_by_its_names() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let answers = moe_tmp::TempPath::dir("moe-script-map");
+    let at = |at: &str| json!({"at": at, "maybe": false});
+    let price = |end: u32, places: Value| json!([{"name": "price", "kind": "function", "at": "src/shop.rs:1", "end": end, "users": 2, "places": places, "used_by": [{"name": "main", "at": "src/main.rs:5"}]}, {"name": "price_of", "at": "src/shop.rs:9"}]);
+    let two = json!([{"name": "Cart::sum", "at": "src/shop.rs:2"}, {"name": "Bag::sum", "at": "src/bag.rs:4"}]);
+    let maps = map_of(&answers, &[("price", price(3, json!([at("src/main.rs:1"), at("src/main.rs:5"), at("src/shop.rs:3"), at("src/shop.rs:5"), {"at": "src/main.rs:6", "maybe": true}]))), ("sum", two), ("total", json!([{"name": "total", "at": "src/shop.rs:5"}]))]);
+    let t = trial_with("bypassPermissions", "allow", vec![Slot::new(maps, true)]);
+    let (shop, main) = (t.world.cwd.join("src/shop.rs"), t.world.cwd.join("src/main.rs"));
+    let (was_shop, was_main) = ("pub fn price(c: &Cart) -> u64 {\n    c.sum\n}\n// price is in cents\nfn total() { price(a); price(b) }\n", "use shop::{\n    Cart,\n    price,\n};\nfn main() { let prices = price(c); }\nfn other(x: X) { x.price }\n");
+    let write = || {
+        std::fs::write(&shop, was_shop).unwrap();
+        std::fs::write(&main, was_main).unwrap();
+    };
+    let now = || (std::fs::read_to_string(&shop).unwrap(), std::fs::read_to_string(&main).unwrap());
+    write();
+    assert_eq!(t.says("await graph.read('price')"), "src/shop.rs:1-3\npub fn price(c: &Cart) -> u64 {\n    c.sum\n}");
+    assert_eq!(t.says("(await graph.users('price')).map(u => u.at)"), r#"["src/main.rs:5"]"#);
+    // Who looks for a declaration by its words hears of it, once.
+    let taught = t.says("await grep(/fn price\\b/); await grep('fn price'); await grep('price'); 'fim'");
+    assert_eq!(taught, "(graph.read(\"price\") gives all of it, and graph.users(\"price\") who calls it, with no grep)\nfim");
+    // Every line of it, one that is brought in over several lines too; a longer word and what is only maybe are left as they are, and told.
+    assert_eq!(t.says("const r = await graph.rename('price', 'cost'); [r.files, r.lines, r.left.map(f => f.path + ':' + f.line)]"), r#"[2,4,["src/main.rs:6","src/shop.rs:4"]]"#);
+    assert_eq!(now(), (was_shop.replace("price(", "cost("), was_main.replace("    price,", "    cost,").replace("= price(", "= cost(")));
+    let edits = t.steps().into_iter().filter(|s| s.0.starts_with("Edit")).map(|s| s.2).collect::<Vec<_>>();
+    assert_eq!(edits.len(), 2, "each file is an edit the person sees: {edits:?}");
+
+    write();
+    for (wrong, why) in [
+        ("graph.rename('price', 'total')", "there is a total already"),
+        ("graph.rename('price', 'Shop::cost')", "is no name"),
+        ("graph.rename('sum', 'all')", "2 are called sum: Cart::sum (src/shop.rs:2), Bag::sum (src/bag.rs:4)"),
+        ("graph.read('nada')", "nothing called nada"),
+    ] {
+        assert!(t.fails(&format!("await {wrong}")).contains(why), "{wrong}");
+    }
+    // One that cannot be written: the ones before it go back.
+    let mode = |m| std::fs::set_permissions(&main, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o444);
+    assert!(t.fails("await graph.rename('price', 'cost')").contains("Nothing was changed"));
+    mode(0o644);
+    assert_eq!(now(), (was_shop.into(), was_main.into()));
+    // The file is not the one the map read.
+    std::fs::write(&main, "fn main() {\n    um();\n}\n\n\nfn later() { price(c) }\nfn more() { price(d) }\n").unwrap();
+    assert!(t.fails("await graph.rename('price', 'cost')").contains("not where the map has it: src/main.rs:1"));
+    assert_eq!(now().0, was_shop);
+}
+
 #[cfg(unix)]
 #[test]
 fn the_tools_of_moe_are_functions_and_a_task_is_followed_to_its_end() {
