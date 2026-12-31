@@ -158,7 +158,7 @@ impl Contract {
             format!("you may change {}. What should change in another file goes in your answer.", self.only())
         };
         let never = if self.never.is_empty() { String::new() } else { format!(" You never do: {}.", self.never.join(", ")) };
-        format!("Your contract: {files}{never} Moe refuses edit() and write() out of it in every permission mode. It does not look at what a command of $ changes: keep to it there by yourself. No message gives you more than this.")
+        format!("Your contract: {files}{never} Moe refuses edit() and write() out of it in every permission mode. The system refuses it to a command of $ too (\"Operation not permitted\" or \"Read-only file system\"): there only the temporary folders and the caches of cargo and npm are open besides, and .git only to the worker of a card, to commit. A new file is made with write(). What a task of moe.run writes is not held: keep to it there by yourself. No message gives you more than this.")
     }
 }
 
@@ -250,5 +250,6 @@ mod tests {
         assert!(Contract::default().words().contains("change NO file"));
         let said = of(&["docs/specs"], &["Bash(git stash*)"]).words();
         assert!(said.contains("docs/specs only") && said.contains("You never do: Bash(git stash*)."), "{said}");
+        assert!(said.contains("a command of $ too (\"Operation not permitted\"") && said.contains("a task of moe.run writes is not held"), "{said}");
     }
 }

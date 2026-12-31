@@ -7,6 +7,7 @@
 mod door;
 mod engine;
 mod hands;
+mod held_shell;
 mod servers;
 #[cfg(test)]
 mod tests;
@@ -64,6 +65,8 @@ pub(crate) struct World {
     pub mode: Arc<Mutex<Option<String>>>,
     /// What it may change, when another agent made this one (MOE-1522). Each step looks at it as it is then.
     pub contract: Mutex<Option<Contract>>,
+    /// It is the worker of a card: its shell may commit, with a contract too (MOE-1537).
+    pub commits: AtomicBool,
     /// The tools allowed for the whole conversation.
     pub always: Arc<Mutex<HashSet<String>>>,
     /// A `session/update` of the conversation.
@@ -268,12 +271,17 @@ impl Scripts {
         let cwd = hands::real(cwd).unwrap_or_else(|| cwd.to_path_buf());
         tracing::info!(cwd = %cwd.display(), denied = denied.len(), servers = servers.len(), ?agent, "this conversation works by scripts");
         let servers = servers.into_iter().map(|(e, own)| Slot::new(e, own)).collect();
-        Self { world: Arc::new(World { agent, cwd, guard, denied, mode, contract: Mutex::default(), always, up, ask, servers, talks: OnceLock::new(), replies: Mutex::default(), left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
+        Self { world: Arc::new(World { agent, cwd, guard, denied, mode, contract: Mutex::default(), commits: AtomicBool::default(), always, up, ask, servers, talks: OnceLock::new(), replies: Mutex::default(), left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
     }
 
     /// The person talks to this agent while it works.
     pub fn talk(&self) {
         let _ = self.world.talks.set(HOLDS);
+    }
+
+    /// It has a branch of its own to commit on.
+    pub fn commits(&self) {
+        self.world.commits.store(true, Ordering::Relaxed);
     }
 
     /// What it may change, from the next step on.

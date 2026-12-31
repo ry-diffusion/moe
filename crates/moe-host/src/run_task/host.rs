@@ -210,6 +210,8 @@ impl Host {
                 super::watch_tasks_of(&ask.cwd);
                 let mut rules = self.perm_rules.clone();
                 if let Some(contract) = contract {
+                    // What a task does is not held, so it is the only thing that runs: in bypass mode too.
+                    moe_core::tasks::shell::plain_words(&ask.args).map_err(|bad| super::not_words(&bad).to_string())?;
                     // As rules of the project, where a refusal wins over whatever the person allowed.
                     let root = super::project_tasks(&ask.cwd).root.display().to_string();
                     rules.extend(contract.rules().into_iter().map(|r| moe_core::permrules::PermRule { project: Some(root.clone()), ..r }));

@@ -31,6 +31,7 @@ fn trial_with(mode: &str, says: &'static str, servers: Vec<Slot>) -> Trial {
         denied: vec![],
         mode: Arc::new(Mutex::new(Some(mode.into()))),
         contract: Mutex::default(),
+        commits: AtomicBool::default(),
         always: Arc::default(),
         up: Box::new(move |u| t.lock().unwrap().push(u)),
         ask: Box::new(move |call, _, then| {
@@ -268,13 +269,138 @@ fn a_contract_says_never_for_every_tool_and_changes_from_the_next_step() {
         assert!(t.fails(&format!("await {no}")).contains("Your contract says never"), "{no}");
     }
     assert_eq!(t.says("(await grep('fn um')).length"), "0", "a search does not read it either");
-    assert_eq!(t.says("await $`echo oi`"), "oi");
+    if held_shell::here() {
+        assert_eq!(t.says("await $`echo oi`"), "oi");
+    }
     assert_eq!(t.says("await write('b.txt', 'x')"), "1");
     let s = scripts(&t);
     s.hold(contract(&["src"], &[]));
     assert!(t.fails("await write('c.txt', 'x')").contains("change src only"));
     s.hold(None);
     assert_eq!(t.says("await write('c.txt', 'x')"), "1", "one the person started has none");
+}
+
+/// MOE-1537: a repository on the branch moe/A-1 with docs/ and src/, whose shell is held to "files". `commits`: as the worker of a card.
+#[cfg(unix)]
+fn held_trial(files: &[&str], commits: bool) -> Trial {
+    let t = trial("bypassPermissions", "allow");
+    std::fs::create_dir_all(t.dir.join("docs")).unwrap();
+    std::fs::write(t.dir.join("docs/a.md"), "um\n").unwrap();
+    std::fs::write(t.dir.join("edit.py"), "import sys\nopen(sys.argv[1], 'w').write('py')\n").unwrap();
+    let said = t.says("await $`git init -q -b moe/A-1 && git config user.name t && git config user.email t@t && git config commit.gpgsign false && git add . && git commit -qm a`.text()");
+    assert_eq!(said, "(no output)");
+    *t.world.contract.lock().unwrap() = contract(files, &[]);
+    t.world.commits.store(commits, Ordering::Relaxed);
+    t
+}
+
+/// Its exit code and what it printed.
+#[cfg(unix)]
+fn sh(t: &Trial, line: &str) -> (i64, String) {
+    let said: Value = serde_json::from_str(&t.says(&format!("const line = [{}]; const r = await $(Object.assign(line, {{raw: line}})).nothrow(); JSON.stringify([r.exitCode, r.output])", json!(line)))).unwrap();
+    (said[0].as_i64().unwrap(), said[1].as_str().unwrap().to_string())
+}
+
+#[cfg(unix)]
+#[test]
+fn the_shell_of_a_contract_changes_only_its_files_whatever_program_does_it() {
+    if !held_shell::here() {
+        return;
+    }
+    let t = held_trial(&["docs", "novo/dentro"], false);
+    let before = t.text();
+    std::os::unix::fs::symlink("../src", t.dir.join("docs/out")).unwrap();
+    let sed = if cfg!(target_os = "macos") { "sed -i ''" } else { "sed -i" };
+    for no in [&format!("{sed} s/um/x/ src/a.rs"), "python3 edit.py src/a.rs", "cp docs/a.md src/a.rs", "echo x > docs/out/a.rs", "echo x > docs/out/b.rs", "ln src/a.rs docs/hard && echo x > docs/hard", "mv src/a.rs docs/", "rm src/a.rs", "chmod 777 src/a.rs", "echo x > new.rs", "mv docs docs2", "(cd / && echo x > \"$OLDPWD/src/a.rs\")"] {
+        let (code, said) = sh(&t, no);
+        assert!(code != 0 && ["not permitted", "Read-only file system", "cross-device"].iter().any(|w| said.contains(w)), "{no}: {code} {said}");
+        assert_eq!(t.text(), before, "{no}");
+    }
+    assert!(!t.dir.join("src/b.rs").exists() && !t.dir.join("new.rs").exists() && t.dir.join("docs/a.md").exists());
+    for (yes, file, has) in [(&*format!("{sed} s/um/dois/ docs/a.md"), "docs/a.md", "dois\n"), ("python3 edit.py docs/b.md", "docs/b.md", "py"), ("mkdir docs/c && cp docs/a.md docs/c/d.md", "docs/c/d.md", "dois\n"), ("mkdir -p novo/dentro && echo x > novo/dentro/e.md", "novo/dentro/e.md", "x\n")] {
+        assert_eq!(sh(&t, yes), (0, String::new()), "{yes}");
+        assert_eq!(std::fs::read_to_string(t.dir.join(file)).unwrap(), has, "{yes}");
+    }
+    assert_eq!(sh(&t, "f=$(mktemp) && echo oi > $f && cat $f && rm $f").1, "oi");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_contract_of_no_file_still_lets_the_shell_look() {
+    if !held_shell::here() {
+        return;
+    }
+    let t = held_trial(&[], false);
+    assert_eq!(sh(&t, "ls src"), (0, "a.rs".into()));
+    assert_eq!(sh(&t, "git status --short"), (0, String::new()));
+    assert_eq!(sh(&t, "git log --format=%s | tr a-z A-Z"), (0, "A".into()));
+    assert_eq!(sh(&t, "echo oi > /dev/null; echo oi >&2"), (0, "oi".into()));
+    let (code, said) = sh(&t, "cargo --version");
+    assert!(code == 0 && said.starts_with("cargo "), "{said}");
+    assert_ne!(sh(&t, "echo x > src/a.rs").0, 0);
+    // Whoever has no contract has the shell it always had.
+    *t.world.contract.lock().unwrap() = None;
+    assert_eq!(sh(&t, "echo x > src/a.rs"), (0, String::new()));
+}
+
+/// A computer where one of them is closed cannot use cargo or npm in a script at all.
+#[cfg(unix)]
+#[test]
+fn the_caches_and_the_temporary_folders_stay_open_to_a_held_shell() {
+    if !held_shell::here() {
+        return;
+    }
+    let t = held_trial(&[], false);
+    let home = moe_acp::home_dir();
+    let cargo = std::env::var_os("CARGO_HOME").map_or_else(|| home.join(".cargo"), PathBuf::from);
+    let name = format!("moe-held-{}", std::process::id());
+    let caches = ["registry", "git", "shared-build"].map(|d| cargo.join(d)).into_iter().chain([".npm", ".cache"].map(|d| home.join(d)));
+    for dir in caches.chain([std::env::temp_dir(), "/tmp".into(), "/var/tmp".into()]).filter(|d| d.is_dir()) {
+        let file = dir.join(&name).display().to_string();
+        assert_eq!(sh(&t, &format!("echo x > '{file}' && rm '{file}'")), (0, String::new()), "{file}");
+    }
+    for dir in [&cargo, &home] {
+        let file = dir.join(&name).display().to_string();
+        assert_ne!(sh(&t, &format!("echo x > '{file}'")).0, 0, "{file}");
+    }
+    if moe_acp::which("npm").is_some() {
+        std::fs::write(t.dir.join("package.json"), r#"{"name": "t", "version": "1.0.0"}"#).unwrap();
+        let (code, said) = sh(&t, "npm pack --dry-run");
+        assert_eq!(code, 0, "npm writes to its cache even here: {said}");
+    }
+    // Git keeps what it adds in the repository: tried where a commit is.
+}
+
+#[cfg(unix)]
+#[test]
+fn the_shell_of_who_has_a_card_commits_on_its_branch_and_the_one_of_a_mate_does_not() {
+    if !held_shell::here() {
+        return;
+    }
+    let mut t = held_trial(&["."], false);
+    std::fs::write(t.dir.join("docs/a.md"), "outro\n").unwrap();
+    for no in ["git add docs/a.md", "git commit -qam b", "git stash", "git config user.name x", "echo x > .git/hooks/post-commit"] {
+        let (code, said) = sh(&t, no);
+        assert!(code != 0, "{no}: {said}");
+    }
+    assert_eq!(sh(&t, "echo x > src/a.rs && git status --short"), (0, " M docs/a.md\n M src/a.rs".into()), "its files are open");
+
+    // The worker of a card has a copy of its own, whose .git is a file. Its branch is only in the packed ones.
+    *t.world.contract.lock().unwrap() = None;
+    assert_eq!(sh(&t, "git worktree add -q -b moe/A-2 copy && git pack-refs --all && rm -rf .git/refs/heads/moe .git/logs/refs/heads/moe"), (0, String::new()));
+    let copy = hands::real(&t.dir.join("copy")).unwrap();
+    let world = Arc::get_mut(&mut t.world).unwrap();
+    (world.cwd, world.commits) = (copy.clone(), AtomicBool::new(true));
+    *t.world.contract.lock().unwrap() = contract(&["docs"], &[]);
+    std::fs::write(copy.join("src/a.rs"), "fora\n").unwrap();
+    assert_eq!(sh(&t, "echo novo > docs/a.md && git add docs/a.md && git commit -qm b && git commit -q --allow-empty -m c && git log -2 --format=%s moe/A-2"), (0, "c\nb".into()));
+    // What a task changed out of the contract gets out of the branch, as the refusal of the board says.
+    assert_eq!(sh(&t, "git commit -qam d && git restore --staged --source=HEAD~1 -- src/a.rs && git commit -qm e && git diff --name-only HEAD~2 HEAD"), (0, String::new()));
+    for no in ["git stash", "git tag x", "git branch other", "git config user.name x", "echo x > ../.git/hooks/post-commit", "git checkout -- src/a.rs"] {
+        let (code, said) = sh(&t, no);
+        assert!(code != 0, "{no}: {said}");
+    }
+    assert_eq!(std::fs::read_to_string(copy.join("src/a.rs")).unwrap(), "fora\n");
 }
 
 /// What the person's own settings refuse stays refused inside of a contract.
@@ -422,7 +548,22 @@ fn scripts(t: &Trial) -> Scripts {
 #[cfg(unix)]
 #[test]
 fn a_stop_ends_the_commands_before_it_returns() {
+    stops(None);
+}
+
+/// MOE-1537: what holds the shell is not left behind either.
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_a_held_command_too() {
+    if held_shell::here() {
+        stops(contract(&["."], &[]));
+    }
+}
+
+#[cfg(unix)]
+fn stops(held: Option<Contract>) {
     let t = trial("bypassPermissions", "allow");
+    *t.world.contract.lock().unwrap() = held;
     let s = scripts(&t);
     s.on(0, &json!({"id": 1, "method": "tools/call", "params": {"arguments": {"code": "await $`echo $$ > pid; sleep 60`"}}}), |_| ());
     let pid = (0..200).find_map(|_| {

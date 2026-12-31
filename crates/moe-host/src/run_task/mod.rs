@@ -186,6 +186,10 @@ fn prepare_with(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<
     Ok(r)
 }
 
+fn not_words(bad: &str) -> StartError {
+    StartError::Refused(format!("args must be plain words; run_task does not run shell operators (found {bad}). Quote a word that holds one, as in -E 'test(a) | test(b)'"))
+}
+
 fn prepare_one(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<String>, hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<Record, StartError> {
     if ask.args.contains('\n') {
         return Err(StartError::Multiline);
@@ -204,9 +208,7 @@ fn prepare_one(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<S
         Ok(words) => def.render_words(&words),
         Err(_) if ask.perm_mode == "bypassPermissions" => def.render(&ask.args),
         Err(bad) => {
-            return Err(StartError::Refused(format!(
-                "args must be plain words; run_task does not run shell operators (found {bad}). Quote a word that holds one, as in -E 'test(a) | test(b)'"
-            )));
+            return Err(not_words(&bad));
         }
     };
     let kind = def.kind();

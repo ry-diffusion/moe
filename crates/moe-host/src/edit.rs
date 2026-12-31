@@ -174,6 +174,8 @@ pub struct ConnectMeta {
     /// The person talks to it while it works: the orchestrator, and a conversation of the person's own.
     pub talks: bool,
     pub contract: Option<moe_core::contract::Contract>,
+    /// It has a branch of its own to commit on.
+    pub commits: bool,
 }
 
 fn brief_row(text: &str) -> Item {
@@ -218,7 +220,7 @@ impl Host {
             SessionEdit::ConnectMeta => {
                 // Antigravity resumes with session/load and replays its history: drop the replay.
                 s.replaying = s.agent == AgentKind::Agy && s.t.resume.is_some();
-                Edited::Meta(ConnectMeta { key: s.key.clone(), model: s.model.clone(), effort: s.effort.clone(), resume: s.t.resume.clone(), perm_mode: s.perm_mode.clone(), talks: matches!(s.role.as_str(), "coordinator" | "chat"), contract: s.held() })
+                Edited::Meta(ConnectMeta { key: s.key.clone(), model: s.model.clone(), effort: s.effort.clone(), resume: s.t.resume.clone(), perm_mode: s.perm_mode.clone(), talks: matches!(s.role.as_str(), "coordinator" | "chat"), contract: s.held(), commits: s.role == "worker" })
             }
             SessionEdit::TouchActivityIfAwake => {
                 if s.t.awake.is_some() {

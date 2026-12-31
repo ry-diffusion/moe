@@ -17,7 +17,7 @@ It is a session as any other, with no card. The parent, who started it, says its
 
 ## What it may change
 
-Card MOE-1522. In the code: `moe_core::contract` (the rules), `moe_host::contract` (who gets which, where it is kept) and `Hands::held` in `moe-adapters/src/script/hands.rs` (each step). A contract is `files`, files and folders of the project, and `never`, rules as the person's own. It is saved with the session, in `sessions.contract`.
+Card MOE-1522. In the code: `moe_core::contract` (the rules), `moe_host::contract` (who gets which, where it is kept), `Hands::held` in `moe-adapters/src/script/hands.rs` (each step) and `script/held_shell.rs` (what a command writes, MOE-1537). A contract is `files`, files and folders of the project, and `never`, rules as the person's own. It is saved with the session, in `sessions.contract`.
 
 | State | Event | Goes to | Condition | What else happens |
 |---|---|---|---|---|
@@ -32,7 +32,10 @@ Card MOE-1522. In the code: `moe_core::contract` (the rules), `moe_host::contrac
 | `edit`, `write` out of `files`, links followed | the rules of the person, then the mode | refused before both, in `bypassPermissions` too |
 | any tool a script calls that `never` names, `moe.run` and the command of its task too | the rules of the person, then the mode | refused before both |
 | `run_in_terminal`, `open_terminal_tab` with a command | runs | refused: it is the person's own shell |
-| `$` that changes a file out of `files` | runs | runs: it is only told. The sandbox of the shell is not made yet |
+| `$` that changes a file out of `files`, by any program | runs | starts, and the system refuses the write; the temporary folders and the caches of cargo and npm stay open |
+| `$` that writes to `.git` | runs | refused by the system to a helper; the worker of a card writes what a commit on its branch needs |
+| `$` where nothing can hold it: Linux with no bubblewrap or no user namespaces, Windows | runs | refused, with why and what to install. Never an open shell |
+| `moe.run` with a shell operator in its arguments | runs in `bypassPermissions`, refused in the other modes | refused in every mode |
 
 Only the script holds it, so an agent that has a contract works by the script whatever the person's setting says. An agy has no script: its contract is only told.
 
