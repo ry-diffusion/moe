@@ -143,6 +143,27 @@ pub struct SessionPlace {
     /// How many Views its agent saved in it. Another number is the sign to ask for `ListSavedViews` again.
     #[serde(default, skip_serializing_if = "none_yet")]
     pub views: u32,
+    /// Where its agent is in the code, while it works (card MOE-1506).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<CodeAt>,
+}
+
+/// The last place in the code of its project an agent read or wrote in this turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodeAt {
+    /// The copy of the project it is in, by its name in `ListWorktrees`. `None`: the project's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy: Option<String>,
+    /// The file, as a path inside that copy.
+    pub path: String,
+    /// The lines, from 1, the last one included. Both 0 when only the file is known.
+    pub from: u32,
+    pub to: u32,
+    /// It wrote them, and did not only read them.
+    pub wrote: bool,
+    /// How many times it wrote in this turn. Another number is the sign to read the file again.
+    pub writes: u32,
 }
 
 /// The board's lanes (`board_move.lane`).
