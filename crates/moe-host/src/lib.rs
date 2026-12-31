@@ -30,6 +30,7 @@ pub mod check_watches;
 pub mod checks;
 pub mod changes;
 pub mod client_board;
+mod code_at;
 pub mod code_map;
 pub mod saved_views;
 mod client_design;

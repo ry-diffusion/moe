@@ -487,6 +487,7 @@ impl Host {
         }
         let mut retry_connect = false;
         let mut late_answer = false;
+        let mut ended = None;
         match ev {
             Event::Loaded => s.replaying = false,
             Event::Seq(_) => {}
@@ -500,6 +501,7 @@ impl Host {
                     // A chunk of the answer after its turn already ended: nothing else will save it (card #574).
                     late_answer = update["sessionUpdate"] == "agent_message_chunk" && matches!(s.t.items.last(), Some(Item::TurnEnd { .. } | Item::Orchestrator { decision: Decision::Done, .. }));
                     s.t.apply(&params);
+                    ended = s.step_ended(update);
                     if s.keeps_own_title() && !s.title.is_empty() {
                         s.t.title = None;
                     }
@@ -559,6 +561,9 @@ impl Host {
                 retry_connect = retry_after_exit(s, was_connecting);
                 s.connect_retried |= retry_connect;
             }
+        }
+        if let Some(file) = ended {
+            self.follow_step(sid, file);
         }
         if late_answer {
             self.save(sid);

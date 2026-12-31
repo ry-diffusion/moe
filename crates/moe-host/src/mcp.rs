@@ -215,6 +215,7 @@ impl Host {
             failed: s.failed,
             failure: s.failed.then(|| last_error(s)).flatten(),
             turn_started: s.turn_started.map(|t| moe_db::now() - t.elapsed().as_secs() as i64),
+            code: s.code_at().cloned(),
         }
     }
 
@@ -241,6 +242,7 @@ impl Host {
                 || p.turn_started.is_some() != s.turn_started.is_some()
                 || p.asleep_until != self.held_until(s)
                 || p.hub != self.hub_mark(s)
+                || p.code.as_ref() != s.code_at()
         })
     }
 

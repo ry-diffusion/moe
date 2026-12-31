@@ -735,6 +735,12 @@ impl Translate {
         true
     }
 
+    /// The files in the list `of` of an item, as ACP says where a step is.
+    fn locations(&self, it: &Value, of: &str) -> Value {
+        let cwd = self.cwd.join(it["cwd"].as_str().unwrap_or_default());
+        it[of].as_array().into_iter().flatten().filter_map(|f| Some(json!({"path": cwd.join(f["path"].as_str()?)}))).collect()
+    }
+
     fn item(&mut self, it: &Value, completed: bool) {
         let id = it["id"].as_str().unwrap_or_default().to_string();
         let kind = if completed { "tool_call_update" } else { "tool_call" };
@@ -752,6 +758,9 @@ impl Translate {
                 };
                 let (title, action) = command_label(it, &cmd);
                 let mut u = json!({"sessionUpdate": kind, "toolCallId": id, "title": title, "kind": action, "status": status, "rawInput": {"command": cmd}});
+                if action == "read" {
+                    u["locations"] = self.locations(it, "commandActions");
+                }
                 if completed {
                     let buffered = self.outputs.remove(&id);
                     let out = it["aggregatedOutput"].as_str().map(str::to_string).or(buffered).unwrap_or_default();
@@ -768,7 +777,7 @@ impl Translate {
                     Some("failed" | "declined") => "failed",
                     _ => "in_progress",
                 };
-                self.up(json!({"sessionUpdate": kind, "toolCallId": id, "title": format!("Edit {title}"), "kind": "edit", "status": status, "content": [{"type": "content", "content": {"type": "text", "text": text}}]}));
+                self.up(json!({"sessionUpdate": kind, "toolCallId": id, "title": format!("Edit {title}"), "kind": "edit", "status": status, "locations": self.locations(it, "changes"), "content": [{"type": "content", "content": {"type": "text", "text": text}}]}));
             }
             "mcpToolCall" if it["server"] == script::SERVER && it["tool"] == "script" => {
                 let error = &it["error"]["message"];
@@ -902,6 +911,13 @@ mod tests {
         let it = json!({"commandActions": [{"type": "read", "path": "src/main.rs", "name": "main.rs"}]});
         assert_eq!(command_label(&it, "sed -n '1,30p' src/main.rs"), ("Read src/main.rs".into(), "read"));
         assert_eq!(command_label(&json!({}), "git status"), ("git status".into(), "execute"));
+    }
+
+    #[test]
+    fn a_step_says_the_whole_path_of_its_files() {
+        let tr = Translate { cwd: "/work".into(), ..translate() };
+        assert_eq!(tr.locations(&json!({"cwd": "/work/sub", "commandActions": [{"type": "read", "path": "a.rs"}]}), "commandActions"), json!([{"path": "/work/sub/a.rs"}]));
+        assert_eq!(tr.locations(&json!({"changes": [{"path": "/work/b.rs"}, {"path": "c.rs"}, {}]}), "changes"), json!([{"path": "/work/b.rs"}, {"path": "/work/c.rs"}]));
     }
 
     #[test]

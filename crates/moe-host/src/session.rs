@@ -22,6 +22,8 @@ pub struct Session {
     pub cwd: PathBuf,
     pub title: String,
     pub t: Transcript,
+    /// Where its agent is in the code. Never persisted.
+    pub steps: crate::code_at::Steps,
     /// The saved transcript could not be read: `store::save` must never overwrite the real row with an empty one.
     pub transcript_unreadable: bool,
     /// The transcript is read from the database in the background after launch (card #285): until
@@ -368,6 +370,7 @@ impl Session {
             cwd,
             title: String::new(),
             t: Transcript::default(),
+            steps: crate::code_at::Steps::default(),
             transcript_unreadable: false,
             transcript_loaded: true,
             transcript_loading: false,
@@ -432,6 +435,7 @@ impl Session {
             cwd: self.cwd.clone(),
             title: self.title.clone(),
             t: self.t.clone(),
+            steps: crate::code_at::Steps::default(),
             transcript_unreadable: self.transcript_unreadable,
             transcript_loaded: self.transcript_loaded,
             transcript_loading: self.transcript_loading,
