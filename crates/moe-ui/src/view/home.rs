@@ -24,6 +24,9 @@ use crate::tree::{folder, in_chats, project_of, unix_now};
 const LINES: usize = 6;
 
 pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    if crate::welcome::is_open(s) {
+        return super::welcome::page(s, k, layer);
+    }
     let i = &s.i18n;
     // It moves the window, and a phone has none to move.
     let bar = width(k) != Width::Compact;
@@ -174,7 +177,7 @@ fn hour() -> &'static str {
     }
 }
 
-fn way(s: &State, k: &Kit, id: &'static str, main: bool) -> Option<El> {
+pub(super) fn way(s: &State, k: &Kit, id: &'static str, main: bool) -> Option<El> {
     let a = actions::find(id)?;
     if a.blocked(s).is_some() {
         return None;

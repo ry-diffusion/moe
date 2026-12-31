@@ -56,4 +56,5 @@ pub mod tree;
 mod view;
 pub mod views;
 pub mod watch;
+pub mod welcome;
 pub mod writes;

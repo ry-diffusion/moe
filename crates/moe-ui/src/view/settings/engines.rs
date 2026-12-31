@@ -1,10 +1,10 @@
 //! The engine and the model of each role, what happens at the limit of a plan, how commits are signed, and the accounts of each engine.
 
 use moe_kit::controls::{Tone, tag};
-use moe_kit::settings::{ends, group, line};
+use moe_kit::settings::{command, ends, group, line};
 use moe_kit::{SP_2, SP_3};
 use moe_proto::{AccountEdit, Accounts, Command, EngineAccounts, Preference, Preferences};
-use rune::{El, col};
+use rune::{El, col, row};
 use rune_kit::Kit;
 
 use super::{
@@ -305,12 +305,15 @@ fn engine(s: &State, k: &Kit, e: &EngineAccounts) -> El {
         ends([sends(s, k, &key, words, Command::EditAccounts { edit })])
     });
     let signs = (!found).then(|| warns(k, i.t("set-cli-install")));
+    let run = e.install.clone().or_else(|| e.sign_in.clone());
+    let run = run.map(|run| row().w_full().child(command(k, run)));
     col()
         .w_full()
         .gap(SP_3)
         .child(head)
         .children(signs)
         .children(found.then_some(own))
+        .children(run)
         .children(others)
         .children(add)
 }

@@ -63,6 +63,8 @@ pub const MAP_AFTER: f64 = 1.0;
 pub const MAP_AGAIN_AFTER: f64 = 8.0;
 /// After an agent wrote in the code that is on the screen it is read again, and what it writes meanwhile comes with it.
 pub const CODE_AFTER: f64 = 0.8;
+/// An engine that is being installed is looked for this often.
+pub const WELCOME_AFTER: f64 = 4.0;
 /// What the person writes in a file is kept for the next run after they stop for this long.
 pub const KEEP_AFTER: f64 = 1.0;
 /// How long an edit stays on the screen, at the least, for who follows all the agents.

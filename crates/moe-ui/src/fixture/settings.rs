@@ -69,6 +69,9 @@ impl Kept {
             path: found.then(|| format!("/usr/local/bin/{agent}")),
             signed_in: found.then(|| "ana@example.com".into()),
             limits: Vec::new(),
+            install: (!found)
+                .then(|| format!("curl -fsSL https://exemplo.invalid/{agent}.sh | bash")),
+            sign_in: None,
             many: agent != "agy",
             signs: agent == "claude",
             accounts: Vec::new(),
@@ -179,6 +182,26 @@ impl Kept {
 
     pub(super) fn pair_there(&mut self, name: &str) {
         self.remote.paired_there = Some(name.into());
+    }
+
+    /// One that nobody used yet.
+    pub(super) fn fresh() -> Self {
+        let mut it = Self::bare();
+        it.prefs.welcome = true;
+        it.engine("codex", true, false);
+        it
+    }
+
+    /// This engine is there from now on, or not, and somebody is signed in, or not.
+    pub(super) fn engine(&mut self, agent: &str, there: bool, signed: bool) {
+        let all = &mut self.accounts.engines;
+        let e = all.iter_mut().find(|e| e.agent == agent);
+        let e = e.expect("a made-up engine");
+        e.path = there.then(|| format!("/usr/local/bin/{agent}"));
+        e.signed_in = signed.then(|| "ana@example.com".into());
+        e.install =
+            (!there).then(|| format!("curl -fsSL https://exemplo.invalid/{agent}.sh | bash"));
+        e.sign_in = (there && !signed).then(|| format!("{agent} login"));
     }
 
     /// The same Host with nothing in its lists.

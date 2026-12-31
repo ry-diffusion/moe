@@ -693,6 +693,7 @@ impl Action {
             "settings" => &icons::GEAR_SIX,
             "devices" => &icons::DEVICE_MOBILE,
             "help" => &icons::QUESTION,
+            "welcome" => &icons::PLAY,
             "account-page" | "account-join" => &icons::USER,
             "account-leave" => &icons::SIGN_OUT,
             _ => return None,
@@ -2254,6 +2255,14 @@ pub static ACTIONS: &[Action] = &[
         &["more", "more-devices"],
         &[],
         |s, tx| form::open(s, tx.clock(), Some(Page::Devices)),
+    ),
+    act(
+        "welcome",
+        Group::Window,
+        "",
+        &["more", "more-welcome"],
+        &[],
+        |s, tx| crate::welcome::open(s, tx.clock()),
     ),
     act(
         "help",

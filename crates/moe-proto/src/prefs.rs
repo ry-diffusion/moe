@@ -79,6 +79,8 @@ pub enum Preference {
     GateSlots(u32),
     /// The cores the builds share, from the next start of Moe; 0 lets each build take what it wants.
     BuildCores(u32),
+    /// The person saw how to begin. `false` shows it again.
+    Welcomed(bool),
 }
 
 /// `GetPreferences`: every setting as it is in force. The choices are the codes of [`Preference`].
@@ -122,6 +124,9 @@ pub struct Preferences {
     pub permissions: Vec<PermRule>,
     /// The two built-in ones first.
     pub bots: Vec<BotView>,
+    /// Nobody used this Moe yet: a window begins by how to.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub welcome: bool,
 }
 
 /// A bot that can be called with "@".
@@ -197,6 +202,12 @@ pub struct EngineAccounts {
     pub signed_in: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<PlanWindow>,
+    /// The command that installs it on that computer, while it is not there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
+    /// The command that signs in, while nobody is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<String>,
     /// It can have more than one account.
     pub many: bool,
     /// It signs commits as the setting says.

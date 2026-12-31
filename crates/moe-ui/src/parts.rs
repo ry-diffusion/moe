@@ -50,6 +50,10 @@ const OTHERS: &[Part] = &[
     Part::new("card-after"),
     // The X of every dialog.
     Part::new("close"),
+    // How to begin.
+    Part::new("welcome-with-"),
+    Part::new("welcome-copy"),
+    Part::new("welcome-done"),
     // The questions and the dialogs.
     Part::new("delete-no"),
     Part::new("delete-yes"),
