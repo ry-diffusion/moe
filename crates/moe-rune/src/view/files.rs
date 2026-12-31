@@ -12,7 +12,7 @@ use moe_kit::talk::said;
 use moe_kit::{
     IC_SM, ISSUE_SIDE, ISSUE_WORDS, ROW_LIST, SP_2, SP_4, SP_5, TALK_W, Width, bar_h, icons, width,
 };
-use moe_proto::{ProjectFiles, Worktree};
+use moe_proto::ProjectFiles;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, IconButton, Kit, Markdown, TextInput};
 
@@ -26,8 +26,6 @@ use crate::project;
 
 /// More lines than this of one file are not drawn.
 const LINES: usize = 2_000;
-/// The lines before the one that was looked for.
-const BEFORE: usize = 4;
 
 pub(super) fn page(
     s: &State,
@@ -65,13 +63,6 @@ pub(super) fn page(
     let bar = bar_of(s, k, layer, said, close.into_iter().collect());
     let alone = match shelf {
         Shelf::Servers => Some(servers(s, k, of)),
-        Shelf::Trees => {
-            let read = Read::Trees(of.into());
-            let words = ("trees-failed", "files-wait");
-            let asked = Some(&s.model.sheets.trees);
-            let draw = |all: &moe_proto::Worktrees| trees(s, k, of, &all.worktrees);
-            Some(of_read(s, k, asked, words, read, draw))
-        }
         Shelf::Symbols => super::symbols::before(s, k, of),
         _ => None,
     };
@@ -85,12 +76,12 @@ pub(super) fn page(
             .pb(SP_4)
             .items_center()
             .child(column);
-        let page = page.key("trees").grow(1.0).min_h(0.0);
+        let page = page.key("files-alone").grow(1.0).min_h(0.0);
         return framed(s, k, "files", bar, page.scroll(ScrollSpec::default()));
     }
     let names = shelf == Shelf::Symbols;
     let asked = Some(&s.model.sheets.files);
-    let read = Read::Files(of.into());
+    let read = Read::Files(of.into(), None);
     let list = if names {
         super::symbols::list(s, k, of)
     } else {
@@ -161,37 +152,6 @@ pub(super) fn page(
         (false, None) => row().child(list.grow(1.0)),
     };
     framed(s, k, "files", bar, inside.w_full().grow(1.0).min_h(0.0))
-}
-
-/// Each copy with what was done there last. The one of an issue goes to it.
-fn trees(s: &State, k: &Kit, of: &str, all: &[Worktree]) -> El {
-    let i = &s.i18n;
-    let cards = || s.model.cards.shown().into_iter().flat_map(|c| c.values());
-    let line = |t: &Worktree| {
-        let card = t.branch.as_ref().and_then(|b| {
-            let mut all = cards().filter(|c| c.project == of);
-            all.find(|c| c.branch.as_ref() == Some(b))
-        });
-        let name = card.map_or_else(
-            || t.branch.clone().unwrap_or_else(|| t.name.clone()),
-            |c| format!("{} · {}", c.code, c.title),
-        );
-        let last = format!("{} · {}", super::project::ago(s, t.at), t.said);
-        let what = match card {
-            Some(c) => (super::board::lane_name(s, c.lane), Tone::Accent),
-            None if t.main => (i.t("tree-main"), Tone::Success),
-            None => (i.t("tree-loose"), Tone::Neutral),
-        };
-        let key = format!("tree-{}", t.name);
-        let look = notice(k, &key, name, last, chip(k, None, what.0, what.1));
-        match card.map(|c| c.id) {
-            Some(id) => look.on_press(move |s: &mut State| {
-                s.surface = Some(crate::app::Surface::Card(id));
-            }),
-            None => look,
-        }
-    };
-    col().w_full().gap(SP_2).children(all.iter().map(line))
 }
 
 /// Each server with how it is, the ones that need something first. A press goes to the conversation that says so.
@@ -345,33 +305,21 @@ fn line(s: &State, k: &Kit, l: &Line, whole: bool) -> El {
 }
 
 fn file(s: &State, k: &Kit, of: &str, path: &str) -> El {
-    let asked = s.model.sheets.file.as_ref().filter(|f| f.0 == path);
-    let read = Read::Source(of.into(), path.into());
+    let asked = s.model.sheets.file.as_ref();
+    let asked = asked.filter(|((copy, at), _)| copy.is_none() && at == path);
+    let read = Read::Source(of.into(), None, path.into());
     let words = ("file-failed", "file-wait");
     of_read(s, k, asked.map(|f| &f.1), words, read, |all| {
         if path.ends_with(".md") {
-            let states = path.contains("docs/state-machines/");
-            let all = if states {
-                moe_core::docs::with_diagram(all)
-            } else {
-                all.as_str().into()
-            };
-            return said(k, Markdown::new(all.into_owned()), false);
+            return document(k, path, &all.text);
         }
-        // The way to all of it is over the words.
-        let from = s.files.line.map_or(0, |n| n.saturating_sub(BEFORE));
-        let cut = all.lines().count() > from + LINES;
-        let shown = if cut || from > 0 {
-            let some = all.lines().skip(from).take(LINES);
-            some.collect::<Vec<_>>().join("\n")
+        let all = &all.text;
+        let cut = all.lines().count() > LINES;
+        let shown = if cut {
+            all.lines().take(LINES).collect::<Vec<_>>().join("\n")
         } else {
             all.clone()
         };
-        let whole = (from > 0).then(|| {
-            let name = s.i18n.ta("file-from", &[("n", (from + 1).into())]);
-            let look = Button::new(name).on_press(|s: &mut State| s.files.line = None);
-            row().child(quiet(k, "file-whole", look))
-        });
         let kind = path.rsplit_once('.').map_or("", |p| p.1);
         // A file may have a fence of its own: this one is longer than any.
         let fence = "`".repeat(12);
@@ -383,8 +331,17 @@ fn file(s: &State, k: &Kit, of: &str, path: &str) -> El {
         col()
             .w_full()
             .gap(SP_2)
-            .children(whole)
             .child(said(k, Markdown::new(code), false))
             .children(more)
     })
+}
+
+/// A document as it is read: its words, and its states as a diagram.
+pub(super) fn document(k: &Kit, path: &str, all: &str) -> El {
+    let all = if path.contains("docs/state-machines/") {
+        moe_core::docs::with_diagram(all)
+    } else {
+        all.into()
+    };
+    said(k, Markdown::new(all.into_owned()), false)
 }

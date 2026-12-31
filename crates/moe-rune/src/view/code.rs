@@ -1,0 +1,463 @@
+//! The page of the code, laid out as people know it from an editor (MOE-1505): the files at the left, the ones that are open over the text, a
+//! conversation at the right and one line under it all.
+
+use std::borrow::Cow;
+
+use moe_kit::board::{chip, notice};
+use moe_kit::button::{quiet, quiet_icon};
+use moe_kit::code::{self as look, Mark, foot, small};
+use moe_kit::containers::{ListRow, empty, list_row};
+use moe_kit::controls::{Tone, search};
+use moe_kit::nav::Room;
+use moe_kit::{
+    CODE_SIDE_W, CODE_TALK_W, IC_SM, ISSUE_WORDS, ROW_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, Width,
+    bar_h, icons, panel, width,
+};
+use moe_proto::{FileMark, ProjectFiles, Worktree};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, IconButton, Kit, TextInput};
+
+use super::conversation::{Float, aside, bar_of, framed};
+use super::project::of_read;
+use crate::app::{State, Surface};
+use crate::cards::Card;
+use crate::code::{self, AT, SCROLL};
+use crate::files::{self, Line, Shelf};
+use crate::model::Read;
+use crate::project;
+
+pub(super) fn page(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    of: &str,
+    float: Float,
+    window: (f32, f32),
+) -> El {
+    let i = &s.i18n;
+    let words = |s: String, ink| text(s).font(k.ty.ui).color(ink).truncate();
+    let phone = width(k) == Width::Compact;
+    let path = s.files.path.as_deref();
+    let mut said = vec![
+        words(project::name(s, of), k.c.text_muted).shrink(),
+        words("/".into(), k.c.text_faint),
+        words(i.t("shelf-source"), k.c.text_base),
+    ];
+    if let Some(path) = path.filter(|_| phone) {
+        said.push(words("/".into(), k.c.text_faint));
+        said.push(words(files::title(path), k.c.text_base).shrink());
+    }
+    let talks = i.t(if s.code.talk {
+        "code-talk-close"
+    } else {
+        "code-talk"
+    });
+    let talk = IconButton::new(&icons::CHAT_CIRCLE)
+        .label(talks.clone())
+        .on_press(|s: &mut State, tx: &mut Tx| code::talk(s, tx.clock()));
+    let talk = quiet_icon(k, "code-talk", talk).help(talks);
+    let shut = i.t("act-close");
+    let close = IconButton::new(&icons::X)
+        .label(shut.clone())
+        .on_press(|s: &mut State| s.files = files::Files::default());
+    let close = quiet_icon(k, "files-close", close).help(shut);
+    let ends = std::iter::once(talk).chain((!phone).then_some(close));
+    let bar = bar_of(s, k, layer, said, ends.collect());
+
+    let room = crate::panel::area(s, window).0;
+    let least = ISSUE_WORDS + ISSUE_WORDS;
+    let has = |wide: f32| room >= wide;
+    let (all, file, beside) = match (phone, s.code.talk) {
+        // One at a time: a press goes to the next one, and the way back is the arrow.
+        (true, true) => (false, false, true),
+        (true, false) => (path.is_none(), path.is_some(), false),
+        (false, true) => {
+            let three = has(CODE_SIDE_W + least + CODE_TALK_W);
+            (three, has(least + CODE_TALK_W), true)
+        }
+        (false, false) if has(CODE_SIDE_W + least) => (true, true, false),
+        (false, false) => (path.is_none(), path.is_some(), false),
+    };
+    let alone = [all, file, beside].into_iter().filter(|is| *is).count() == 1;
+    let sized = |e: El, wide: f32| if alone { e.grow(1.0) } else { e.w(wide) };
+    let all = all.then(|| sized(side(s, k, of), CODE_SIDE_W));
+    let file = file.then(|| middle(s, k, of));
+    let beside = beside.then(|| {
+        let mut k = k.clone();
+        k.set_ext(Room(if alone { room } else { CODE_TALK_W }));
+        sized(aside(s, &k, layer, float), CODE_TALK_W)
+    });
+    let columns = row().w_full().grow(1.0).min_h(0.0);
+    let beside = beside.map(|e| if alone { e } else { look::beside(k, e) });
+    let columns = columns.children(all).children(file).children(beside);
+    let inside = col().w_full().grow(1.0).min_h(0.0).child(columns);
+    let inside = inside.children((!phone).then(|| under(s, k, of)));
+    framed(s, k, "files", bar, inside)
+}
+
+/// The copy that is looked at, as `ListWorktrees` has it.
+fn copy_of(s: &State) -> Option<&Worktree> {
+    let mut all = s.model.sheets.trees.shown()?.worktrees.iter();
+    all.find(|t| match &s.code.copy {
+        Some(name) => t.name == *name,
+        None => t.main,
+    })
+}
+
+/// The issue whose branch this copy is on.
+fn card_of<'a>(s: &'a State, of: &str, t: &Worktree) -> Option<&'a Card> {
+    let mut all = s.model.cards.shown()?.values();
+    all.find(|c| c.project == of && c.branch.is_some() && c.branch == t.branch)
+}
+
+/// Whose copy it is: the one who works on it by name, with the issue.
+fn name_of(s: &State, of: &str, t: &Worktree) -> String {
+    if t.main {
+        return s.i18n.t("code-copy-own");
+    }
+    let Some(c) = card_of(s, of, t) else {
+        return t.branch.clone().unwrap_or_else(|| t.name.clone());
+    };
+    let who = c.persona.as_ref().map(|p| format!("{} · ", p.name));
+    format!("{}{} · {}", who.unwrap_or_default(), c.code, c.title)
+}
+
+/// The files, or the copies while one is chosen.
+fn side(s: &State, k: &Kit, of: &str) -> El {
+    let i = &s.i18n;
+    let name = copy_of(s).map_or_else(|| i.t("code-copy-own"), |t| name_of(s, of, t));
+    let turn = if s.code.picks {
+        &icons::CARET_DOWN
+    } else {
+        &icons::CARET_RIGHT
+    };
+    let copy = ListRow {
+        title: name,
+        icon: Some(turn),
+        ..ListRow::default()
+    };
+    let copy = list_row(k, "copies", "code-copy", copy)
+        .expanded(s.code.picks)
+        .help(i.t("code-copy-pick"))
+        .on_press(|s: &mut State| s.code.picks = !s.code.picks);
+    let inside = if s.code.picks {
+        let words = ("trees-failed", "files-wait");
+        let asked = Some(&s.model.sheets.trees);
+        of_read(s, k, asked, words, Read::Trees(of.into()), |all| {
+            // The project's own is the way back from any of them.
+            let (own, others): (Vec<_>, Vec<_>) = all.worktrees.iter().partition(|t| t.main);
+            let all = own.into_iter().chain(others);
+            let all = all.map(|t| copy_line(s, k, of, t));
+            col().w_full().gap(SP_2).children(all)
+        })
+    } else {
+        let words = ("files-failed", "files-wait");
+        let read = Read::Files(of.into(), s.code.copy.clone());
+        let asked = Some(&s.model.sheets.files);
+        of_read(s, k, asked, words, read, |all| list(s, k, all))
+    };
+    col()
+        .key("files-list")
+        .h_full()
+        .min_h(0.0)
+        .px(SP_2)
+        .pt(bar_h(k) + SP_2)
+        .scroll_margin(bar_h(k))
+        .pb(SP_2)
+        .gap(SP_2)
+        .scroll(ScrollSpec::default())
+        .child(copy)
+        .child(inside)
+}
+
+/// A copy of the project with what was done there last.
+fn copy_line(s: &State, k: &Kit, of: &str, t: &Worktree) -> El {
+    let i = &s.i18n;
+    let last = format!("{} · {}", super::project::ago(s, t.at), t.said);
+    let what = match card_of(s, of, t) {
+        Some(c) => (super::board::lane_name(s, c.lane), Tone::Accent),
+        None if t.main => (i.t("tree-main"), Tone::Success),
+        None => (i.t("tree-loose"), Tone::Neutral),
+    };
+    let to = (!t.main).then(|| t.name.clone());
+    let (key, end) = (format!("tree-{}", t.name), chip(k, None, what.0, what.1));
+    notice(k, &key, name_of(s, of, t), last, end)
+        .a11y_selected(to == s.code.copy)
+        .on_press(move |s: &mut State, tx: &mut Tx| code::choose(s, tx.clock(), to.clone()))
+}
+
+fn list(s: &State, k: &Kit, all: &ProjectFiles) -> El {
+    let i = &s.i18n;
+    let find = TextInput::new(&s.files.query).on_edit(|s: &mut State| &mut s.files.query);
+    let find = search(k, "files-search", i.t("files-search"), find);
+    let words = &s.files.query.text;
+    let looks = !words.trim().is_empty();
+    let lines = if looks {
+        let found = files::lines(&all.files, Shelf::Source, "", words).into_iter();
+        found.map(|l| (0, l)).collect()
+    } else {
+        code::tree(&all.files, &s.code.folders)
+    };
+    let none = lines.is_empty().then(|| {
+        let id = if looks { "files-none" } else { "files-nothing" };
+        let said = text(i.t(id)).font(k.ty.small).color(k.c.text_faint);
+        row().key("files-none").px(SP_2).child(said.wrap())
+    });
+    let version = (
+        (words.clone(), s.files.path.clone(), s.code.copy.clone()),
+        (lines.len(), all.changed.len(), s.code.folders.len()),
+    );
+    let (keys, kit, count) = (lines.clone(), k.clone(), lines.len());
+    let rows = col()
+        .role("tree")
+        .label(i.t("shelf-source"))
+        .focus_group()
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            count,
+            ROW_LIST,
+            move |_: &State, n| Cow::Owned(key(&keys[n].1)),
+            move |s: &State, n| line(s, &kit, &lines[n], looks),
+        )
+        .virtual_rows_version(version);
+    let page = col().w_full().gap(SP_2).child(find);
+    page.children(none).child(rows)
+}
+
+fn key(l: &Line) -> String {
+    match l {
+        Line::Folder(path, _) => format!("folder-in-{path}"),
+        Line::File(path) => format!("file-in-{path}"),
+    }
+}
+
+fn mark(is: FileMark) -> (Mark, &'static str) {
+    match is {
+        FileMark::New => (Mark::New, "code-new"),
+        FileMark::Changed => (Mark::Changed, "code-changed"),
+        FileMark::Gone => (Mark::Gone, "code-gone"),
+    }
+}
+
+/// What happened to it, or to something in it: they are in order, so what is in a folder is together.
+fn mark_of(s: &State, l: &Line) -> Option<FileMark> {
+    let all = &s.model.sheets.files.shown()?.changed;
+    match l {
+        Line::File(path) => {
+            let at = all.binary_search_by(|c| c.0.as_str().cmp(path)).ok()?;
+            Some(all[at].1)
+        }
+        Line::Folder(path, _) => {
+            let inside = format!("{path}/");
+            let at = all.partition_point(|c| c.0 < inside);
+            let there = all.get(at).is_some_and(|c| c.0.starts_with(&inside));
+            there.then_some(FileMark::Changed)
+        }
+    }
+}
+
+/// `whole`: among the ones that were found, a file says where it is.
+fn line(s: &State, k: &Kit, (deep, l): &(u8, Line), whole: bool) -> El {
+    let is = mark_of(s, l).map(mark);
+    let dot = is.map(|m| m.0.ink(k));
+    let (path, row) = match l {
+        Line::Folder(path, _) => {
+            let open = s.code.folders.contains(path);
+            let look = ListRow {
+                title: path.rsplit('/').next().unwrap_or(path).to_string(),
+                icon: Some(if open {
+                    &icons::CARET_DOWN
+                } else {
+                    &icons::CARET_RIGHT
+                }),
+                dot,
+                ..ListRow::default()
+            };
+            let to = path.clone();
+            let row = list_row(k, "files", &key(l), look).expanded(open);
+            let row = row.on_press(move |s: &mut State| {
+                if !s.code.folders.remove(&to) {
+                    s.code.folders.insert(to.clone());
+                }
+            });
+            (path, row)
+        }
+        Line::File(path) => {
+            let look = ListRow {
+                title: path.rsplit('/').next().unwrap_or(path).to_string(),
+                detail: whole.then(|| path.clone()),
+                icon: Some(&icons::FILE_TEXT),
+                selected: s.files.path.as_ref() == Some(path),
+                dot,
+                ..ListRow::default()
+            };
+            let to = path.clone();
+            let row = list_row(k, "files", &key(l), look);
+            let row = row.on_press(move |s: &mut State, tx: &mut Tx| {
+                files::read(s, tx.clock(), to.clone());
+            });
+            (path, row)
+        }
+    };
+    let help = match is {
+        Some((_, what)) => format!("{path} · {}", s.i18n.t(what)),
+        None => path.clone(),
+    };
+    look::inside(row, *deep).help(help)
+}
+
+/// The files that are open, and the one on the screen.
+fn middle(s: &State, k: &Kit, of: &str) -> El {
+    let i = &s.i18n;
+    let path = s.files.path.as_deref();
+    let tab = |open: &String| {
+        let on = path == Some(open);
+        let name = open.rsplit('/').next().unwrap_or(open).to_string();
+        let to = open.clone();
+        let tab = panel::tab(k, &format!("code-tab-{open}"), None, name.clone(), on);
+        let tab = tab.help(open.clone());
+        let tab = tab.on_press(move |s: &mut State, tx: &mut Tx| {
+            files::read(s, tx.clock(), to.clone());
+        });
+        // The others are closed from the screen too, one press later.
+        let close = on.then(|| {
+            let (to, name) = (
+                open.clone(),
+                i.ta("code-tab-close", &[("name", name.into())]),
+            );
+            let look = IconButton::new(&icons::X).label(name.clone());
+            let look = look.on_press(move |s: &mut State, tx: &mut Tx| {
+                code::shut(s, tx.clock(), &to);
+            });
+            quiet_icon(k, "code-tab-close", look).help(name)
+        });
+        row().items_center().child(tab).children(close)
+    };
+    let tabs = (width(k) != Width::Compact && !s.code.tabs.is_empty()).then(|| {
+        let all = s.code.tabs.iter().map(tab).collect();
+        panel::tabs("code-tabs", i.t("code-tabs"), all).px(SP_2)
+    });
+    let way = path.map(|p| {
+        let said = p.replace('/', " › ");
+        row()
+            .key("code-way")
+            .w_full()
+            .px(SP_3)
+            .py(SP_1)
+            .child(small(k, said))
+    });
+    let body = path.map_or_else(
+        || {
+            let why = text(i.t("shelf-source-about")).font(k.ty.small);
+            let why = why.color(k.c.text_faint).wrap().align(rune::Align::Center);
+            let pick = empty(
+                k,
+                "files-pick",
+                &icons::FILE_TEXT,
+                i.t("files-pick"),
+                Some(why),
+            );
+            col().grow(1.0).justify_center().child(pick)
+        },
+        |path| shown(s, k, of, path),
+    );
+    col()
+        .key("files-file")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .pt(bar_h(k) + SP_1)
+        .children(tabs)
+        .children(super::symbols::back(s, k).map(|b| b.px(SP_2)))
+        .children(way)
+        .child(body)
+}
+
+fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
+    let place = (s.code.copy.clone(), path.to_string());
+    let asked = s.model.sheets.file.as_ref().filter(|f| f.0 == place);
+    let read = Read::Source(of.into(), s.code.copy.clone(), path.into());
+    let words = ("file-failed", "file-wait");
+    let page = of_read(s, k, asked.map(|f| &f.1), words, read, |all| {
+        // A document is read as its words, as on the pages of the documents.
+        if path.ends_with(".md") {
+            let said = super::files::document(k, path, &all.text);
+            let page = col()
+                .key(format!("code-page-{path}"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0);
+            return page
+                .px(SP_5)
+                .pb(SP_4)
+                .scroll(ScrollSpec::default())
+                .child(said);
+        }
+        if !s.code.has(path) {
+            return col();
+        }
+        let line = |n: u32| usize::try_from(n).unwrap_or(usize::MAX);
+        let marks = all.changed.iter();
+        let marks = marks.map(|(from, to, is)| (line(*from), line(*to), mark(*is).0));
+        let key = (format!("code-of-{path}"), files::title(path));
+        look::file(
+            k,
+            (&key.0, SCROLL, AT),
+            (key.1, path),
+            &s.code.text,
+            marks,
+            |s: &mut State| &mut s.code.text,
+        )
+    });
+    page.grow(1.0).min_h(0.0)
+}
+
+/// One line under it all: the branch, the issue, how many files changed, who is at work and where the caret is.
+fn under(s: &State, k: &Kit, of: &str) -> El {
+    let i = &s.i18n;
+    let copy = copy_of(s);
+    let branch = copy.and_then(|t| t.branch.clone());
+    let branch = branch.map(|b| {
+        let mark = rune::icon(&icons::GIT_BRANCH, IC_SM).color(k.c.icon_muted);
+        row()
+            .min_w(0.0)
+            .shrink()
+            .gap(SP_1)
+            .items_center()
+            .child(mark)
+            .child(small(k, b))
+    });
+    let card = copy.and_then(|t| card_of(s, of, t)).map(|c| {
+        let id = c.id;
+        let look = Button::new(c.code.clone())
+            .on_press(move |s: &mut State| s.surface = Some(Surface::Card(id)));
+        quiet(k, "code-card", look).help(c.title.clone())
+    });
+    let changed = s.model.sheets.files.shown().map_or(0, |f| f.changed.len());
+    let changed = (changed > 0).then(|| small(k, i.ta("code-files", &[("n", changed.into())])));
+    let grouped = s.model.grouped();
+    let here = s.model.listed().iter();
+    let works =
+        here.filter(|t| crate::tree::running(t) && crate::tree::project_of(t, grouped) == of);
+    let works = small(k, i.ta("code-works", &[("n", works.count().into())]));
+    let path = s.files.path.as_deref();
+    let caret = path
+        .filter(|p| s.code.has(p) && !p.ends_with(".md"))
+        .map(|_| {
+            let (line, letter) = code::caret(&s.code.text);
+            small(
+                k,
+                i.ta(
+                    "code-caret",
+                    &[("line", line.into()), ("letter", letter.into())],
+                ),
+            )
+        });
+    let start = [branch, card, changed].into_iter().flatten();
+    let gap = row().grow(1.0);
+    let all = start.chain([gap, works]).chain(caret).collect();
+    foot(i.t("code-foot"), all)
+}

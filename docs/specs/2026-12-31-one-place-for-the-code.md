@@ -73,6 +73,8 @@ Looked at and left out:
 
 Each one is of use without the next.
 
+Of the first one, these are there since v307: the page in the place of the two, the copies by who works in them, the tree with what changed, the tabs, the marks beside the lines, the conversation at the right and the line at the bottom. These are not yet, and come with the second one: a file as what changed (side by side), folds, the search inside of a file, and the page following a file while an agent writes it. Until then it is read again when it is opened, and when its tab is picked.
+
 ## How anybody checks it
 
 - With three agents at work, two of them in copies: the three are on the page at once, each with its name and at the line its conversation says.

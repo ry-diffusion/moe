@@ -9,6 +9,7 @@ pub mod beside;
 pub mod board;
 pub mod button;
 pub mod check;
+pub mod code;
 pub mod commands;
 pub mod composer;
 pub mod containers;

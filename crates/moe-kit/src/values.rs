@@ -267,6 +267,9 @@ pub const AGENT_POLL: f64 = 0.1;
 pub const MS_PER_SECOND: f64 = 1000.0;
 /// The column of members at the right of a group chat (`group_view.rs`).
 pub const MEMBERS_W: f32 = z(248.0);
+/// The files and the conversation beside the code.
+pub const CODE_SIDE_W: f32 = z(248.0);
+pub const CODE_TALK_W: f32 = z(310.0);
 /// The least the conversation keeps beside that column; with less, the column comes over it when asked for.
 pub const MEMBERS_LEAVE: f32 = z(360.0);
 /// The column of "What do you want to create?" (`create.rs`), and the room over and under it.

@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use moe_proto::{
     BoardSettings, CodeMap, Command, CouncilDecisionView, CouncilDecisions, CouncilPick, Engine,
-    Engines, MachineWorkers, MachineWorkersList, MapState, Markdown, MigrateScope, ProjectFiles,
-    ProjectRules, Reply, SettingsValues, SymbolKind, SymbolUses, TeamPick, WatcherView, Watchers,
-    Worktrees,
+    Engines, MachineWorkers, MachineWorkersList, MapState, MigrateScope, ProjectFiles,
+    ProjectRules, Reply, SettingsValues, SourceFile, SymbolKind, SymbolUses, TeamPick, WatcherView,
+    Watchers, Worktrees,
 };
 use rune::TextEdit;
 use rune::machine::Attempt;
@@ -29,6 +29,9 @@ pub const TRIGGERS: [&str; 4] = ["checks_finished", "checks_failed", "review", "
 /// The most workers of a project (`moe_host`).
 pub const PROJECT_MAX: u32 = 10;
 
+/// A file, by the copy of the project it is in and its path there.
+pub type Place = (Option<String>, String);
+
 /// What was read for the sheets, of one project. No event tells of most of it, so it is read again each time its sheet opens.
 #[derive(Debug, Default)]
 pub struct Sheets {
@@ -37,6 +40,8 @@ pub struct Sheets {
     pub council: Fetch<Vec<CouncilDecisionView>>,
     pub rules: Fetch<String>,
     pub files: Fetch<ProjectFiles>,
+    /// The copy they are of.
+    copy: Option<String>,
     pub trees: Fetch<Worktrees>,
     /// The map of the symbols, with what was looked for in it.
     pub map: Fetch<CodeMap>,
@@ -45,7 +50,7 @@ pub struct Sheets {
     pub(crate) map_at: Option<f64>,
     /// The symbols that were opened, by their ids: going back shows what was there.
     pub symbols: HashMap<String, Fetch<SymbolUses>>,
-    pub file: Option<(String, Fetch<String>)>,
+    pub file: Option<(Place, Fetch<SourceFile>)>,
     /// These two are of the Host, whatever the project.
     pub machines: Fetch<Vec<MachineWorkers>>,
     pub engines: Fetch<Vec<Engine>>,
@@ -85,8 +90,11 @@ impl Sheets {
                 self.about(p);
                 self.trees.begin(attempt, now, quiet);
             }
-            Read::Files(p) => {
+            Read::Files(p, copy) => {
                 self.about(p);
+                if self.copy != *copy {
+                    (self.files, self.copy) = (Fetch::default(), copy.clone());
+                }
                 self.files.begin(attempt, now, quiet);
             }
             Read::CodeMap(p, words, kind) => {
@@ -99,10 +107,11 @@ impl Sheets {
                 let one = self.symbols.entry(id.clone()).or_default();
                 one.begin(attempt, now, quiet);
             }
-            Read::Source(p, path) => {
+            Read::Source(p, copy, path) => {
                 self.about(p);
-                let same = self.file.take().filter(|f| f.0 == *path);
-                let new = || (path.clone(), Fetch::default());
+                let place = (copy.clone(), path.clone());
+                let same = self.file.take().filter(|f| f.0 == place);
+                let new = || (place, Fetch::default());
                 let (_, text) = self.file.insert(same.unwrap_or_else(new));
                 text.begin(attempt, now, quiet);
             }
@@ -156,12 +165,12 @@ impl Sheets {
                 let to = self.symbols.get_mut(id);
                 to.is_some_and(|f| f.load.finish(attempt, one))
             }
-            Read::Files(_) => {
+            Read::Files(..) => {
                 let all = answer.and_then(decode::<ProjectFiles>);
                 self.files.load.finish(attempt, all)
             }
             Read::Source(..) => {
-                let text = answer.and_then(decode::<Markdown>).map(|m| m.markdown);
+                let text = answer.and_then(decode::<SourceFile>);
                 let file = self.file.as_mut();
                 file.is_some_and(|f| f.1.load.finish(attempt, text))
             }
@@ -205,14 +214,18 @@ impl Sheets {
     pub(crate) fn lost(&self) -> Vec<Read> {
         let of = self.of.clone().unwrap_or_default();
         let file = self.file.as_ref().filter(|f| f.1.load.is_offline());
-        let file = file.map(|f| Read::Source(of.clone(), f.0.clone()));
+        let file =
+            file.map(|((copy, path), _)| Read::Source(of.clone(), copy.clone(), path.clone()));
         let symbols = self.symbols.iter().filter(|(_, f)| f.load.is_offline());
         let symbols: Vec<_> = symbols
             .map(|(id, _)| Read::Symbol(of.clone(), id.clone()))
             .collect();
         let map = self.map.load.is_offline().then(|| self.map_of(of.clone()));
         let all = [
-            (self.files.load.is_offline(), Read::Files(of.clone())),
+            (
+                self.files.load.is_offline(),
+                Read::Files(of.clone(), self.copy.clone()),
+            ),
             (self.trees.load.is_offline(), Read::Trees(of.clone())),
             (self.machines.load.is_offline(), Read::Machines),
             (self.engines.load.is_offline(), Read::Engines),

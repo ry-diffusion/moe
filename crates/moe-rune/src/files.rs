@@ -5,6 +5,7 @@ use moe_proto::SymbolKind;
 use rune::{TextEdit, Tx};
 
 use crate::app::State;
+use crate::code;
 use crate::model::{Event, Read};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,8 +19,6 @@ pub enum Shelf {
     /// The names in its source, and who uses each. The file that is open is one of them, by its id in the map.
     Symbols,
     Skills,
-    /// The copies of the project, and who works in each.
-    Trees,
     /// The MCP servers, as the last conversation of the project has them.
     Servers,
 }
@@ -43,20 +42,14 @@ impl Shelf {
             Shelf::Source => "source",
             Shelf::Symbols => "symbols",
             Shelf::Skills => "skills",
-            Shelf::Trees => "worktrees",
             Shelf::Servers => "mcp",
         }
     }
 
-    /// The one with this slug.
+    /// The one with this slug. The copies had a page of their own, which a window may have kept.
     pub fn of(slug: &str) -> Option<Self> {
-        let others = [
-            Shelf::Source,
-            Shelf::Symbols,
-            Shelf::Skills,
-            Shelf::Trees,
-            Shelf::Servers,
-        ];
+        let slug = if slug == "worktrees" { "source" } else { slug };
+        let others = [Shelf::Source, Shelf::Symbols, Shelf::Skills, Shelf::Servers];
         let mut all = Shelf::DOCS.iter().copied().chain(others);
         all.find(|s| s.slug() == slug)
     }
@@ -69,7 +62,7 @@ impl Shelf {
             Shelf::Plans => "docs/plans/",
             Shelf::Logbook => "docs/logbook/",
             Shelf::Machines => "docs/state-machines/",
-            Shelf::Source | Shelf::Symbols | Shelf::Trees | Shelf::Servers => "",
+            Shelf::Source | Shelf::Symbols | Shelf::Servers => "",
             Shelf::Skills => ".moe/skills/",
         }
     }
@@ -88,7 +81,7 @@ pub struct Files {
     pub folder: String,
     /// The file that is open.
     pub path: Option<String>,
-    /// The line of it that was looked for, from 1: it is drawn from a little before it.
+    /// The line of it that was looked for, from 1, until it is in sight.
     pub line: Option<usize>,
     pub query: TextEdit,
     /// Of the symbols, only the ones of this kind.
@@ -187,13 +180,13 @@ pub(crate) fn open(s: &mut State, now: f64, shelf: Shelf) {
         ..Files::default()
     };
     let read = match shelf {
-        Shelf::Trees => Read::Trees(project),
+        Shelf::Source => return code::enter(s, now, &project),
         Shelf::Servers => match last_talk(s, &project) {
             Some(talk) => Read::Digest(talk.session_id.clone()),
             None => return,
         },
         Shelf::Symbols => Read::CodeMap(project, String::new(), None),
-        _ => Read::Files(project),
+        _ => Read::Files(project, None),
     };
     s.send(now, Event::Again(read));
 }
@@ -227,7 +220,11 @@ pub(crate) fn read(s: &mut State, now: f64, path: String) {
         s.files.rev = rev(s);
         let read = match s.files.shelf {
             Some(Shelf::Symbols) => Read::Symbol(project, path),
-            _ => Read::Source(project, path),
+            Some(Shelf::Source) => {
+                code::opened(s, &path);
+                Read::Source(project, s.code.copy.clone(), path)
+            }
+            _ => Read::Source(project, None, path),
         };
         s.send(now, Event::Again(read));
     }
@@ -270,6 +267,8 @@ pub(crate) fn follow(s: &mut State, now: f64, id: String) {
 /// Shows this line of the source, and [`leave`] comes back.
 pub(crate) fn source(s: &mut State, now: f64, path: String, line: u32) {
     let from = std::mem::take(&mut s.files);
+    // The symbols and what changed are said by the lines of the project's own files.
+    s.code.copy = None;
     open_here(s, now, Shelf::Source);
     read(s, now, path);
     s.files.line = usize::try_from(line).ok();
@@ -284,6 +283,10 @@ pub(crate) fn look(s: &mut State, tx: &mut Tx) {
 
 /// Back to what was here before; or else the file closes, or the shelf when none is open. Whether there was one.
 pub(crate) fn leave(s: &mut State) -> bool {
+    if code::talk_is_over(s) {
+        s.code.talk = false;
+        return true;
+    }
     if let Some(mut from) = s.files.from.take() {
         // The list beside it is the one that is there now.
         if from.shelf == s.files.shelf {

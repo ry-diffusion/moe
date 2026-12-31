@@ -179,6 +179,7 @@ pub(super) fn beneath(s: &State, k: &Kit) -> Option<El> {
     let to = match here(s) {
         Some(_) => To::Home,
         None if s.settings.page.is_some() || s.files.path.is_some() => return None,
+        None if crate::code::talk_is_over(s) => return None,
         // The list of them is under it.
         None if s.views.page && s.views.inside() => return None,
         None if board::page(s).is_some() && s.inbox => return None,
@@ -237,6 +238,7 @@ pub(crate) fn depth(s: &State) -> usize {
         board::page(s).is_some(),
         s.files.shelf.is_some(),
         s.files.path.is_some(),
+        crate::code::talk_is_over(s),
         s.views.page,
         s.views.page && s.views.inside(),
         s.board.settings.is_some(),

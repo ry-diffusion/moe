@@ -16,6 +16,7 @@ use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
 
 use crate::app::State;
 use crate::commands::{dialogs, row_menu};
+use crate::files::Shelf;
 use crate::load::LoadError;
 use crate::model::{Event, Patience, Read};
 use crate::panes::Ask;
@@ -27,6 +28,7 @@ mod board;
 mod browser;
 mod card;
 mod chin;
+mod code;
 pub(crate) mod composer;
 mod conversation;
 mod create;
@@ -146,7 +148,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if let Some(page) = card::page(s, &k, &mut layer, cx.window_size()) {
         if by_hand { page } else { motion::opens(page) }
     } else if let Some(at) = s.model.focused().zip(s.files.shelf) {
-        let page = files::page(s, &k, &mut layer, at, cx.window_size());
+        let page = match at {
+            (of, Shelf::Source) => code::page(s, &k, &mut layer, of, float, cx.window_size()),
+            at => files::page(s, &k, &mut layer, at, cx.window_size()),
+        };
         comes(page)
     } else if let Some(of) = s.model.focused().filter(|_| s.inbox) {
         let page = inbox::page(s, &k, &mut layer, of);
@@ -654,7 +659,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Board(_)
         | Read::Watchers(_)
         | Read::Council(_)
-        | Read::Files(_)
+        | Read::Files(..)
         | Read::Trees(_)
         | Read::Source(..)
         | Read::Symbols(..)

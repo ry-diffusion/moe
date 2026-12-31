@@ -595,7 +595,16 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "Diagramas + stateDiagram-v2 + O que não encaixa",
         ),
-        ("source", "3", "folder-in-docs + files-search"),
+        (
+            "source",
+            "3",
+            "folder-in-docs + files-search + code-tabs + src › loja.rs + Linha 1, coluna 1",
+        ),
+        (
+            "source-copy",
+            "3",
+            "EXA-12 + 2 arquivos mudaram + cards/exa-12 + code-tab-docs/specs/carrinho.md + talk-aside",
+        ),
         (
             "source-symbols",
             "3",
@@ -631,7 +640,7 @@ fn every_state_is_drawn(of: &str) {
         ("docs-empty", "3", "files-pick + docs/plans"),
         ("list", "3", "session-s0"),
         ("project", "3", "rail-list"),
-        ("worktrees", "3", "tree-card-12 + EXA-12 + tree-proj-a"),
+        ("source-copies", "3", "tree-card-12 + EXA-12 + tree-proj-a"),
         ("servers", "3", "server-moe + conectado"),
         ("settings-inside", "3", "set-side"),
         ("inbox", "3", "inbox-body + EXA-14 + inbox-asks"),

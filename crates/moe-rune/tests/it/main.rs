@@ -5,6 +5,7 @@ mod ask;
 mod beside;
 mod board;
 mod boundary;
+mod code;
 mod composer;
 mod create;
 mod glass;

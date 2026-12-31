@@ -52,7 +52,7 @@ moe-rune = { path = "crates/moe-rune" }
 # The new interface's SDK (ADR 0135): one commit for every Rune crate, never a branch. Changing the rev is a decision of its own.
 rune = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d", default-features = false, features = ["chart", "syntax", "markdown", "mermaid", "menu", "shell-layout"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d", default-features = false, features = ["chart", "code-editor", "syntax", "markdown", "mermaid", "menu", "shell-layout"] }
 # Only for a test: the pure rules by which a Mac paces frames (the same revision as `rune`).
 rune-present = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }
 rune-fx = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }

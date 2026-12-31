@@ -150,14 +150,14 @@ pub enum Read {
     Watchers(String),
     /// What the council decided in this project, and the decisions it has on record.
     Council(String),
-    /// The files of this project, and the text of one of them.
-    Files(String),
+    /// The files of this project, or of one of its copies, and the text of one of them.
+    Files(String, Option<String>),
     /// The copies of it where work goes on.
     Trees(String),
     /// What its agents saved of what they tried, and the steps of one of them.
     SavedViews(String),
     SavedView(String, i64),
-    Source(String, String),
+    Source(String, Option<String>, String),
     /// What is declared in the source of this project with these letters.
     Symbols(String, String),
     /// The map of its symbols: how it is, and the ones with these words, of this kind when one is said.
@@ -280,9 +280,9 @@ impl Read {
             Read::Council(project) => Command::ListCouncilDecisions {
                 project: project.clone(),
             },
-            Read::Files(project) => Command::ListProjectFiles {
+            Read::Files(project, copy) => Command::ListProjectFiles {
                 project: project.clone(),
-                copy: None,
+                copy: copy.clone(),
             },
             Read::SavedViews(project) => Command::ListSavedViews {
                 project: project.clone(),
@@ -294,8 +294,9 @@ impl Read {
             Read::Trees(project) => Command::ListWorktrees {
                 project: project.clone(),
             },
-            Read::Source(project, path) => Command::GetProjectFile {
+            Read::Source(project, copy, path) => Command::GetSourceFile {
                 project: project.clone(),
+                copy: copy.clone(),
                 path: path.clone(),
             },
             Read::Symbols(project, query) => Command::FindSymbols {
@@ -1383,7 +1384,7 @@ impl Model {
             }
             Read::Watchers(_)
             | Read::Council(_)
-            | Read::Files(_)
+            | Read::Files(..)
             | Read::Trees(_)
             | Read::Source(..)
             | Read::CodeMap(..)
@@ -2195,7 +2196,7 @@ impl Model {
             }
             Read::Watchers(_)
             | Read::Council(_)
-            | Read::Files(_)
+            | Read::Files(..)
             | Read::Trees(_)
             | Read::Source(..)
             | Read::Symbol(..)

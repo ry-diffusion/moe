@@ -106,7 +106,7 @@ fn marks(was: &str, is: &str) -> Vec<(u32, u32, FileMark)> {
         let gone = one.iter().any(|l| l.0 == Kind::Del);
         let mut came = one.iter().filter(|l| l.0 == Kind::Add).map(|l| line(l.2));
         marks.push(match (came.next(), gone) {
-            (Some(from), gone) => (from, came.last().unwrap_or(from), if gone { FileMark::Changed } else { FileMark::New }),
+            (Some(from), gone) => (from, came.next_back().unwrap_or(from), if gone { FileMark::Changed } else { FileMark::New }),
             // What went from the end is after the last line there is.
             (None, _) => {
                 let at = line(one[0].2).min(line(is.len().saturating_sub(1)));

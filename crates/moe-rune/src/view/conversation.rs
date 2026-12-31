@@ -292,6 +292,24 @@ pub(super) fn conversation(
         .children(super::panel::floating(s, k, layer, key, room))
 }
 
+/// The open conversation beside a page of the app, under its name. The bar is the one of that page.
+pub(super) fn aside(s: &State, k: &Kit, layer: &mut Vec<El>, float: Float) -> El {
+    let area = col().key("talk-aside").h_full().min_h(0.0).min_w(0.0);
+    let area = area.pt(bar_h(k));
+    let Some((key, fetch)) = s.model.conversation() else {
+        return area.child(nothing(k, "conversation-none", s.i18n.t("code-talk-none")));
+    };
+    let name = s.model.session(key).map(|i| i.title.clone());
+    let name = name.map(|n| text(n).font(k.ty.ui).color(k.c.text_base).truncate());
+    let chat = chat_kit(k, &s.model.chat_style());
+    let words = col().w_full().grow(1.0).shrink().min_h(0.0);
+    let words = words_of(s, &chat, float.high, key, fetch, words);
+    let over = over_talk(s, &floats(&chat, float.glass), layer, key, float.under);
+    let talk = col().key("talk-column").w_full().grow(1.0).min_h(0.0);
+    let name = row().w_full().px(SP_3).pb(SP_1).children(name);
+    area.child(name).child(talk.child(words).child(over))
+}
+
 /// A page of the project in the place of the conversation: the project, the page and its closing in the bar.
 fn page(
     s: &State,

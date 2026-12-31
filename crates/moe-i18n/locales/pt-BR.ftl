@@ -3124,7 +3124,6 @@ nav-up = Voltar
 
 # The code in the search (MOE-1277).
 rune-symbols = Código
-file-from = A partir da linha { $n } · ver desde o começo
 home-ask = Pedir trabalho
 
 # The copies of a project (MOE-1264).
@@ -3213,8 +3212,27 @@ symbols-order-words = Os que mais combinam primeiro.
 symbol-of-file = Fora de função
 symbol-failed = O símbolo não abriu
 symbol-wait = Procurando quem usa.
-shelf-worktrees = Worktrees
-shelf-worktrees-about = As cópias do projeto onde cada agente trabalha.
+code-copy-own = Os arquivos do projeto
+code-copy-pick = Escolher de quem é a cópia que aparece aqui
+code-talk = Mostrar a conversa ao lado
+code-talk-close = Esconder a conversa
+code-talk-none = Este projeto ainda não tem conversa.
+code-tabs = Arquivos abertos
+code-tab-close = Fechar { $name }
+code-new = novo
+code-changed = mudou
+code-gone = apagado
+code-foot = Situação do código
+code-files = { $n ->
+    [one] 1 arquivo mudou
+   *[other] { $n } arquivos mudaram
+}
+code-works = { $n ->
+    [0] Ninguém trabalhando
+    [one] 1 trabalhando
+   *[other] { $n } trabalhando
+}
+code-caret = Linha { $line }, coluna { $letter }
 trees-failed = As cópias do projeto não foram lidas
 tree-main = projeto
 tree-loose = sem issue

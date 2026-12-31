@@ -19,6 +19,7 @@ pub mod browser;
 pub mod cards;
 pub mod changes;
 mod chin;
+pub mod code;
 mod commands;
 pub mod complete;
 pub mod composer;

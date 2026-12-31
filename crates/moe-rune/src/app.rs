@@ -335,6 +335,7 @@ pub struct State {
     /// The page each project was left on, by its path.
     pub pages: std::collections::BTreeMap<String, crate::kept::Page>,
     pub files: crate::files::Files,
+    pub code: crate::code::Code,
     /// What the last run left on the screen.
     pub back_to: Option<Place>,
     /// Where the open conversation is being read, this run and the last.
@@ -508,6 +509,7 @@ impl State {
             keyboard_air: 0.0,
             pages: Default::default(),
             files: Default::default(),
+            code: Default::default(),
             back_to: None,
             reading: Reading::default(),
             slowest: None,
@@ -855,6 +857,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= sheets::follow(s);
     changed |= crate::files::follow_map(s, now);
     changed |= s.send(now, Event::Tick);
+    changed |= crate::code::follow(s, tx);
     if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
         tx.scroll_center_in(talk_key(key), format!("item-{row}"));
     }
@@ -1461,10 +1464,21 @@ pub fn app(state: State) -> App<State> {
                     crate::files::open(s, now, crate::files::Shelf::Symbols);
                 });
             }),
-            ("worktrees", |s| {
+            ("source-copies", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
-                    crate::files::open(s, now, crate::files::Shelf::Trees);
+                    crate::files::open(s, now, crate::files::Shelf::Source);
+                    s.code.picks = true;
+                });
+            }),
+            ("source-copy", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Source);
+                    crate::files::read(s, now, "docs/specs/carrinho.md".into());
+                    crate::files::read(s, now, "src/loja.rs".into());
+                    crate::code::choose(s, now, Some("card-12".into()));
+                    crate::code::talk(s, now);
                 });
             }),
             ("servers", |s| {

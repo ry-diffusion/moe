@@ -572,7 +572,6 @@ pub(super) fn tool_icon(tool: Tool) -> &'static str {
         Tool::Shelf(Shelf::Source) => "code",
         Tool::Shelf(Shelf::Symbols) => "graph",
         Tool::Shelf(Shelf::Skills) => "lightning",
-        Tool::Shelf(Shelf::Trees) => "git-fork",
         Tool::Shelf(Shelf::Servers) => "wrench",
         Tool::Shelf(Shelf::Decisions) => "bookmark-simple",
         Tool::Shelf(Shelf::Specs) => "file-text",

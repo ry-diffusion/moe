@@ -1349,7 +1349,7 @@ fn sheets(p: &mut Person, dir: &Path) {
     });
     // What the project decided is one of its files.
     let of = p.w.model.board.clone().unwrap();
-    p.w.send(Event::Again(Read::Files(of.clone())));
+    p.w.send(Event::Again(Read::Files(of.clone(), None)));
     let adr = |w: &Bare| {
         let all = w.model.sheets.files.shown()?;
         all.files
@@ -1359,10 +1359,10 @@ fn sheets(p: &mut Person, dir: &Path) {
     };
     p.until("the files", |w| adr(w).is_some());
     let path = adr(&p.w).unwrap();
-    p.w.send(Event::Again(Read::Source(of, path)));
+    p.w.send(Event::Again(Read::Source(of, None, path)));
     p.until("one of them, whole", |w| {
         let file = w.model.sheets.file.as_ref();
-        file.is_some_and(|f| f.1.shown().is_some_and(|t| t.contains("No servidor")))
+        file.is_some_and(|f| f.1.shown().is_some_and(|t| t.text.contains("No servidor")))
     });
     let decision = Command::CouncilOverturn { decision: 99 };
     p.w.send(Event::Write(decision));

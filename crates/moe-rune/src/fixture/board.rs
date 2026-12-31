@@ -5,10 +5,10 @@ use moe_core::machines::{ProjectLoad, Usage};
 use moe_proto::{
     Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, CodeMap, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
-    FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, MapState, Markdown, ModelOpt,
+    FileMark, FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, MapState, ModelOpt,
     PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, SavedStep, SavedSteps,
-    SavedView, SavedViews, StartState, SymbolAt, Symbols, WatcherView, Watchers, Worktree,
-    Worktrees,
+    SavedView, SavedViews, SourceFile, StartState, SymbolAt, Symbols, WatcherView, Watchers,
+    Worktree, Worktrees,
 };
 
 use super::{PROJECTS, Scenario, ago, cards, code_map};
@@ -410,8 +410,15 @@ impl Sheets {
                 decisions: self.council.clone(),
             }
             .into(),
-            Command::ListProjectFiles { .. } => ProjectFiles {
+            Command::ListProjectFiles { copy, .. } => ProjectFiles {
                 files: FILES.map(String::from).into(),
+                changed: match copy {
+                    Some(_) => vec![
+                        ("docs/specs/carrinho.md".into(), FileMark::New),
+                        ("src/loja.rs".into(), FileMark::Changed),
+                    ],
+                    None => Vec::new(),
+                },
                 ..ProjectFiles::default()
             }
             .into(),
@@ -470,18 +477,27 @@ impl Sheets {
                 CodeMap { rev, ..map }.into()
             }
             Command::GetSymbol { id, .. } => code_map::symbol(id, self.map_rev > 0)?,
-            Command::GetProjectFile { path, .. } => {
-                let markdown = if path.starts_with("docs/state-machines/") {
+            Command::GetSourceFile { path, copy, .. } => {
+                let text = if path.starts_with("docs/state-machines/") {
                     "# Um pedido\n\nUm pedido está em um estado por vez.\n\n| Estado | Evento | Vai para | O que mais acontece |\n|---|---|---|---|\n| aberto | o pagamento entra | pago | a loja é avisada |\n| aberto | passam 3 dias | cancelado | o estoque volta |\n| pago | a loja separa | enviado | o cliente recebe o código |\n| pago, enviado | o cliente desiste | devolvido | |\n| enviado | chega na casa | entregue | |\n| entregue | há defeito | devolvido | |\n| qualquer | alguém comenta | qualquer | |\n\n## O que não encaixa\n\n- Um pagamento repetido é devolvido.\n"
                 } else if path.ends_with(".md") {
                     "# Os preços vêm do servidor\n\nDuas telas mostravam totais diferentes.\n\n## Decisão\n\nO servidor soma, e as telas só mostram.\n"
+                } else if path == "src/loja/pedido.rs" {
+                    // Longer than the window, to go to a line of it.
+                    &"    pedido.confere();\n".repeat(120)
                 } else {
                     "/// A loja.\npub fn total(itens: &[Item]) -> u64 {\n    itens.iter().map(|i| i.preco).sum()\n}\n"
                 };
-                Markdown {
-                    markdown: markdown.into(),
-                }
-                .into()
+                // In a copy an agent wrote some of it.
+                let changed = match (copy, text.lines().count()) {
+                    (Some(_), n @ 4..) => vec![
+                        (2, 3, FileMark::Changed),
+                        (u32::try_from(n).unwrap(), 4, FileMark::New),
+                    ],
+                    _ => Vec::new(),
+                };
+                let text = text.into();
+                SourceFile { text, changed }.into()
             }
             Command::GetProjectRules { .. } => ProjectRules {
                 text: self.rules.clone(),
