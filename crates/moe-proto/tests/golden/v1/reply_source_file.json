@@ -8,7 +8,8 @@
           "new"
         ]
       ],
-      "text": "fn a() {}\n"
+      "text": "fn a() {}\n",
+      "was": "fn b() {}\n"
     },
     "id": "c-1",
     "kind": "source_file"

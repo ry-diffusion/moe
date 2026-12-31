@@ -1,6 +1,7 @@
 //! A file of a project as an editor shows it (MOE-1505): its numbers, its colours, and what happened to its lines beside them.
 
 use rune::{Color, El, ScrollSpec, Span, TextEdit, col, el, row, text};
+use rune_kit::diff::{DiffLabel, DiffState, DiffView};
 use rune_kit::syntax::lang_for_path;
 use rune_kit::{CodeEditor, GutterLineFill, Kit};
 
@@ -183,6 +184,26 @@ pub fn file<S: 'static>(
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .child(inside)
+}
+
+/// What changed of a file: beside what it was, or in one column, as the state says. What is the same is folded.
+pub fn compare<S: 'static>(
+    k: &Kit,
+    s: &S,
+    words: impl Fn(DiffLabel<'_>) -> Option<String> + 'static,
+    of: impl Fn(&S) -> &DiffState + 'static,
+    to: impl Fn(&mut S) -> &mut DiffState + 'static,
+) -> El {
+    // The page says the name of the file already.
+    let view = DiffView::new(of, to)
+        .key("code-diff")
+        .labels(words)
+        .sticky_headers(false)
+        .header_height(LINE)
+        .file_header(|_, _, _| el())
+        .scroll_bar(true)
+        .build(s, k);
+    col().w_full().grow(1.0).min_h(0.0).child(view)
 }
 
 /// A line of the files, this many folders in.

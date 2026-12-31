@@ -6,6 +6,7 @@ use moe_rune::files::Shelf;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::{app::State, app::app};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
+use rune_kit::diff::DiffMode;
 
 const FRAME: f64 = 1.0 / 60.0;
 const A: &str = "/exemplo/proj-a";
@@ -93,6 +94,32 @@ fn a_copy_shows_what_its_agent_changed_and_the_open_file_is_the_one_of_that_copy
     click(&mut rt, "code-copy");
     click(&mut rt, "tree-proj-a");
     assert!(rt.state.code.copy.is_none() && !says(&rt, "arquivos mudaram"));
+}
+
+#[test]
+fn a_file_that_changed_is_shown_beside_what_it_was() {
+    let (_host, mut rt) = page();
+    click(&mut rt, "folder-in-src");
+    click(&mut rt, "file-in-src/loja.rs");
+    assert!(!there(&rt, "code-compare"), "nothing of it changed here");
+    click(&mut rt, "code-copy");
+    click(&mut rt, "tree-card-12");
+    assert!(there(&rt, "code-compare") && !there(&rt, "code-diff"));
+    click(&mut rt, "code-compare");
+    assert!(there(&rt, "code-diff") && says(&rt, "i.valor") && says(&rt, "i.preco"));
+    assert_eq!(rt.state.code.diff.mode(), DiffMode::Split, "there is room");
+    // The search is of the whole text, and that is what it shows.
+    click(&mut rt, "code-find");
+    assert!(there(&rt, "code-find-words") && !there(&rt, "code-diff"));
+    click(&mut rt, "code-find-close");
+    // A file that did not change is read as it is, and the next one that did is compared again.
+    click(&mut rt, "code-compare");
+    click(&mut rt, "code-copy");
+    click(&mut rt, "tree-proj-a");
+    assert!(!there(&rt, "code-diff") && there(&rt, "code-find"));
+    click(&mut rt, "code-copy");
+    click(&mut rt, "tree-card-12");
+    assert!(there(&rt, "code-diff") && says(&rt, "i.valor"));
 }
 
 #[test]

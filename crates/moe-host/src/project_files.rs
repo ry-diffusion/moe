@@ -93,8 +93,11 @@ pub fn changed(dir: &Path, base: &str) -> Vec<(String, FileMark)> {
 /// The text of one file of `dir` and the lines of it that are not as in `base`.
 pub fn source(dir: &Path, base: &str, path: &str) -> Result<SourceFile, NoFile> {
     let text = read(dir, path)?;
-    let changed = git(dir, &["show", &format!("{base}:./{path}")]).map_or_default(|was| marks(&was, &text));
-    Ok(SourceFile { text, changed })
+    // As it is, with the empty lines at its ends. Nothing: git did not have it.
+    let was = crate::changes::git_out(dir, &["show", &format!("{base}:./{path}")]);
+    let changed = if was.is_empty() { vec![] } else { marks(&was, &text) };
+    let was = Some(was).filter(|w| !changed.is_empty() && w.len() as u64 <= FILE_MAX);
+    Ok(SourceFile { text, changed, was })
 }
 
 fn marks(was: &str, is: &str) -> Vec<(u32, u32, FileMark)> {
@@ -211,8 +214,9 @@ mod tests {
         let name = far.file_name().unwrap().to_str().unwrap();
         let (at, base) = copy_of(&dir, Some(name)).unwrap();
         assert_eq!(changed(&at, &base), [("docs/adr/0001-não.md".to_string(), FileMark::Changed), ("novo.rs".into(), FileMark::New)]);
-        assert_eq!(source(&at, &base, "docs/adr/0001-não.md").unwrap().changed, [(2, 3, FileMark::New)]);
-        assert_eq!(source(&at, &base, "novo.rs").unwrap(), SourceFile { text: "fn a() {}\n".into(), changed: vec![] });
+        let new = source(&at, &base, "docs/adr/0001-não.md").unwrap();
+        assert_eq!((new.changed, new.was.as_deref()), (vec![(2, 3, FileMark::New)], Some("# Não")));
+        assert_eq!(source(&at, &base, "novo.rs").unwrap(), SourceFile { text: "fn a() {}\n".into(), changed: vec![], was: None });
         assert!(copy_of(&dir, Some("nada")).is_none() && source(&at, &base, ".env").is_err());
         let own = copy_of(&dir, None).unwrap();
         assert_eq!((own.0.as_path(), source(&own.0, &own.1, "docs/adr/0001-não.md").unwrap().changed), (dir.as_path(), vec![]));

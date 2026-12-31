@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use moe_proto::CodeAt;
 use rune::{TextEdit, Tx, WakeKey};
+use rune_kit::diff::{DiffMode, DiffState, FileDiff, LineRef, Side};
 
 use moe_kit::PEOPLE;
 
@@ -46,6 +47,12 @@ pub struct Code {
     /// A conversation of the project is beside the file.
     pub talk: bool,
     pub text: TextEdit,
+    /// The file is shown as what changed of it, while that is known: beside what it was where the page is `wide`.
+    pub compare: bool,
+    pub wide: std::cell::Cell<bool>,
+    pub diff: DiffState,
+    /// The text `diff` starts from.
+    was: Option<String>,
     /// The words that are looked for in the file, while that is open.
     pub find: Option<Find>,
     /// What `text` is of.
@@ -92,8 +99,21 @@ pub(crate) fn has_text(s: &State) -> bool {
         && path.is_some_and(|p| s.code.has(p) && !p.ends_with(".md"))
 }
 
-/// Opens the search, with the words that are selected.
+/// The file on the screen changed, and what it was is here.
+pub(crate) fn can_compare(s: &State) -> bool {
+    let file = s.model.sheets.file.as_ref();
+    let file = file.filter(|_| has_text(s)).and_then(|f| f.1.shown());
+    file.is_some_and(|f| f.was.is_some())
+}
+
+/// It is shown as what changed now.
+pub(crate) fn compares(s: &State) -> bool {
+    s.code.compare && s.code.was.is_some() && can_compare(s)
+}
+
+/// Opens the search, with the words that are selected. It is of the whole text.
 pub(crate) fn find(s: &mut State, tx: &mut Tx) {
+    s.code.compare = false;
     let said = s.code.text.selected();
     let said = (!said.is_empty() && !said.contains('\n')).then(|| TextEdit::new(said));
     let find = s.code.find.get_or_insert_default();
@@ -426,10 +446,31 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if let Some(find) = s.code.find.as_mut().filter(|_| other) {
             find.at = 0;
         }
+    }
+    if s.code.compare && (new || s.code.was != file.was) {
+        s.code.was.clone_from(&file.was);
+        let all = file.was.as_ref();
+        let all = all.map(|was| FileDiff::from_texts(place.1.clone(), was, &file.text));
+        s.code.diff = DiffState::new(all.into_iter().collect());
+    }
+    if new {
         refind(s);
+    }
+    let mode = if s.code.wide.get() {
+        DiffMode::Split
+    } else {
+        DiffMode::Unified
+    };
+    if s.code.diff.mode() != mode {
+        s.code.diff.set_mode(mode);
     }
     let here = s.files.path.as_deref().is_some_and(|p| s.code.has(p));
     if let Some(line) = s.files.line.take_if(|_| here) {
+        if s.code.compare && s.code.was.is_some() {
+            let line = u32::try_from(line).unwrap_or(u32::MAX);
+            let at = LineRef::new(Side::New, line);
+            s.code.diff.scroll_to_line(0, at, tx);
+        }
         let text = &s.code.text.text;
         let mut ends = text.match_indices('\n').map(|(at, _)| at + 1);
         let at = line

@@ -270,6 +270,8 @@ pub const MEMBERS_W: f32 = z(248.0);
 /// The files and the conversation beside the code.
 pub const CODE_SIDE_W: f32 = z(248.0);
 pub const CODE_TALK_W: f32 = z(310.0);
+/// The least room for a file beside what it was.
+pub const CODE_BOTH_W: f32 = z(600.0);
 /// The least the conversation keeps beside that column; with less, the column comes over it when asked for.
 pub const MEMBERS_LEAVE: f32 = z(360.0);
 /// The column of "What do you want to create?" (`create.rs`), and the room over and under it.

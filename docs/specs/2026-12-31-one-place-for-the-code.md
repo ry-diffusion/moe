@@ -79,7 +79,9 @@ Of the second one, since v308: who is at work over the file, their lines in thei
 
 Since v315: the search inside of a file, with ⌘F, which marks every place and goes from one to the next; and a question about the lines that are selected: a button puts the file and the lines in the box of the conversation beside it.
 
-Not yet: an agent in a copy of its own seen in the project's file, who is kept for what they know, a file as what changed (side by side), and folds.
+Since v316: a file as what changed of it, beside what it was where there is room for both and in one column where there is not. What did not change is folded. `GetSourceFile` sends the text from before for that, when lines of it changed.
+
+Not yet: an agent in a copy of its own seen in the project's file, who is kept for what they know, and folds.
 
 ## How anybody checks it
 

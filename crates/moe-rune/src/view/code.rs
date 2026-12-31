@@ -2,19 +2,22 @@
 //! conversation at the right and one line under it all.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 
+use moe_i18n::{I18n, Lang};
 use moe_kit::board::{chip, notice};
-use moe_kit::button::{button, quiet, quiet_icon};
+use moe_kit::button::{button, quiet, quiet_icon, turn_icon};
 use moe_kit::code::{self as look, Mark, Somebody, There, foot, small};
 use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::controls::{Tone, search};
 use moe_kit::nav::Room;
 use moe_kit::{
-    CODE_SIDE_W, CODE_TALK_W, IC_SM, ISSUE_WORDS, ROW_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, Width,
-    bar_h, icons, panel, width,
+    CODE_BOTH_W, CODE_SIDE_W, CODE_TALK_W, IC_SM, ISSUE_WORDS, ROW_LIST, SP_1, SP_2, SP_3, SP_4,
+    SP_5, Width, bar_h, icons, panel, width,
 };
 use moe_proto::{FileMark, ProjectFiles, Worktree};
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use rune_kit::diff::{DiffLabel, LineKind};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use super::conversation::{Float, aside, bar_of, framed};
@@ -78,6 +81,14 @@ pub(super) fn page(
         (false, false) if has(CODE_SIDE_W + least) => (true, true, false),
         (false, false) => (path.is_none(), path.is_some(), false),
     };
+    let mut wide = room;
+    for (_, w) in [(all, CODE_SIDE_W), (beside, CODE_TALK_W)]
+        .into_iter()
+        .filter(|p| p.0)
+    {
+        wide -= w;
+    }
+    s.code.wide.set(wide >= CODE_BOTH_W);
     let alone = [all, file, beside].into_iter().filter(|is| *is).count() == 1;
     let sized = |e: El, wide: f32| if alone { e.grow(1.0) } else { e.w(wide) };
     let all = all.then(|| sized(side(s, k, of), CODE_SIDE_W));
@@ -195,6 +206,8 @@ fn side(s: &State, k: &Kit, of: &str) -> El {
     } else {
         &icons::CARET_RIGHT
     };
+    // The list may have no room for all of it.
+    let help = format!("{name} · {}", i.t("code-copy-pick"));
     let copy = ListRow {
         title: name,
         icon: Some(turn),
@@ -202,7 +215,7 @@ fn side(s: &State, k: &Kit, of: &str) -> El {
     };
     let copy = list_row(k, "copies", "code-copy", copy)
         .expanded(s.code.picks)
-        .help(i.t("code-copy-pick"))
+        .help(help)
         .on_press(|s: &mut State| s.code.picks = !s.code.picks);
     let inside = if s.code.picks {
         let words = ("trees-failed", "files-wait");
@@ -434,9 +447,15 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
             let look = IconButton::new(&icons::MAGNIFYING_GLASS).label(name.clone());
             quiet_icon(k, "code-find", look.on_press(code::find)).help(name)
         });
+        let compare = code::can_compare(s).then(|| {
+            let (on, name) = (code::compares(s), i.t("code-compare"));
+            let look = IconButton::new(&icons::COLUMNS).label(name.clone());
+            let look = look.on_press(|s: &mut State| s.code.compare = !s.code.compare);
+            turn_icon(k, "code-compare", look, on).help(name)
+        });
         // There is no line under the page there.
         let ask = phone.then(|| ask(s, k)).flatten();
-        let ends = [who, ask, find].into_iter().flatten();
+        let ends = [who, ask, compare, find].into_iter().flatten();
         line.items_center().child(said).children(ends)
     });
     let body = path.map_or_else(
@@ -472,6 +491,45 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
         .children(super::symbols::back(s, k).map(|b| b.px(SP_2)))
         .children(way)
         .child(body)
+}
+
+/// What the comparison says, in our words. What it can say of several files is not here: there is one.
+fn diff_words(lang: Lang, l: DiffLabel<'_>) -> Option<String> {
+    thread_local! {
+        // The comparison asks for its words with no state in the hand, and one of these is read from a file.
+        static WORDS: RefCell<Option<I18n>> = const { RefCell::new(None) };
+    }
+    WORDS.with_borrow_mut(|i| {
+        let i = match i.take_if(|i| i.lang == lang) {
+            Some(same) => i.insert(same),
+            None => i.insert(I18n::new(lang)),
+        };
+        diff_word(i, l)
+    })
+}
+
+fn diff_word(i: &I18n, l: DiffLabel<'_>) -> Option<String> {
+    let n = |key: &str, n: u32| Some(i.ta(key, &[("n", n.into())]));
+    match l {
+        DiffLabel::List => Some(i.t("code-compare")),
+        DiffLabel::Line { kind, number, text } => {
+            let key = match kind {
+                LineKind::Added => "code-diff-added",
+                LineKind::Removed => "code-diff-gone",
+                LineKind::Context => "code-diff-same",
+            };
+            Some(i.ta(key, &[("n", number.into()), ("text", text.into())]))
+        }
+        DiffLabel::NoNewlineAtEndOfFile => Some(i.t("code-diff-no-end")),
+        DiffLabel::UnchangedLines(all) | DiffLabel::UnmodifiedLines(all) => {
+            n("code-diff-equal", all)
+        }
+        DiffLabel::ShowHiddenLines(all)
+        | DiffLabel::ShowMoreLinesAbove(all)
+        | DiffLabel::ShowMoreLinesBelow(all)
+        | DiffLabel::ShowAllLines(all) => n("code-diff-show", all),
+        _ => None,
+    }
 }
 
 /// The search in the file, over its text.
@@ -545,6 +603,17 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
         }
         if !s.code.has(path) {
             return col();
+        }
+        if code::compares(s) {
+            let lang = s.i18n.lang;
+            let words = move |l: DiffLabel<'_>| diff_words(lang, l);
+            return look::compare(
+                k,
+                s,
+                words,
+                |s: &State| &s.code.diff,
+                |s: &mut State| &mut s.code.diff,
+            );
         }
         let line = |n: u32| usize::try_from(n).unwrap_or(usize::MAX);
         let marks = all.changed.iter();
@@ -632,7 +701,7 @@ fn under(s: &State, k: &Kit, of: &str) -> El {
     let works = small(k, i.ta("code-works", &[("n", works.count().into())]));
     let path = s.files.path.as_deref();
     let caret = path
-        .filter(|p| s.code.has(p) && !p.ends_with(".md"))
+        .filter(|p| s.code.has(p) && !p.ends_with(".md") && !code::compares(s))
         .map(|_| {
             let (line, letter) = code::caret(&s.code.text);
             small(

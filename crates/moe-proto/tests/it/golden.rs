@@ -496,7 +496,7 @@ fn replies() -> Vec<Reply> {
         Reply::CouncilDecisions(CouncilDecisions { decisions: vec![CouncilDecisionView { id: 12, card: Some(7), at: 1_780_000_000, question: s("Which?"), choice: s("A flag"), record: s("risk: A flag"), overturned: false }] }),
         Reply::ProjectRules(ProjectRules { text: s("gates = \"make check\"\n") }),
         Reply::ProjectFiles(ProjectFiles { files: vec![s("docs/plan.md"), s("src/lib.rs")], more: true, changed: vec![(s("src/lib.rs"), FileMark::Changed)] }),
-        Reply::SourceFile(SourceFile { text: s("fn a() {}\n"), changed: vec![(1, 1, FileMark::New)] }),
+        Reply::SourceFile(SourceFile { text: s("fn a() {}\n"), changed: vec![(1, 1, FileMark::New)], was: Some(s("fn b() {}\n")) }),
         Reply::Worktrees(Worktrees { worktrees: vec![Worktree { name: s("card-7"), branch: Some(s("cards/7")), said: s("Add a flag"), at: 1_780_000_000, main: false }] }),
         Reply::SavedViews(SavedViews { views: vec![SavedView { id: 12, session_id: s("abc"), title: s("Buy with a coupon"), by: s("Claude Code"), at: 1_780_000_000, ran: true, commit: s("3f2a1b9"), steps: 2, failed: 1, picture: Some("a".repeat(64)) }] }),
         Reply::SavedSteps(SavedSteps { steps: vec![SavedStep { label: s("Open the shop"), picture: Some("a".repeat(64)), ok: Some(true), ..SavedStep::default() }, SavedStep { label: s("Pay"), ok: Some(false), why: s("Expected: 90\nReceived: 100"), at: s("shop.spec.ts:14"), ms: Some(1200), ..SavedStep::default() }] }),

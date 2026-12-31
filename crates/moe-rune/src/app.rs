@@ -1519,6 +1519,15 @@ pub fn app(state: State) -> App<State> {
                     crate::code::talk(s, now);
                 });
             }),
+            ("source-compare", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Source);
+                    crate::files::read(s, now, "src/loja.rs".into());
+                    crate::code::choose(s, now, Some("card-12".into()));
+                    s.code.compare = true;
+                });
+            }),
             ("servers", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));

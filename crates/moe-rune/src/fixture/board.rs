@@ -500,8 +500,10 @@ impl Sheets {
                     ],
                     _ => Vec::new(),
                 };
+                let was = "/// A loja.\npub fn total(itens: &[Item]) -> f64 {\n    itens.iter().map(|i| i.valor).sum()\n";
+                let was = (!changed.is_empty()).then(|| was.to_string());
                 let text = format!("{text}{}", self.wrote);
-                SourceFile { text, changed }.into()
+                SourceFile { text, changed, was }.into()
             }
             Command::GetProjectRules { .. } => ProjectRules {
                 text: self.rules.clone(),

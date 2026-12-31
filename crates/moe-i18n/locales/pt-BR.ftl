@@ -3243,6 +3243,19 @@ code-ask = { $n ->
     [one] Perguntar sobre a linha { $from }
    *[other] Perguntar sobre as linhas { $from } a { $to }
     }
+code-compare = Ver o que mudou
+code-diff-added = linha { $n } nova: { $text }
+code-diff-gone = linha { $n } que saiu: { $text }
+code-diff-same = linha { $n } igual: { $text }
+code-diff-no-end = Sem quebra de linha no fim
+code-diff-equal = { $n ->
+    [one] { $n } linha igual
+   *[other] { $n } linhas iguais
+    }
+code-diff-show = { $n ->
+    [one] Mostrar { $n } linha
+   *[other] Mostrar { $n } linhas
+    }
 code-find = Buscar neste arquivo
 code-follow-any = Seguir
 code-follow-everyone = Seguir todos

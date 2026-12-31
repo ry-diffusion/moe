@@ -244,6 +244,9 @@ pub struct SourceFile {
     /// The lines that are not as before, from 1, the last one included. None of a file that git does not follow yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<(u32, u32, FileMark)>,
+    /// The text it had before, when lines of it changed. Additive in v1 (MOE-1506).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
 }
 
 /// `ListSavedViews`.

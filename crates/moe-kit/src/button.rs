@@ -162,6 +162,16 @@ pub fn quiet_icon(k: &Kit, key: &str, b: IconButton) -> El {
     icon_button(k, key, b.variant(IconButtonVariant::GhostMuted))
 }
 
+/// One that turns something of the page on and off: on, it has the ground of what is chosen.
+pub fn turn_icon(k: &Kit, key: &str, b: IconButton, on: bool) -> El {
+    let look = quiet_icon(k, key, b).a11y_selected(on);
+    if on {
+        look.fill(roles(k).secondary_container)
+    } else {
+        look
+    }
+}
+
 /// The one main action of a place, no larger than the search beside it: a circle of the main container, squarer while it is held.
 pub fn fab(k: &Kit, key: &str, b: IconButton) -> El {
     let c = roles(k);

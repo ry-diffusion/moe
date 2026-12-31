@@ -18,6 +18,9 @@ Envelope {
                         New,
                     ),
                 ],
+                was: Some(
+                    "fn b() {}\n",
+                ),
             },
         ),
     },

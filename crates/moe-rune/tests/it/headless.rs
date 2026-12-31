@@ -601,6 +601,11 @@ fn every_state_is_drawn(of: &str) {
             "folder-in-docs + files-search + code-tabs + src › loja.rs + Linha 1, coluna 1",
         ),
         (
+            "source-compare",
+            "3",
+            "code-diff + code-compare + i.valor + i.preco",
+        ),
+        (
             "source-find",
             "3",
             "code-find-words + 1 / 2 + code-find-next + Linha 1, coluna 1",
