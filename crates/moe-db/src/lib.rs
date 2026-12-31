@@ -168,6 +168,9 @@ pub struct SessionRow {
     pub last_seq: i64,
     /// Optional agent account profile id (ADR 0018); `None` = default CLI directory.
     pub profile_id: Option<String>,
+    /// What it may change, when another agent made it (MOE-1522): the Host's JSON.
+    #[serde(default)]
+    pub contract: Option<String>,
     pub transcript: String,
 }
 
@@ -555,6 +558,8 @@ const MIGRATIONS: &[Migration] = &[
         add_column(conn, "views", "ran", "INTEGER NOT NULL DEFAULT 0")?;
         add_column(conn, "views", "commit_id", "TEXT NOT NULL DEFAULT ''")
     },
+    // 17 -> 18: `sessions.contract`, what an agent that another one made may change (card MOE-1522). Additive: the others have none.
+    |conn| add_column(conn, "sessions", "contract", "TEXT"),
 ];
 
 fn views_table(conn: &Connection) -> Result<()> {
@@ -1062,15 +1067,16 @@ impl Db {
     fn insert_session(conn: &Connection, s: &SessionRow) -> Result<()> {
         let transcript = codec::compress(&s.transcript)?;
         conn.execute(
-            "INSERT INTO sessions(key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, transcript)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+            "INSERT INTO sessions(key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, transcript, contract)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
              ON CONFLICT(key) DO UPDATE SET agent = excluded.agent, cwd = excluded.cwd, title = excluded.title, level = excluded.level,
                model = excluded.model, effort = excluded.effort, branch = excluded.branch, parent = excluded.parent, archived = excluded.archived,
                perm_mode = excluded.perm_mode, last_activity = excluded.last_activity, role = excluded.role, card_id = excluded.card_id,
-               worktree = excluded.worktree, acp_id = excluded.acp_id, last_seq = excluded.last_seq, profile_id = excluded.profile_id, transcript = excluded.transcript",
+               worktree = excluded.worktree, acp_id = excluded.acp_id, last_seq = excluded.last_seq, profile_id = excluded.profile_id, transcript = excluded.transcript,
+               contract = excluded.contract",
             params![
                 s.key, s.agent, s.cwd, s.title, s.level, s.model, s.effort, s.branch, s.parent, s.archived, s.perm_mode, s.last_activity, s.role, s.card_id,
-                s.worktree, s.acp_id, s.last_seq, s.profile_id, transcript
+                s.worktree, s.acp_id, s.last_seq, s.profile_id, transcript, s.contract
             ],
         )?;
         Ok(())
@@ -1082,8 +1088,8 @@ impl Db {
     pub fn update_session_row(&self, s: &SessionRow) -> Result<bool> {
         let n = self.conn.execute(
             "UPDATE sessions SET agent = ?2, cwd = ?3, title = ?4, level = ?5, model = ?6, effort = ?7, branch = ?8, parent = ?9, archived = ?10,
-               perm_mode = ?11, last_activity = ?12, role = ?13, card_id = ?14, worktree = ?15, profile_id = ?16 WHERE key = ?1",
-            params![s.key, s.agent, s.cwd, s.title, s.level, s.model, s.effort, s.branch, s.parent, s.archived, s.perm_mode, s.last_activity, s.role, s.card_id, s.worktree, s.profile_id],
+               perm_mode = ?11, last_activity = ?12, role = ?13, card_id = ?14, worktree = ?15, profile_id = ?16, contract = ?17 WHERE key = ?1",
+            params![s.key, s.agent, s.cwd, s.title, s.level, s.model, s.effort, s.branch, s.parent, s.archived, s.perm_mode, s.last_activity, s.role, s.card_id, s.worktree, s.profile_id, s.contract],
         )?;
         Ok(n > 0)
     }
@@ -1098,15 +1104,15 @@ impl Db {
         {
             let mut st = tx.prepare_cached(
                 "UPDATE sessions SET agent = ?2, cwd = ?3, title = ?4, level = ?5, model = ?6, effort = ?7, branch = ?8, parent = ?9, archived = ?10,
-                   perm_mode = ?11, last_activity = ?12, role = ?13, card_id = ?14, worktree = ?15, profile_id = ?16
+                   perm_mode = ?11, last_activity = ?12, role = ?13, card_id = ?14, worktree = ?15, profile_id = ?16, contract = ?17
                  WHERE key = ?1 AND (agent IS NOT ?2 OR cwd IS NOT ?3 OR title IS NOT ?4 OR level IS NOT ?5 OR model IS NOT ?6 OR effort IS NOT ?7
                    OR branch IS NOT ?8 OR parent IS NOT ?9 OR archived IS NOT ?10 OR perm_mode IS NOT ?11 OR last_activity IS NOT ?12 OR role IS NOT ?13
-                   OR card_id IS NOT ?14 OR worktree IS NOT ?15 OR profile_id IS NOT ?16)",
+                   OR card_id IS NOT ?14 OR worktree IS NOT ?15 OR profile_id IS NOT ?16 OR contract IS NOT ?17)",
             )?;
             for s in rows {
                 changed += st.execute(params![
                     s.key, s.agent, s.cwd, s.title, s.level, s.model, s.effort, s.branch, s.parent, s.archived, s.perm_mode, s.last_activity, s.role, s.card_id,
-                    s.worktree, s.profile_id
+                    s.worktree, s.profile_id, s.contract
                 ])?;
             }
         }
@@ -1384,7 +1390,7 @@ impl Db {
 
     fn sessions_with(&self, transcript_column: &str) -> Result<Vec<SessionRow>> {
         let mut st = self.conn.prepare(&format!(
-            "SELECT key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, {transcript_column}
+            "SELECT key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, {transcript_column}, contract
              FROM sessions ORDER BY ord ASC, last_activity DESC"
         ))?;
         let rows = st.query_map([], |r| {
@@ -1408,6 +1414,7 @@ impl Db {
                 last_seq: r.get(16)?,
                 profile_id: r.get(17)?,
                 transcript: codec::column_text(r, 18)?,
+                contract: r.get(19)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -2903,6 +2910,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 18 {
+            conn.execute_batch("ALTER TABLE sessions DROP COLUMN contract").unwrap();
+        }
         if v < 16 {
             conn.execute_batch("DROP TABLE views").unwrap();
         } else if v < 17 {
@@ -2957,7 +2967,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 17, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 18, "append a step, then update this and the rewind helper");
     }
 
     /// Card MOE-1308: the board asks this at each change; it read the log of every card to find a handful of lines.
@@ -3422,6 +3432,22 @@ mod tests {
         assert_eq!(db.all_chunks().unwrap()["b"][49], r#"["slice 99"]"#);
         assert_eq!(db.get_blobs(&hashes).unwrap().len(), 9);
         assert_eq!(count(&db, "SELECT count(*) FROM blobs"), 0);
+    }
+
+    /// MOE-1522: each way a session is written keeps what it may change.
+    #[test]
+    fn the_contract_of_a_session_is_kept_by_every_write() {
+        let mut db = Db::memory().unwrap();
+        let with = |c: Option<&str>| SessionRow { contract: c.map(Into::into), ..session("a") };
+        let kept = |db: &Db| db.session_rows().unwrap()[0].contract.clone();
+        db.save_session(&with(None)).unwrap();
+        assert_eq!(kept(&db), None);
+        db.save_session(&with(Some("one"))).unwrap();
+        assert_eq!(kept(&db).as_deref(), Some("one"));
+        assert!(db.update_session_row(&with(Some("two"))).unwrap());
+        assert_eq!(kept(&db).as_deref(), Some("two"));
+        assert_eq!((db.update_session_rows(&[with(Some("three"))]).unwrap(), db.update_session_rows(&[with(Some("three"))]).unwrap()), (1, 0));
+        assert_eq!(db.sessions().unwrap()[0].contract.as_deref(), Some("three"));
     }
 
     #[test]

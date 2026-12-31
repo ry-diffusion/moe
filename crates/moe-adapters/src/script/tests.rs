@@ -30,6 +30,7 @@ fn trial_with(mode: &str, says: &'static str, servers: Vec<Slot>) -> Trial {
         guard: false,
         denied: vec![],
         mode: Arc::new(Mutex::new(Some(mode.into()))),
+        contract: Mutex::default(),
         always: Arc::default(),
         up: Box::new(move |u| t.lock().unwrap().push(u)),
         ask: Box::new(move |call, _, then| {
@@ -210,6 +211,79 @@ fn the_refusals_of_claudes_settings_hold() {
     assert!(t.fails("await edit('src/a.rs', 'fn um', 'x')").contains("denies this"));
     assert!(t.fails("await write('src/novo.rs', 'x')").contains("denies this"), "a new file obeys the rules of Edit");
     assert_eq!(t.says("(await grep('KEY')).length"), "0", "a search does not read it either");
+}
+
+fn contract(files: &[&str], never: &[&str]) -> Option<Contract> {
+    let own = |all: &[&str]| all.iter().map(ToString::to_string).collect::<Vec<_>>();
+    Some(Contract::new(&own(files), &own(never)).unwrap())
+}
+
+/// MOE-1522: whoever made this agent says which files it may change, and no mode and no answer of the person goes past it.
+#[test]
+fn a_contract_holds_edit_and_write_in_every_mode() {
+    for mode in ["bypassPermissions", "acceptEdits", "default", "auto"] {
+        let t = trial(mode, "allow");
+        let before = t.text();
+        *t.world.contract.lock().unwrap() = contract(&["docs/specs"], &[]);
+        let e = t.fails("await edit('src/a.rs', 'fn um', 'x')");
+        assert!(e.contains(&format!("Your contract lets you change docs/specs only. Say in your answer what should change in {}", Path::new("src").join("a.rs").display())), "{mode}: {e}");
+        for no in ["src/novo.rs", "docs/specs-old/a.md", "docs/specs/../a.md", "docs/a.md", "../fora.md", "/nowhere/a.md"] {
+            assert!(t.fails(&format!("await write('{no}', 'x')")).contains("Your contract"), "{mode}: {no}");
+        }
+        assert!(t.fails("await write('src/a.rs', 'x', {overwrite: true})").contains("Your contract"), "{mode}");
+        assert!(t.asked.lock().unwrap().is_empty(), "{mode}: the person is not asked for what is refused");
+        assert!(t.text() == before && !t.dir.join("docs").exists(), "{mode}: nothing changed");
+        assert_eq!(t.says("await write('docs/specs/novo/a.md', 'um'); await edit('docs/specs/novo/a.md', 'um', 'dois'); await file('docs/specs/novo/a.md').text()"), "dois", "{mode}: a new folder of it is of it");
+        *t.world.contract.lock().unwrap() = contract(&[], &[]);
+        assert!(t.fails("await write('docs/specs/b.md', 'x')").contains("Your contract lets you change no file"), "{mode}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_contract_follows_the_links() {
+    let t = trial("bypassPermissions", "allow");
+    let away = moe_tmp::TempPath::dir("moe-away");
+    let before = t.text();
+    std::fs::create_dir_all(t.dir.join("docs")).unwrap();
+    for (to, name) in [(t.dir.join("src"), "of-the-project"), (away.to_path_buf(), "away"), (away.join("not-yet.md"), "nowhere.md"), (t.dir.join("src/a.rs"), "a.md"), (t.dir.join("docs"), "../in")] {
+        std::os::unix::fs::symlink(to, t.dir.join("docs").join(name)).unwrap();
+    }
+    *t.world.contract.lock().unwrap() = contract(&["docs"], &[]);
+    for no in ["docs/of-the-project/novo.rs", "docs/away/novo.md", "docs/away/pasta/novo.md", "docs/nowhere.md", "docs/nowhere.md/x"] {
+        assert!(t.fails(&format!("await write('{no}', 'x')")).contains("Your contract"), "{no}");
+    }
+    assert!(t.fails("await edit('docs/a.md', 'fn um', 'x')").contains("Your contract"));
+    assert!(t.text() == before && std::fs::read_dir(&away).unwrap().next().is_none() && !t.dir.join("src/novo.rs").exists());
+    assert_eq!(t.says("await write('in/b.md', 'x')"), "1", "a link from outside to inside ends in a file of it");
+    *t.world.contract.lock().unwrap() = contract(&["."], &["Edit(src/**)"]);
+    assert!(t.fails("await write('docs/of-the-project/novo.rs', 'x')").contains("never Edit(src/**)"), "so does what it says never");
+}
+
+#[test]
+fn a_contract_says_never_for_every_tool_and_changes_from_the_next_step() {
+    let t = trial("bypassPermissions", "allow");
+    *t.world.contract.lock().unwrap() = contract(&["."], &["Bash(git stash*)", "WebSearch", "Read(src/**)", "mcp__moe__run_task", "mcp__moe__agent"]);
+    for no in ["$`git stash`", "$`true && git stash pop`", "web('x')", "file('src/a.rs').text()", "moe.run('test')", "agent({name: 'A', prompt: 'x'})"] {
+        assert!(t.fails(&format!("await {no}")).contains("Your contract says never"), "{no}");
+    }
+    assert_eq!(t.says("(await grep('fn um')).length"), "0", "a search does not read it either");
+    assert_eq!(t.says("await $`echo oi`"), "oi");
+    assert_eq!(t.says("await write('b.txt', 'x')"), "1");
+    let s = scripts(&t);
+    s.hold(contract(&["src"], &[]));
+    assert!(t.fails("await write('c.txt', 'x')").contains("change src only"));
+    s.hold(None);
+    assert_eq!(t.says("await write('c.txt', 'x')"), "1", "one the person started has none");
+}
+
+/// What the person's own settings refuse stays refused inside of a contract.
+#[test]
+fn a_contract_lifts_no_rule_of_the_person() {
+    let mut t = trial("bypassPermissions", "allow");
+    Arc::get_mut(&mut t.world).unwrap().denied = PermRule::deny("Edit(src/**)").into_iter().collect();
+    *t.world.contract.lock().unwrap() = contract(&["src"], &[]);
+    assert!(t.fails("await edit('src/a.rs', 'fn um', 'x')").contains("a rule of the person's settings denies this"));
 }
 
 /// MOE-1480: what Codex's own rules forbid stays forbidden once it has no shell of its own.

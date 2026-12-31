@@ -19,6 +19,7 @@ use std::time::Duration;
 
 pub use door::relay;
 use moe_acp::AgentKind;
+use moe_core::contract::Contract;
 use moe_core::permrules::{PermRule, Verdict};
 use serde_json::{Map, Value, json};
 use servers::Server;
@@ -61,6 +62,8 @@ pub(crate) struct World {
     /// What the person's own settings of the agent refuse, which would hold for its built-in tools only.
     pub denied: Vec<PermRule>,
     pub mode: Arc<Mutex<Option<String>>>,
+    /// What it may change, when another agent made this one (MOE-1522). Each step looks at it as it is then.
+    pub contract: Mutex<Option<Contract>>,
     /// The tools allowed for the whole conversation.
     pub always: Arc<Mutex<HashSet<String>>>,
     /// A `session/update` of the conversation.
@@ -169,16 +172,14 @@ fn config_dir() -> PathBuf {
 fn denied(files: &[PathBuf]) -> Vec<PermRule> {
     let home = moe_acp::home_dir().display().to_string();
     let rule = |r: &str| {
-        let (tool, pattern) = r.trim().strip_suffix(')').and_then(|r| r.split_once('(')).map_or((r.trim(), None), |(t, p)| (t, Some(p)));
+        let r = PermRule::deny(r)?;
         // Claude's `git:*` is any `git …`; `//x` is `/x`, and `./x` is from the project.
-        let pattern = pattern.map(|p| match p.strip_suffix(":*") {
+        let pattern = r.pattern.as_deref().map(|p| match p.strip_suffix(":*") {
             Some(p) => format!("{p}*"),
-            None if tool == "Bash" => p.to_string(),
+            None if r.tool == "Bash" => p.to_string(),
             None => p.strip_prefix("~/").map(|p| format!("{home}/{p}")).or_else(|| p.strip_prefix("//").map(|p| format!("/{p}"))).unwrap_or_else(|| p.trim_start_matches("./").to_string()),
         });
-        // A server has the name the script writes ([`Slot::new`]).
-        let tool = if tool.starts_with("mcp__") { tool.replace('-', "_") } else { tool.to_string() };
-        PermRule { verdict: Verdict::Deny, tool, pattern, project: None }.cleaned()
+        PermRule { pattern, ..r }.cleaned()
     };
     files.iter().map(|f| read(f)).flat_map(|v| v["permissions"]["deny"].as_array().cloned().unwrap_or_default()).filter_map(|r| rule(r.as_str()?)).collect()
 }
@@ -267,12 +268,18 @@ impl Scripts {
         let cwd = hands::real(cwd).unwrap_or_else(|| cwd.to_path_buf());
         tracing::info!(cwd = %cwd.display(), denied = denied.len(), servers = servers.len(), ?agent, "this conversation works by scripts");
         let servers = servers.into_iter().map(|(e, own)| Slot::new(e, own)).collect();
-        Self { world: Arc::new(World { agent, cwd, guard, denied, mode, always, up, ask, servers, talks: OnceLock::new(), replies: Mutex::default(), left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
+        Self { world: Arc::new(World { agent, cwd, guard, denied, mode, contract: Mutex::default(), always, up, ask, servers, talks: OnceLock::new(), replies: Mutex::default(), left: Mutex::default(), commands: Mutex::default() }), running: Arc::default(), asked: Mutex::default(), door: OnceLock::new() }
     }
 
     /// The person talks to this agent while it works.
     pub fn talk(&self) {
         let _ = self.world.talks.set(HOLDS);
+    }
+
+    /// What it may change, from the next step on.
+    pub fn hold(&self, contract: Option<Contract>) {
+        tracing::info!(?contract, "the contract of this agent");
+        *self.world.contract.lock().unwrap_or_else(PoisonError::into_inner) = contract;
     }
 
     /// Claude asked whether the call `id` may go on: it may, and its steps ask for themselves.

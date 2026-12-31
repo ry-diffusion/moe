@@ -263,6 +263,12 @@ async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) ->
         Ok(m) => m,
         Err(e) => return Served::text(Err(e)),
     };
+    // git runs here, not on the actor. The person's own move is not looked at: they are over any contract.
+    if args.lane == "validating"
+        && let Err(e) = smol::unblock(move || crate::contract::handed_over(id)).await
+    {
+        return Served::text(Err(e));
+    }
     let (role_w, note) = (role.to_string(), args.note.clone());
     let written = crate::store::call("move card", move |db| {
         let moved = move_write(db, &role_w, &args)?;

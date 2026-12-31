@@ -11,6 +11,7 @@ pub mod bundle;
 pub mod changes;
 pub mod code;
 pub mod consequences;
+pub mod contract;
 pub mod council;
 pub mod design;
 pub mod diff;

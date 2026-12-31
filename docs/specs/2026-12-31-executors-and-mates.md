@@ -132,7 +132,7 @@ Tried by hand on macOS 27.3 on 2026-12-31, with one open folder in a closed one:
 
 1. The names, for both, and the end of a Mate. Of use alone: "@Davi" for everyone. The names are there since v308 (428 of them, in `moe-core/src/names.txt`; a Mate has it in its title, so nothing new is saved). The end of a Mate is not.
 2. The live line. There since v309, with a button that follows the agent in the code; `SessionPlace.doing` says what the last of its steps is for.
-3. The contract in `edit` and `write`, where it is shown, and the check before `validating`.
+3. The contract in `edit` and `write`, where it is shown, and the check before `validating`. **There, but for where it is shown:** `files` and `never` in `agent` and `spawn_worker`, kept with the session and in the log of the card; held at each step of a script, for Claude and Codex; a change holds from the next step (`_moe/contract`); the check before `validating`, for a move an agent asks for. Of step 4, the terminal and `never` over the command of a task are there too. **Not there:** the card of an Executor and the top of the conversation do not show it, and the arguments of `moe.run` are still a shell line in `bypassPermissions`.
 4. The shell, the terminal and the tasks. Until this one lands, the line of the shell says "only told".
 5. `contract` and the button to widen; the answer in the notice; who else is there.
 
