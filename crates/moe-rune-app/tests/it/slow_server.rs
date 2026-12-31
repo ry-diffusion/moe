@@ -18,9 +18,9 @@ use tungstenite::{Message, WebSocket};
 
 /// How long a closed [`Gate`] keeps an answer before the server gives up on the test.
 const HOLD: Duration = Duration::from_secs(60);
-/// Far above a frame on a stalled machine (1.2 s was seen with the build disk busy, card MOE-1178), and under every wait there is here:
+/// Far above a frame on a stalled machine (5.5 s was seen with the Mac at a load of 60, on 2026-12-31), and under every wait there is here:
 /// [`HOLD`] and the 10 s of a handshake. A frame that waits for a server is over it.
-const LIMIT: Duration = Duration::from_secs(5);
+const LIMIT: Duration = Duration::from_secs(9);
 
 /// The late server answers only while the test holds this open: how late it is depends on no clock.
 #[derive(Default)]

@@ -537,8 +537,11 @@ mod tests {
         holder.join().unwrap();
     }
 
+    /// A Windows of the CI that just started took more than 10 s to open the first PowerShell (2026-12-31).
+    const FIRST: Duration = Duration::from_secs(60);
+
     fn next(rx: &mut UnboundedReceiver<Event>) -> Event {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + FIRST;
         while Instant::now() < end {
             match rx.try_recv() {
                 Ok(Event::Seq(_)) => {}
@@ -548,7 +551,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("no event in 10s");
+        panic!("no event in {FIRST:?}");
     }
 
     #[cfg(unix)]
@@ -868,7 +871,7 @@ $null = [Console]::In.ReadLine()
             };
             let t = Instant::now();
             while !server.is_finished() {
-                assert!(t.elapsed() < Duration::from_secs(15), "holder never finished");
+                assert!(t.elapsed() < FIRST, "holder never finished");
                 std::thread::sleep(Duration::from_millis(20));
             }
             let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();

@@ -389,6 +389,12 @@ fn the_shell_of_who_has_a_card_commits_on_its_branch_and_the_one_of_a_mate_does_
     *t.world.contract.lock().unwrap() = None;
     assert_eq!(sh(&t, "git worktree add -q -b moe/A-2 copy && git pack-refs --all && rm -rf .git/refs/heads/moe .git/logs/refs/heads/moe"), (0, String::new()));
     let copy = hands::real(&t.dir.join("copy")).unwrap();
+    // The thread that followed the last command may still hold it.
+    let from = Instant::now();
+    while Arc::get_mut(&mut t.world).is_none() {
+        assert!(from.elapsed() < Duration::from_secs(20), "a command still holds the world");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let world = Arc::get_mut(&mut t.world).unwrap();
     (world.cwd, world.commits) = (copy.clone(), AtomicBool::new(true));
     *t.world.contract.lock().unwrap() = contract(&["docs"], &[]);
