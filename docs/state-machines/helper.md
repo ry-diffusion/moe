@@ -14,7 +14,7 @@ It is a session as any other, with no card. The parent, who started it, says its
 | running | its turn fails for good | failed | | what went wrong is the answer |
 | running, asks the person | the parent is stopped | done | | its turn is stopped too |
 | done, failed | the parent asks with the same name and another prompt | running | | it goes on from what it did before |
-| done, failed | the parent is archived | archived | archiving by itself is on, and the person did not bring it back by hand | in the pass of each minute; its name is free again |
+| done, failed | the parent is archived, or 15 minutes passed since it ended | archived | archiving by itself is on, the person did not bring it back by hand, and it is not on the screen | in the pass of each minute; its name is free again |
 | archived | the parent asks for it again | running | Moe archived it | |
 
 ## What it may change

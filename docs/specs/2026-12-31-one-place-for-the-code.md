@@ -81,7 +81,9 @@ Since v315: the search inside of a file, with ⌘F, which marks every place and 
 
 Since v316: a file as what changed of it, beside what it was where there is room for both and in one column where there is not. What did not change is folded. `GetSourceFile` sends the text from before for that, when lines of it changed.
 
-Not yet: an agent in a copy of its own seen in the project's file, who is kept for what they know, and folds.
+Since v318: the blocks of a file close and open beside their numbers, by how far in the lines are, and stay closed when an agent writes in the file; and an agent in a copy of its own is seen in the project's file too, fainter and with "in another copy". It is at the number the line has in that copy, so it may be some lines away.
+
+Not yet: who is kept for what they know.
 
 ## How anybody checks it
 

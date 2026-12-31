@@ -3256,7 +3256,11 @@ code-diff-show = { $n ->
     [one] Mostrar { $n } linha
    *[other] Mostrar { $n } linhas
     }
+code-away = em outra cópia
 code-find = Buscar neste arquivo
+# The number of the line comes after these two.
+code-fold-open = Abrir o bloco da linha
+code-fold-shut = Recolher o bloco da linha
 code-follow-any = Seguir
 code-follow-everyone = Seguir todos
 code-follow-all = Seguir o trabalho dos agentes

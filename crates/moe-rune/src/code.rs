@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use moe_proto::CodeAt;
 use rune::{TextEdit, Tx, WakeKey};
+use rune_kit::FoldRange;
 use rune_kit::diff::{DiffMode, DiffState, FileDiff, LineRef, Side};
 
 use moe_kit::PEOPLE;
@@ -53,6 +54,8 @@ pub struct Code {
     pub diff: DiffState,
     /// The text `diff` starts from.
     was: Option<String>,
+    /// The blocks of the file, by their lines from 0, and which ones are closed.
+    pub folds: Vec<FoldRange>,
     /// The words that are looked for in the file, while that is open.
     pub find: Option<Find>,
     /// What `text` is of.
@@ -160,6 +163,8 @@ fn show(s: &mut State, tx: &mut Tx) {
     let place = find.and_then(|f| Some((*f.all.get(f.at)?, f.words.text.len())));
     if let Some((at, long)) = place {
         s.code.text.set_selection(at, at + long);
+        let line = s.code.text.text[..at].matches('\n').count();
+        unfold(&mut s.code.folds, line);
         s.code.follows = Follows::Nobody;
         tx.scroll_center_in(SCROLL, AT);
     }
@@ -440,6 +445,14 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if new {
         // The same file, as an agent left it: the caret stays where it was.
         let at = if other { 0 } else { s.code.text.focus };
+        // What is closed stays so in the same file, wherever its first line is now.
+        let shut = if other {
+            BTreeSet::new()
+        } else {
+            closed(&s.code.text.text, &s.code.folds)
+        };
+        s.code.folds = blocks(&file.text);
+        shut_again(&file.text, &mut s.code.folds, &shut);
         s.code.text = TextEdit::new(file.text.clone());
         s.code.text.set_caret(file.text.floor_char_boundary(at));
         s.code.shown = Some(place.clone());
@@ -477,10 +490,77 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             .checked_sub(2)
             .map_or(0, |n| ends.nth(n).unwrap_or(text.len()));
         s.code.text.set_caret(at);
+        unfold(&mut s.code.folds, line.saturating_sub(1));
         tx.scroll_center_in(SCROLL, AT);
         return true;
     }
     new || changed
+}
+
+/// The blocks of a text: a line, and all after it that is further in. It goes by the spaces before the words, so it is the same for every
+/// language; what closes a block is where its first line is, and stays in sight.
+fn blocks(text: &str) -> Vec<FoldRange> {
+    // How far in: a tab is four.
+    let depth = |l: &str| -> usize {
+        let space = l.chars().take_while(|c| matches!(c, ' ' | '\t'));
+        space.map(|c| if c == '\t' { 4 } else { 1 }).sum()
+    };
+    let (mut all, mut open) = (Vec::new(), Vec::<(usize, usize)>::new());
+    let mut last = 0;
+    for (n, l) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let deep = depth(l);
+        while let Some((_, from)) = open.pop_if(|(d, _)| *d >= deep) {
+            if last > from {
+                all.push(FoldRange::expanded(from, last));
+            }
+        }
+        open.push((deep, n));
+        last = n;
+    }
+    let rest = open.into_iter().filter(|(_, from)| last > *from);
+    all.extend(rest.map(|(_, from)| FoldRange::expanded(from, last)));
+    all.sort_by_key(|f| f.start_line);
+    all
+}
+
+/// Each first line as it is written, and which one of the same words it is.
+fn firsts<'a>(text: &'a str, folds: &[FoldRange]) -> Vec<(&'a str, usize)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    let one = |f: &FoldRange| {
+        let line = lines.get(f.start_line).copied().unwrap_or_default();
+        let n = seen.entry(line).or_default();
+        *n += 1;
+        (line, *n)
+    };
+    folds.iter().map(one).collect()
+}
+
+fn closed(text: &str, folds: &[FoldRange]) -> BTreeSet<(String, usize)> {
+    let all = firsts(text, folds).into_iter().zip(folds);
+    let all = all.filter(|(_, f)| f.collapsed);
+    all.map(|((l, n), _)| (l.to_string(), n)).collect()
+}
+
+fn shut_again(text: &str, folds: &mut [FoldRange], shut: &BTreeSet<(String, usize)>) {
+    if shut.is_empty() {
+        return;
+    }
+    let all = firsts(text, folds);
+    for ((l, n), f) in all.into_iter().zip(folds) {
+        f.collapsed = shut.contains(&(l.to_string(), n));
+    }
+}
+
+/// A line that is shown is in no closed block.
+fn unfold(folds: &mut [FoldRange], line: usize) {
+    for f in folds.iter_mut().filter(|f| f.contains_body_line(line)) {
+        f.collapsed = false;
+    }
 }
 
 /// The files as a tree: each line with how deep it is, and only what is in the folders that are `open`. A folder is said by its whole path.
@@ -541,6 +621,44 @@ mod tests {
                 "0 Cargo.toml"
             ]
         );
+    }
+
+    #[test]
+    fn a_block_goes_from_its_first_line_to_the_last_one_further_in() {
+        let of = |text: &str| -> Vec<(usize, usize)> {
+            let all = blocks(text).into_iter();
+            all.map(|f| (f.start_line, f.end_line)).collect()
+        };
+        let rust = "fn a() {\n    if b {\n        c();\n    }\n\n    d();\n}\n\nfn e() {}\n";
+        assert_eq!(of(rust), [(0, 5), (1, 2)], "what closes it stays in sight");
+        assert_eq!(of("def a():\n\treturn 1\n\nb = 2\n"), [(0, 1)]);
+        assert_eq!(of("a\nb\n"), []);
+        assert_eq!(of(""), []);
+    }
+
+    #[test]
+    fn a_closed_block_stays_closed_where_it_goes_and_opens_for_a_line_in_it() {
+        let was = "a:\n  1\nb:\n  2\na:\n  3\n";
+        let mut folds = blocks(was);
+        folds[2].collapsed = true;
+        let shut = closed(was, &folds);
+        let is = "novo:\n  0\na:\n  1\nb:\n  2\na:\n  3\n";
+        let mut folds = blocks(is);
+        shut_again(is, &mut folds, &shut);
+        let of = |f: &[FoldRange]| -> Vec<bool> { f.iter().map(|f| f.collapsed).collect() };
+        assert_eq!(
+            of(&folds),
+            [false, false, false, true],
+            "the second of that name"
+        );
+        unfold(&mut folds, 6);
+        assert_eq!(
+            of(&folds),
+            [false, false, false, true],
+            "its first line is in sight"
+        );
+        unfold(&mut folds, 7);
+        assert_eq!(of(&folds), [false; 4]);
     }
 
     #[test]

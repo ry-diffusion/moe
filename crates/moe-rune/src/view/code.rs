@@ -620,9 +620,22 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
         let marks = marks.map(|(from, to, is)| (line(*from), line(*to), mark(*is).0));
         let key = (format!("code-of-{path}"), files::title(path));
         let who = code::who(s).into_iter();
-        let who = who.filter(|w| w.at.copy == s.code.copy && w.at.path == path && w.at.from > 0);
+        // In the project's own file they are all seen, wherever each one works.
+        // shortcut: at the number the line has in that copy, until the two texts are put side by side for it.
+        let own = s.code.copy.is_none();
+        let who = who.filter(|w| w.at.path == path && w.at.from > 0);
+        let who = who.filter(|w| own || w.at.copy == s.code.copy);
+        let away = s.i18n.t("code-away");
         let who = who.map(|w| There {
-            who: somebody(&w),
+            away: w.at.copy != s.code.copy,
+            who: if w.at.copy == s.code.copy {
+                somebody(&w)
+            } else {
+                Somebody {
+                    name: format!("{} · {away}", w.name),
+                    ..somebody(&w)
+                }
+            },
             lines: (line(w.at.from), line(w.at.to)),
             wrote: w.at.wrote,
         });
@@ -636,10 +649,15 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
             k,
             (&key.0, SCROLL, AT),
             (key.1, path),
-            (&s.code.text, found),
+            (&s.code.text, &s.code.folds, found),
             marks,
             &who.collect::<Vec<_>>(),
-            |s: &mut State| &mut s.code.text,
+            (
+                |s: &mut State| &mut s.code.text,
+                |s: &mut State, line| {
+                    rune_kit::code_editor::toggle_fold(&mut s.code.folds, line);
+                },
+            ),
         )
         // Who scrolls looks at something else.
         .on_wheel(|s: &mut State, _, _| {

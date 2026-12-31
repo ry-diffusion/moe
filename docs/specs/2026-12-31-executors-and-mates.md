@@ -30,7 +30,7 @@ The roles in the database stay `worker` and `helper`: only the words that people
 
 - The name is drawn from a list of about 360 first names. Nobody alive in the project has it, and no bot or project is called that.
 - The task is a second thing: "Davi · Lugar de cada agente". `agent({name, prompt})` does not change: what is given as `name` is the task, and who made it finds it by the task or by "Davi".
-- An Executor is alive while it holds its card. A Mate is alive until it is archived, which happens by itself when who made it is archived or its card is done. Then the name is free.
+- An Executor is alive while it holds its card. A Mate is alive until it is archived, which happens by itself 15 minutes after it ends, or when who made it is archived or its card is done. Asked again, it comes back. Then the name is free.
 - An Executor that knows an area is picked again for it, with its name, as today. Only a new one is drawn.
 - "@Davi" reaches it, from the person and from any agent of the project, as MOE-1516 does today.
 

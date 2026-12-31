@@ -3,7 +3,7 @@
 use rune::{Color, El, ScrollSpec, Span, TextEdit, col, el, row, text};
 use rune_kit::diff::{DiffLabel, DiffState, DiffView};
 use rune_kit::syntax::lang_for_path;
-use rune_kit::{CodeEditor, GutterLineFill, Kit};
+use rune_kit::{CodeEditor, FoldMap, FoldRange, GutterLineFill, Kit};
 
 use crate::button::pressable;
 use crate::motion::moves;
@@ -44,6 +44,8 @@ pub struct There {
     pub who: Somebody,
     pub lines: (usize, usize),
     pub wrote: bool,
+    /// It is in another copy of this file, where these lines may be a few away.
+    pub away: bool,
 }
 
 #[allow(
@@ -62,7 +64,7 @@ fn there(k: &Kit, t: &There) -> El {
         .pin(None, Some(0.0), Some(SP_2), None)
         .px(SP_2)
         .radius(RAD_SM)
-        .fill(colour)
+        .fill(colour.alpha(if t.away { 0.6 } else { 1.0 }))
         .child(name.color(Color::srgb(GUEST_INK)).nowrap());
     let bar = el().pin(Some(0.0), Some(0.0), None, Some(0.0));
     el().key(format!("code-there-{}", t.who.key))
@@ -73,7 +75,11 @@ fn there(k: &Kit, t: &There) -> El {
             None,
         )
         .h(high(k, to.saturating_sub(from) + 1))
-        .fill(colour.alpha(if t.wrote { 0.2 } else { 0.1 }))
+        .fill(colour.alpha(match (t.away, t.wrote) {
+            (true, _) => 0.05,
+            (_, true) => 0.2,
+            _ => 0.1,
+        }))
         .motion(moves(k).slow())
         .child(bar.w(ACT_LINE).fill(colour))
         .child(name)
@@ -126,15 +132,23 @@ pub fn people(label: String, all: Vec<El>) -> El {
 }
 
 /// The text of a file, which is read and not written. `marks` are lines of it, from 1, the last one included. It scrolls by `scroll`, and the
-/// line of the caret has the key `at`. `found`: where the words that are looked for start and end, and whether the person is at this one.
+/// line of the caret has the key `at`. `folds`: its blocks, which `turn` closes and opens. `found`: where the words that are looked for
+/// start and end, and whether the person is at this one.
 pub fn file<S: 'static>(
     k: &Kit,
     (key, scroll, at): (&str, &str, &str),
     (name, path): (String, &str),
-    (edit, found): (&TextEdit, impl Iterator<Item = (usize, usize, bool)>),
+    (edit, folds, found): (
+        &TextEdit,
+        &[FoldRange],
+        impl Iterator<Item = (usize, usize, bool)>,
+    ),
     marks: impl Iterator<Item = (usize, usize, Mark)>,
     who: &[There],
-    to: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+    (to, turn): (
+        impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+        impl Fn(&mut S, usize) + 'static,
+    ),
 ) -> El {
     let marks = marks.map(|(from, last, mark)| {
         GutterLineFill::new(from.saturating_sub(1), last.saturating_sub(1))
@@ -159,14 +173,20 @@ pub fn file<S: 'static>(
         .pad_y(SP_2)
         .gutter_line_fills(marks)
         .spans(found)
+        .folds(folds)
+        .on_fold_toggle(move |s: &mut S, line, _| turn(s, line))
         .on_edit(to)
         .build(k);
+    // Lines in a closed block take no room: what is over the text goes by the ones in sight.
+    let folds = FoldMap::new(edit.text.matches('\n').count() + 1, folds);
     let line = edit.text[..edit.focus].matches('\n').count();
+    let line = folds.source_to_visible_line(line);
     // One that is past the end was there before the file got shorter.
     let last = edit.text.matches('\n').count() + 1;
     let who = who.iter().filter(|t| t.lines.0 <= last).cloned();
+    let seen = |line: usize| folds.source_to_visible_line(line.saturating_sub(1)) + 1;
     let who = who.map(|t| There {
-        lines: (t.lines.0, t.lines.1.clamp(t.lines.0, last)),
+        lines: (seen(t.lines.0), seen(t.lines.1.clamp(t.lines.0, last))),
         ..t
     });
     let place = el()

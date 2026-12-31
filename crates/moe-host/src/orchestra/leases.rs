@@ -5,6 +5,9 @@ use moe_core::HELPER;
 use super::AGENT_TTL;
 use crate::host::Host;
 
+/// How long a helper that ended stays in the list, for the person to look at what it did. Asked again, it comes back with its history.
+const HELPER_STAYS: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// Whether an active session keeps its card's lease alive: the worker that holds it, or the
 /// reviewer while the card is in validating (gates and review can outlast the lease).
 pub fn keeps_lease(role: &str, lane: &str, holder: Option<&str>, key: &str) -> bool {
@@ -38,15 +41,15 @@ pub fn should_stop_finished_agent(
 
 /// Whether a stopped worker/reviewer is archived on its own: its role is over (worker: card in
 /// ready/done; reviewer: card out of validating), nothing is pending, and the user did not
-/// unarchive it by hand after an earlier automatic archive. `alone`: who started it is archived, and a helper's role is over with it.
-pub fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&str>, archived: bool, user_kept: bool, busy: bool, alone: bool) -> bool {
+/// unarchive it by hand after an earlier automatic archive. `over`: a helper has no card, and its part is over: who started it is archived, or it ended [`HELPER_STAYS`] ago.
+pub fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&str>, archived: bool, user_kept: bool, busy: bool, over: bool) -> bool {
     if !enabled || archived || user_kept || busy {
         return false;
     }
     match role {
         "worker" => matches!(card_lane, Some("ready" | "done")),
         "reviewer" => card_lane.is_some_and(|l| l != "validating"),
-        HELPER => alone,
+        HELPER => over,
         _ => false,
     }
 }
@@ -404,6 +407,8 @@ impl Host {
         let mut archived = vec![];
         let cards = self.cards_by_id.clone();
         let gone: HashSet<u64> = self.sessions.iter().filter(|s| s.archived).map(|s| s.id).collect();
+        // One that goes on by itself later, when the plan has room or after an error, did not end.
+        let goes: HashSet<u64> = self.sessions.iter().filter(|s| s.role == HELPER && self.helper_goes(s.id)).map(|s| s.id).collect();
         for s in &mut self.sessions {
             if !matches!(s.role.as_str(), "worker" | "reviewer" | HELPER) {
                 continue;
@@ -422,7 +427,9 @@ impl Host {
                 let busy = watching.contains(&s.key) || s.working() || s.t.tasks_running() || !s.queued.is_empty()
                     || s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
                 let kept = auto && !s.archived && archive_flag(&s.key).as_deref() == Some("kept");
-                if current != Some(s.id) && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy, s.parent.is_some_and(|p| gone.contains(&p))) {
+                let ended = !goes.contains(&s.id) && s.last_activity.elapsed().is_ok_and(|d| d > HELPER_STAYS);
+                let over = ended || s.parent.is_some_and(|p| gone.contains(&p));
+                if current != Some(s.id) && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy, over) {
                     tracing::info!(sid = s.id, role = %s.role, card = ?s.card_id, lane = ?lane, "auto-archiving finished worker/reviewer");
                     s.archived = true;
                     archived.push(s.id);
@@ -541,6 +548,23 @@ mod host_tests {
         h.sessions[0].archived = true;
         assert_eq!(h.stop_finished_pass(None, true), (false, vec![2]));
         assert!(h.sessions[1].archived);
+    }
+
+    /// An orchestrator is never archived: what it asked for stayed in the list for good (2026-12-31).
+    #[test]
+    fn a_helper_that_ended_a_while_ago_is_archived_with_who_started_it_still_there() {
+        let mut h = Host::new();
+        let mate = |id: u64, ended: std::time::Duration| {
+            let mut s = session(id, &format!("host-leases-m{id}"), HELPER, 0);
+            (s.card_id, s.parent, s.last_activity) = (None, Some(1), SystemTime::now() - ended);
+            s
+        };
+        let long = HELPER_STAYS * 2;
+        let (mut works, mut waits) = (mate(4, long), mate(5, long));
+        works.running = true;
+        waits.queued.push(crate::session::PendingMessage::new("mais".into(), vec![], None));
+        h.sessions = vec![session(1, "host-leases-o", "coordinator", 7), mate(2, long), mate(3, HELPER_STAYS / 2), works, waits].into();
+        assert_eq!(h.stop_finished_pass(None, true), (false, vec![2]), "not the one that just ended, nor who has something to do");
     }
 
     #[test]

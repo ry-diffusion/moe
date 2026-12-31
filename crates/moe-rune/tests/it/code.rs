@@ -97,6 +97,45 @@ fn a_copy_shows_what_its_agent_changed_and_the_open_file_is_the_one_of_that_copy
 }
 
 #[test]
+fn a_block_is_closed_and_opens_for_what_is_looked_for_in_it() {
+    let (_host, mut rt) = page();
+    click(&mut rt, "folder-in-src");
+    click(&mut rt, "file-in-src/loja.rs");
+    let turn = |rt: &mut Runtime<State>, words: &str| {
+        let all = rt.elements();
+        let it = all.iter().find(|e| e.label.as_deref() == Some(words));
+        let r = it.unwrap_or_else(|| panic!("no {words}")).rect;
+        let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        run(rt, 0.5);
+    };
+    turn(&mut rt, "Recolher o bloco da linha 2");
+    assert!(rt.state.code.folds[0].collapsed);
+    turn(&mut rt, "Abrir o bloco da linha 2");
+    turn(&mut rt, "Recolher o bloco da linha 2");
+    click(&mut rt, "code-find");
+    for c in "preco".chars() {
+        rt.key(KeyEvent::from(Key::Text(c.into())));
+        rt.frame(FRAME);
+    }
+    run(&mut rt, 0.3);
+    assert!(says(&rt, "1 / 1") && !rt.state.code.folds[0].collapsed);
+}
+
+#[test]
+fn who_works_in_a_copy_is_seen_in_the_file_of_the_project_too() {
+    let (_host, mut rt) = page();
+    click(&mut rt, "folder-in-src");
+    click(&mut rt, "file-in-src/loja.rs");
+    assert!(rt.state.code.copy.is_none() && says(&rt, "Lia · em outra cópia"));
+    // In that copy it is just her.
+    click(&mut rt, "code-copy");
+    click(&mut rt, "tree-card-12");
+    assert!(says(&rt, "Lia") && !says(&rt, "em outra cópia"));
+}
+
+#[test]
 fn a_file_that_changed_is_shown_beside_what_it_was() {
     let (_host, mut rt) = page();
     click(&mut rt, "folder-in-src");

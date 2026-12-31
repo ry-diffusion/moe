@@ -410,10 +410,15 @@ pub(crate) fn speaks(lang: Lang) -> I18n {
         (Label::CopyLink, "edit-copy-link"),
     ];
     let own = own.map(|(label, id)| (label, i.t(id)));
-    rune::set_labels(move |label| {
-        let mut own = own.iter();
-        own.find(|(of, _)| *of == label)
-            .map(|(_, word)| word.clone())
+    let [open, shut] = ["code-fold-open", "code-fold-shut"].map(|id| i.t(id));
+    rune::set_labels(move |label| match label {
+        Label::ExpandFold(line) => Some(format!("{open} {line}")),
+        Label::CollapseFold(line) => Some(format!("{shut} {line}")),
+        _ => {
+            let mut own = own.iter();
+            own.find(|(of, _)| *of == label)
+                .map(|(_, word)| word.clone())
+        }
     });
     i
 }
