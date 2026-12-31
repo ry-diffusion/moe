@@ -61,6 +61,7 @@ pub(super) fn map(state: &MapState, query: &str, kind: Option<SymbolKind>) -> Co
         symbols: vec![],
         more: false,
         kinds: vec![],
+        rev: 0,
     };
     if !matches!(state, MapState::Ready { .. }) {
         return map;
@@ -80,7 +81,8 @@ pub(super) fn map(state: &MapState, query: &str, kind: Option<SymbolKind>) -> Co
     map
 }
 
-pub(super) fn symbol(id: &str) -> Result<Reply, ProtoError> {
+/// `again`: the files changed since, and the last one that used it does not any more.
+pub(super) fn symbol(id: &str, again: bool) -> Result<Reply, ProtoError> {
     let all = symbols();
     let named = |name: &str| all.iter().find(|s| s.name == name).cloned();
     let Some(symbol) = named(id) else {
@@ -169,6 +171,9 @@ pub(super) fn symbol(id: &str) -> Result<Reply, ProtoError> {
             });
         }
         _ => {}
+    }
+    if again {
+        its.used_by.pop();
     }
     Ok(its.into())
 }

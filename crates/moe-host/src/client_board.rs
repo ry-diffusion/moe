@@ -376,7 +376,11 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
         }
         Command::GetCodeMap { project, query, kind } => {
             let dir = on(h, move |h| h.listed(&project)).await?;
-            Ok(smol::unblock(move || crate::code_map::read(&dir, &query, kind)).await.into())
+            let read = move || {
+                crate::code_map::want(&dir);
+                crate::code_map::read(&dir, &query, kind)
+            };
+            Ok(smol::unblock(read).await.into())
         }
         Command::GetSymbol { project, id } => {
             let dir = on(h, move |h| h.listed(&project)).await?;

@@ -97,6 +97,8 @@ pub struct Files {
     pub pages: usize,
     /// Only who uses it in this part of the project.
     pub part: Option<String>,
+    /// The reading of the map that the open symbol is from.
+    pub rev: u64,
     /// What was here when something on it was followed: from one symbol to another, or to its source.
     pub from: Option<Box<Files>>,
 }
@@ -222,11 +224,33 @@ pub(crate) fn read(s: &mut State, now: f64, path: String) {
     if let Some(project) = s.model.focused().map(String::from) {
         (s.files.path, s.files.line) = (Some(path.clone()), None);
         (s.files.from, s.files.pages, s.files.part) = (None, 0, None);
+        s.files.rev = rev(s);
         let read = match s.files.shelf {
             Some(Shelf::Symbols) => Read::Symbol(project, path),
             _ => Read::Source(project, path),
         };
         s.send(now, Event::Again(read));
+    }
+}
+
+fn rev(s: &State) -> u64 {
+    s.model.sheets.map.shown().map_or(0, |m| m.rev)
+}
+
+/// The map follows the files while it is on the screen. When it was read again, so is the symbol that is open.
+pub(crate) fn follow_map(s: &mut State, now: f64) -> bool {
+    if s.files.shelf != Some(Shelf::Symbols) {
+        s.model.sheets.leave_map();
+        return false;
+    }
+    let rev = rev(s);
+    let was = std::mem::replace(&mut s.files.rev, rev);
+    match (&s.files.path, s.model.focused()) {
+        (Some(id), Some(project)) if was != rev => {
+            let read = Read::Symbol(project.into(), id.clone());
+            s.send(now, Event::Again(read))
+        }
+        _ => false,
     }
 }
 

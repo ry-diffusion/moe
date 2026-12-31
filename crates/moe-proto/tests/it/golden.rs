@@ -498,7 +498,7 @@ fn replies() -> Vec<Reply> {
         Reply::SavedViews(SavedViews { views: vec![SavedView { id: 12, session_id: s("abc"), title: s("Buy with a coupon"), by: s("Claude Code"), at: 1_780_000_000, ran: true, commit: s("3f2a1b9"), steps: 2, failed: 1, picture: Some("a".repeat(64)) }] }),
         Reply::SavedSteps(SavedSteps { steps: vec![SavedStep { label: s("Open the shop"), picture: Some("a".repeat(64)), ok: Some(true), ..SavedStep::default() }, SavedStep { label: s("Pay"), ok: Some(false), why: s("Expected: 90\nReceived: 100"), at: s("shop.spec.ts:14"), ms: Some(1200), ..SavedStep::default() }] }),
         Reply::Symbols(Symbols { symbols: vec![SymbolAt { path: s("src/lib.rs"), line: 12, text: s("pub fn price() -> u64 {") }], more: true }),
-        Reply::CodeMap(CodeMap { state: MapState::Ready { old: true }, symbols: vec![code_symbol("price", 7)], more: true, kinds: vec![(SymbolKind::Function, 12)] }),
+        Reply::CodeMap(CodeMap { state: MapState::Ready { old: true }, symbols: vec![code_symbol("price", 7)], more: true, kinds: vec![(SymbolKind::Function, 12)], rev: 0 }),
         Reply::SymbolUses(SymbolUses { symbol: code_symbol("price", 1), signature: Some(s("(cart: &Cart) -> u64")), about: Some(s("What the cart costs.")), used_by: vec![SymbolUse { symbol: code_symbol("pay", 0), line: 31, maybe: false, test: true }], uses: vec![SymbolUse { symbol: code_symbol("Cart::sum", 2), line: 13, maybe: true, test: false }], more: true }),
         Reply::Adrs(Adrs { adrs: vec![AdrInfo { number: 7, title: s("Use a flag"), status: s("accepted") }] }),
         Reply::Migrating(Migrating { sessions: vec![s("abc")] }),

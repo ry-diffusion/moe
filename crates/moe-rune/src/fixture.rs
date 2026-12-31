@@ -1037,6 +1037,11 @@ impl TestHost {
         });
     }
 
+    /// The files were read again for the map, and `total` has one user less.
+    pub fn map_reads_again(&self) {
+        self.with(|h| h.sheets.map_reads_again());
+    }
+
     /// The map of the symbols of this project is so from now on.
     pub fn map_is(&self, project: &str, state: moe_proto::MapState) {
         self.with(|h| h.sheets.map_is(project, state));

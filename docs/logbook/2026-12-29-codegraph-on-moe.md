@@ -39,3 +39,10 @@ It was 34 % faster and about 30 % more expensive, and in one of the questions ab
 
 - A map is worth what it says of its doubts: with every link taken as sure, a method called `new` has every `new` of the project.
 - The question to measure was not only "is it faster" but "does the answer have everything".
+
+## 2026-12-31: agents have it after all
+
+The person asked for the map to come and to follow the files by itself, and for a search of symbols in the script (MOE-1507). The decision above stood on two things that are not so any more. A tool was there in every message, and a function of a script costs only its answer. And what agents did in its place was measured in MOE-1504: to find where a line of a diff was made and who used it took four text searches, one of them with 90 lines about the word "missing". The step that was missed in the trial is still a risk, so the answer says what is only a guess, and that macros are not seen.
+
+Found on the way: the id Codegraph gives to a symbol has the line in it. An agent that writes above a symbol changed its id, and the page somebody had open would have said that the symbol is gone. The id is Moe's now: the file and the name.
+

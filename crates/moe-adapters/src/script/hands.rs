@@ -602,7 +602,8 @@ impl Hands {
                 let (world, images) = (self.world.clone(), self.images.clone());
                 thread(move || {
                     let said = world.tool(&server, &tool, &args);
-                    ended(&world, &step, &said.as_ref().map(|(t, _)| t.clone()).map_err(Clone::clone));
+                    let shown = |t: &String| if is_symbols(&server, &tool) { symbols_in_words(t) } else { t.clone() };
+                    ended(&world, &step, &said.as_ref().map(|(t, _)| shown(t)).map_err(Clone::clone));
                     answer(said.map(|(t, more)| {
                         images.lock().unwrap_or_else(PoisonError::into_inner).extend(more);
                         serde_json::from_str::<Value>(&t).ok().filter(|v| v.is_object() || v.is_array()).unwrap_or(Value::String(t))
@@ -638,10 +639,26 @@ impl Hands {
     /// A tool of a server: its step, once it may go on.
     fn allowed(&self, server: &str, tool: &str, args: &Value) -> Result<String, String> {
         let name = format!("mcp__{server}__{tool}");
-        let step = self.step(&name, args);
+        // It is a search, and looks like one.
+        let step = if is_symbols(server, tool) { self.step("Grep", &json!({"pattern": args["query"]})) } else { self.step(&name, args) };
         self.may(&step, &name, args, What::Tool).inspect_err(|e| self.ended(&step, &Err(e.clone())))?;
         Ok(step)
     }
+}
+
+fn is_symbols(server: &str, tool: &str) -> bool {
+    (server, tool) == ("moe", "symbols")
+}
+
+/// What `symbols` found, for the person: a line for each, and under it who uses it.
+fn symbols_in_words(said: &str) -> String {
+    let said: Value = serde_json::from_str(said).unwrap_or_default();
+    let mut lines = vec![];
+    for s in said["symbols"].as_array().into_iter().flatten() {
+        lines.push(format!("{}: {} {} ({})", text(&s["at"]), text(&s["kind"]), text(&s["name"]), s["users"]));
+        lines.extend(s["used_by"].as_array().into_iter().flatten().map(|u| format!("    {}: {}", text(&u["at"]), text(&u["name"]))));
+    }
+    lines.join("\n")
 }
 
 /// What a command that only reads is answered with.

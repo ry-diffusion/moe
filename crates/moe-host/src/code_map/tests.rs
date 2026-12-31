@@ -80,7 +80,7 @@ fn who_uses_what_and_how_sure_it_is() {
     let graph = Graph::read(&tmp.join("a.db")).unwrap();
     let tests = Tests::of(&tmp);
     let of = |id: &str| {
-        let all = graph.uses_of(id, &tests).unwrap();
+        let all = graph.uses_of(&format!("src/shop.rs#{id}"), &tests).unwrap();
         let ends = |all: &[moe_proto::SymbolUse]| all.iter().map(|u| (u.symbol.name.clone(), u.line, u.maybe, u.test)).collect::<Vec<_>>();
         (ends(&all.used_by), ends(&all.uses))
     };
@@ -88,14 +88,14 @@ fn who_uses_what_and_how_sure_it_is() {
     // Once each, where it is first used; who only brings it in is there already; the test comes last, and what calls itself is not there.
     assert_eq!(of("price").0, [s("main", 6, false, false), s("Cart::pay", 18, false, false), s("prices_add_up", 32, false, true)]);
     // A file that brings it in and does no more with it that anybody sees.
-    assert_eq!(of("cart").0, [s("src/main.rs", 2, false, false)]);
+    assert_eq!(of("Cart").0, [s("src/main.rs", 2, false, false)]);
     // `self.close()` of the same type is for sure, `file.close()` has only the name, and `self` of nothing is nothing.
-    assert_eq!(of("cart.close").0, [s("Cart::pay", 19, false, false), s("main", 8, true, false)]);
+    assert_eq!(of("Cart::close").0, [s("Cart::pay", 19, false, false), s("main", 8, true, false)]);
     // A name of an enum counts for the enum.
-    assert_eq!(of("lane").0, [s("main", 8, false, false)]);
-    assert_eq!(of("cart.pay").1, [s("price", 18, false, false), s("Cart::close", 19, false, false)]);
-    assert!(graph.uses_of("f:main", &tests).is_none() && graph.uses_of("lane.open", &tests).is_none());
-    let price = graph.uses_of("price", &tests).unwrap();
+    assert_eq!(of("Lane").0, [s("main", 8, false, false)]);
+    assert_eq!(of("Cart::pay").1, [s("price", 18, false, false), s("Cart::close", 19, false, false)]);
+    assert!(graph.uses_of("src/main.rs#src/main.rs", &tests).is_none() && graph.uses_of("src/shop.rs#Lane::Open", &tests).is_none());
+    let price = graph.uses_of("src/shop.rs#price", &tests).unwrap();
     assert_eq!((price.signature.as_deref(), price.about.as_deref(), price.symbol.users), (Some("(cart: &Cart) -> u64"), Some("What the cart costs."), 3));
 
     let names = |query: &str, kind| {
@@ -134,6 +134,7 @@ fn a_map_is_made_read_again_and_thrown_away() {
     start(&dir).unwrap();
     let map = settled(&dir);
     assert_eq!((map.state, map.symbols.len()), (MapState::Ready { old: false }, 8));
+    let first = map.rev;
     let ran = || fs::read_to_string(&calls).unwrap();
     assert_eq!(ran(), "init --yes --local-only|0|1|1|\nsync -q|0|1|1|\n", "and none of this process's own environment goes with it");
     start(&dir).unwrap();
@@ -151,6 +152,16 @@ fn a_map_is_made_read_again_and_thrown_away() {
     assert_eq!((price.len(), price[0].name.as_str()), (1, "price"));
     assert_eq!(users(&price[0]), [("main".into(), "src/main.rs".into(), false), ("Cart::pay".into(), "src/shop.rs".into(), false), ("prices_add_up".into(), "src/shop.rs".into(), true)]);
     assert_eq!(ran().lines().count(), 3, "it was read again");
+    assert_eq!(read(&dir, "", None).rev, first + 1, "and who looks at it is told");
+
+    // What an agent gets.
+    let ask = |args: Value| serde_json::from_str::<Value>(&answer(&dir, &args, false).unwrap()).unwrap();
+    let price = &ask(json!({"query": "price", "uses": true}))["symbols"];
+    assert_eq!((price[0]["at"].as_str(), price[0]["users"].as_u64(), price[1]["used_by"].is_null()), (Some("src/shop.rs:3"), Some(3), true), "{price}");
+    assert_eq!(price[0]["used_by"][2], json!({"name": "prices_add_up", "at": "src/shop.rs:32", "test": true}));
+    let pay = ask(json!({"query": "pay", "uses": true, "kind": "method", "limit": 1}));
+    assert_eq!((pay["symbols"][0]["name"].as_str(), pay["symbols"][0]["uses"][1]["at"].as_str()), (Some("Cart::pay"), Some("src/shop.rs:22")));
+    assert!(answer(&dir, &json!({"query": " "}), false).is_err() && answer(&dir, &json!({"query": "a", "kind": "nada"}), false).is_err());
     // From another checkout: the file is not the same here, so what counts is the name git gives.
     let head = git_out(&dir, &["rev-parse", "HEAD"]);
     let far = "diff --git a/src/shop.rs b/src/shop.rs\n--- a/src/shop.rs\n+++ b/src/shop.rs\n@@ -90,2 +90,2 @@ impl Cart { fn pay(&self) {\n-    a\n+    b\n     c\n";
@@ -158,20 +169,35 @@ fn a_map_is_made_read_again_and_thrown_away() {
     assert!(touched(&dir, far, Some("0000000000000000000000000000000000000000")).is_none(), "a revision of another repository");
 
     remove(&dir, &[dir.clone(), other]).unwrap();
-    assert!(!dir.join(FOLDER).exists() && !root().exists() && dir.join("src/main.rs").is_file());
+    assert!(!index(&dir).exists() && !root().exists() && dir.join("src/main.rs").is_file());
     assert_eq!(read(&dir, "", None).state, MapState::Off);
+    // The person threw it away: it does not come back by itself, and git does not see the mark of that.
+    want(&dir);
+    assert_eq!(read(&dir, "", None).state, MapState::Off);
+    assert!(answer(&dir, &json!({"query": "price"}), false).unwrap_err().contains("threw it away"));
+    assert!(!git_out(&dir, &["status", "--porcelain"]).contains(FOLDER));
 
     // Taken back while it reads: it stops, and leaves nothing.
     write_program("mkdir -p $CODEGRAPH_DIR; exec sleep 60");
     let started = Instant::now();
     start(&dir).unwrap();
-    while !dir.join(FOLDER).exists() {
+    while !matches!(read(&dir, "", None).state, MapState::Reading) || dir.join(FOLDER).join(OFF).exists() {
         std::thread::sleep(POLL / 10);
     }
     assert_eq!(read(&dir, "", None).state, MapState::Reading);
     remove(&dir, &[]).unwrap();
-    assert!(started.elapsed() < Duration::from_secs(20) && !dir.join(FOLDER).exists() && !root().exists());
+    assert!(started.elapsed() < Duration::from_secs(20) && !index(&dir).exists() && !root().exists());
     assert_eq!(read(&dir, "", None).state, MapState::Off);
+
+    // One nobody asked for is made when somebody looks for a symbol, but only in a repository.
+    fs::remove_dir_all(dir.join(FOLDER)).unwrap();
+    write_program(&format!("mkdir -p $CODEGRAPH_DIR; cp {} $CODEGRAPH_DIR/codegraph.db", made.display()));
+    assert_eq!(ask(json!({"query": "TAX"}))["symbols"][0]["at"], "src/main.rs:3");
+    let bare = tmp.join("solta");
+    fs::create_dir_all(&bare).unwrap();
+    want(&bare);
+    assert_eq!(read(&bare, "", None).state, MapState::Off);
+    remove(&dir, &[]).unwrap();
 }
 
 /// Downloads 60 MB: by hand, with `--run-ignored only`, when the version changes.

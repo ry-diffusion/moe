@@ -100,6 +100,30 @@ fn a_map_is_made_when_it_is_asked_for_and_the_page_follows_it_to_the_end() {
 }
 
 #[test]
+fn the_page_of_a_symbol_follows_the_files_while_it_is_open() {
+    let (host, mut rt) = page_of(A);
+    click(&mut rt, "symbol-total");
+    let says = |rt: &Runtime<State>, words: &str| {
+        let all = rt.elements();
+        all.iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with(words)))
+    };
+    assert!(says(&rt, "6 usos podem quebrar"));
+    host.map_reads_again();
+    run(&mut rt, 12.0);
+    assert!(says(&rt, "5 usos podem quebrar"));
+    // Nobody looks at it: nobody asks.
+    click(&mut rt, "files-close");
+    click(&mut rt, "files-close");
+    run(&mut rt, 1.0);
+    let map = rt.state.model.sheets.map.shown().map(|m| m.rev);
+    host.map_reads_again();
+    run(&mut rt, 15.0);
+    let now = rt.state.model.sheets.map.shown().map(|m| m.rev);
+    assert_eq!((map, now), (Some(1), Some(1)));
+}
+
+#[test]
 fn the_names_that_are_shown_have_the_words_and_the_kind_that_were_asked_for() {
     let (_host, mut rt) = page_of(A);
     click(&mut rt, "symbols-of-struct");

@@ -15,6 +15,13 @@ pub struct CodeMap {
     /// How many of each kind have what was looked for, whatever kind was asked for. A kind with none is not here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<(SymbolKind, u32)>,
+    /// Another number: the files were read again, so what was asked of a symbol may have changed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rev: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

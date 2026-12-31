@@ -5,6 +5,7 @@ Prefer the named functions over $: the person sees each one as a step (read, sea
 file(path).text() | .lines(from, to) | .json() | .exists()   // lines are 1-based and come as one string; ~/ and other folders work too
 glob("crates/**/*.rs"): string[]                             // a folder works too, in the project or out of it ("~/x/**/*.rs"); ignored files only when their folder is named
 grep(textOrRegExp, {glob?, before?, after?}): {path, line, text}[]   // JavaScript RegExp, line by line, in the files of glob; before and after put that many lines around each match in its text
+symbols("Host::save", {uses?, kind?, limit?}): {name, kind, at, users, signature?, about?, used_by?, uses?}[]   // from an index of the code, so with no noise: "where is X" and, with uses, "who calls X" ({name, at, maybe?, test?}[]; maybe: only the name is the same). It has the project's own checkout, not a worktree
 edit(path, old, new, {all?})                                 // or edit(path, [[old, new], ...]); old is text or a RegExp; throws and changes nothing when old is missing, or repeated without all
 write(path, text)                                            // a new file; an existing one is changed with edit
 $`command ${arg}`                                            // shell, for what has no function here (git, curl, ls), never to read, search or edit a file; arguments are quoted for you

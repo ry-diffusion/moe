@@ -1,8 +1,8 @@
 //! The map of the symbols of a project (card MOE-1444, ADR 0210): who uses what, read from the index that Codegraph writes.
 //!
-//! Codegraph is another project's program. Moe downloads one version of it, which is checked, only when the person asks for a map, and runs
-//! it with its statistics, its updates and its server off. Its index is in the project, in a folder of its own that ignores itself, so the
-//! `.codegraph` a person may have there is never touched. Agents are not told of it: `docs/logbook/2026-12-29-codegraph-on-moe.md` has why.
+//! Codegraph is another project's program. Moe downloads one version of it, which is checked, the first time somebody looks for a symbol, and
+//! runs it with its statistics, its updates and its server off. Its index is in the project, in a folder of its own that ignores itself, so
+//! the `.codegraph` a person may have there is never touched. An agent asks with the tool `symbols` (MOE-1507).
 //! The states are in `docs/state-machines/code-map.md`. Everything here blocks: never on the actor.
 
 use std::collections::HashMap;
@@ -10,12 +10,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use moe_core::blast_radius::Touched;
-use moe_proto::{CodeMap, MapFailure, MapState, SymbolKind, SymbolUses};
+use moe_proto::{CodeMap, CodeSymbol, MapFailure, MapState, SymbolKind, SymbolUses};
+use serde_json::{Value, json};
 
 use crate::changes::git_out;
 
@@ -28,6 +29,10 @@ const VERSION: &str = "1.6.7";
 /// In the project.
 const FOLDER: &str = ".codegraph-moe";
 const PARTIAL: &str = ".partial";
+/// In the folder of a project whose map the person threw away: it does not come back by itself.
+const OFF: &str = "off";
+/// How long an agent waits for a map that is being made.
+const WAIT: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(100);
 /// Reading a project for the first time, and reading again what changed of it.
 const FIRST_LIMIT: Duration = Duration::from_secs(20 * 60);
@@ -91,6 +96,8 @@ struct Kept {
     seen: Option<String>,
     at: Instant,
     old: bool,
+    /// How many times a map was read by this process.
+    rev: u64,
 }
 
 /// Held while a project is read again, so that Codegraph never runs twice in one and what it writes is not taken away meanwhile.
@@ -128,7 +135,19 @@ pub fn start(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Throws the map of `dir` away, or stops it on its way. The program goes too once none of `projects` has a map.
+/// Asks for the map of `dir` because somebody needs it and not because they pressed. Not where the person threw it away or where it just
+/// failed, nor in a folder that is in no repository: it may be the home of the person.
+pub fn want(dir: &Path) {
+    let there = graph::whole(&index(dir)) && program().is_file();
+    if there || dir.join(FOLDER).join(OFF).exists() || jobs().contains_key(dir) || crate::changes::top(dir).is_none() {
+        return;
+    }
+    if let Err(e) = start(dir) {
+        tracing::debug!(dir = %dir.display(), error = %e, "no map of symbols by itself");
+    }
+}
+
+/// Throws the map of `dir` away, or stops it on its way, and it does not come back by itself. The program goes too once none of `projects` has a map.
 pub fn remove(dir: &Path, projects: &[PathBuf]) -> io::Result<()> {
     let waited = Instant::now();
     loop {
@@ -148,8 +167,12 @@ pub fn remove(dir: &Path, projects: &[PathBuf]) -> io::Result<()> {
     }
     let mut kept = kept();
     *kept = kept.take().filter(|k| k.dir != dir);
-    gone(fs::remove_dir_all(dir.join(FOLDER)))?;
-    if jobs().values().any(|j| matches!(j, Job::Going { .. })) || projects.iter().any(|p| p.join(FOLDER).exists()) {
+    let folder = dir.join(FOLDER);
+    gone(fs::remove_dir_all(&folder))?;
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join(".gitignore"), "*\n")?;
+    fs::write(folder.join(OFF), "")?;
+    if jobs().values().any(|j| matches!(j, Job::Going { .. })) || projects.iter().any(|p| index(p).exists()) {
         return Ok(());
     }
     gone(fs::remove_dir_all(root()))
@@ -267,19 +290,19 @@ fn seen(dir: &Path) -> Option<String> {
 }
 
 /// The map of `dir` as its files are now, and whether it may be behind them. `None`: there is no map.
-fn fresh(dir: &Path) -> Option<(Arc<Graph>, bool)> {
+fn fresh(dir: &Path) -> Option<(Arc<Graph>, bool, u64)> {
     let mut kept = kept();
     if !index(dir).is_file() || !program().is_file() {
         return None;
     }
     let had = kept.as_ref().filter(|k| k.dir == dir);
     if let Some(k) = had.filter(|k| k.at.elapsed() < if k.seen.is_some() { LOOKED } else { UNSEEN }) {
-        return Some((k.graph.clone(), k.old));
+        return Some((k.graph.clone(), k.old, k.rev));
     }
     let seen = seen(dir);
     if let Some(k) = kept.as_mut().filter(|k| k.dir == dir && seen.is_some() && k.seen == seen) {
         k.at = Instant::now();
-        return Some((k.graph.clone(), k.old));
+        return Some((k.graph.clone(), k.old, k.rev));
     }
     if !graph::whole(&index(dir)) {
         return None;
@@ -296,13 +319,15 @@ fn fresh(dir: &Path) -> Option<(Arc<Graph>, bool)> {
         }
     };
     tracing::debug!(dir = %dir.display(), old, ms = started.elapsed().as_millis() as u64, "the map of symbols was read again");
-    *kept = Some(Kept { dir: dir.to_path_buf(), graph: graph.clone(), seen, at: Instant::now(), old });
-    Some((graph, old))
+    static READ: AtomicU64 = AtomicU64::new(0);
+    let rev = READ.fetch_add(1, Ordering::Relaxed) + 1;
+    *kept = Some(Kept { dir: dir.to_path_buf(), graph: graph.clone(), seen, at: Instant::now(), old, rev });
+    Some((graph, old, rev))
 }
 
 /// How the map of `dir` is, with the symbols that have these words.
 pub fn read(dir: &Path, query: &str, kind: Option<SymbolKind>) -> CodeMap {
-    let only = |state| CodeMap { state, symbols: vec![], more: false, kinds: vec![] };
+    let only = |state| CodeMap { state, symbols: vec![], more: false, kinds: vec![], rev: 0 };
     let Some(build) = build() else { return only(MapState::Unavailable) };
     match jobs().get(dir) {
         Some(Job::Going { reads: true, .. }) => return only(MapState::Reading),
@@ -313,14 +338,71 @@ pub fn read(dir: &Path, query: &str, kind: Option<SymbolKind>) -> CodeMap {
         Some(Job::Failed(why)) => return only(MapState::Failed { why: *why }),
         None => {}
     }
-    let Some((graph, old)) = fresh(dir) else { return only(MapState::Off) };
+    let Some((graph, old, rev)) = fresh(dir) else { return only(MapState::Off) };
     let (symbols, more, kinds) = graph.find(query, kind);
-    CodeMap { state: MapState::Ready { old }, symbols, more, kinds }
+    CodeMap { state: MapState::Ready { old }, symbols, more, kinds, rev }
 }
 
 /// One symbol, with who uses it and what it uses.
 pub fn symbol(dir: &Path, id: &str) -> Option<SymbolUses> {
     fresh(dir)?.0.uses_of(id, &Tests::of(dir))
+}
+
+/// What the tool `symbols` answers: where the symbols with these words are and, with `uses`, who uses the ones of that very name and what they
+/// use. A map that is not there yet is made first. `away`: who asks works in another copy of the project.
+pub fn answer(dir: &Path, args: &Value, away: bool) -> Result<String, String> {
+    let query = args["query"].as_str().map(str::trim).filter(|q| !q.is_empty()).ok_or("query is required: a name, or a part of it")?;
+    let kind = match &args["kind"] {
+        Value::Null => None,
+        k => Some(serde_json::from_value(k.clone()).map_err(|_| "kind is function, method, struct, class, enum, trait, interface, type or value")?),
+    };
+    want(dir);
+    let began = Instant::now();
+    let map = loop {
+        let map = read(dir, query, kind);
+        break match map.state {
+            MapState::Ready { .. } => map,
+            MapState::Getting { .. } | MapState::Reading if began.elapsed() < WAIT => {
+                std::thread::sleep(POLL * 3);
+                continue;
+            }
+            MapState::Getting { .. } | MapState::Reading => return Err("the map of this project is still being made, for the first time. Use grep now, and ask again later".into()),
+            MapState::Off => return Err("this project has no map of its symbols: the person threw it away, or it is not in git. Use grep".into()),
+            MapState::Failed { .. } | MapState::Unavailable => return Err("the map of the symbols could not be made on this computer. Use grep".into()),
+        };
+    };
+    let most = args["limit"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(20);
+    let own = |s: &CodeSymbol| s.name == query || graph::last(&s.name) == query;
+    // Only of the ones that are named: a word is in too many.
+    let named = map.symbols.iter().filter(|s| own(s)).take(5).map(|s| s.id.clone());
+    let named: Vec<String> = if args["uses"] == true { named.collect() } else { vec![] };
+    let end = |u: &moe_proto::SymbolUse, line: u32| {
+        let mut it = json!({"name": u.symbol.name, "at": format!("{}:{line}", u.symbol.path)});
+        for (key, on) in [("maybe", u.maybe), ("test", u.test)] {
+            if on {
+                it[key] = true.into();
+            }
+        }
+        it
+    };
+    let one = |s: &CodeSymbol| {
+        let mut it = json!({"name": s.name, "kind": s.kind, "at": format!("{}:{}", s.path, s.line), "users": s.users});
+        if let Some(all) = named.contains(&s.id).then(|| symbol(dir, &s.id)).flatten() {
+            it["signature"] = json!(all.signature);
+            it["about"] = json!(all.about);
+            it["used_by"] = all.used_by.iter().map(|u| end(u, u.line)).collect();
+            it["uses"] = all.uses.iter().map(|u| end(u, u.symbol.line)).collect();
+        }
+        it
+    };
+    let mut said = json!({"symbols": map.symbols.iter().take(most).map(one).collect::<Vec<_>>()});
+    if map.more || map.symbols.len() > most {
+        said["more"] = true.into();
+    }
+    if away {
+        said["note"] = "from the project's own checkout: what you changed in your copy is not in it".into();
+    }
+    Ok(said.to_string())
 }
 
 /// What a diff changes of the map, by file, with who uses each. `None`: `project` has no map. `left`: the revision the diff starts from,
@@ -334,7 +416,7 @@ pub fn touched(project: &Path, diff: &str, left: Option<&str>) -> Option<HashMap
     if left.is_some_and(|rev| git_out(project, &["cat-file", "-t", rev]).trim() != "commit") {
         return None;
     }
-    let (graph, _) = fresh(project)?;
+    let (graph, ..) = fresh(project)?;
     // A diff has the names of the files from the top of the repository, and the map from the project.
     let inside = git_out(project, &["rev-parse", "--show-prefix"]);
     let inside = inside.trim_end_matches(['\n', '\r']);

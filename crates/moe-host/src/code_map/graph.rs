@@ -92,7 +92,7 @@ fn near(path: &str) -> &str {
     &path[..end]
 }
 
-fn last(name: &str) -> &str {
+pub fn last(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
 }
 
@@ -145,6 +145,16 @@ impl Graph {
             }
             if all[&id].is_none() && let Some(file) = files.get(&path) {
                 all.insert(id, Some(*file));
+            }
+        }
+        // Codegraph's own change with the line: an agent that writes above a symbol would close the page somebody has of it.
+        let mut same: HashMap<String, u32> = HashMap::new();
+        for node in &mut graph.nodes {
+            node.id = format!("{}#{}", node.path, node.name);
+            let nth = same.entry(node.id.clone()).or_default();
+            *nth += 1;
+            if *nth > 1 {
+                node.id.push_str(&format!("~{nth}"));
             }
         }
         graph.by_id = graph.nodes.iter().zip(0..).map(|(n, at)| (n.id.clone(), at)).collect();

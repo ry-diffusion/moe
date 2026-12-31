@@ -17,6 +17,7 @@ A Bash call is one text. When an agent reads three files, changes two and runs t
 |---|---|
 | `file(p).text()`, `.lines(a, b)`, `.json()`, `.exists()` | Read, with the lines |
 | `glob(g)`, `grep(text or RegExp, {glob, before, after})`, in the project or in any folder that is named | Searched, with how many it found |
+| `symbols(name, {uses, kind})` | Searched, with where each is (MOE-1507) |
 | `edit(p, old, new)`, `edit(p, [[old, new], …])` | Edited, with the diff |
 | `write(p, text)` | Created, with the text |
 | `moe.run(task, args)`, and `for await (const line of it.output())` | the task, in its queue |

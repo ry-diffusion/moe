@@ -16,7 +16,7 @@ use rune::machine::Attempt;
 use crate::app::{State, Surface};
 use crate::board::{Section, refused, write};
 use crate::load::LoadError;
-use crate::model::{Event, Fetch, MAP_AFTER, Model, Patience, Read, decode};
+use crate::model::{Event, Fetch, MAP_AFTER, MAP_AGAIN_AFTER, Model, Patience, Read, decode};
 use crate::project;
 use crate::settings::Ask;
 use crate::writes::Pending;
@@ -239,11 +239,22 @@ impl Sheets {
         }
     }
 
-    /// While the map is being made nothing tells how far it is, so it is asked for again.
+    /// While the map is being made nothing tells how far it is, and once it is made nothing tells that the files changed: it is asked for
+    /// again.
     pub(crate) fn map_came(&mut self, now: f64) {
-        let going = |m: &CodeMap| matches!(m.state, MapState::Getting { .. } | MapState::Reading);
-        if self.map.shown().is_some_and(going) {
-            self.map_at.get_or_insert(now + MAP_AFTER);
+        let after = match self.map.shown().map(|m| &m.state) {
+            Some(MapState::Getting { .. } | MapState::Reading) => MAP_AFTER,
+            Some(MapState::Ready { .. }) => MAP_AGAIN_AFTER,
+            _ => return,
+        };
+        self.map_at.get_or_insert(now + after);
+    }
+
+    /// Nobody looks at the map.
+    pub(crate) fn leave_map(&mut self) {
+        let made = |m: &CodeMap| matches!(m.state, MapState::Ready { .. });
+        if self.map.shown().is_some_and(made) {
+            self.map_at = None;
         }
     }
 

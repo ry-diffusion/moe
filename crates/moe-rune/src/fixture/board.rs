@@ -3,7 +3,7 @@
 use moe_core::consequences::{Affected, Axis, Report};
 use moe_core::machines::{ProjectLoad, Usage};
 use moe_proto::{
-    Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
+    Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, CodeMap, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
     FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, MapState, Markdown, ModelOpt,
     PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, SavedStep, SavedSteps,
@@ -262,6 +262,8 @@ pub(super) struct Sheets {
     rules: String,
     views: Vec<SavedView>,
     maps: Vec<(String, MapState)>,
+    /// How many times the files were read again for the map.
+    map_rev: u64,
 }
 
 /// A command that reads something of a sheet.
@@ -358,6 +360,7 @@ impl Sheets {
             rules: "gates = \"cargo test\"\nmin_free_gb = 5\n".into(),
             views: saved_views(),
             maps: code_map::maps(),
+            map_rev: 0,
         };
         if !empty {
             return sheets;
@@ -373,7 +376,12 @@ impl Sheets {
             rules: String::new(),
             views: sheets.views,
             maps: sheets.maps,
+            map_rev: sheets.map_rev,
         }
+    }
+
+    pub(super) fn map_reads_again(&mut self) {
+        self.map_rev += 1;
     }
 
     pub(super) fn map_is(&mut self, project: &str, state: MapState) {
@@ -456,9 +464,11 @@ impl Sheets {
             } => {
                 let its = self.maps.iter().find(|m| m.0 == *project);
                 let state = its.map_or(&MapState::Off, |m| &m.1);
-                code_map::map(state, query, *kind).into()
+                let map = code_map::map(state, query, *kind);
+                let rev = self.map_rev;
+                CodeMap { rev, ..map }.into()
             }
-            Command::GetSymbol { id, .. } => code_map::symbol(id)?,
+            Command::GetSymbol { id, .. } => code_map::symbol(id, self.map_rev > 0)?,
             Command::GetProjectFile { path, .. } => {
                 let markdown = if path.starts_with("docs/state-machines/") {
                     "# Um pedido\n\nUm pedido está em um estado por vez.\n\n| Estado | Evento | Vai para | O que mais acontece |\n|---|---|---|---|\n| aberto | o pagamento entra | pago | a loja é avisada |\n| aberto | passam 3 dias | cancelado | o estoque volta |\n| pago | a loja separa | enviado | o cliente recebe o código |\n| pago, enviado | o cliente desiste | devolvido | |\n| enviado | chega na casa | entregue | |\n| entregue | há defeito | devolvido | |\n| qualquer | alguém comenta | qualquer | |\n\n## O que não encaixa\n\n- Um pagamento repetido é devolvido.\n"
