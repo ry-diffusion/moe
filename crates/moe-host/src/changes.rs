@@ -16,6 +16,8 @@ pub(crate) fn git_out(cwd: &Path, args: &[&str]) -> String {
         .arg(cwd)
         .args(["-c", "core.quotepath=off"])
         .args(args)
+        // To look takes no lock, or a commit of that moment is refused (MOE-1554).
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
         .ok()
         .map_or_default(|o| String::from_utf8_lossy(&o.stdout).to_string())

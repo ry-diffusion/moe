@@ -460,11 +460,24 @@ fn model_config_matches(result: &Value, requested: &str) -> bool {
     model == requested || current("thought_level").is_some_and(|effort| requested.strip_prefix(model).and_then(|suffix| suffix.strip_prefix('-')) == Some(effort))
 }
 
+/// The lines of a program, to the end of what it writes. A byte that is no UTF-8 is shown as a mark in its line: `BufRead::lines` ends there, and
+/// the program would be silent from then on.
+pub fn lines(mut from: impl BufRead) -> impl Iterator<Item = String> {
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        if from.read_until(b'\n', &mut line).ok()? == 0 {
+            return None;
+        }
+        line.pop_if(|end| *end == b'\n');
+        line.pop_if(|end| *end == b'\r');
+        Some(String::from_utf8(line).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+    })
+}
+
 /// Reads agent lines until the stream ends, dispatching each. `framed` lines come from a
 /// holder (`{"seq", "line"}` or `{"exit"}`); returns the exit notice text if one arrived.
 fn pump(weak: &Weak<Client>, events: &mpsc::UnboundedSender<Event>, reader: impl BufRead, framed: bool) -> Option<String> {
-    for line in reader.lines() {
-        let Ok(line) = line else { break };
+    for line in lines(reader) {
         let (seq, raw) = if framed {
             let Ok(env) = serde_json::from_str::<Value>(&line) else { continue };
             if let Some(t) = env["exit"].as_str() {
@@ -598,6 +611,12 @@ mod tests {
         assert!(std::env::split_paths(platform::login_path()).filter(|d| d.is_absolute()).all(|d| all.contains(&d)));
     }
     use super::*;
+
+    #[test]
+    fn a_byte_that_is_no_text_does_not_end_the_lines() {
+        let said: Vec<String> = lines(&b"um\r\nd\xffis\n\ntr\xc3\xaas"[..]).collect();
+        assert_eq!(said, ["um", "d\u{fffd}is", "", "três"]);
+    }
 
     #[test]
     fn a_missing_cwd_is_reported_as_the_directory_instead_of_the_executable() {

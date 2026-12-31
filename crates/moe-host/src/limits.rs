@@ -58,6 +58,14 @@ impl PlanLimits {
         self.five_hour.is_none() && self.seven_day.is_none() && self.seven_day_opus.is_none() && self.seven_day_sonnet.is_none()
     }
 
+    /// How much of the plan is used, from 0 to 1: the fullest window that counts for `model` and did not begin again since.
+    pub fn used(&self, model: Option<&str>, now: i64) -> f32 {
+        let of = |name: &str| model.is_some_and(|m| m.contains(name));
+        let all = [self.five_hour.as_ref(), self.seven_day.as_ref(), self.seven_day_opus.as_ref().filter(|_| of("opus")), self.seven_day_sonnet.as_ref().filter(|_| of("sonnet"))];
+        let share = |w: &LimitWindow| if w.status.as_deref() == Some("rejected") { 1. } else { w.utilization };
+        all.into_iter().flatten().filter(|w| w.resets_at.is_none_or(|t| t > now)).map(share).fold(0., f32::max)
+    }
+
     /// True when the 5h window reached [`FULL_AT`] or the API rejected it.
     pub fn five_hour_hit(&self) -> bool {
         self.five_hour.as_ref().is_some_and(|w| w.utilization >= FULL_AT || w.status.as_deref() == Some("rejected"))

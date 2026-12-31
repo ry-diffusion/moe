@@ -205,6 +205,7 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
 /// without one, no turn starts. Where the window shows or selects it comes back as [`UiEffect::SessionStarted`].
 async fn start_session(h: &HostHandle, a: &Value, from: Option<u64>) -> Served {
     let prompt = a["prompt"].as_str().map(str::to_string);
+    let model = a["model"].as_str().map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned);
     let (title, agent, cwd) = (a["title"].as_str().map(str::to_owned), a["agent"].as_str().map(str::to_owned), a["cwd"].as_str().map(std::path::PathBuf::from));
     let Some((agent, cwd)) = h.call_async("mcp_start_target", move |host| host.start_target(from, agent.as_deref(), cwd, host.new_session.agent, &host.new_session.cwd.clone())).await else {
         return Served::text(Err(CLOSING.into()));
@@ -214,8 +215,12 @@ async fn start_session(h: &HostHandle, a: &Value, from: Option<u64>) -> Served {
     let branch = smol::unblock(move || crate::session::git_branch(&c)).await;
     let made = h
         .call_async("mcp_start_session", move |host| {
+            let (agent, model) = host.grade(model.as_deref(), agent).map_or((agent, model), |g| (g.agent, g.model));
             let id = host.create_background_session(agent, cwd, from, branch);
             host.name_new_session(id, title.as_deref(), prompt.as_deref());
+            if let Some(s) = host.session_mut(id).filter(|_| model.is_some()) {
+                s.model = model;
+            }
             host.save(id);
             if let Some(prompt) = prompt {
                 host.send_prompt(id, prompt, vec![], vec![], None);

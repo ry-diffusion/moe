@@ -6,6 +6,9 @@
 use std::collections::HashMap;
 
 use moe_acp::AgentKind;
+use moe_core::grade::{GRADES, NEARLY, spare_of};
+
+use crate::host::Host;
 
 /// The raw saved picks (per project or global), exactly as stored: engine codes and model ids.
 #[derive(Clone, Copy, Debug, Default)]
@@ -57,6 +60,58 @@ pub fn set_role_agent(role: &str, agent: Option<AgentKind>, default_agent: Agent
     super::set_global_pick(&format!("{role}_agent"), agent.map(AgentKind::code));
     super::set_global_pick(&format!("{role}_model"), model.as_deref());
     model
+}
+
+/// An engine and its model: none is the engine's own choice.
+type On = (AgentKind, Option<String>);
+
+/// What is behind `asked` when it is a grade and not a model: what the person chose for it, and the spare one. A grade they chose nothing for is of
+/// `asks`, the engine it would be of anyway, with no spare; one of another engine than Claude has Claude for it. `None`: it is no grade.
+fn behind(asked: &str, asks: AgentKind) -> Option<(On, Option<On>)> {
+    let (name, claude) = GRADES.into_iter().find(|(name, _)| name.eq_ignore_ascii_case(asked.trim()))?;
+    let own = |agent| (agent == AgentKind::Claude).then(|| claude.to_string());
+    let chose = |key: &str| {
+        let agent = super::global_pick(&format!("{key}_agent")).as_deref().and_then(AgentKind::from_code)?;
+        Some((agent, super::global_pick(&format!("{key}_model")).or_else(|| own(agent))))
+    };
+    let first = chose(name);
+    let other = first.as_ref().is_some_and(|f| f.0 != AgentKind::Claude);
+    let spare = chose(&spare_of(name)).or_else(|| other.then(|| (AgentKind::Claude, own(AgentKind::Claude))));
+    Some((first.unwrap_or_else(|| (asks, own(asks))), spare))
+}
+
+/// What one that starts now runs on, and why when it is the spare one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Graded {
+    pub agent: AgentKind,
+    pub model: Option<String>,
+    pub why: Option<String>,
+}
+
+impl Host {
+    /// How much of the plan behind `on` is used. One that nothing is known of is free.
+    fn used(&self, (agent, model): &On, now: i64) -> f32 {
+        if self.sleeps.until(&moe_core::sleep::key(agent.code(), None)).is_some_and(|t| t > now) {
+            return 1.;
+        }
+        self.limits_for(*agent, None).map_or(0., |l| l.used(model.as_deref(), now))
+    }
+
+    /// The engine and the model of one that starts now and was asked for by the grade `asked`: the person's choice for it, or the spare one while
+    /// that plan is nearly spent and the spare one is less so (MOE-1553). `None`: it is no grade.
+    pub fn grade(&self, asked: Option<&str>, asks: AgentKind) -> Option<Graded> {
+        let (first, spare) = behind(asked?, asks)?;
+        let now = moe_db::now();
+        let used = self.used(&first, now);
+        let here = |on: &On| self.limits_for(on.0, None).is_some() || moe_acp::which(on.0.code()).is_some();
+        let spare = spare.filter(|s| used > NEARLY && self.used(s, now) < used && here(s));
+        let why = spare.is_some().then(|| format!("{} is at {:.0}% of its plan", first.0.name(), used * 100.));
+        if let Some(why) = &why {
+            tracing::info!(asked, why, "the spare engine of the grade takes it");
+        }
+        let (agent, model) = spare.unwrap_or(first);
+        Some(Graded { agent, model, why })
+    }
 }
 
 #[cfg(test)]

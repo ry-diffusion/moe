@@ -4,7 +4,8 @@
 //! the wiring in the app. A persona is flavour and working style only: it never overrides safety,
 //! the gates or the brief, and the block goes after the system rules.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::LazyLock;
 
 /// Hard cap, in characters, of the text injected into a worker prompt.
 pub const BLOCK_CAP: usize = 800;
@@ -39,6 +40,12 @@ pub fn draw(taken: &[String]) -> Option<&'static str> {
     // Each of these is made with other keys: chance enough for a name.
     let n = RandomState::new().hash_one(free.len());
     free.get(usize::try_from(n % free.len().max(1) as u64).ok()?).copied()
+}
+
+/// The drawn name a title begins with: "Davi", "Davi · Reads the ADRs". Whoever wrote such a title gave that name.
+pub fn named(title: &str) -> Option<&'static str> {
+    static ALL: LazyLock<HashSet<&str>> = LazyLock::new(|| NAMES.split_whitespace().collect());
+    ALL.get(parts(title).0).copied()
 }
 
 /// The person's name of a helper, and its task: "Davi · Reads the ADRs". One from before the names were drawn is called by its task.
@@ -242,6 +249,15 @@ mod tests {
 
     fn p(id: i64, areas: &[(&str, u32)], last_used: i64, card_id: Option<i64>) -> Persona {
         Persona { id, name: format!("P{id}"), areas: areas.iter().map(|(a, n)| (a.to_string(), *n)).collect(), last_used, card_id, ..Persona::default() }
+    }
+
+    #[test]
+    fn a_title_that_begins_with_a_drawn_name_gives_it() {
+        let name = draw(&[]).unwrap();
+        assert_eq!((named(name), named(&format!("{name} · oi"))), (Some(name), Some(name)));
+        for other in ["", "oi", &format!("{name} viu isso?"), &format!("Orquestrador · {name}")] {
+            assert_eq!(named(other), None, "{other}");
+        }
     }
 
     #[test]
