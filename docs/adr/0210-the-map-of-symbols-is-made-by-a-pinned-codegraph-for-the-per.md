@@ -1,6 +1,6 @@
 # The map of symbols is made by a pinned Codegraph, for the person and not for the agents
 
-Status: accepted
+Status: superseded by [ADR 0217](0217-the-map-of-symbols-makes-itself-and-follows-the-files-and-an.md)
 Date: 2026-12-30
 Card: MOE-1444
 
