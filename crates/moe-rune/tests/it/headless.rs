@@ -643,7 +643,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "helper-contract",
             "3",
-            "contract-line + Contrato: pode mudar src/loja, docs/specs/carrinho.md + Garantido + Só avisado + Bash(git push*)",
+            "contract-line + Pode mudar: src/loja, docs/specs/carrinho.md + Garantido + Só avisado + Nunca: Bash(git push*)",
         ),
         (
             "helpers",
