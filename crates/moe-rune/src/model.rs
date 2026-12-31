@@ -282,6 +282,7 @@ impl Read {
             },
             Read::Files(project) => Command::ListProjectFiles {
                 project: project.clone(),
+                copy: None,
             },
             Read::SavedViews(project) => Command::ListSavedViews {
                 project: project.clone(),

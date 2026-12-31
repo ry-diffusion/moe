@@ -1,0 +1,10 @@
+{
+  "data": {
+    "copy": "card-7",
+    "path": "src/a.rs",
+    "project": "/work/demo"
+  },
+  "id": "c-1",
+  "type": "get_source_file",
+  "v": 1
+}

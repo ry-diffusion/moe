@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::{
     Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, GithubPreview,
-    GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, SavedSteps, SavedViews, Symbols, Watchers, Worktrees,
+    GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, SavedSteps, SavedViews, SourceFile, Symbols, Watchers, Worktrees,
 };
 use crate::code_map::{CodeMap, SymbolUses};
 use crate::devices::{Connections, DeviceHistory, PairingCode, Peers, RemoteAccess};
@@ -64,6 +64,7 @@ pub enum Reply {
     CodeMap(CodeMap),
     SymbolUses(SymbolUses),
     Worktrees(Worktrees),
+    SourceFile(SourceFile),
     SavedViews(SavedViews),
     SavedSteps(SavedSteps),
     Migrating(Migrating),
@@ -169,6 +170,7 @@ impl Reply {
         "code_map",
         "symbol_uses",
         "worktrees",
+        "source_file",
         "saved_views",
         "saved_steps",
         "migrating",
@@ -270,6 +272,7 @@ impl Reply {
             Reply::CodeMap(_) => "code_map",
             Reply::SymbolUses(_) => "symbol_uses",
             Reply::Worktrees(_) => "worktrees",
+            Reply::SourceFile(_) => "source_file",
             Reply::SavedViews(_) => "saved_views",
             Reply::SavedSteps(_) => "saved_steps",
             Reply::Migrating(_) => "migrating",
@@ -402,6 +405,7 @@ responses! {
     CodeMap(CodeMap) = "code_map",
     SymbolUses(SymbolUses) = "symbol_uses",
     Worktrees(Worktrees) = "worktrees",
+    SourceFile(SourceFile) = "source_file",
     SavedViews(SavedViews) = "saved_views",
     SavedSteps(SavedSteps) = "saved_steps",
     Migrating(Migrating) = "migrating",

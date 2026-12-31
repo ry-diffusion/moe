@@ -15,6 +15,12 @@ Envelope {
                     "src/lib.rs",
                 ],
                 more: true,
+                changed: [
+                    (
+                        "src/lib.rs",
+                        Changed,
+                    ),
+                ],
             },
         ),
     },

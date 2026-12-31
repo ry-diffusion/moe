@@ -7,5 +7,6 @@ CommandFrame {
     ),
     command: ListProjectFiles {
         project: "/work/demo",
+        copy: None,
     },
 }

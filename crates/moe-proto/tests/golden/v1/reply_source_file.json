@@ -1,0 +1,20 @@
+{
+  "data": {
+    "data": {
+      "changed": [
+        [
+          1,
+          1,
+          "new"
+        ]
+      ],
+      "text": "fn a() {}\n"
+    },
+    "id": "c-1",
+    "kind": "source_file"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

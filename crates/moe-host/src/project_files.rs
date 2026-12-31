@@ -1,7 +1,10 @@
 //! The files of a project as its repository knows them, for the docs and the source of its pages (card MOE-1263). What git ignores is not
 //! there: a private folder or a file of secrets is neither listed nor read.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use moe_core::diff::{Kind, between};
+use moe_proto::{FileMark, SourceFile};
 
 use crate::orchestra::worktree::git;
 
@@ -53,6 +56,65 @@ pub fn read(dir: &Path, path: &str) -> Result<String, NoFile> {
         return Err(NoFile::TooLarge);
     }
     std::fs::read_to_string(file).map_err(|_| NoFile::NotText)
+}
+
+/// The folder of one copy of the project, by its name in [`worktrees`], and the commit what is there is compared with: where an agent began,
+/// or the last one of the project itself.
+pub fn copy_of(dir: &Path, name: Option<&str>) -> Option<(PathBuf, String)> {
+    let Some(name) = name else { return Some((dir.to_path_buf(), "HEAD".into())) };
+    let said = git(dir, &["worktree", "list", "--porcelain"]).ok()?;
+    let mut all = said.lines().filter_map(|l| l.strip_prefix("worktree ")).map(PathBuf::from);
+    let copy = all.find(|p| p.file_name().is_some_and(|n| n == name))?;
+    let own = git(dir, &["rev-parse", "HEAD"]).unwrap_or_default();
+    let base = git(&copy, &["merge-base", "HEAD", own.trim()]).ok().map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
+    Some((copy, base.unwrap_or_else(|| "HEAD".into())))
+}
+
+/// The files of `dir` that are not as in `base`, in order.
+pub fn changed(dir: &Path, base: &str) -> Vec<(String, FileMark)> {
+    let said = git(dir, &["-c", "core.quotepath=off", "diff", "--name-status", "--no-renames", "--relative", base]).unwrap_or_default();
+    let of = |l: &str| {
+        let (is, path) = l.split_once('\t')?;
+        let is = match is {
+            "A" => FileMark::New,
+            "D" => FileMark::Gone,
+            _ => FileMark::Changed,
+        };
+        Some((path.to_string(), is))
+    };
+    let mut all: Vec<_> = said.lines().filter_map(of).collect();
+    let new = git(dir, &["-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard"]).unwrap_or_default();
+    all.extend(new.lines().map(|p| (p.to_string(), FileMark::New)));
+    all.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    all.truncate(FILES_MAX);
+    all
+}
+
+/// The text of one file of `dir` and the lines of it that are not as in `base`.
+pub fn source(dir: &Path, base: &str, path: &str) -> Result<SourceFile, NoFile> {
+    let text = read(dir, path)?;
+    let changed = git(dir, &["show", &format!("{base}:./{path}")]).map_or_default(|was| marks(&was, &text));
+    Ok(SourceFile { text, changed })
+}
+
+fn marks(was: &str, is: &str) -> Vec<(u32, u32, FileMark)> {
+    let (was, is): (Vec<&str>, Vec<&str>) = (was.lines().collect(), is.lines().collect());
+    let all = between(&was, &is);
+    let line = |n: usize| u32::try_from(n + 1).unwrap_or(u32::MAX);
+    let mut marks = vec![];
+    for one in all.chunk_by(|a, b| (a.0 == Kind::Ctx) == (b.0 == Kind::Ctx)).filter(|c| c[0].0 != Kind::Ctx) {
+        let gone = one.iter().any(|l| l.0 == Kind::Del);
+        let mut came = one.iter().filter(|l| l.0 == Kind::Add).map(|l| line(l.2));
+        marks.push(match (came.next(), gone) {
+            (Some(from), gone) => (from, came.last().unwrap_or(from), if gone { FileMark::Changed } else { FileMark::New }),
+            // What went from the end is after the last line there is.
+            (None, _) => {
+                let at = line(one[0].2).min(line(is.len().saturating_sub(1)));
+                (at, at, FileMark::Gone)
+            }
+        });
+    }
+    marks
 }
 
 /// The copies of the project git keeps, the one worked on last first. The project itself is one of them.
@@ -112,6 +174,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_lines_that_changed_have_a_mark() {
+        use FileMark::{Changed, Gone, New};
+        assert_eq!(marks("a\nb\nc\nd\n", "a\nB\nc\nd\ne\nf\n"), [(2, 2, Changed), (5, 6, New)]);
+        assert_eq!(marks("a\nb\nc\n", "a\nc\n"), [(2, 2, Gone)]);
+        assert_eq!(marks("a\nb\n", "a\n"), [(1, 1, Gone)], "from the end");
+        assert_eq!(marks("a\n", "a\n"), []);
+    }
+
+    #[test]
     fn only_what_git_lists_is_listed_and_read() {
         let dir = std::env::temp_dir().join(format!("moe-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -128,6 +199,24 @@ mod tests {
         assert!(!more && all.contains(&"docs/adr/0001-não.md".to_string()), "{all:?}");
         assert!(!all.iter().any(|f| f.starts_with("privado") || f == ".env"), "{all:?}");
         assert_eq!(read(&dir, "docs/adr/0001-não.md").as_deref(), Ok("# Não"));
+        // Of each copy, what is there and what an agent changed since it began (MOE-1505).
+        for args in [&["config", "user.email", "a@b.c"][..], &["config", "user.name", "a"], &["add", ".gitignore", "docs"], &["commit", "-qm", "a"]] {
+            git(&dir, args).unwrap();
+        }
+        let far = dir.with_extension("copia-1");
+        let _ = std::fs::remove_dir_all(&far);
+        git(&dir, &["worktree", "add", "-q", "-b", "outra", far.to_str().unwrap()]).unwrap();
+        std::fs::write(far.join("docs/adr/0001-não.md"), "# Não\n\nmais\n").unwrap();
+        std::fs::write(far.join("novo.rs"), "fn a() {}\n").unwrap();
+        let name = far.file_name().unwrap().to_str().unwrap();
+        let (at, base) = copy_of(&dir, Some(name)).unwrap();
+        assert_eq!(changed(&at, &base), [("docs/adr/0001-não.md".to_string(), FileMark::Changed), ("novo.rs".into(), FileMark::New)]);
+        assert_eq!(source(&at, &base, "docs/adr/0001-não.md").unwrap().changed, [(2, 3, FileMark::New)]);
+        assert_eq!(source(&at, &base, "novo.rs").unwrap(), SourceFile { text: "fn a() {}\n".into(), changed: vec![] });
+        assert!(copy_of(&dir, Some("nada")).is_none() && source(&at, &base, ".env").is_err());
+        let own = copy_of(&dir, None).unwrap();
+        assert_eq!((own.0.as_path(), source(&own.0, &own.1, "docs/adr/0001-não.md").unwrap().changed), (dir.as_path(), vec![]));
+        let _ = std::fs::remove_dir_all(&far);
         for no in [".env", "privado/a.md", "../etc/hosts", "/etc/hosts", "fora", "docs", "docs/*", "--help", ""] {
             assert_eq!(read(&dir, no), Err(NoFile::NotListed), "{no}");
         }

@@ -69,6 +69,7 @@ pub fn need(c: &Command) -> Need {
         // Card MOE-1263: what git ignores is neither listed nor read.
         | Command::ListProjectFiles { .. }
         | Command::GetProjectFile { .. }
+            | Command::GetSourceFile { .. }
         | Command::FindSymbols { .. }
         // Card MOE-1444: names, and where they are, of the files a reader opens.
         | Command::GetCodeMap { .. }
@@ -337,8 +338,9 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::SetProjectRules { project, .. }
         | Command::ListAdrs { project }
         | Command::GetAdr { project, .. }
-        | Command::ListProjectFiles { project }
+        | Command::ListProjectFiles { project, .. }
         | Command::GetProjectFile { project, .. }
+        | Command::GetSourceFile { project, .. }
         | Command::FindSymbols { project, .. }
         | Command::GetCodeMap { project, .. }
         | Command::GetSymbol { project, .. }
@@ -439,7 +441,8 @@ mod tests {
             (Command::GetProjectRules { project: project() }, "project:/work/demo"),
             (Command::ListAdrs { project: project() }, "project:/work/demo"),
             (Command::GetAdr { project: project(), number: 7 }, "project:/work/demo"),
-            (Command::ListProjectFiles { project: project() }, "project:/work/demo"),
+            (Command::ListProjectFiles { project: project(), copy: None }, "project:/work/demo"),
+            (Command::GetSourceFile { project: project(), copy: Some("card-7".into()), path: "src/a.rs".into() }, "project:/work/demo"),
             (Command::GetProjectFile { project: project(), path: "docs/plan.md".into() }, "project:/work/demo"),
             (Command::FindSymbols { project: project(), query: "price".into() }, "project:/work/demo"),
             (Command::GetCodeMap { project: project(), query: "price".into(), kind: None }, "project:/work/demo"),

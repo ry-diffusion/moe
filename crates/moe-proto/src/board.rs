@@ -216,12 +216,34 @@ pub struct Adrs {
 }
 
 /// `ListProjectFiles`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFiles {
     pub files: Vec<String>,
     /// There are more than were listed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// What is not as it was committed, in order. Of an agent's copy: not as in the project when the agent began.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<(String, FileMark)>,
+}
+
+/// What happened to a file, or to some lines of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileMark {
+    New,
+    Changed,
+    /// It is not there any more. Of lines: some were before the first of these.
+    Gone,
+}
+
+/// `GetSourceFile`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceFile {
+    pub text: String,
+    /// The lines that are not as before, from 1, the last one included. None of a file that git does not follow yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<(u32, u32, FileMark)>,
 }
 
 /// `ListSavedViews`.

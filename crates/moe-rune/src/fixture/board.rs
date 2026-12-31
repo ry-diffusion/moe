@@ -276,6 +276,7 @@ pub(super) fn is_of_sheets(cmd: &Command) -> bool {
             | Command::ListCouncilDecisions { .. }
             | Command::ListProjectFiles { .. }
             | Command::GetProjectFile { .. }
+            | Command::GetSourceFile { .. }
             | Command::FindSymbols { .. }
             | Command::GetCodeMap { .. }
             | Command::GetSymbol { .. }
@@ -411,7 +412,7 @@ impl Sheets {
             .into(),
             Command::ListProjectFiles { .. } => ProjectFiles {
                 files: FILES.map(String::from).into(),
-                more: false,
+                ..ProjectFiles::default()
             }
             .into(),
             Command::GetSavedView { id, .. } => SavedSteps {
