@@ -6,8 +6,10 @@ use std::path::Path;
 use moe_core::HELPER;
 use moe_core::contract::Contract;
 use moe_core::persona::parts;
+use moe_proto::{ErrorCode, ProtoError, Reason, Reply};
 use serde_json::{Value, json};
 
+use crate::client_write::refuse;
 use crate::host::Host;
 use crate::orchestra::{base_branch, cards::card_dir, personas::touched_files};
 use crate::session::Session;
@@ -56,6 +58,40 @@ impl Host {
         others.filter_map(|s| Some((s.id, s.held()?.shares(contract)?.to_string()))).collect()
     }
 
+    /// The name and the task of who is at work in `folder` and may change something of `contract` too, and what.
+    fn taken(&self, who: Option<u64>, folder: &Path, contract: &Contract) -> Option<(String, String)> {
+        let (id, file) = self.sharers(who, folder, contract).into_iter().find(|(id, _)| self.helper_goes(*id))?;
+        let (name, task) = parts(&self.session(id)?.title);
+        Some((format!("{name} ({task})"), file))
+    }
+
+    /// The person says what an agent may change. They are over the contract of who made it.
+    pub(crate) fn client_contract(&mut self, key: &str, files: &[String]) -> Result<Reply, ProtoError> {
+        let sid = self.sid(key)?;
+        let of = self.session(sid).and_then(|s| Some((s.held()?, s.cwd.clone(), s.card_id.filter(|_| s.role == "worker"), s.running)));
+        let (before, folder, card, running) = of.ok_or_else(|| refuse(ErrorCode::Conflict, Reason::NothingToChange, "this agent has no contract"))?;
+        let next = Contract::new(files, &before.never).map_err(|e| refuse(ErrorCode::BadRequest, Reason::Refused, e))?;
+        if let Some((who, file)) = self.taken(Some(sid), &folder, &next) {
+            return Err(refuse(ErrorCode::Conflict, Reason::FilesTaken, format!("{who}: {file}")));
+        }
+        if next == before {
+            return Ok(Reply::Ack);
+        }
+        let said = format!("[moe] The person changed what you may do. {}", next.words());
+        if let Some(card) = card {
+            keep(card, Some(&next));
+        }
+        self.set_contract(sid, Some(next));
+        if running {
+            self.task_note(sid, said, false);
+        } else if let Some(s) = self.session_mut(sid) {
+            // It reads it with its next message.
+            s.preamble = Some(s.preamble.take().map_or_default(|p| p + "\n\n") + &said);
+            self.save(sid);
+        }
+        Ok(Reply::Ack)
+    }
+
     /// What the helper `who`, or a new one, gets when `from` asks it with `args`: at most what `from` has, and nothing that another one at
     /// work in the folder has.
     pub(crate) fn contract_for(&self, from: u64, who: Option<u64>, args: &Value) -> Result<Contract, String> {
@@ -68,10 +104,8 @@ impl Host {
             next.never.extend(more);
             next.inside(&mine)?;
         }
-        let taken = self.sharers(who, it.map_or(&boss.cwd, |s| &s.cwd), &next).into_iter().find(|(id, _)| self.helper_goes(*id));
-        if let Some((s, file)) = taken.and_then(|(id, file)| Some((self.session(id)?, file))) {
-            let (name, task) = parts(&s.title);
-            return Err(format!("{name} ({task}) is at work and may change {file}: wait for it, or give other files"));
+        if let Some((who, file)) = self.taken(who, it.map_or(&boss.cwd, |s| &s.cwd), &next) {
+            return Err(format!("{who} is at work and may change {file}: wait for it, or give other files"));
         }
         Ok(next)
     }

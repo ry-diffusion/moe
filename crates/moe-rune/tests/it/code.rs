@@ -1,10 +1,11 @@
 //! The page of the code (card MOE-1505): the files as a tree, a tab for each open one, whose copy of the project it is, and a conversation beside it.
 
+use moe_proto::Command;
 use moe_rune::code::Follows;
 use moe_rune::files::Shelf;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::{app::State, app::app};
-use rune::{Env, Runtime, WheelEvent};
+use rune::{Env, Key, KeyEvent, Runtime, WheelEvent};
 
 const FRAME: f64 = 1.0 / 60.0;
 const A: &str = "/exemplo/proj-a";
@@ -193,16 +194,54 @@ fn the_agents_a_step_started_say_what_they_do_and_are_followed_from_there() {
     click(&mut rt, "session-s0");
     assert!(says(&rt, "Davi") && says(&rt, "Procura quem usa o preço · 2 min"));
     assert!(says(&rt, "espera você · 2 min") && says(&rt, "terminou"));
+    assert!(says(&rt, "Seguir") && !says(&rt, "Seguir todos"));
     // One that ended goes nowhere.
     assert!(there(&rt, "helper-h2") && !there(&rt, "helper-follow-h2"));
     click(&mut rt, "helper-follow-h0");
     assert_eq!(open(&rt), Some("src/loja/pedido.rs"));
     assert!(says(&rt, "Seguindo Davi") && says(&rt, "Linha 47, coluna 1"));
     click(&mut rt, "code-follow");
-    assert!(rt.state.code.follows == Follows::Nobody && says(&rt, "Seguir"));
+    assert!(rt.state.code.follows == Follows::Nobody && says(&rt, "Seguir todos"));
     click(&mut rt, "files-close");
     click(&mut rt, "helper-h1");
     assert_eq!(rt.state.model.open.as_deref(), Some("h1"));
+}
+
+#[test]
+fn the_person_changes_the_files_of_a_contract() {
+    let host = TestHost::new(Scenario::Helpers);
+    let state = window(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1600.0, 1000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    click(&mut rt, "session-h0");
+    assert!(says(
+        &rt,
+        "Mate · pode mudar src/loja, docs/specs/carrinho.md"
+    ));
+    click(&mut rt, "contract-line");
+    let ask = |rt: &mut Runtime<State>, more: &str| {
+        click(rt, "contract-change");
+        for c in more.chars() {
+            rt.key(KeyEvent::from(Key::Text(c.into())));
+            rt.frame(FRAME);
+        }
+        run(rt, 0.2);
+    };
+    // One that is not of the project is said, and nothing goes.
+    ask(&mut rt, ", ../fora");
+    assert!(says(&rt, "Um deles não é um arquivo ou pasta do projeto."));
+    click(&mut rt, "contract-cancel");
+    ask(&mut rt, ", src/b.rs, ");
+    click(&mut rt, "contract-save");
+    let files = ["src/loja", "docs/specs/carrinho.md", "src/b.rs"];
+    let sent = Command::SetContract {
+        session_id: "h0".into(),
+        files: files.map(Into::into).into(),
+    };
+    assert_eq!(host.wrote(), [sent]);
+    run(&mut rt, 0.5);
+    let now = "Pode mudar: src/loja, docs/specs/carrinho.md, src/b.rs";
+    assert!(says(&rt, now) && rt.state.surface.is_none());
 }
 
 #[test]

@@ -1,0 +1,12 @@
+{
+  "data": {
+    "files": [
+      "docs/specs",
+      "src/a.rs"
+    ],
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "set_contract",
+  "v": 1
+}

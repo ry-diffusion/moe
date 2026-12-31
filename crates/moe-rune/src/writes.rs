@@ -156,6 +156,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         } => "write-script",
         Command::SetSessionModel { .. } => "write-model",
         Command::SetPermMode { .. } => "write-mode",
+        Command::SetContract { .. } => "write-contract",
         Command::MigrateSession { .. } => "write-migrate",
         Command::SetTaskPlace { .. } => "write-places",
         Command::WakeSession { .. } => "write-wake",
@@ -274,6 +275,7 @@ pub const WHATS: &[&str] = &[
     "write-cancel",
     "write-model",
     "write-mode",
+    "write-contract",
     "write-migrate",
     "write-places",
     "write-wake",
@@ -370,6 +372,7 @@ pub fn about(cmd: &Command) -> Vec<String> {
         | Command::Cancel { session_id }
         | Command::SetSessionModel { session_id, .. }
         | Command::SetPermMode { session_id, .. }
+        | Command::SetContract { session_id, .. }
         | Command::MigrateSession { session_id, .. }
         | Command::WakeSession { session_id }
         | Command::ClearSession { session_id }
@@ -892,6 +895,7 @@ pub fn is_about(cmd: &Command, row: &str) -> bool {
         | Command::AnswerPermission { .. }
         | Command::SetSessionModel { .. }
         | Command::SetPermMode { .. }
+        | Command::SetContract { .. }
         | Command::SetTaskPlace { .. }
         | Command::WakeSession { .. } => false,
         _ => {

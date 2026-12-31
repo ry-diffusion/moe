@@ -151,6 +151,7 @@ fn ready_for(id: &str) -> Runtime<State> {
     let host = TestHost::new(match id.split('-').next() {
         Some("panel") if id == "panel-artifact" => Scenario::Artifacts,
         _ if id == "group-members" => Scenario::Group,
+        _ if id == "conversation-contract" => Scenario::Helpers,
         _ if id.starts_with("hub-") => Scenario::Hub,
         _ if id == "card-limit" => Scenario::MachinesFull,
         Some("run" | "watch") => Scenario::Cards,
@@ -188,7 +189,17 @@ fn ready_for(id: &str) -> Runtime<State> {
         "tasks-",
     ];
     // A bot is called beside a project (ADR 0198).
-    let apart = ["session-open", "conversation-script", "conversation-renew"].contains(&id);
+    let apart = [
+        "session-open",
+        "conversation-script",
+        "conversation-renew",
+        "conversation-contract",
+    ]
+    .contains(&id);
+    if id == "conversation-contract" {
+        rt.click("session-h0");
+        run(&mut rt, 1.0);
+    }
     if (of_open.iter().any(|p| id.starts_with(p)) && !apart) || id == "chat-bot" {
         rt.click("session-s0");
         run(&mut rt, 1.0);

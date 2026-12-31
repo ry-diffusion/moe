@@ -18,6 +18,8 @@ use crate::host::Host;
 /// How many of one session may be at work at once.
 const MOST: usize = 8;
 const NAME_MAX: usize = 40;
+/// The letters of an answer that comes with the notice of the end. A longer one is read when it is wanted.
+const ANSWER: usize = 4000;
 /// Who waits for one asks every second. When nobody did for this long, its end is told.
 const WAITED: Duration = Duration::from_secs(5);
 
@@ -82,11 +84,12 @@ impl Host {
     fn new_helper(&mut self, from: u64, task: &str, model: Option<&str>) -> Result<u64, String> {
         let taken: Vec<String> = self.project_of(from).map_or_default(|p| self.named_agents(&p)).into_iter().map(|n| n.0).chain([task.to_string()]).collect();
         let name = moe_core::persona::draw(&taken).ok_or("every name is taken: archive some of the agents of this project")?;
+        let there = self.at_work_with(from);
         let p = self.session(from).ok_or("calling session is gone")?;
         let (agent, cwd, branch, mode) = (p.agent, p.cwd.clone(), p.branch_name.clone(), p.perm_mode.clone());
         let model = model.map(str::to_string).or_else(|| p.model.clone());
         let brief = format!(
-            "You are {name}, and what you do is called \"{task}\". Another agent (\"{}\") started you to do this part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder. Another agent of this project is asked by its name, with send_message to \"@Name\".",
+            "You are {name}, and what you do is called \"{task}\". Another agent (\"{}\") started you to do this part of its work. It reads only your last message, so make it the whole answer: short, with paths and lines. You see nothing of its conversation, and nobody answers questions here: say in the answer what you could not know. Others may be at work in the same folder. Another agent of this project is asked by its name, with send_message to \"@Name\".{there}",
             p.display_title()
         );
         let id = self.insert_session(agent, cwd, Some(from), branch, Level::Off, &mode);
@@ -94,6 +97,18 @@ impl Host {
         self.save(id);
         tracing::info!(sid = id, from, "a helper started");
         Ok(id)
+    }
+
+    /// Who else is at work in the project of `from`, in a sentence: a new one asks them, and leaves their files alone.
+    fn at_work_with(&self, from: u64) -> String {
+        let named = self.project_of(from).map_or_default(|p| self.named_agents(&p));
+        let one = |(name, id): &(String, u64)| {
+            let s = self.session(*id).filter(|s| s.working())?;
+            let may = s.held().map_or_default(|c| format!("; may change {}", c.only()));
+            Some(format!("{name} ({}{may})", parts(&s.title).1))
+        };
+        let all: Vec<String> = named.iter().filter_map(one).collect();
+        if all.is_empty() { String::new() } else { format!(" At work now: {}.", all.join(", ")) }
     }
 
     /// It works, or goes on by itself: when the plan of the account has room again, or after an error that is tried again.
@@ -133,6 +148,7 @@ impl Host {
         }
         let (name, task) = parts(&s.title);
         let (parent, name, task, failed) = (s.parent, name.to_string(), task.to_string(), s.failed);
+        let said = self.helper_is(sid)["said"].as_str().unwrap_or_default().trim().to_string();
         if let Some(s) = self.session_mut(sid) {
             s.halt_agent();
         }
@@ -140,7 +156,11 @@ impl Host {
         let waited = self.helpers.0.remove(&sid).is_some_and(|at| at.elapsed() < WAITED);
         if let Some(parent) = parent.filter(|_| !waited) {
             let how = if failed { "failed" } else { "ended" };
-            self.task_note(parent, format!("[moe] {name} ({task}), the agent you started, {how}. Its answer: await agent({{name: \"{task}\"}})"), true);
+            let answer = match said.chars().count() {
+                1..=ANSWER => format!("\n{said}"),
+                _ => format!(" await agent({{name: \"{task}\"}})"),
+            };
+            self.task_note(parent, format!("[moe] {name} ({task}), the agent you started, {how}. Its answer:{answer}"), true);
         }
     }
 
@@ -235,6 +255,7 @@ impl Host {
 mod tests {
     use moe_acp::AgentKind;
     use moe_core::contract::Contract;
+    use moe_proto::Reason;
 
     use super::*;
 
@@ -383,6 +404,63 @@ mod tests {
         h.session_mut(um).unwrap().connecting = false;
         h.helper(other, &json!({"name": "Tres", "prompt": "x", "files": ["docs/specs"]})).unwrap();
         assert_eq!((files(&h, um), files(&h, of(&h, "Longe"))), (vec!["src/a.rs".to_string()], vec!["docs".to_string()]));
+    }
+
+    /// MOE-1522: the person is over the contract of who made it, but not over another one at work.
+    #[test]
+    fn the_person_says_what_an_agent_may_change() {
+        let (mut h, boss) = host();
+        h.session_mut(boss).unwrap().contract = Some(Contract { files: vec!["docs".into()], never: vec!["Bash(git push*)".into()] });
+        h.helper(boss, &json!({"name": "Um", "prompt": "x", "files": ["docs/a.md"]})).unwrap();
+        h.helper(boss, &json!({"name": "Dois", "prompt": "x", "files": ["docs/b.md"]})).unwrap();
+        let (um, dois) = (of(&h, "Um"), of(&h, "Dois"));
+        let key = |h: &Host, id: u64| h.session(id).unwrap().key.clone();
+        let say = |h: &mut Host, id: u64, files: &[&str]| {
+            let (key, files) = (key(h, id), files.iter().map(ToString::to_string).collect::<Vec<_>>());
+            h.client_contract(&key, &files).map_err(|e| e.reason)
+        };
+        for id in [um, dois] {
+            let s = h.session_mut(id).unwrap();
+            (s.running, s.connecting) = (true, false);
+        }
+        assert_eq!(say(&mut h, um, &["docs", "src"]), Err(Some(Reason::FilesTaken)));
+        assert_eq!(say(&mut h, um, &["../x"]), Err(Some(Reason::Refused)));
+        say(&mut h, um, &["src", "docs/a.md"]).unwrap();
+        let held = h.session(um).unwrap().held().unwrap();
+        assert_eq!((held.files, held.never), (vec!["src".to_string(), "docs/a.md".into()], vec!["Bash(git push*)".to_string()]), "more than who made it has, and what it never does stays");
+        assert!(h.session(um).unwrap().queued.iter().any(|q| q.text.contains("The person changed what you may do. Your contract: you may change src, docs/a.md only")));
+        // One that rests reads it with its next message.
+        h.session_mut(dois).unwrap().running = false;
+        h.session_mut(dois).unwrap().preamble = None;
+        say(&mut h, dois, &[]).unwrap();
+        assert!(h.session(dois).unwrap().preamble.as_ref().unwrap().contains("you may change NO file"));
+        let plain = h.insert_session(AgentKind::Claude, "/work/demo".into(), None, None, Level::Off, "default");
+        assert_eq!(say(&mut h, plain, &["src"]), Err(Some(Reason::NothingToChange)));
+    }
+
+    #[test]
+    fn a_new_one_knows_who_is_at_work_and_an_answer_comes_with_the_notice_of_its_end() {
+        let (mut h, boss) = host();
+        h.helper(boss, &json!({"name": "Um", "prompt": "x", "files": ["docs"]})).unwrap();
+        let um = of(&h, "Um");
+        h.session_mut(um).unwrap().running = true;
+        let name = h.name_of(h.session(um).unwrap()).unwrap();
+        h.helper(boss, &json!({"name": "Dois", "prompt": "x"})).unwrap();
+        let brief = h.session(of(&h, "Dois")).unwrap().preamble.clone().unwrap_or_default() + &format!("{:?}", h.session(of(&h, "Dois")).unwrap().queue);
+        assert!(brief.contains(&format!("At work now: {name} (Um; may change docs only).")), "{brief}");
+        let end = |h: &mut Host, said: &str| {
+            let s = h.session_mut(um).unwrap();
+            s.t.push_user("x".into(), vec![]);
+            s.t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}}}));
+            (s.running, s.connecting) = (false, false);
+            h.session_mut(boss).unwrap().queued.clear();
+            h.session_mut(boss).unwrap().running = true;
+            h.helpers.0.clear();
+            h.helper_turn_done(um);
+            h.session(boss).unwrap().queued.iter().map(|q| q.text.clone()).collect::<String>()
+        };
+        assert!(end(&mut h, "São 3.").ends_with("(Um), the agent you started, ended. Its answer:\nSão 3."));
+        assert!(end(&mut h, &"a".repeat(ANSWER + 1)).ends_with("Its answer: await agent({name: \"Um\"})"));
     }
 
     #[test]

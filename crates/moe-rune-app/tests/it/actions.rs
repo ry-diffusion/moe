@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use moe_acp::AgentKind;
 use moe_core::consequences::Report;
+use moe_core::contract::Contract;
 use moe_core::notice::{APP, Color, Notification, Progress};
 use moe_core::tasks::record::Record;
 use moe_core::{Artifact, FileKind, FileRef, Img, Item, Level, ToolStatus};
@@ -448,6 +449,28 @@ fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
     p.does("conversation-renew");
     p.until("the agent of this Moe", |w| !is_old(w));
     old(None);
+    let contract = |to: Option<Contract>| {
+        let key = one.to_string();
+        let on = move |h: &mut Host| {
+            let s = h.sessions.iter_mut().find(|s| s.key == key).unwrap();
+            s.contract = to;
+        };
+        moe.actor.handle().test_call("contract", on).unwrap();
+    };
+    let files = |w: &Bare| {
+        let place = w.model.session(one).and_then(|s| s.place.as_ref());
+        place.and_then(|p| Some(p.contract.as_ref()?.files.clone()))
+    };
+    contract(Some(Contract::default()));
+    p.until("a contract", |w| files(w) == Some(vec![]));
+    p.starts("conversation-contract");
+    p.w.name("docs, src/a.rs");
+    p.w.yes();
+    p.taken("the contract is changed");
+    p.until("the new contract", |w| {
+        files(w) == Some(vec!["docs".into(), "src/a.rs".into()])
+    });
+    contract(None);
     p.starts("conversation-github");
     p.until("the board on GitHub", |w| {
         w.model.github.load.shown().is_some()

@@ -72,10 +72,7 @@ fn tools_diffs_pictures_and_subagents_say_what_they_say_today() {
     // Closed: what was done, never what came of it.
     says(&rt, &["Executou 1 comando, leu loja.rs"]);
     says(&rt, &["Editou", "src/loja.rs", "+3", "−1"]);
-    says(
-        &rt,
-        &["Executou subagente", "Procurar os usos", "Passos · 3"],
-    );
+    says(&rt, &["Mate terminou", "Procurar os usos", "Passos · 3"]);
     says(
         &rt,
         &[

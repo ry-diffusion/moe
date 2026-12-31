@@ -139,6 +139,7 @@ impl Bare {
             Some(Surface::RemoveProject) => project::remove(s, tx.clock()),
             Some(Surface::EditProject) => project::save(s, tx.clock()),
             Some(Surface::NameGroup) => project::save_group(s, tx.clock()),
+            Some(Surface::Contract) => crate::contract::save(s, tx.clock()),
             Some(Surface::CardAccept | Surface::CardStop | Surface::CardIntegrate) => {
                 board::yes(s, tx.clock())
             }

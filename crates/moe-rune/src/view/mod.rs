@@ -232,6 +232,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     views::sharing(s, &k, &mut layer, cx.window_size());
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
+    contract::over(s, &k, &mut layer, cx.window_size());
     panel::over(s, &k, &mut layer, cx.window_size());
     settings::sheet(s, &k, &mut layer, cx.window_size());
     settings::question(s, &k, &mut layer, cx.window_size());
@@ -476,6 +477,10 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::EditorMissing) => s.i18n.t("why-design-editor"),
         Some(Reason::NotThroughAnother) => s.i18n.t("why-design-through"),
         Some(Reason::TurnRunning) => s.i18n.t("why-turn-running"),
+        // Who has them is only in what the Host says.
+        Some(Reason::FilesTaken) => {
+            format!("{} {said}", s.i18n.t("why-files-taken"))
+        }
         Some(Reason::WorkInBackground) => s.i18n.t("why-in-background"),
         Some(Reason::CheckpointMissing) => s.i18n.t("why-no-checkpoint"),
         // Which file and why is only in what the Host says.

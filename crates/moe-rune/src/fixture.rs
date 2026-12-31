@@ -937,6 +937,7 @@ fn is_write(cmd: &Command) -> bool {
                 | Command::Cancel { .. }
                 | Command::SetSessionModel { .. }
                 | Command::SetPermMode { .. }
+                | Command::SetContract { .. }
                 | Command::MigrateSession { .. }
                 | Command::SetTaskPlace { .. }
                 | Command::WakeSession { .. }
@@ -1624,6 +1625,17 @@ impl Inner {
             }
             Command::SetSessionModel { .. } | Command::SetPermMode { .. } => {
                 crate::chin::choose(cmd, &mut self.composer);
+                Ok(Reply::Ack)
+            }
+            Command::SetContract { files, .. } => {
+                if let Some(at) = of {
+                    let place = self.sessions[at].place.as_mut();
+                    if let Some(c) = place.and_then(|p| p.contract.as_mut()) {
+                        c.files.clone_from(files);
+                    }
+                    let session = self.sessions[at].clone();
+                    self.push(1, Event::SessionUpserted { session });
+                }
                 Ok(Reply::Ack)
             }
             Command::MigrateSession { agent, .. } => {

@@ -856,6 +856,7 @@ fn draw(
             project,
             card,
             worker,
+            mate,
             agent,
             fresh,
             model,
@@ -876,6 +877,9 @@ fn draw(
             said.extend(card.as_ref().map(|c| c.0.clone()));
             // The line has no room for it beside the words that call or the limit; the name read out keeps it.
             let model = model.as_deref().map(moe_core::text::model_label);
+            let kind = mate.then(|| i.t("kind-mate"));
+            let model: Vec<String> = kind.into_iter().chain(model).collect();
+            let model = (!model.is_empty()).then(|| model.join(" · "));
             said.extend(model.clone());
             if *archived {
                 said.push(i.t("rune-archived"));

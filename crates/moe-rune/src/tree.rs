@@ -160,6 +160,8 @@ pub enum Row {
         /// It is one of the board's workers.
         card: Option<(String, String)>,
         worker: bool,
+        /// It does a part of the work of another agent, with no card.
+        mate: bool,
         /// The code of the engine it runs on.
         agent: String,
         /// It has not taken a turn yet.
@@ -508,6 +510,7 @@ pub fn build(look: &Look) -> Vec<Row> {
         project,
         card: of_card(s).map(|c| (c.code.clone(), c.project.clone())),
         worker: worker(s),
+        mate: helper(s),
         agent: s.agent.clone(),
         fresh: s.turns == 0,
         model: s

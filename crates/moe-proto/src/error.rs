@@ -277,6 +277,8 @@ pub enum Reason {
     EmptyIdea,
     /// There is something at the folder already: nothing is written over it.
     FolderExists,
+    /// Another agent at work in the folder may change one of these files; who and which is in `message`.
+    FilesTaken,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

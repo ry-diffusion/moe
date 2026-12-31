@@ -469,6 +469,12 @@ const NOT_AT_WORK: Need = Need {
     why: "why-turn-running",
     shown: true,
 };
+/// Another agent made it, and said what it may change.
+const HAS_CONTRACT: Need = Need {
+    met: |s| crate::contract::open(s).is_some(),
+    why: "act-no-contract",
+    shown: false,
+};
 /// Its agent runs since before this Moe.
 const OLD_AGENT: Need = Need {
     met: |s| {
@@ -665,6 +671,7 @@ impl Action {
             "conversation-github" => &icons::GITHUB_LOGO,
             "conversation-script" => &icons::CODE,
             "conversation-renew" => &icons::ARROW_CLOCKWISE,
+            "conversation-contract" => &icons::SHIELD,
             "panel-hide" => &icons::MINUS,
             "panel-dock" => &icons::SIDEBAR_RIGHT,
             "panel-split" => &icons::PLUS,
@@ -1550,6 +1557,15 @@ pub static ACTIONS: &[Action] = &[
         },
     )
     .on(|s| script(s) == Some(true))
+    .part(1),
+    act(
+        "conversation-contract",
+        Group::Conversation,
+        "",
+        &["talk-more", "talk-contract"],
+        &[CONVERSATION, HAS_CONTRACT],
+        |s, _| crate::contract::ask(s),
+    )
     .part(1),
     act(
         "conversation-renew",

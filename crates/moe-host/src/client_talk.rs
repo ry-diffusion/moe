@@ -52,6 +52,7 @@ pub(crate) fn is_talk_command(cmd: &Command) -> bool {
             | Command::ActOnQueued { .. }
             | Command::SetSessionModel { .. }
             | Command::SetPermMode { .. }
+            | Command::SetContract { .. }
             | Command::ClearSession { .. }
             | Command::RememberRule { .. }
             | Command::SetTaskPlace { .. }
@@ -273,6 +274,7 @@ impl Host {
                 self.save(sid);
                 Ok(Reply::Ack)
             }
+            Command::SetContract { session_id, files } => self.client_contract(session_id, files),
             Command::ClearSession { session_id } => {
                 let sid = self.sid(session_id)?;
                 self.clear_session(sid);

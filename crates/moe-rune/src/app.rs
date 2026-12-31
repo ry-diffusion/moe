@@ -125,6 +125,8 @@ pub enum Surface {
     RemoveProject,
     /// The name of a new group, or of the one that is there.
     NameGroup,
+    /// The files the agent of the open conversation may change.
+    Contract,
     /// What the Host told the person lately.
     Notices,
     /// The slowest operations, under their warning.
@@ -1060,6 +1062,13 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Helpers, |s, now| {
                     s.send(now, Event::Open("h0".into()));
                     s.contract_open = true;
+                });
+            }),
+            ("helper-contract-change", |s| {
+                fixture::talk(s, Scenario::Helpers, |s, now| {
+                    s.send(now, Event::Open("h0".into()));
+                    s.contract_open = true;
+                    crate::contract::ask(s);
                 });
             }),
             ("steps-open", |s| {

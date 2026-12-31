@@ -136,7 +136,7 @@ fn people(s: &State, k: &Kit, all: &[Who]) -> Option<El> {
     };
     // The words for who is followed. Of nobody in particular, it is the last edit of all.
     let name = match &s.code.follows {
-        Follows::Nobody => i.t("code-follow-any"),
+        Follows::Nobody => i.t("code-follow-everyone"),
         Follows::Everybody => i.t("code-following-all"),
         Follows::One(id) => {
             let name = all.iter().find(|w| w.id == *id).map(|w| w.name.as_str());

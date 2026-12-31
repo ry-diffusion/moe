@@ -1,6 +1,7 @@
 
 
 use crate::store;
+use moe_core::HELPER;
 use super::AGENT_TTL;
 use crate::host::Host;
 
@@ -37,14 +38,15 @@ pub fn should_stop_finished_agent(
 
 /// Whether a stopped worker/reviewer is archived on its own: its role is over (worker: card in
 /// ready/done; reviewer: card out of validating), nothing is pending, and the user did not
-/// unarchive it by hand after an earlier automatic archive.
-pub fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&str>, archived: bool, user_kept: bool, busy: bool) -> bool {
+/// unarchive it by hand after an earlier automatic archive. `alone`: who started it is archived, and a helper's role is over with it.
+pub fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&str>, archived: bool, user_kept: bool, busy: bool, alone: bool) -> bool {
     if !enabled || archived || user_kept || busy {
         return false;
     }
     match role {
         "worker" => matches!(card_lane, Some("ready" | "done")),
         "reviewer" => card_lane.is_some_and(|l| l != "validating"),
+        HELPER => alone,
         _ => false,
     }
 }
@@ -119,6 +121,7 @@ impl Host {
 
 // ---- the host's half of the lease tick (card #451, group leases) ----
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -400,8 +403,9 @@ impl Host {
         let watching: Vec<String> = self.watching_session_keys();
         let mut archived = vec![];
         let cards = self.cards_by_id.clone();
+        let gone: HashSet<u64> = self.sessions.iter().filter(|s| s.archived).map(|s| s.id).collect();
         for s in &mut self.sessions {
-            if !matches!(s.role.as_str(), "worker" | "reviewer") {
+            if !matches!(s.role.as_str(), "worker" | "reviewer" | HELPER) {
                 continue;
             }
             if card_id.is_some() && s.card_id != card_id {
@@ -418,7 +422,7 @@ impl Host {
                 let busy = watching.contains(&s.key) || s.working() || s.t.tasks_running() || !s.queued.is_empty()
                     || s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
                 let kept = auto && !s.archived && archive_flag(&s.key).as_deref() == Some("kept");
-                if current != Some(s.id) && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy) {
+                if current != Some(s.id) && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy, s.parent.is_some_and(|p| gone.contains(&p))) {
                     tracing::info!(sid = s.id, role = %s.role, card = ?s.card_id, lane = ?lane, "auto-archiving finished worker/reviewer");
                     s.archived = true;
                     archived.push(s.id);
@@ -525,6 +529,18 @@ mod host_tests {
         assert_eq!(h.stop_finished_pass(Some(7), true), (false, vec![1]));
         assert!(h.sessions[0].archived && !h.sessions[1].archived, "the session on screen stays");
         assert_eq!(h.stop_finished_pass(Some(8), true), (false, vec![]), "another card is not touched");
+    }
+
+    #[test]
+    fn a_helper_is_archived_after_who_started_it() {
+        let mut h = Host::new();
+        let mut mate = session(2, "host-leases-m", HELPER, 0);
+        (mate.card_id, mate.parent) = (None, Some(1));
+        h.sessions = vec![session(1, "host-leases-b", "chat", 7), mate].into();
+        assert_eq!(h.stop_finished_pass(None, true), (false, vec![]), "who started it is there");
+        h.sessions[0].archived = true;
+        assert_eq!(h.stop_finished_pass(None, true), (false, vec![2]));
+        assert!(h.sessions[1].archived);
     }
 
     #[test]

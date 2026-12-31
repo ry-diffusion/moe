@@ -636,6 +636,9 @@ pub enum Command {
     },
     /// The permission mode of this session only; what already waits is answered by it.
     SetPermMode { session_id: String, mode: String },
+    /// The files and folders an agent another one made may change, by the person, who is over the contract it had: none is no file, `.` is all
+    /// of its folder. What it never does stays. Additive in v1 (MOE-1522).
+    SetContract { session_id: String, files: Vec<String> },
     /// `/clear`: empties the conversation and stops the agent.
     ClearSession { session_id: String },
     /// `/remember`: a rule in the memory of the session's folder.
@@ -909,7 +912,7 @@ impl Command {
         "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "list_project_files", "get_project_file", "get_source_file", "find_symbols", "get_code_map", "get_symbol", "set_code_map", "list_worktrees", "list_saved_views", "get_saved_view", "remove_saved_view", "set_base_branch", "migrate_sessions",
         "list_machine_workers", "set_machine_worker_limit", "list_engines",
         "get_composer", "find_in_session", "find_mentions", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
-        "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "wake_session", "migrate_session",
+        "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "set_contract", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "wake_session", "migrate_session",
         "get_github_board",
         "set_github_board",
         "preview_github_board",
@@ -1056,6 +1059,7 @@ impl Command {
             Command::ActOnQueued { .. } => "act_on_queued",
             Command::SetSessionModel { .. } => "set_session_model",
             Command::SetPermMode { .. } => "set_perm_mode",
+            Command::SetContract { .. } => "set_contract",
             Command::ClearSession { .. } => "clear_session",
             Command::RememberRule { .. } => "remember_rule",
             Command::SetTaskPlace { .. } => "set_task_place",

@@ -266,6 +266,7 @@ fn commands() -> Vec<Command> {
         Command::ActOnQueued { session_id: s("a1b2c3"), message: 1_780_000_000_000_001, action: QueuedAction::SendNow },
         Command::SetSessionModel { session_id: s("a1b2c3"), agent: Some(s("codex")), model: Some(s("some-model")), effort: Some(s("high")), script: Some(true), stop: true },
         Command::SetPermMode { session_id: s("a1b2c3"), mode: s("plan") },
+        Command::SetContract { session_id: s("a1b2c3"), files: vec![s("docs/specs"), s("src/a.rs")] },
         Command::ClearSession { session_id: s("a1b2c3") },
         Command::RememberRule { session_id: s("a1b2c3"), rule: s("Use tabs.") },
         Command::SetTaskPlace { project: s("/work/demo"), machine: Some(s("builder")) },

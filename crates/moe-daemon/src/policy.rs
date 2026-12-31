@@ -163,6 +163,7 @@ pub fn need(c: &Command) -> Need {
         | Command::ActOnQueued { .. }
         | Command::SetSessionModel { .. }
         | Command::SetPermMode { .. }
+        | Command::SetContract { .. }
         | Command::ClearSession { .. }
         | Command::SendSuggestion { .. }
         | Command::WakeSession { .. }
@@ -293,6 +294,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ActOnQueued { session_id, .. }
         | Command::SetSessionModel { session_id, .. }
         | Command::SetPermMode { session_id, .. }
+        | Command::SetContract { session_id, .. }
         | Command::ClearSession { session_id }
         | Command::RememberRule { session_id, .. }
         | Command::SendSuggestion { session_id, .. }

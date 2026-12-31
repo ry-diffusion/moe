@@ -74,7 +74,7 @@ What is held, and what can only be told:
 
 This stops mistakes and shortcuts. It is not a wall against a program that wants out.
 
-**Who changes a contract.** Only who made it, with the tool `contract`, or the person, with a button where it is shown. A message may ask for less, and the agent follows it. It never gives more: Moe reads no permission out of a message, and the brief says so. A change holds from the next step.
+**Who changes a contract.** Only who made it, with `agent({name, files})`, or the person, with a button where it is shown. A message may ask for less, and the agent follows it. It never gives more: Moe reads no permission out of a message, and the brief says so. A change holds from the next step.
 
 ## Where it comes from
 
@@ -130,11 +130,11 @@ Tried by hand on macOS 27.3 on 2026-12-31, with one open folder in a closed one:
 
 ## The order
 
-1. The names, for both, and the end of a Mate. Of use alone: "@Davi" for everyone. The names are there since v308 (428 of them, in `moe-core/src/names.txt`; a Mate has it in its title, so nothing new is saved). The end of a Mate is not.
+1. The names, for both, and the end of a Mate. Of use alone: "@Davi" for everyone. The names are there since v308 (428 of them, in `moe-core/src/names.txt`; a Mate has it in its title, so nothing new is saved). A Mate is archived with who made it since v312.
 2. The live line. There since v309, with a button that follows the agent in the code; `SessionPlace.doing` says what the last of its steps is for.
-3. The contract in `edit` and `write`, where it is shown, and the check before `validating`. **There, but for where it is shown:** `files` and `never` in `agent` and `spawn_worker`, kept with the session and in the log of the card; held at each step of a script, for Claude and Codex; a change holds from the next step (`_moe/contract`); the check before `validating`, for a move an agent asks for. Of step 4, the terminal and `never` over the command of a task are there too. **Not there:** the card of an Executor and the top of the conversation do not show it, and the arguments of `moe.run` are still a shell line in `bypassPermissions`.
+3. The contract in `edit` and `write`, where it is shown, and the check before `validating`. **There, but for where it is shown:** `files` and `never` in `agent` and `spawn_worker`, kept with the session and in the log of the card; held at each step of a script, for Claude and Codex; a change holds from the next step (`_moe/contract`); the check before `validating`, for a move an agent asks for. Of step 4, the terminal and `never` over the command of a task are there too. It is shown over the box of the conversation of either kind, since v311: one line, and with a press what is held and what is only told. **Not there:** the card of an Executor does not show it, and the arguments of `moe.run` are still a shell line in `bypassPermissions`.
 4. The shell, the terminal and the tasks. Until this one lands, the line of the shell says "only told".
-5. `contract` and the button to widen; the answer in the notice; who else is there.
+5. The button to widen, the answer in the notice, who else is there. There since v312. No tool `contract` was made: `agent({name, files})` with no prompt already does it, from the next step on. The contract of an Executor is changed by the person.
 
 Each one changes [helper](../state-machines/helper.md) or [card](../state-machines/card.md) in the same commit.
 
