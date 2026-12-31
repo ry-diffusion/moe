@@ -1050,6 +1050,9 @@ pub fn app(state: State) -> App<State> {
             ("steps", |s| {
                 fixture::talk(s, Scenario::Steps, |_, _| ());
             }),
+            ("helpers", |s| {
+                fixture::talk(s, Scenario::Helpers, |_, _| ());
+            }),
             ("steps-open", |s| {
                 fixture::talk(s, Scenario::Steps, fixture::open_all);
             }),

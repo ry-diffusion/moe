@@ -146,6 +146,9 @@ pub struct SessionPlace {
     /// Where its agent is in the code, while it works (card MOE-1506).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<CodeAt>,
+    /// What it says it is doing, while it works: what the last of its steps is for, in its words (card MOE-1522).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
 }
 
 /// The last place in the code of its project an agent read or wrote in this turn.

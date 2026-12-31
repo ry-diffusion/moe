@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use moe_core::persona::parts;
 use moe_core::{HELPER, Item, Level};
 use serde_json::{Value, json};
 
@@ -29,11 +30,6 @@ struct Called {
     agent: u64,
     name: String,
     from: u64,
-}
-
-/// The person's name of a helper, and its task: "Davi · Reads the ADRs". One from before the names were drawn is called by its task.
-fn parts(title: &str) -> (&str, &str) {
-    title.split_once(" · ").unwrap_or((title, title))
 }
 
 

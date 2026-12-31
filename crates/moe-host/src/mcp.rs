@@ -77,6 +77,13 @@ fn last_error(s: &Session) -> Option<String> {
     })
 }
 
+/// What the last step of the turn that says what it is for says.
+fn doing(s: &Session) -> Option<&str> {
+    let turn = s.t.items.iter().rev().take_while(|i| !matches!(i, moe_core::Item::User { system: None, .. } | moe_core::Item::TurnEnd { .. }));
+    let mut said = turn.filter_map(|i| if let moe_core::Item::Tool(t) = i { moe_core::steps::purpose(t) } else { None });
+    said.next().filter(|_| s.working())
+}
+
 /// An agent asks for a session to talk to it: the place in the lists is only words it would pay for.
 fn for_agents(info: moe_proto::SessionInfo) -> moe_proto::SessionInfo {
     moe_proto::SessionInfo { place: None, ..info }
@@ -216,6 +223,7 @@ impl Host {
             failure: s.failed.then(|| last_error(s)).flatten(),
             turn_started: s.turn_started.map(|t| moe_db::now() - t.elapsed().as_secs() as i64),
             code: s.code_at().cloned(),
+            doing: doing(s).map(str::to_string),
         }
     }
 
@@ -243,6 +251,7 @@ impl Host {
                 || p.asleep_until != self.held_until(s)
                 || p.hub != self.hub_mark(s)
                 || p.code.as_ref() != s.code_at()
+                || p.doing.as_deref() != doing(s)
         })
     }
 

@@ -41,6 +41,11 @@ pub fn draw(taken: &[String]) -> Option<&'static str> {
     free.get(usize::try_from(n % free.len().max(1) as u64).ok()?).copied()
 }
 
+/// The person's name of a helper, and its task: "Davi · Reads the ADRs". One from before the names were drawn is called by its task.
+pub fn parts(title: &str) -> (&str, &str) {
+    title.split_once(" · ").unwrap_or((title, title))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Persona {
     pub id: i64,

@@ -46,6 +46,7 @@ Envelope {
                     turn_started: None,
                     views: 0,
                     code: None,
+                    doing: None,
                 },
             ),
         },

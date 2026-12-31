@@ -106,10 +106,14 @@ pub(crate) fn who(s: &State) -> Vec<Who> {
         }
         all.push(Who {
             id: t.session_id.clone(),
-            // A helper is called "Davi · Reads the ADRs".
             name: person.unwrap_or_else(|| {
-                let who = t.title.split_once(" · ").filter(|_| crate::tree::helper(t));
-                who.map_or(t.title.as_str(), |w| w.0).to_string()
+                let who = moe_core::persona::parts(&t.title).0;
+                let who = if crate::tree::helper(t) {
+                    who
+                } else {
+                    &t.title
+                };
+                who.to_string()
             }),
             n: u8::try_from(n).unwrap_or_default(),
             at: at.clone(),
@@ -134,6 +138,17 @@ pub(crate) fn go(s: &mut State, now: f64, who: Who) {
         s.code.passing = Some(path.clone());
     }
     (s.code.follows, s.code.went) = (Some(who.id), Some(who.at));
+}
+
+/// Goes with this one from anywhere in the app. One that was in no file yet is waited for on the page.
+pub(crate) fn go_with(s: &mut State, now: f64, session: &str) {
+    if s.files.shelf != Some(Shelf::Source) {
+        files::open_here(s, now, Shelf::Source);
+    }
+    match who(s).into_iter().find(|w| w.id == session) {
+        Some(who) => go(s, now, who),
+        None => (s.code.follows, s.code.went) = (Some(session.into()), None),
+    }
 }
 
 /// What the agents wrote in this copy is read again, once for all that comes together.

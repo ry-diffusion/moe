@@ -2,7 +2,7 @@
 
 Cards: MOE-1522. It builds on MOE-1510 (an agent another one started), MOE-1516 (called by its name) and MOE-1506 (where each one is). It changes parts of [ADR 0218](../adr/0218-what-an-agent-hands-to-another-is-a-session-of-moe-with-a-na.md) and [ADR 0046](../adr/0046-workers-get-per-project-personas-that-moe-owns-grows-from-bo.md), so it needs one of its own.
 
-Status: proposed on 2026-12-31.
+Status: agreed on 2026-12-31. A Mate starts with no file it may change until who made it says which, and on a Linux with no bubblewrap `$` is refused to who has a contract.
 
 ## The problem
 
@@ -131,7 +131,7 @@ Tried by hand on macOS 27.3 on 2026-12-31, with one open folder in a closed one:
 ## The order
 
 1. The names, for both, and the end of a Mate. Of use alone: "@Davi" for everyone. The names are there since v308 (428 of them, in `moe-core/src/names.txt`; a Mate has it in its title, so nothing new is saved). The end of a Mate is not.
-2. The live line.
+2. The live line. There since v309, with a button that follows the agent in the code; `SessionPlace.doing` says what the last of its steps is for.
 3. The contract in `edit` and `write`, where it is shown, and the check before `validating`.
 4. The shell, the terminal and the tasks. Until this one lands, the line of the shell says "only told".
 5. `contract` and the button to widen; the answer in the notice; who else is there.
@@ -149,7 +149,5 @@ Each one changes [helper](../state-machines/helper.md) or [card](../state-machin
 
 ## Still open
 
-- Whether a Mate starts with no file. It is the safe side, and costs one more call when who made it forgets to say.
-- Linux with no bubblewrap: refuse `$` to who has a contract (proposed), or let it run as "only told".
 - What else a held shell must write to: temporary folders for sure; the caches of `cargo` and `npm` have to be tried.
 - Codex keeps its own subagents (ADR 0218). Whether they can write past the script was not looked at. If they can, one with a contract starts without them.

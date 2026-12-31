@@ -209,9 +209,14 @@ mod tests {
         let there = place(&h);
         assert_eq!(there.code, Some(at("a.rs", 0, 0)));
         assert!(!h.place_moved(&h.sessions[0], Some(&there)));
+        // What it does is said in its words, and not by the name of a tool.
+        assert_eq!(there.doing, None);
+        up(&mut h, 1, &json!({"sessionUpdate": "tool_call", "toolCallId": "c/2", "title": "Roda os testes", "kind": "execute", "status": "in_progress", "rawInput": {"command": "cargo nextest run"}}));
+        assert!(h.place_moved(&h.sessions[0], Some(&there)));
+        assert_eq!(place(&h).doing.as_deref(), Some("Roda os testes"));
         h.end_turn_state(1, true, false, false);
         assert!(h.place_moved(&h.sessions[0], Some(&there)));
-        assert_eq!(place(&h).code, None);
+        assert_eq!((place(&h).code, place(&h).doing), (None, None));
         // A script that outlived its turn, and the next turn.
         assert_eq!(read(&mut h, 1, &input), None, "nobody is at work");
         (h.sessions[0].running, h.sessions[0].turn_started) = (true, Some(Instant::now()));

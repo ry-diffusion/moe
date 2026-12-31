@@ -54,6 +54,38 @@ fn moe(name: &str, input: serde_json::Value, output: &str, status: ToolStatus) -
     }
 }
 
+pub const HELPERS: [&str; 3] = ["Achar os usos", "Escrever os testes", "Ler as definições"];
+
+/// A script that started three agents, and nothing else in its turn yet.
+pub fn helpers() -> Vec<Item> {
+    use ToolStatus::{Done, Running};
+    let script = Tool {
+        name: Some("script".into()),
+        command: Some("await Promise.all([agent({name: 'Achar os usos', prompt})])".into()),
+        ..tool("h", "execute", "Divide o trabalho", Running)
+    };
+    let one = |(n, task): (usize, &&str)| {
+        let is = if n == 2 { Done } else { Running };
+        Item::Tool(tool(
+            &format!("h/{}", n + 1),
+            "other",
+            &format!("Agent: {task}"),
+            is,
+        ))
+    };
+    let ask = Item::User {
+        text: "Tira o preço das telas. Usa quem precisar.".into(),
+        images: vec![],
+        files: vec![],
+        at: 0,
+        system: None,
+    };
+    [ask, Item::Tool(script)]
+        .into_iter()
+        .chain(HELPERS.iter().enumerate().map(one))
+        .collect()
+}
+
 /// The call that started the run `id`.
 pub fn run(id: &str) -> Tool {
     let said = format!("run_task {id} `nextest` accepted: queued in test.");

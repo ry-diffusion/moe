@@ -60,6 +60,8 @@ pub enum Scenario {
     /// A short conversation with each kind of step, of card, and of everything else; and one where the agent has just been asked.
     Steps,
     Cards,
+    /// A script of the agent started three others: one works, one asks and one ended.
+    Helpers,
     Things,
     Thinking,
     /// The agent has been at several steps for an hour.
@@ -147,6 +149,7 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::ConversationEmpty => Vec::new(),
         Scenario::Steps => kinds::steps(),
         Scenario::Cards => kinds::cards(),
+        Scenario::Helpers => kinds::helpers(),
         Scenario::Things | Scenario::OldThings => kinds::things(),
         Scenario::Working => kinds::working(),
         Scenario::Artifacts => kinds::artifacts(),
@@ -365,6 +368,32 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
                 }),
                 ..SessionPlace::default()
             });
+            (projects(), sessions)
+        }
+        Scenario::Helpers => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            let helper = |n: usize, name: &str, task: &str, works: bool| SessionInfo {
+                session_id: format!("h{n}"),
+                title: format!("{name} · {task}"),
+                parent: Some("s0".into()),
+                status: match works {
+                    true => SessionStatus::Running,
+                    false => SessionStatus::Idle,
+                },
+                place: Some(SessionPlace {
+                    role: moe_core::HELPER.into(),
+                    project: Some(PROJECTS[0].into()),
+                    waiting: n == 1,
+                    turn_started: works.then(|| ago(2)),
+                    doing: works.then(|| "Procura quem usa o preço".into()),
+                    code: works.then(|| code_at(None, "src/loja/pedido.rs", (47, 52), false)),
+                    ..SessionPlace::default()
+                }),
+                ..session(0)
+            };
+            sessions.push(helper(0, "Davi", kinds::HELPERS[0], true));
+            sessions.push(helper(1, "Yara", kinds::HELPERS[1], true));
+            sessions.push(helper(2, "Otto", kinds::HELPERS[2], false));
             (projects(), sessions)
         }
         _ => (projects(), (0..SESSIONS).map(session).collect()),
@@ -2168,6 +2197,7 @@ pub fn session(i: usize) -> SessionInfo {
                 6 => Some(code_at(Some("card-12"), "src/loja.rs", (2, 3), true)),
                 _ => None,
             },
+            doing: None,
         }),
     }
 }

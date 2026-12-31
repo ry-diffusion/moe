@@ -131,7 +131,7 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
     }
     let body = match first {
         message if group => group::message(t, from, message),
-        Item::Tool(tool) if to - from == 1 => steps::step(t, from, tool),
+        Item::Tool(tool) if to - from == 1 => steps::alone(t, from, tool),
         Item::Tool(_) => steps::group(t, from, to),
         Item::Agent { text, images } if to - from == 1 => {
             words::answer(t, from, text, images, t.is_live(to))

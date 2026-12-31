@@ -141,6 +141,27 @@ fn the_page_goes_with_an_agent_until_the_person_looks_at_something_else() {
 }
 
 #[test]
+fn the_agents_a_step_started_say_what_they_do_and_are_followed_from_there() {
+    let host = TestHost::new(Scenario::Helpers);
+    let state = window(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1600.0, 1000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    click(&mut rt, "session-s0");
+    assert!(says(&rt, "Davi") && says(&rt, "Procura quem usa o preço · 2 min"));
+    assert!(says(&rt, "espera você · 2 min") && says(&rt, "terminou"));
+    // One that ended goes nowhere.
+    assert!(there(&rt, "helper-h2") && !there(&rt, "helper-follow-h2"));
+    click(&mut rt, "helper-follow-h0");
+    assert_eq!(open(&rt), Some("src/loja/pedido.rs"));
+    assert!(says(&rt, "Seguindo Davi") && says(&rt, "Linha 47, coluna 1"));
+    click(&mut rt, "code-follow");
+    assert!(rt.state.code.follows.is_none() && says(&rt, "Seguir"));
+    click(&mut rt, "files-close");
+    click(&mut rt, "helper-h1");
+    assert_eq!(rt.state.model.open.as_deref(), Some("h1"));
+}
+
+#[test]
 fn what_an_agent_writes_is_read_again_and_the_caret_stays() {
     let (host, mut rt) = page();
     click(&mut rt, "code-who-s6");

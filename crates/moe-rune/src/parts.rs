@@ -27,6 +27,7 @@ const OTHERS: &[Part] = &[
     Part::new("code-talk"),
     Part::new("code-tab-close"),
     Part::new("code-card"),
+    Part::new("code-follow"),
     Part::new("map-make"),
     Part::new("map-stop"),
     Part::new("map-remove"),
@@ -386,6 +387,8 @@ const MANY: &[Part] = &[
     Part::theirs("inbox-card-"),
     Part::theirs("file-in-"),
     Part::theirs("code-who-"),
+    Part::new("helper-follow-"),
+    Part::theirs("helper-"),
     Part::theirs("folder-in-"),
     // The symbols of a project and who uses them, by their names in the source.
     Part::new("symbols-of-"),

@@ -57,6 +57,7 @@ Envelope {
                             writes: 3,
                         },
                     ),
+                    doing: None,
                 },
             ),
         },

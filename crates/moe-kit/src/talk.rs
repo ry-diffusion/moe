@@ -608,6 +608,31 @@ pub fn sub_step(k: &Kit, is: Going, name: String, detail: Option<String>) -> El 
         }))
 }
 
+/// An agent a step started, under that step for as long as it is here: its name, its task and what it does now. Add `on_press` to what this
+/// returns.
+pub fn helper(k: &Kit, key: &str, is: Going, said: [String; 3]) -> El {
+    let [name, task, now] = said;
+    let word = |s: String, ink| text(s).font(k.ty.small).color(ink).truncate();
+    let look = row()
+        .w_full()
+        .min_w(0.0)
+        .min_h(ROW_LIST)
+        .px(SP_2)
+        .gap(SP_2)
+        .items_center()
+        .radius(RAD_MD)
+        .role("button")
+        .label(format!("{name} · {task}"))
+        .focusable(true)
+        .press_on_return()
+        .hover_fill(k.c.hover)
+        .child(going(k, is, IC_SM))
+        .child(word(name, k.c.text_base))
+        .child(word(task, k.c.text_muted).shrink().min_w(0.0))
+        .child(word(now, k.c.text_faint).grow(1.0).shrink().min_w(0.0));
+    pressable(key, look).grow(1.0).shrink().min_w(0.0)
+}
+
 /// A person's words. The caller gives the words with their links; `more` is the way to the rest of a long message, and `cut` hides it.
 /// Give it to [`yours`], which puts it on its side.
 pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {

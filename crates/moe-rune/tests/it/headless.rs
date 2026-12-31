@@ -640,6 +640,11 @@ fn every_state_is_drawn(of: &str) {
         ("docs-empty", "3", "files-pick + docs/plans"),
         ("list", "3", "session-s0"),
         ("project", "3", "rail-list"),
+        (
+            "helpers",
+            "3",
+            "helper-h0 + helper-follow-h1 + Procura quem usa o preço + terminou",
+        ),
         ("source-copies", "3", "tree-card-12 + EXA-12 + tree-proj-a"),
         ("servers", "3", "server-moe + conectado"),
         ("settings-inside", "3", "set-side"),

@@ -15,7 +15,7 @@ use moe_kit::{
 };
 use moe_proto::{FileMark, ProjectFiles, Worktree};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, IconButton, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use super::conversation::{Float, aside, bar_of, framed};
 use super::project::of_read;
@@ -134,8 +134,31 @@ fn people(s: &State, k: &Kit, all: &[Who]) -> Option<El> {
                 false => code::go(s, tx.clock(), who.clone()),
             })
     };
+    // The words for it: who is followed, or the first of them to go with.
+    let on = (s.code.follows.as_ref()).and_then(|id| all.iter().find(|w| w.id == *id));
+    let (name, to) = match on {
+        Some(w) => (
+            i.ta("code-following", &[("name", w.name.as_str().into())]),
+            None,
+        ),
+        None => (i.t("code-follow-any"), all.first().cloned()),
+    };
+    let turn = moe_kit::button::small(k, "code-follow", name, |b| {
+        let b = match on {
+            Some(_) => b,
+            None => b.variant(ButtonVariant::GhostMuted),
+        };
+        b.on_press(move |s: &mut State, tx: &mut Tx| match &to {
+            Some(who) => code::go(s, tx.clock(), who.clone()),
+            None => s.code.follows = None,
+        })
+    });
+    let turn = turn.a11y_selected(on.is_some());
     let there = !all.is_empty();
-    there.then(|| look::people(i.t("code-people"), all.iter().map(one).collect()))
+    there.then(|| {
+        let all = std::iter::once(turn).chain(all.iter().map(one)).collect();
+        look::people(i.t("code-people"), all)
+    })
 }
 
 fn somebody(w: &Who) -> Somebody {

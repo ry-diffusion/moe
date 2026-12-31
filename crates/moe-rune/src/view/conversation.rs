@@ -437,6 +437,9 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
     } else {
         rows.max_w(TALK_W)
     };
+    let here = s.model.listed().iter();
+    let helpers = here.filter(|h| crate::tree::helper(h) && h.parent.as_deref() == Some(key));
+    let helpers = helpers.count();
     let rows = rows
         .key(rows_key(key))
         .growth(GrowthSpec::default())
@@ -451,7 +454,8 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
             move |s: &State, n| row_of(s, &kit, &known, n),
         )
         // The keys are the Host's indices and new rows only go at the end; the revision moves when anything else happened to them.
-        .virtual_rows_version((key, c.rev(), s.model.chat_style()))
+        // An agent that a step started comes after the step, and is a line under it.
+        .virtual_rows_version((key, c.rev(), s.model.chat_style(), helpers))
         .virtual_rows_append_only()
         // What a row needs (its pictures) is asked for by the tick after this, so a frame is only wanted when there is something to ask.
         .on_visible_rows(|s: &mut State, seen| {

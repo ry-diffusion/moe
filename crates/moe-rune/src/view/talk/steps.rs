@@ -3,19 +3,20 @@
 use moe_core::ansi::strip_ansi;
 use moe_core::diff::Kind;
 use moe_core::moe_cards::{Lookup, MoeCard, Target, card_of};
+use moe_core::persona::parts;
 use moe_core::say::TranscriptView;
 use moe_core::steps as said;
 use moe_core::tasks::card::{Body, Slots, Square, TaskCard, card_for, in_words, run_of};
 use moe_core::{Diff, Img, Tool, ToolStatus, code, one_line, say};
 use moe_i18n::I18n;
-use moe_kit::button::quiet_icon;
+use moe_kit::button::{quiet_icon, small};
 use moe_kit::dialog::dialog;
 use moe_kit::diff::Sort;
 use moe_kit::talk::{self as look, Going, Place, Word};
 use moe_kit::{OUTPUT_H, SP_1, SP_2, SP_3, SP_5, SP_6, STEPS_H, WHOLE_W, icons};
 use moe_proto::Item;
 use rune::{El, Tx, col, row, text};
-use rune_kit::{IconButton, Kit};
+use rune_kit::{ButtonVariant, IconButton, Kit};
 
 use super::words::{copy_words, named, pictures};
 use super::{Talk, acts, turn};
@@ -47,6 +48,74 @@ fn label(t: Talk<'_>, tool: &Tool) -> Word {
         }
         None if live => Word::Live(is.what),
         None => Word::Long(is.what),
+    }
+}
+
+/// The agents of Moe that these steps started, each with what it does now (MOE-1522). They are in sight whether the steps are open or not. A
+/// press goes to its conversation, and the button to where it is in the code.
+fn helpers(t: Talk<'_>, tools: &[(usize, &Tool)]) -> Vec<El> {
+    let (k, i, all) = (t.k, t.i(), t.c.window());
+    let one = |&(at, tool): &(usize, &Tool)| {
+        let task = tool.title.strip_prefix("Agent: ")?;
+        // Asked again, it is under the last step that did.
+        let same = |i: &Item| matches!(i, Item::Tool(x) if x.of_script() && x.title == tool.title);
+        if !tool.of_script() || all.range(at + 1..t.c.end()).any(same) {
+            return None;
+        }
+        let mut here = t.s.model.listed().iter();
+        let info = here.find(|s| {
+            let mine = crate::tree::helper(s) && s.parent.as_deref() == Some(t.key);
+            mine && parts(&s.title).1 == task
+        })?;
+        let place = info.place.as_ref()?;
+        let works = crate::tree::running(info);
+        let (is, now) = match works {
+            _ if place.waiting => (Going::Queued, i.t("helper-waits")),
+            true => {
+                let file = place.code.as_ref().map(|c| c.path.clone());
+                let now = place.doing.clone().or(file);
+                (Going::Running, now.unwrap_or_else(|| i.t("worker-working")))
+            }
+            false if place.failed => (Going::Failed, i.t("status-failed")),
+            false => (Going::Done, i.t("helper-done")),
+        };
+        let since = place.turn_started.filter(|_| works);
+        let minutes = since.map_or(0, |at| (crate::tree::unix_now() - at) / 60);
+        let now = match minutes {
+            ..=0 => now,
+            m => format!("{now} · {}", i.ta("worker-minutes", &[("m", m.into())])),
+        };
+        let (id, to) = (info.session_id.clone(), info.session_id.clone());
+        let follow = works.then(|| {
+            small(
+                k,
+                &format!("helper-follow-{id}"),
+                i.t("code-follow-any"),
+                |b| {
+                    b.variant(ButtonVariant::GhostMuted).on_press(
+                        move |s: &mut State, tx: &mut Tx| {
+                            crate::code::go_with(s, tx.clock(), &to);
+                        },
+                    )
+                },
+            )
+        });
+        let said = [parts(&info.title).0.to_string(), task.to_string(), now];
+        let line = look::helper(k, &format!("helper-{id}"), is, said);
+        let line = line.on_press(move |s: &mut State, tx: &mut Tx| {
+            s.send(tx.clock(), Event::Open(id.clone()));
+        });
+        Some(row().w_full().items_center().child(line).children(follow))
+    };
+    tools.iter().filter_map(one).collect()
+}
+
+/// One step in a row of its own.
+pub(super) fn alone(t: Talk<'_>, at: usize, tool: &Tool) -> El {
+    let line = step(t, at, tool);
+    match helpers(t, &[(at, tool)]) {
+        none if none.is_empty() => line,
+        all => col().w_full().child(line).children(all),
     }
 }
 
@@ -120,7 +189,8 @@ pub(super) fn group(t: Talk<'_>, from: usize, to: usize) -> El {
         let steps = tools.iter().map(|(at, tool)| step(t, *at, tool));
         look::steps_under(k, col().w_full().gap(SP_1).children(steps))
     });
-    col().w_full().child(line).children(list)
+    let helpers = helpers(t, &tools);
+    col().w_full().child(line).children(helpers).children(list)
 }
 
 /// One tool: its line or its card and, open, what went in and what came out.
