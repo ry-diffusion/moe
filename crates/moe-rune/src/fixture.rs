@@ -2198,6 +2198,7 @@ pub fn session(i: usize) -> SessionInfo {
                 _ => None,
             },
             doing: None,
+            edited: (i == 6).then(|| (code_at(Some("card-12"), "src/loja.rs", (2, 3), true), 60)),
         }),
     }
 }

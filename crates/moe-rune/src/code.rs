@@ -10,13 +10,25 @@ use moe_kit::PEOPLE;
 
 use crate::app::State;
 use crate::files::{self, Line, Shelf};
-use crate::model::{CODE_AFTER, Event, Read};
+use crate::model::{CODE_AFTER, EDIT_AFTER, Event, Read};
 use crate::sheets::Place;
 
 /// Where the text of the file scrolls, and the line of it the caret is in.
 pub(crate) const SCROLL: &str = "code-scroll";
 pub(crate) const AT: &str = "code-at";
 const AGAIN: WakeKey = WakeKey::new(6);
+const NEXT: WakeKey = WakeKey::new(7);
+
+/// Whose work the page goes with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Follows {
+    #[default]
+    Nobody,
+    /// The agent of this session, wherever it is.
+    One(String),
+    /// The last edit of all of them.
+    Everybody,
+}
 
 #[derive(Default)]
 pub struct Code {
@@ -34,9 +46,10 @@ pub struct Code {
     pub text: TextEdit,
     /// What `text` is of.
     shown: Option<Place>,
-    /// The page goes where the agent of this session goes, and this is where it last went (MOE-1506).
-    pub follows: Option<String>,
+    /// The page goes where they go, and this is where it last went, and when (MOE-1506).
+    pub follows: Follows,
     went: Option<CodeAt>,
+    went_at: f64,
     /// The tab that is there only because it was passed by.
     passing: Option<String>,
     /// How many times each one wrote in this copy, and when it is read again for that.
@@ -83,7 +96,7 @@ pub(crate) fn opened(s: &mut State, path: &str) {
         .match_indices('/')
         .map(|(at, _)| path[..at].to_string());
     s.code.folders.extend(parents);
-    (s.code.picks, s.code.follows) = (false, None);
+    (s.code.picks, s.code.follows) = (false, Follows::Nobody);
     s.code.passing.take_if(|p| p == path);
 }
 
@@ -124,20 +137,42 @@ pub(crate) fn who(s: &State) -> Vec<Who> {
 
 /// Goes to where this one is, and with it from then on, until the person goes somewhere else.
 pub(crate) fn go(s: &mut State, now: f64, who: Who) {
-    if s.code.copy != who.at.copy {
-        choose(s, now, who.at.copy.clone());
+    visit(s, now, who.at);
+    s.code.follows = Follows::One(who.id);
+}
+
+/// Goes to what any of them wrote last, and to each edit after it.
+pub(crate) fn go_with_all(s: &mut State, now: f64) {
+    if let Some(at) = last_edit(s) {
+        visit(s, now, at);
     }
-    let path = &who.at.path;
+    s.code.follows = Follows::Everybody;
+}
+
+fn last_edit(s: &State) -> Option<CodeAt> {
+    let (of, here) = (s.model.grouped(), s.model.focused());
+    let all = s.model.listed().iter();
+    let all = all.filter(|t| Some(&*crate::tree::project_of(t, of)) == here);
+    let edits = all.filter_map(|t| t.place.as_ref()?.edited.as_ref());
+    edits.max_by_key(|e| e.1).map(|e| e.0.clone())
+}
+
+/// Shows this place. The page follows nobody after it: who called says whom.
+fn visit(s: &mut State, now: f64, at: CodeAt) {
+    if s.code.copy != at.copy {
+        choose(s, now, at.copy.clone());
+    }
+    let path = &at.path;
     if let Some(old) = s.code.passing.take_if(|p| p != path) {
         s.code.tabs.retain(|t| *t != old);
     }
     let passes = s.code.passing.is_some() || !s.code.tabs.contains(path);
     files::read(s, now, path.clone());
-    s.files.line = usize::try_from(who.at.from).ok().filter(|n| *n > 0);
+    s.files.line = usize::try_from(at.from).ok().filter(|n| *n > 0);
     if passes {
         s.code.passing = Some(path.clone());
     }
-    (s.code.follows, s.code.went) = (Some(who.id), Some(who.at));
+    (s.code.went, s.code.went_at) = (Some(at), now);
 }
 
 /// Goes with this one from anywhere in the app. One that was in no file yet is waited for on the page.
@@ -147,7 +182,7 @@ pub(crate) fn go_with(s: &mut State, now: f64, session: &str) {
     }
     match who(s).into_iter().find(|w| w.id == session) {
         Some(who) => go(s, now, who),
-        None => (s.code.follows, s.code.went) = (Some(session.into()), None),
+        None => (s.code.follows, s.code.went) = (Follows::One(session.into()), None),
     }
 }
 
@@ -201,7 +236,7 @@ pub(crate) fn choose(s: &mut State, now: f64, copy: Option<String>) {
     let Some(project) = s.model.focused().map(String::from) else {
         return;
     };
-    (s.code.copy, s.code.picks, s.code.follows) = (copy, false, None);
+    (s.code.copy, s.code.picks, s.code.follows) = (copy, false, Follows::Nobody);
     enter(s, now, &project);
     if let Some(path) = s.files.path.clone() {
         files::read(s, now, path);
@@ -238,11 +273,21 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return false;
     }
     let mut changed = keep_up(s, now, tx);
-    if let Some(id) = &s.code.follows {
-        // One that rests is nowhere: the page stays where it was last.
-        let on = who(s).into_iter().find(|w| w.id == *id);
-        if let Some(on) = on.filter(|w| s.code.went.as_ref() != Some(&w.at)) {
-            go(s, now, on);
+    // One that rests is nowhere: the page stays where it was last.
+    let next = match &s.code.follows {
+        Follows::Nobody => None,
+        Follows::One(id) => who(s).into_iter().find(|w| w.id == *id).map(|w| w.at),
+        Follows::Everybody => last_edit(s),
+    };
+    if let Some(at) = next.filter(|at| s.code.went.as_ref() != Some(at)) {
+        // Several who write at once would take the page away before it is read.
+        let stays = s.code.went_at + EDIT_AFTER;
+        if s.code.follows == Follows::Everybody && s.code.went.is_some() && now < stays {
+            tx.wake_at_key(NEXT, stays);
+        } else {
+            let on = s.code.follows.clone();
+            visit(s, now, at);
+            s.code.follows = on;
             changed = true;
         }
     }

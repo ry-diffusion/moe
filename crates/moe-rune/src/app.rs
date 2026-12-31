@@ -1467,6 +1467,12 @@ pub fn app(state: State) -> App<State> {
                     crate::files::open(s, now, crate::files::Shelf::Symbols);
                 });
             }),
+            ("source-nothing", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Source);
+                });
+            }),
             ("source-copies", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));

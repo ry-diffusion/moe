@@ -645,6 +645,11 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "helper-h0 + helper-follow-h1 + Procura quem usa o preço + terminou",
         ),
+        (
+            "source-nothing",
+            "3",
+            "files-pick + code-follow-all + Seguir o trabalho dos agentes",
+        ),
         ("source-copies", "3", "tree-card-12 + EXA-12 + tree-proj-a"),
         ("servers", "3", "server-moe + conectado"),
         ("settings-inside", "3", "set-side"),

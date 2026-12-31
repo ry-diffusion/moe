@@ -666,6 +666,19 @@ pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
         .children(more.map(|m| m.pt(SP_3)))
 }
 
+/// The pictures a person sent, on the colour of their words: one with a white ground would have no edge on the page, and would look as if the
+/// agent had sent it.
+pub fn matte(k: &Kit, pictures: El) -> El {
+    let look = chat_look(k);
+    col()
+        .max_w(BUBBLE_W)
+        .padding(SP_1)
+        .radius(look.bubble_radius)
+        .clip_rounded(look.bubble_radius)
+        .fill(roles(k).said)
+        .child(pictures)
+}
+
 /// Something of the person's, at the right. `beside` is at its left, so what only shows under the pointer keeps no line of its own.
 pub fn yours(it: El, beside: Option<El>) -> El {
     // Only a row shrinks it when the window is narrower than it.
@@ -1179,7 +1192,7 @@ pub fn picture(
     why: String,
     waits: bool,
 ) -> El {
-    let frame = |e: El| e.radius(RAD_SM).border(LINE, k.c.border_muted);
+    let frame = |e: El| e.radius(RAD_SM).border(LINE, k.c.border_base);
     let there = |[w, h]: &[f32; 2]| *w > 0.0 && *h > 0.0;
     let of = |(wide, ratio): (f32, f32)| frame(row()).w(wide).max_w_full().aspect_ratio(ratio);
     let ready = image.filter(|i| i.is_ready());

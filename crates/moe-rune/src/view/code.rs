@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use moe_kit::board::{chip, notice};
-use moe_kit::button::{quiet, quiet_icon};
+use moe_kit::button::{button, quiet, quiet_icon};
 use moe_kit::code::{self as look, Mark, Somebody, There, foot, small};
 use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::controls::{Tone, search};
@@ -21,7 +21,7 @@ use super::conversation::{Float, aside, bar_of, framed};
 use super::project::of_read;
 use crate::app::{State, Surface};
 use crate::cards::Card;
-use crate::code::{self, AT, SCROLL, Who};
+use crate::code::{self, AT, Follows, SCROLL, Who};
 use crate::files::{self, Line, Shelf};
 use crate::model::Read;
 use crate::project;
@@ -114,7 +114,7 @@ fn card_of<'a>(s: &'a State, of: &str, t: &Worktree) -> Option<&'a Card> {
 fn people(s: &State, k: &Kit, all: &[Who]) -> Option<El> {
     let i = &s.i18n;
     let one = |w: &Who| {
-        let on = s.code.follows.as_ref() == Some(&w.id);
+        let on = s.code.follows == Follows::One(w.id.clone());
         let name = w.at.path.rsplit('/').next().unwrap_or(&w.at.path);
         let place = match w.at.from {
             0 => name.to_string(),
@@ -130,31 +130,36 @@ fn people(s: &State, k: &Kit, all: &[Who]) -> Option<El> {
         look::person(k, &somebody(w), place, on)
             .help(format!("{help} · {}", w.at.path))
             .on_press(move |s: &mut State, tx: &mut Tx| match on {
-                true => s.code.follows = None,
+                true => s.code.follows = Follows::Nobody,
                 false => code::go(s, tx.clock(), who.clone()),
             })
     };
-    // The words for it: who is followed, or the first of them to go with.
-    let on = (s.code.follows.as_ref()).and_then(|id| all.iter().find(|w| w.id == *id));
-    let (name, to) = match on {
-        Some(w) => (
-            i.ta("code-following", &[("name", w.name.as_str().into())]),
-            None,
-        ),
-        None => (i.t("code-follow-any"), all.first().cloned()),
+    // The words for who is followed. Of nobody in particular, it is the last edit of all.
+    let name = match &s.code.follows {
+        Follows::Nobody => i.t("code-follow-any"),
+        Follows::Everybody => i.t("code-following-all"),
+        Follows::One(id) => {
+            let name = all.iter().find(|w| w.id == *id).map(|w| w.name.as_str());
+            i.ta(
+                "code-following",
+                &[("name", name.unwrap_or_default().into())],
+            )
+        }
     };
+    let on = s.code.follows != Follows::Nobody;
     let turn = moe_kit::button::small(k, "code-follow", name, |b| {
-        let b = match on {
-            Some(_) => b,
-            None => b.variant(ButtonVariant::GhostMuted),
+        let b = if on {
+            b
+        } else {
+            b.variant(ButtonVariant::GhostMuted)
         };
-        b.on_press(move |s: &mut State, tx: &mut Tx| match &to {
-            Some(who) => code::go(s, tx.clock(), who.clone()),
-            None => s.code.follows = None,
+        b.on_press(move |s: &mut State, tx: &mut Tx| match on {
+            true => s.code.follows = Follows::Nobody,
+            false => code::go_with_all(s, tx.clock()),
         })
     });
-    let turn = turn.a11y_selected(on.is_some());
-    let there = !all.is_empty();
+    let turn = turn.a11y_selected(on);
+    let there = on || !all.is_empty();
     there.then(|| {
         let all = std::iter::once(turn).chain(all.iter().map(one)).collect();
         look::people(i.t("code-people"), all)
@@ -428,15 +433,21 @@ fn middle(s: &State, k: &Kit, of: &str) -> El {
     });
     let body = path.map_or_else(
         || {
-            let why = text(i.t("shelf-source-about")).font(k.ty.small);
+            let waits = s.code.follows == Follows::Everybody;
+            let (name, why) = match waits {
+                true => ("code-following-all", "code-following-waits"),
+                false => ("files-pick", "shelf-source-about"),
+            };
+            let why = text(i.t(why)).font(k.ty.small);
             let why = why.color(k.c.text_faint).wrap().align(rune::Align::Center);
-            let pick = empty(
-                k,
-                "files-pick",
-                &icons::FILE_TEXT,
-                i.t("files-pick"),
-                Some(why),
-            );
+            let follow = (!waits).then(|| {
+                let look = Button::new(i.t("code-follow-all"))
+                    .on_press(|s: &mut State, tx: &mut Tx| code::go_with_all(s, tx.clock()));
+                button(k, "code-follow-all", look)
+            });
+            let under = col().items_center().gap(SP_4).child(why).children(follow);
+            let icon = &icons::FILE_TEXT;
+            let pick = empty(k, "files-pick", icon, i.t(name), Some(under));
             col().grow(1.0).justify_center().child(pick)
         },
         |path| shown(s, k, of, path),
@@ -500,7 +511,7 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
         )
         // Who scrolls looks at something else.
         .on_wheel(|s: &mut State, _, _| {
-            s.code.follows = None;
+            s.code.follows = Follows::Nobody;
             false
         })
     });

@@ -207,6 +207,11 @@ pub(super) fn pictures(t: Talk<'_>, key: String, all: &[(Picture, String)]) -> O
     }
 }
 
+/// The same, of what a person sent.
+pub(super) fn sent_pictures(t: Talk<'_>, key: String, all: &[(Picture, String)]) -> Option<El> {
+    pictures(t, key, all).map(|p| look::matte(t.k, p))
+}
+
 pub(super) fn named(t: Talk<'_>, images: &[Img]) -> Vec<(Picture, String)> {
     let name = |n: usize| t.i().ta("rune-picture", &[("n", (n + 1).into())]);
     let all = images.iter().enumerate();
@@ -295,7 +300,7 @@ pub(super) fn with_sent(t: Talk<'_>, at: usize, m: &Sent<'_>) -> Vec<El> {
         let of = d.clone();
         Some(card.on_press(move |s: &mut State| crate::design::open_here(s, &of)))
     });
-    let pictures = pictures(t, format!("pictures-{at}"), &named(t, &images));
+    let pictures = sent_pictures(t, format!("pictures-{at}"), &named(t, &images));
     pictures
         .into_iter()
         .chain(designs)
@@ -334,6 +339,7 @@ pub(super) fn sent(t: Talk<'_>, at: usize, m: Sent<'_>) -> El {
     let last = parts
         .pop()
         .map(|l| look::yours(l, beside.then(|| look::on_hover(actions))));
+    let parts = parts.into_iter().map(|p| look::yours(p, None));
     col()
         .w_full()
         .items_end()

@@ -58,6 +58,7 @@ Envelope {
                         },
                     ),
                     doing: None,
+                    edited: None,
                 },
             ),
         },

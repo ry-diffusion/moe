@@ -19,6 +19,8 @@ pub struct Steps {
     /// The file of each step, and the lines it asks to read: its end says neither.
     files: Vec<(String, PathBuf, (u32, u32))>,
     at: Option<CodeAt>,
+    /// The last file it wrote, of any turn, and when.
+    edited: Option<(CodeAt, i64)>,
 }
 
 /// The file a step ended in, its lines, and whether it wrote them.
@@ -34,6 +36,10 @@ impl Session {
         self.steps.at.as_ref().filter(|_| self.working() && self.steps.turn == self.turn())
     }
 
+    pub(crate) const fn edited(&self) -> Option<&(CodeAt, i64)> {
+        self.steps.edited.as_ref()
+    }
+
     /// Takes the update `u`, which the transcript has already, and says the file it is the end of.
     pub(crate) fn step_ended(&mut self, u: &Value) -> Option<Ended> {
         if !matches!(u["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) {
@@ -41,7 +47,7 @@ impl Session {
         }
         let turn = self.turn();
         if self.steps.turn != turn {
-            self.steps = Steps { turn, ..Steps::default() };
+            self.steps = Steps { turn, edited: self.steps.edited.take(), ..Steps::default() };
         }
         let id = u["toolCallId"].as_str()?;
         let input = &u["rawInput"];
@@ -100,7 +106,11 @@ impl Host {
         let Some((copy, path)) = inside(&path, &project, copies).or_else(|| inside(&path, &real(&project), &real(copies))) else { return };
         let Some(s) = self.session_mut(sid) else { return };
         let writes = s.steps.at.as_ref().map_or(0, |at| at.writes) + u32::from(wrote);
-        s.steps.at = Some(CodeAt { copy, path, from, to, wrote, writes });
+        let at = CodeAt { copy, path, from, to, wrote, writes };
+        if wrote {
+            s.steps.edited = Some((at.clone(), moe_db::now()));
+        }
+        s.steps.at = Some(at);
     }
 }
 
@@ -174,6 +184,8 @@ mod tests {
         step(&mut h, 1, "t4", "edit", &input, &json!([{"type": "diff", "path": "/work/demo/b.rs", "oldText": null, "newText": "x\ny\n"}]), "completed");
         assert_eq!(h.sessions[0].code_at().cloned(), wrote(1, 2, 3), "a new file");
         assert_eq!(read(&mut h, 1, &input), Some(CodeAt { writes: 3, ..at("b.rs", 0, 0) }));
+        let edited = h.sessions[0].edited().map(|e| (e.0.clone(), e.1 > 0));
+        assert_eq!(edited, wrote(1, 2, 3).map(|at| (at, true)), "reading after it does not hide what it wrote");
         up(&mut h, 1, &json!({"sessionUpdate": "tool_call_update", "toolCallId": "x", "status": "completed", "kind": "edit", "locations": [{"path": "/work/demo/c.rs"}]}));
         assert_eq!(h.sessions[0].code_at().unwrap().path, "b.rs", "a step nobody announced");
         up(&mut h, 1, &json!({"sessionUpdate": "tool_call", "toolCallId": "x", "status": "completed", "kind": "edit", "locations": [{"path": "/work/demo/c.rs"}]}));
@@ -217,6 +229,8 @@ mod tests {
         h.end_turn_state(1, true, false, false);
         assert!(h.place_moved(&h.sessions[0], Some(&there)));
         assert_eq!((place(&h).code, place(&h).doing), (None, None));
+        // What it wrote stays, for who comes to see it later.
+        assert_eq!(place(&h).edited, None, "it only read");
         // A script that outlived its turn, and the next turn.
         assert_eq!(read(&mut h, 1, &input), None, "nobody is at work");
         (h.sessions[0].running, h.sessions[0].turn_started) = (true, Some(Instant::now()));

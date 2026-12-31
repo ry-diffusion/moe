@@ -75,7 +75,7 @@ pub fn helpers() -> Vec<Item> {
     };
     let ask = Item::User {
         text: "Tira o preço das telas. Usa quem precisar.".into(),
-        images: vec![],
+        images: vec![white_picture()],
         files: vec![],
         at: 0,
         system: None,
@@ -149,6 +149,12 @@ fn design(layer: Option<&str>, facts: &str) -> Img {
 
 pub(super) fn picture() -> Img {
     Img::new("image/svg+xml", DRAWING.as_bytes().to_vec())
+}
+
+/// A piece of a screen with a white ground, wider than the conversation.
+fn white_picture() -> Img {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1580" height="600"><rect width="1580" height="600" fill="#ffffff"/><rect x="240" y="120" width="1120" height="180" rx="16" fill="#f2f2f2"/><rect x="280" y="180" width="420" height="24" fill="#333333"/><rect x="240" y="360" width="1120" height="160" rx="16" fill="#f2f2f2"/></svg>"##;
+    drawing(svg)
 }
 
 /// Taller than its place, and smaller than the words that say it is coming.

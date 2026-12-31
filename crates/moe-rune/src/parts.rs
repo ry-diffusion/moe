@@ -28,6 +28,7 @@ const OTHERS: &[Part] = &[
     Part::new("code-tab-close"),
     Part::new("code-card"),
     Part::new("code-follow"),
+    Part::new("code-follow-all"),
     Part::new("map-make"),
     Part::new("map-stop"),
     Part::new("map-remove"),

@@ -27,7 +27,7 @@ pub(super) fn waiting(t: Talk<'_>) -> Vec<El> {
             (Picture::Content(i.sha256.clone()), name)
         };
         let images: Vec<_> = images.iter().enumerate().map(named).collect();
-        let shown = words::pictures(t, format!("leaving-pictures-{id}"), &images);
+        let shown = words::sent_pictures(t, format!("leaving-pictures-{id}"), &images);
         let bubble = bubble(t, shown, [with(t, "queue-files", files)], said);
         let label = t.i().t("queue-leaving");
         look::queued(t.k, format!("leaving-{id}"), bubble, vec![], label)
@@ -62,7 +62,7 @@ fn bubble<const N: usize>(
 fn message(t: Talk<'_>, m: &QueuedMessage) -> El {
     let (k, i) = (t.k, t.i());
     let id = m.id;
-    let shown = words::pictures(
+    let shown = words::sent_pictures(
         t,
         format!("queued-pictures-{id}"),
         &words::named(t, &m.pictures),

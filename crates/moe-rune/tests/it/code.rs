@@ -1,5 +1,6 @@
 //! The page of the code (card MOE-1505): the files as a tree, a tab for each open one, whose copy of the project it is, and a conversation beside it.
 
+use moe_rune::code::Follows;
 use moe_rune::files::Shelf;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::{app::State, app::app};
@@ -140,6 +141,49 @@ fn the_page_goes_with_an_agent_until_the_person_looks_at_something_else() {
     assert!(!there(&rt, "code-there-s6") && there(&rt, "code-who-s6"));
 }
 
+/// It wrote these lines, at this time.
+fn edits(host: &TestHost, session: usize, path: &str, line: u32, when: i64) {
+    let mut one = moe_rune::fixture::session(session);
+    let at = moe_proto::CodeAt {
+        copy: None,
+        path: path.into(),
+        from: line,
+        to: line,
+        wrote: true,
+        writes: 1,
+    };
+    one.place.as_mut().unwrap().edited = Some((at, when));
+    host.change(one);
+}
+
+#[test]
+fn the_page_goes_to_the_last_edit_of_any_agent_and_stays_a_moment_at_each() {
+    let (host, mut rt) = page();
+    click(&mut rt, "code-follow-all");
+    assert_eq!(
+        (rt.state.code.copy.as_deref(), open(&rt)),
+        (Some("card-12"), Some("src/loja.rs"))
+    );
+    run(&mut rt, 2.0);
+    edits(&host, 1, "src/loja/pedido.rs", 80, 100);
+    run(&mut rt, 0.6);
+    assert_eq!(
+        (&rt.state.code.copy, open(&rt)),
+        (&None, Some("src/loja/pedido.rs"))
+    );
+    assert!(says(&rt, "Linha 80, coluna 1") && says(&rt, "Seguindo todos os agentes"));
+    // Another one writes right after it: this one is read first.
+    edits(&host, 2, "Cargo.toml", 1, 101);
+    run(&mut rt, 0.6);
+    assert_eq!(open(&rt), Some("src/loja/pedido.rs"));
+    run(&mut rt, 2.0);
+    assert_eq!(open(&rt), Some("Cargo.toml"));
+    click(&mut rt, "code-follow");
+    edits(&host, 1, "src/loja/pedido.rs", 10, 102);
+    run(&mut rt, 3.0);
+    assert_eq!(open(&rt), Some("Cargo.toml"));
+}
+
 #[test]
 fn the_agents_a_step_started_say_what_they_do_and_are_followed_from_there() {
     let host = TestHost::new(Scenario::Helpers);
@@ -155,7 +199,7 @@ fn the_agents_a_step_started_say_what_they_do_and_are_followed_from_there() {
     assert_eq!(open(&rt), Some("src/loja/pedido.rs"));
     assert!(says(&rt, "Seguindo Davi") && says(&rt, "Linha 47, coluna 1"));
     click(&mut rt, "code-follow");
-    assert!(rt.state.code.follows.is_none() && says(&rt, "Seguir"));
+    assert!(rt.state.code.follows == Follows::Nobody && says(&rt, "Seguir"));
     click(&mut rt, "files-close");
     click(&mut rt, "helper-h1");
     assert_eq!(rt.state.model.open.as_deref(), Some("h1"));
@@ -165,7 +209,7 @@ fn the_agents_a_step_started_say_what_they_do_and_are_followed_from_there() {
 fn what_an_agent_writes_is_read_again_and_the_caret_stays() {
     let (host, mut rt) = page();
     click(&mut rt, "code-who-s6");
-    rt.update(|s, _| s.code.follows = None);
+    rt.update(|s, _| s.code.follows = Follows::Nobody);
     run(&mut rt, 1.5);
     let caret = rt.state.code.text.focus;
     host.code_ends("// o fim\n");

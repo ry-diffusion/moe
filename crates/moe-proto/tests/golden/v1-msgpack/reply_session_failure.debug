@@ -49,6 +49,7 @@ Envelope {
                     views: 0,
                     code: None,
                     doing: None,
+                    edited: None,
                 },
             ),
         },

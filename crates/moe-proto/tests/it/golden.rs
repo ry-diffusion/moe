@@ -900,7 +900,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
         "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
         "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_set_preference_push_off", "command_start_chat_group", "command_plan_project_default", "command_edit_connections_remove", "command_set_preference_heavy_slots", "command_set_preference_gate_slots", "command_set_preference_build_cores", "command_edit_machines_edit", "command_edit_machines_remove", "reply_devices_full", "command_edit_bots_delete", "command_edit_accounts_sign_in",
-        "reply_session_last_activity", "reply_session_asleep_until", "reply_session_model", "reply_session_failed", "reply_session_failure", "reply_session_turn_started", "reply_session_code", "reply_session_doing", "reply_projects_person", "reply_projects_icons", "reply_projects_account", "reply_transcript_page_artifacts", "reply_transcript_page_image_sizes", "reply_transcript_page_checkpoints"].map(s).into();
+        "reply_session_last_activity", "reply_session_asleep_until", "reply_session_model", "reply_session_failed", "reply_session_failure", "reply_session_turn_started", "reply_session_code", "reply_session_doing", "reply_session_edited", "reply_projects_person", "reply_projects_icons", "reply_projects_account", "reply_transcript_page_artifacts", "reply_transcript_page_image_sizes", "reply_transcript_page_checkpoints"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
@@ -1060,7 +1060,8 @@ fn every_field_of_the_new_look_has_a_fixture_and_is_left_out_when_empty() {
     let placed = |place: SessionPlace| ev(Event::SessionUpserted { session: SessionInfo { place: Some(place), ..session() } });
     let written = serde_json::to_value(&plain).unwrap();
     let code = moe_proto::CodeAt { copy: Some(s("card-7")), path: s("src/main.rs"), from: 40, to: 60, wrote: true, writes: 3 };
-    let with: [(&str, &str, SessionPlace); 8] = [
+    let edited = code.clone();
+    let with: [(&str, &str, SessionPlace); 9] = [
         ("reply_session_last_activity", "last_activity", SessionPlace { last_activity: Some(1_780_000_000), ..plain.clone() }),
         ("reply_session_asleep_until", "asleep_until", SessionPlace { asleep_until: Some(1_780_003_600), ..plain.clone() }),
         ("reply_session_model", "model", SessionPlace { model: Some(s("claude-sonnet-5")), ..plain.clone() }),
@@ -1069,6 +1070,7 @@ fn every_field_of_the_new_look_has_a_fixture_and_is_left_out_when_empty() {
         ("reply_session_turn_started", "turn_started", SessionPlace { turn_started: Some(1_780_000_100), ..plain.clone() }),
         ("reply_session_code", "code", SessionPlace { code: Some(code), ..plain.clone() }),
         ("reply_session_doing", "doing", SessionPlace { doing: Some(s("Runs the tests")), ..plain.clone() }),
+        ("reply_session_edited", "edited", SessionPlace { edited: Some((edited, 1_780_000_200)), ..plain.clone() }),
     ];
     for (name, field, place) in with {
         assert!(written.get(field).is_none(), "{field} is not written when empty");

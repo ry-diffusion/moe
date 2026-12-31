@@ -1,0 +1,48 @@
+{
+  "data": {
+    "session": {
+      "agent": "claude",
+      "cwd": "/work/demo",
+      "last_message": "Working on it.",
+      "parent": "d4e5f6",
+      "place": {
+        "archived": false,
+        "card": null,
+        "edited": [
+          {
+            "copy": "card-7",
+            "from": 40,
+            "path": "src/main.rs",
+            "to": 60,
+            "writes": 3,
+            "wrote": true
+          },
+          1780000200
+        ],
+        "in_chats": false,
+        "project": null,
+        "role": "worker",
+        "waiting": false
+      },
+      "plan": [
+        {
+          "content": "Read the tests",
+          "status": "done"
+        },
+        {
+          "content": "Fix it",
+          "status": "running"
+        }
+      ],
+      "session_id": "a1b2c3",
+      "status": "running",
+      "title": "Fix the parser",
+      "tokens": 12345,
+      "turns": 3
+    }
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "session_upserted",
+  "v": 1
+}

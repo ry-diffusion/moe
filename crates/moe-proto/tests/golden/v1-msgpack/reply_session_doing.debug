@@ -49,6 +49,7 @@ Envelope {
                     doing: Some(
                         "Runs the tests",
                     ),
+                    edited: None,
                 },
             ),
         },

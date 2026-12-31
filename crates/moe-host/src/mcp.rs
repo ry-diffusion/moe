@@ -224,6 +224,7 @@ impl Host {
             turn_started: s.turn_started.map(|t| moe_db::now() - t.elapsed().as_secs() as i64),
             code: s.code_at().cloned(),
             doing: doing(s).map(str::to_string),
+            edited: s.edited().cloned(),
         }
     }
 
@@ -252,6 +253,7 @@ impl Host {
                 || p.hub != self.hub_mark(s)
                 || p.code.as_ref() != s.code_at()
                 || p.doing.as_deref() != doing(s)
+                || p.edited.as_ref() != s.edited()
         })
     }
 
