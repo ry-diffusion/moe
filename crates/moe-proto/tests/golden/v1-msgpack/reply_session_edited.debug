@@ -63,6 +63,7 @@ Envelope {
                         ),
                     ),
                     agent_from: None,
+                    contract: None,
                 },
             ),
         },

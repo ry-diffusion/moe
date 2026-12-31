@@ -156,6 +156,9 @@ pub struct SessionPlace {
     /// `SetSessionModel` with the `script` it has starts it again (card MOE-1536).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_from: Option<String>,
+    /// What it may change and what it never does. `None`: as much as the person's own (card MOE-1522).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<moe_core::contract::Contract>,
 }
 
 /// The last place in the code of its project an agent read or wrote in this turn.

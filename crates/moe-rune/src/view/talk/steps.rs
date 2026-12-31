@@ -102,6 +102,10 @@ fn helpers(t: Talk<'_>, tools: &[(usize, &Tool)]) -> Vec<El> {
         });
         let said = [parts(&info.title).0.to_string(), task.to_string(), now];
         let line = look::helper(k, &format!("helper-{id}"), is, said);
+        let line = match super::super::contract::in_short(t.s, info) {
+            Some(said) => line.help(said),
+            None => line,
+        };
         let line = line.on_press(move |s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::Open(id.clone()));
         });

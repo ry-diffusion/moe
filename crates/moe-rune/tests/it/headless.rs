@@ -641,6 +641,11 @@ fn every_state_is_drawn(of: &str) {
         ("list", "3", "session-s0"),
         ("project", "3", "rail-list"),
         (
+            "helper-contract",
+            "3",
+            "contract-line + Contrato: pode mudar src/loja, docs/specs/carrinho.md + Garantido + Só avisado + Bash(git push*)",
+        ),
+        (
             "helpers",
             "3",
             "helper-h0 + helper-follow-h1 + Procura quem usa o preço + terminou",

@@ -51,6 +51,7 @@ Envelope {
                     agent_from: Some(
                         "2026.12.305.0",
                     ),
+                    contract: None,
                 },
             ),
         },

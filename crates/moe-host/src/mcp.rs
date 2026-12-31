@@ -86,6 +86,9 @@ fn last_error(s: &Session) -> Option<String> {
     })
 }
 
+/// The contract of a helper with nothing said.
+static NOTHING: moe_core::contract::Contract = moe_core::contract::Contract { files: vec![], never: vec![] };
+
 /// What the last step of the turn that says what it is for says.
 fn doing(s: &Session) -> Option<&str> {
     let turn = s.t.items.iter().rev().take_while(|i| !matches!(i, moe_core::Item::User { system: None, .. } | moe_core::Item::TurnEnd { .. }));
@@ -234,6 +237,7 @@ impl Host {
             code: s.code_at().cloned(),
             doing: doing(s).map(str::to_string),
             edited: s.edited().cloned(),
+            contract: s.held(),
             agent_from: s.agent_from.clone().filter(|_| crate::script_only::has(s.agent)),
         }
     }
@@ -264,6 +268,7 @@ impl Host {
                 || p.code.as_ref() != s.code_at()
                 || p.doing.as_deref() != doing(s)
                 || p.edited.as_ref() != s.edited()
+                || p.contract.as_ref() != s.contract.as_ref().or_else(|| (s.role == moe_core::HELPER).then_some(&NOTHING))
                 || p.agent_from.as_ref() != s.agent_from.as_ref().filter(|_| crate::script_only::has(s.agent))
         })
     }

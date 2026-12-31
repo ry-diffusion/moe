@@ -140,7 +140,8 @@ pub(super) fn composer(
     let replying = draft.quote.as_ref().filter(|_| wide);
     let replying = replying.map(|quote| group::replying(s, k, quote));
     let told = super::plugins::notices(s, k).into_iter();
-    let lines: Vec<El> = told.chain(sleeps).chain(replying).collect();
+    let contract = super::contract::lines(s, k, id);
+    let lines: Vec<El> = told.chain(contract).chain(sleeps).chain(replying).collect();
     let strip = (!lines.is_empty()).then(|| look::strip(k, lines));
     let over = asked.into_iter().chain(offered(s, k)).chain(strip);
     let typing = super::group::typing(s, ground);

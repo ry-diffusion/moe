@@ -387,6 +387,13 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
                     turn_started: works.then(|| ago(2)),
                     doing: works.then(|| "Procura quem usa o preço".into()),
                     code: works.then(|| code_at(None, "src/loja/pedido.rs", (47, 52), false)),
+                    contract: Some(moe_core::contract::Contract {
+                        files: match n {
+                            0 => vec!["src/loja".into(), "docs/specs/carrinho.md".into()],
+                            _ => Vec::new(),
+                        },
+                        never: vec!["Bash(git push*)".into()],
+                    }),
                     ..SessionPlace::default()
                 }),
                 ..session(0)
@@ -2198,6 +2205,7 @@ pub fn session(i: usize) -> SessionInfo {
                 _ => None,
             },
             doing: None,
+            contract: None,
             // It runs since before the Moe of this window.
             agent_from: (i == 1).then(|| "2026.12.305.0".into()),
             edited: (i == 6).then(|| (code_at(Some("card-12"), "src/loja.rs", (2, 3), true), 60)),

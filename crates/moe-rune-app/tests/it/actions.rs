@@ -428,6 +428,26 @@ fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
     });
     p.until("what it offers", |w| w.model.about.is_some());
     p.does("conversation-script");
+    let old = |to: Option<&'static str>| {
+        let key = one.to_string();
+        let on = move |h: &mut Host| {
+            let s = h.sessions.iter_mut().find(|s| s.key == key).unwrap();
+            s.agent_from = to.map(Into::into);
+            s.t.resume = to.map(Into::into);
+            // The line that says it was made new is not of what is tried next.
+            s.t.items.clear();
+        };
+        moe.actor.handle().test_call("old", on).unwrap();
+    };
+    let is_old = |w: &Bare| {
+        let place = w.model.session(one).and_then(|s| s.place.as_ref());
+        place.is_some_and(|p| p.agent_from.is_some())
+    };
+    old(Some("2026.12.305.0"));
+    p.until("the agent of an older Moe", is_old);
+    p.does("conversation-renew");
+    p.until("the agent of this Moe", |w| !is_old(w));
+    old(None);
     p.starts("conversation-github");
     p.until("the board on GitHub", |w| {
         w.model.github.load.shown().is_some()

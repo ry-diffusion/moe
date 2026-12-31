@@ -30,6 +30,7 @@ mod card;
 mod chin;
 mod code;
 pub(crate) mod composer;
+mod contract;
 mod conversation;
 mod create;
 mod files;

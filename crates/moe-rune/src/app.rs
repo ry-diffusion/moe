@@ -336,6 +336,8 @@ pub struct State {
     pub pages: std::collections::BTreeMap<String, crate::kept::Page>,
     pub files: crate::files::Files,
     pub code: crate::code::Code,
+    /// The contract of the agent on the screen is open.
+    pub contract_open: bool,
     /// What the last run left on the screen.
     pub back_to: Option<Place>,
     /// Where the open conversation is being read, this run and the last.
@@ -510,6 +512,7 @@ impl State {
             pages: Default::default(),
             files: Default::default(),
             code: Default::default(),
+            contract_open: false,
             back_to: None,
             reading: Reading::default(),
             slowest: None,
@@ -1052,6 +1055,12 @@ pub fn app(state: State) -> App<State> {
             }),
             ("helpers", |s| {
                 fixture::talk(s, Scenario::Helpers, |_, _| ());
+            }),
+            ("helper-contract", |s| {
+                fixture::talk(s, Scenario::Helpers, |s, now| {
+                    s.send(now, Event::Open("h0".into()));
+                    s.contract_open = true;
+                });
             }),
             ("steps-open", |s| {
                 fixture::talk(s, Scenario::Steps, fixture::open_all);
