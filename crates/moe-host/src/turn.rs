@@ -284,7 +284,7 @@ impl Host {
     pub fn take_agent_event_ending_turns(&mut self, sid: u64, ev: moe_acp::Event, lang: moe_i18n::Lang) -> crate::connect::Applied {
         match self.take_agent_event(sid, ev, lang) {
             crate::connect::Applied::OrphanTurnEnd(r) => {
-                self.turn_done(sid, Ok(r));
+                self.turn_ended(sid, Ok(r));
                 crate::connect::Applied::Quiet
             }
             other => other,

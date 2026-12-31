@@ -463,6 +463,22 @@ mod tests {
         assert!(end(&mut h, &"a".repeat(ANSWER + 1)).ends_with("Its answer: await agent({name: \"Um\"})"));
     }
 
+    /// Moe started again while it was at work: the end of its turn comes for a prompt this Moe did not send.
+    #[test]
+    fn one_that_ends_after_a_restart_tells_who_started_it() {
+        let (mut h, boss) = host();
+        h.helper(boss, &json!({"name": "Um", "prompt": "x"})).unwrap();
+        let um = of(&h, "Um");
+        h.helpers.0.clear();
+        h.session_mut(boss).unwrap().running = true;
+        let s = h.session_mut(um).unwrap();
+        (s.running, s.connecting) = (true, false);
+        s.t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "São 3."}}}));
+        h.take_agent_event_ending_turns(um, moe_acp::Event::Orphan(json!({"result": {"stopReason": "end_turn"}})), moe_i18n::Lang::En);
+        let told: String = h.session(boss).unwrap().queued.iter().map(|q| q.text.clone()).collect();
+        assert!(told.contains("(Um), the agent you started, ended. Its answer:\nSão 3."), "{told}");
+    }
+
     #[test]
     fn it_starts_nobody_and_there_is_an_end_to_how_many() {
         let (mut h, boss) = host();

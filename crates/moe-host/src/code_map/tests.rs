@@ -62,7 +62,7 @@ fn write_program(says: &str) {
 fn settled(dir: &Path) -> CodeMap {
     for _ in 0..400 {
         let now = read(dir, "", None);
-        if !matches!(now.state, MapState::Getting { .. } | MapState::Reading) {
+        if !matches!(now.state, MapState::Getting { .. } | MapState::Reading | MapState::Ready { old: true }) {
             return now;
         }
         std::thread::sleep(Duration::from_millis(25));
@@ -175,6 +175,29 @@ fn a_map_is_made_read_again_and_thrown_away() {
     assert_eq!(touched(&dir, far, Some(head.trim())).unwrap()["src/shop.rs"][0].name, "Cart::pay");
     assert!(touched(&dir, far, Some("0000000000000000000000000000000000000000")).is_none(), "a revision of another repository");
 
+    // What changed takes long to read (72 s with the computer busy, on 2026-12-31): the map from before is given, and says so.
+    let go = tmp.join("go");
+    write_program(&format!("echo \"$*\" >> {}; while [ ! -e {} ]; do sleep 0.02; done", calls.display(), go.display()));
+    let (runs, was) = (ran().lines().count(), read(&dir, "", None).rev);
+    fs::write(dir.join("src/new.rs"), "// new\n").unwrap();
+    std::thread::sleep(LOOKED);
+    let started = Instant::now();
+    for _ in 0..3 {
+        let late = ask(json!({"query": "price", "uses": true}));
+        assert_eq!((late["symbols"][0]["users"].as_u64(), late["note"].as_str().is_some_and(|n| n.contains("brought up to date"))), (Some(3), true), "{late}");
+    }
+    assert!(started.elapsed() < PATIENCE * 5, "it is waited for once, not by each: {:?}", started.elapsed());
+    assert_eq!((ran().lines().count(), read(&dir, "", None).state), (runs + 1, MapState::Ready { old: true }), "one at a time");
+    fs::write(&go, "").unwrap();
+    let now = settled(&dir);
+    assert_eq!((now.state, now.rev), (MapState::Ready { old: false }, was + 1));
+    assert!(ask(json!({"query": "price"}))["note"].is_null());
+
+    // Thrown away while it is read again: that stops, and what it wrote does not come back.
+    fs::remove_file(&go).unwrap();
+    fs::write(dir.join("src/new.rs"), "// newer\n").unwrap();
+    std::thread::sleep(LOOKED);
+    assert_eq!(read(&dir, "", None).state, MapState::Ready { old: true });
     remove(&dir, &[dir.clone(), other]).unwrap();
     assert!(!index(&dir).exists() && !root().exists() && dir.join("src/main.rs").is_file());
     assert_eq!(read(&dir, "", None).state, MapState::Off);

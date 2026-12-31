@@ -39,6 +39,8 @@ const FIRST_LIMIT: Duration = Duration::from_secs(20 * 60);
 const AGAIN_LIMIT: Duration = Duration::from_secs(120);
 /// The files are not looked at again for this long, nor for `UNSEEN` where git does not say what changed.
 const LOOKED: Duration = Duration::from_secs(2);
+/// How long who asks waits for what changed. With the computer busy it was 72 seconds (2026-12-31), and a search takes one.
+const PATIENCE: Duration = Duration::from_secs(2);
 const UNSEEN: Duration = Duration::from_secs(15);
 /// Who uses one symbol that was changed, in an impact radius.
 const USERS_MAX: usize = 20;
@@ -100,7 +102,6 @@ struct Kept {
     rev: u64,
 }
 
-/// Held while a project is read again, so that Codegraph never runs twice in one and what it writes is not taken away meanwhile.
 fn kept() -> MutexGuard<'static, Option<Kept>> {
     static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
     KEPT.lock().unwrap_or_else(PoisonError::into_inner)
@@ -165,13 +166,24 @@ pub fn remove(dir: &Path, projects: &[PathBuf]) -> io::Result<()> {
         }
         std::thread::sleep(POLL / 2);
     }
-    let mut kept = kept();
-    *kept = kept.take().filter(|k| k.dir != dir);
+    // In the hand until the folder is gone, so that nothing reads it again meanwhile.
+    let going = loop {
+        let going = going();
+        let Some((_, cancel)) = going.get(dir) else { break going };
+        cancel.store(true, Ordering::Relaxed);
+        drop(going);
+        std::thread::sleep(POLL / 4);
+    };
+    {
+        let mut kept = kept();
+        *kept = kept.take().filter(|k| k.dir != dir);
+    }
     let folder = dir.join(FOLDER);
     gone(fs::remove_dir_all(&folder))?;
     fs::create_dir_all(&folder)?;
     fs::write(folder.join(".gitignore"), "*\n")?;
     fs::write(folder.join(OFF), "")?;
+    drop(going);
     if jobs().values().any(|j| matches!(j, Job::Going { .. })) || projects.iter().any(|p| index(p).exists()) {
         return Ok(());
     }
@@ -289,40 +301,100 @@ fn seen(dir: &Path) -> Option<String> {
     Some(said)
 }
 
-/// The map of `dir` as its files are now, and whether it may be behind them. `None`: there is no map.
-fn fresh(dir: &Path) -> Option<(Arc<Graph>, bool, u64)> {
-    let mut kept = kept();
+/// The map of `dir`, and whether it may be behind its files. `None`: there is no map. What changed is read in a thread of its own, and who
+/// asks waits `patience` for it, from its start: the map from before is better than a minute with nothing.
+fn fresh(dir: &Path, patience: Duration) -> Option<(Arc<Graph>, bool, u64)> {
     if !index(dir).is_file() || !program().is_file() {
         return None;
     }
-    let had = kept.as_ref().filter(|k| k.dir == dir);
-    if let Some(k) = had.filter(|k| k.at.elapsed() < if k.seen.is_some() { LOOKED } else { UNSEEN }) {
-        return Some((k.graph.clone(), k.old, k.rev));
-    }
-    let seen = seen(dir);
-    if let Some(k) = kept.as_mut().filter(|k| k.dir == dir && seen.is_some() && k.seen == seen) {
-        k.at = Instant::now();
-        return Some((k.graph.clone(), k.old, k.rev));
-    }
-    if !graph::whole(&index(dir)) {
-        return None;
-    }
-    let started = Instant::now();
-    let mut old = !run(dir, &["sync", "-q"], AGAIN_LIMIT, &AtomicBool::new(false));
-    let read = Graph::read(&index(dir)).inspect_err(|e| tracing::warn!(dir = %dir.display(), error = %e, "the map of symbols was not read"));
-    // What was read before is still better than nothing.
-    let graph = match read {
-        Ok(graph) => Arc::new(graph),
-        Err(_) => {
-            old = true;
-            kept.as_ref().filter(|k| k.dir == dir)?.graph.clone()
+    if !going().contains_key(dir) {
+        if let Some(k) = kept().as_ref().filter(|k| k.dir == dir && k.at.elapsed() < if k.seen.is_some() { LOOKED } else { UNSEEN }) {
+            return Some((k.graph.clone(), k.old, k.rev));
         }
+        let seen = seen(dir);
+        if let Some(k) = kept().as_mut().filter(|k| k.dir == dir && seen.is_some() && k.seen == seen) {
+            k.at = Instant::now();
+            return Some((k.graph.clone(), k.old, k.rev));
+        }
+        if !graph::whole(&index(dir)) {
+            return None;
+        }
+        again(dir, seen);
+    }
+    loop {
+        // In this order: what was read is kept before it is over.
+        let since = going().get(dir).map(|g| g.0);
+        let there = kept().as_ref().filter(|k| k.dir == dir).map(|k| (k.graph.clone(), k.old || since.is_some(), k.rev));
+        match (since, there) {
+            (None, Some(there)) => return Some(there),
+            // Another project took its place in memory meanwhile.
+            (None, None) => return Graph::read(&index(dir)).ok().map(|g| (Arc::new(g), true, 0)),
+            (Some(since), Some(there)) if since.elapsed() >= patience => return Some(there),
+            _ => std::thread::sleep(POLL / 4),
+        }
+    }
+}
+
+/// The projects that are read again now: since when, and how to stop it.
+type Going = HashMap<PathBuf, (Instant, Arc<AtomicBool>)>;
+
+/// Never taken with [`kept`] in the hand.
+fn going() -> MutexGuard<'static, Going> {
+    static GOING: LazyLock<Mutex<Going>> = LazyLock::new(Mutex::default);
+    GOING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A project that is read again is so until this goes, however it ends.
+struct Reads(PathBuf);
+
+impl Drop for Reads {
+    fn drop(&mut self) {
+        going().remove(&self.0);
+    }
+}
+
+/// Reads what changed of `dir`. Codegraph never runs twice in one project.
+fn again(dir: &Path, seen: Option<String>) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut going = going();
+        if going.contains_key(dir) {
+            return;
+        }
+        going.insert(dir.to_path_buf(), (Instant::now(), cancel.clone()));
+    }
+    let reads = Reads(dir.to_path_buf());
+    let read = move || {
+        let (dir, started) = (&reads.0, Instant::now());
+        // After a start of Moe there is none in memory: what is written is there for who does not wait.
+        if !kept().as_ref().is_some_and(|k| k.dir == *dir) {
+            keep(dir, None, true);
+        }
+        let old = !run(dir, &["sync", "-q"], AGAIN_LIMIT, &cancel);
+        keep(dir, seen, old);
+        tracing::debug!(dir = %dir.display(), old, ms = started.elapsed().as_millis() as u64, "the map of symbols was read again");
     };
-    tracing::debug!(dir = %dir.display(), old, ms = started.elapsed().as_millis() as u64, "the map of symbols was read again");
+    if let Err(e) = std::thread::Builder::new().name("moe-code-map".into()).spawn(read) {
+        tracing::warn!(error = %e, "the map of symbols was not read again");
+    }
+}
+
+fn keep(dir: &Path, seen: Option<String>, old: bool) {
     static READ: AtomicU64 = AtomicU64::new(0);
-    let rev = READ.fetch_add(1, Ordering::Relaxed) + 1;
-    *kept = Some(Kept { dir: dir.to_path_buf(), graph: graph.clone(), seen, at: Instant::now(), old, rev });
-    Some((graph, old, rev))
+    let at = Instant::now();
+    match Graph::read(&index(dir)) {
+        Ok(graph) => {
+            let rev = READ.fetch_add(1, Ordering::Relaxed) + 1;
+            *kept() = Some(Kept { dir: dir.to_path_buf(), graph: Arc::new(graph), seen, at, old, rev });
+        }
+        Err(e) => {
+            tracing::warn!(dir = %dir.display(), error = %e, "the map of symbols was not read");
+            // What was read before is still better than nothing.
+            if let Some(k) = kept().as_mut().filter(|k| k.dir == dir) {
+                (k.seen, k.at, k.old) = (seen, at, true);
+            }
+        }
+    }
 }
 
 /// How the map of `dir` is, with the symbols that have these words.
@@ -338,14 +410,14 @@ pub fn read(dir: &Path, query: &str, kind: Option<SymbolKind>) -> CodeMap {
         Some(Job::Failed(why)) => return only(MapState::Failed { why: *why }),
         None => {}
     }
-    let Some((graph, old, rev)) = fresh(dir) else { return only(MapState::Off) };
+    let Some((graph, old, rev)) = fresh(dir, PATIENCE) else { return only(MapState::Off) };
     let (symbols, more, kinds) = graph.find(query, kind);
     CodeMap { state: MapState::Ready { old }, symbols, more, kinds, rev }
 }
 
 /// One symbol, with who uses it and what it uses.
 pub fn symbol(dir: &Path, id: &str) -> Option<SymbolUses> {
-    fresh(dir)?.0.uses_of(id, &Tests::of(dir))
+    fresh(dir, PATIENCE)?.0.uses_of(id, &Tests::of(dir))
 }
 
 /// What the tool `symbols` answers: where the symbols with these words are and, with `uses`, who uses the ones of that very name and what they
@@ -385,7 +457,7 @@ pub fn answer(dir: &Path, args: &Value, away: bool) -> Result<String, String> {
         }
         it
     };
-    let graph = (args["places"] == true).then(|| fresh(dir)).flatten().map(|f| f.0);
+    let graph = (args["places"] == true).then(|| fresh(dir, PATIENCE)).flatten().map(|f| f.0);
     let one = |s: &CodeSymbol| {
         let mut it = json!({"name": s.name, "kind": s.kind, "at": format!("{}:{}", s.path, s.line), "users": s.users});
         if args["places"] == true && own(s) && let Some((end, places)) = graph.as_ref().and_then(|g| g.places_of(&s.id)) {
@@ -405,6 +477,9 @@ pub fn answer(dir: &Path, args: &Value, away: bool) -> Result<String, String> {
     if map.more || map.symbols.len() > most {
         said["more"] = true.into();
     }
+    if matches!(map.state, MapState::Ready { old: true }) {
+        said["note"] = "the map of the code is being brought up to date: what changed a moment ago may be missing from it, or some lines away. grep has it".into();
+    }
     if away {
         said["note"] = "from the project's own checkout: what you changed in your copy is not in it".into();
     }
@@ -422,7 +497,8 @@ pub fn touched(project: &Path, diff: &str, left: Option<&str>) -> Option<HashMap
     if left.is_some_and(|rev| git_out(project, &["cat-file", "-t", rev]).trim() != "commit") {
         return None;
     }
-    let (graph, ..) = fresh(project)?;
+    // By the lines of the files as they are now, so it waits for them.
+    let (graph, ..) = fresh(project, AGAIN_LIMIT)?;
     // A diff has the names of the files from the top of the repository, and the map from the project.
     let inside = git_out(project, &["rev-parse", "--show-prefix"]);
     let inside = inside.trim_end_matches(['\n', '\r']);

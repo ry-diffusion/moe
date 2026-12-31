@@ -15,7 +15,7 @@ Each project has its own. The program that makes it is one for all of them.
 | reading | it stops, or takes more than 20 minutes | failed | | what it wrote in the project is thrown away |
 | getting, reading | Moe closes | off | | what was half done is not a map, and is done again from the start |
 | failed | the person asks again | getting | | |
-| ready | a file changed | ready | | the next one who asks waits while what changed is read, a second or two; an open page asks every 8 seconds, and the symbol that is open is read again |
+| ready | a file changed | ready | | what changed is read once somebody asks. Who asks waits two seconds for it from its start, and then gets the map from before, which says it is behind; an impact radius waits for all of it, since it goes by the lines; an open page asks every 8 seconds, and the symbol that is open is read again |
 | ready | a file changed and it could not be read | ready | | the map says it may be behind |
 | ready | the person deletes it | thrown away | | the map goes; the program goes too when no project has one |
 | getting, reading | the person cancels | thrown away | | the program is ended, and what it wrote in the project goes |

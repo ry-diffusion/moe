@@ -95,7 +95,13 @@
   // Another agent of Moe that does a part, by a name the person sees, and what it answered.
   const agent = async (who, prompt) => wait('agent', typeof who === 'string' ? {name: who, prompt} : who)
   // From Moe's index of the code: where the ones with this name are and, with {uses: true}, who uses them.
-  const symbols = async (query, o) => (await wait('tool', 'moe', 'symbols', {...o, query: text(query)})).symbols
+  let noted = false
+  const symbols = async (query, o) => {
+    const said = await wait('tool', 'moe', 'symbols', {...o, query: text(query)})
+    if (said.note && !noted) print(`(${said.note})`)
+    noted ||= !!said.note
+    return said.symbols
+  }
   const own = name => name.split(/::|\./).at(-1)
   const place = at => { const i = at.lastIndexOf(':'); return [at.slice(0, i), +at.slice(i + 1)] }
   const word = name => new RegExp('(?<![\\p{L}\\p{N}_$])' + name.replace(/[$]/g, '\\$&') + '(?![\\p{L}\\p{N}_$])', 'gu')
