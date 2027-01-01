@@ -1,6 +1,6 @@
 # O plano vira a própria issue, em rascunho
 
-**O que mudou:** entrou a sua ideia dos comentários e do conselho. É o passo 3.
+Aprovado em 2027-01-01: os passos 1 e 2. **O passo 3 espera o seu sim:** é a sua ideia dos comentários e do conselho, que entrou depois.
 
 ## O que eu entendi
 Hoje o plano é uma coisa e a issue é outra, e as duas falam do mesmo trabalho. Você quer uma só: o plano **é** a issue em **rascunho**, ela abre ao lado, e aprovar é o que a põe para rodar.
@@ -30,21 +30,19 @@ Sim. A issue já tem texto, impacto, partes e histórico. Com duas coisas, uma f
   - O conselho gastar muito, ou ficar conversando sozinho. Um membro não chama outro, e depois de 3 perguntas seguidas a dúvida vem para você.
   - Tratar um comentário do conselho como aprovação. Só você aprova, e um teste prova isso.
   - Perder o que você já respondeu. As respostas de hoje continuam aparecendo nas conversas.
-  - O plano deixar de ficar no repositório. Fica no Moe, e quem publica as issues no GitHub continua publicando.
+  - O plano e a especificação deixarem de ficar no repositório. Ficam no Moe, e quem publica as issues no GitHub continua publicando. Os arquivos só são apagados depois que cada um virou issue e foi conferido, e continuam na história do git.
 
 ## Fica de fora
 - Definições (ADR), Diário e Diagramas: contam o que foi decidido e o que aconteceu, e não o que vai ser feito.
+
+## Você já decidiu
+- As Especificações saem da lista junto com os Planos, e o que elas dizem passa para a issue.
+- Os planos que existem viram issues, e os arquivos são apagados. Os que já terminaram viram issues terminadas, para a história não se perder.
 
 ## Você decide
 - **Quando o conselho de UX comenta?** Cada comentário é um agente trabalhando.
   - (x) Quando alguém chama, ou quando a issue está marcada com ele
   - ( ) Também em toda issue que muda uma tela, sem marcar
-- **E as Especificações?** Elas dizem o que vai existir, e isso passa a estar no texto da issue em rascunho.
-  - (x) Saem da lista junto com os Planos
-  - ( ) Continuam como estão
-- **E os planos que já existem?** São 11 arquivos.
-  - (x) Ficam no repositório, e os que ainda têm passo por fazer viram issues
-  - ( ) Ficam só no repositório
 
 ## Para os agentes
 - `moe-db` (campo aditivo e migração), `moe-host/src/{plan,mcp_board}.rs`, `orchestra/{spawn,queue,autopilot,cards,prompts}.rs`, `moe_core::docs::RULES`; depois `moe-ui/src/{artifacts,files,tree}.rs`, `view/{card,board}.rs`, `view/talk/artifact.rs`.
