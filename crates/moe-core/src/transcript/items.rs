@@ -320,7 +320,13 @@ pub enum Item {
     /// A chapter marker (sessions MCP `mark_chapter`).
     Chapter { title: String },
     /// An artifact version the agent published (card in the chat).
-    Artifact { id: String, version: u32 },
+    Artifact {
+        id: String,
+        version: u32,
+        /// It is a plan the person answers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<crate::artifact::Plan>,
+    },
     /// Files the agent presents (the `present_files` tool, card #699, ADR 0098): pictures are drawn in the chat, the rest are cards to open or
     /// download. Only paths and facts are kept (inside the session's folder, checked by [`crate::present`]), never the bytes.
     Files {

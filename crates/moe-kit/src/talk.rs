@@ -1479,16 +1479,21 @@ pub fn file(k: &Kit, i: &'static Icon, name: String, about: String, acts: Vec<El
         .children(acts)
 }
 
-/// An artifact the agent made: its kind as an icon, its title and what it is. A press shows what is in it; the caller adds `on_press`. `open`
-/// while that is on screen.
+/// An artifact the agent made: its kind as an icon, its title and what it is. A press shows what is in it; the caller adds `on_press`. `waits`
+/// for the person, and `open` while that is on screen.
 pub fn artifact(
     k: &Kit,
     key: String,
     i: &'static Icon,
     title: String,
-    about: String,
+    (about, waits): (String, bool),
     open: bool,
 ) -> El {
+    let ink = if waits {
+        k.c.warning.fg
+    } else {
+        k.c.text_faint
+    };
     let slot = row()
         .size(ROW_LIST, ROW_LIST)
         .radius(RAD_SM)
@@ -1514,12 +1519,7 @@ pub fn artifact(
                 .color(k.c.text_base)
                 .truncate(),
         )
-        .child(
-            text(about)
-                .font(k.ty.text_small)
-                .color(k.c.text_faint)
-                .truncate(),
-        );
+        .child(text(about).font(k.ty.text_small).color(ink).truncate());
     let card = row()
         .key(key)
         .w(ARTIFACT_W)

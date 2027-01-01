@@ -512,6 +512,55 @@ fn what_is_said_of_a_deliverable_goes_to_the_agent_with_its_name() {
 }
 
 #[test]
+fn a_plan_comes_beside_the_conversation_and_is_answered_there() {
+    let host = TestHost::new(Scenario::Plan);
+    let mut rt = opened(&host, "s1");
+    run(&mut rt, 0.8);
+    assert!(
+        says(&rt, "Nada começa antes do seu sim."),
+        "it came by itself"
+    );
+    assert!(
+        part(&rt, "artifact-go").is_none(),
+        "a plan has its own answers"
+    );
+    rt.click("artifact-note");
+    rt.key(KeyEvent::from(Key::Text("só os de maio".into())));
+    run(&mut rt, 0.2);
+    rt.click("artifact-start");
+    run(&mut rt, 0.8);
+    let said = "Pode começar: \"Endereço dos pedidos antigos\". Com isto: só os de maio";
+    let answer = Command::AnswerPlan {
+        session_id: "s1".into(),
+        index: 5,
+        go: true,
+        message: said.into(),
+    };
+    assert_eq!(host.wrote(), [answer]);
+    assert!(says(&rt, "Você aprovou às "));
+    assert!(part(&rt, "artifact-start").is_none(), "a yes is given once");
+    assert!(!says(&rt, "só os de maio"), "the Host has the words");
+}
+
+#[test]
+fn a_plan_that_was_closed_stays_closed() {
+    let host = TestHost::new(Scenario::Plan);
+    let mut rt = opened(&host, "s1");
+    run(&mut rt, 0.8);
+    rt.update(|s, _| moe_ui::panel::close(s, moe_core::tiles::Pane::Artifact));
+    run(&mut rt, 0.8);
+    assert!(part(&rt, "artifact-start").is_none());
+    // Where there is no room beside the conversation it does not cover it.
+    let mut state = window(vec![host.named("Exemplo")]);
+    let scenes = app(window(vec![host.named("Exemplo")])).spec.scenes;
+    scenes.iter().find(|s| s.0 == "plan-review").unwrap().1(&mut state);
+    let mut rt = app(state).headless_runtime((390.0, 800.0), Env::new(false, 1.0));
+    run(&mut rt, 1.0);
+    assert!(part(&rt, "artifact-start").is_none());
+    assert!(says(&rt, "Espera por você"));
+}
+
+#[test]
 fn what_a_turn_changed_is_said_when_it_ends_with_the_way_to_look_at_it() {
     let host = TestHost::new(Scenario::Artifacts);
     let rt = opened(&host, "s0");

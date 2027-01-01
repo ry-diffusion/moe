@@ -24,6 +24,10 @@ pub struct Inside {
     pub plugins: plugins::Form,
     /// What is being said of a deliverable, and of which.
     pub note: (String, TextEdit),
+    /// The plan whose answer is on its way to the Host: what was written of it goes when the Host took it.
+    pub answering: Option<String>,
+    /// The plans that came beside the conversation by themselves: the conversation, the plan and its version.
+    pub brought: std::collections::HashSet<(String, String, u32)>,
     pub(crate) doubt: Option<Doubt>,
 }
 

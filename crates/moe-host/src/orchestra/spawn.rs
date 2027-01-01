@@ -39,7 +39,6 @@ pub struct SpawnRequest {
     pub project: PathBuf,
     pub card: i64,
     pub brief: String,
-    pub acknowledged: bool,
     pub agent: Option<AgentKind>,
     /// The model for the worker (card #745): wins over the card's model, the design default and the project's pick.
     pub model: Option<String>,
@@ -56,13 +55,6 @@ pub struct SpawnRequest {
 /// The answer: the worker's JSON, or the text of a hold or a refusal.
 pub type SpawnReply = Result<String, String>;
 
-/// The user's go-ahead for a card that does not reach the gate now. Why it was not recorded, if it was not.
-fn acknowledge_early(card: &moe_db::Card) -> Option<String> {
-    let result = super::acknowledge_consequences(card);
-    tracing::info!(card = card.id, ?result, "spawn_worker did not start the card; its acknowledgement");
-    result.err()
-}
-
 impl Host {
     /// `spawn_worker`, decided on the actor. The answer arrives on the channel: at once for a refusal or a hold, after the lease for a start.
     pub fn spawn_worker(&mut self, req: SpawnRequest) -> oneshot::Receiver<SpawnReply> {
@@ -73,7 +65,7 @@ impl Host {
 
     /// The order the refusals always came in: caller, lane, disk, WIP, blockers, a live session, then the consequences gate and the base branch.
     fn spawn_worker_to(&mut self, req: SpawnRequest, tx: oneshot::Sender<SpawnReply>) {
-        let SpawnRequest { project, card: id, brief, acknowledged, agent: agent_arg, model: model_arg, from, free, queue, contract } = req;
+        let SpawnRequest { project, card: id, brief, agent: agent_arg, model: model_arg, from, free, queue, contract } = req;
         let caller_role = from.and_then(|f| self.session(f)).map(|s| s.role.clone());
         if caller_role.as_deref() == Some("worker") {
             let _ = tx.send(Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into()));
@@ -87,10 +79,6 @@ impl Host {
         let full = match self.spawn_check(&project, &card, free) {
             Ok(full) => full,
             Err(e) => {
-                // Refused, but the user's go-ahead stands: the card may start later from the line, without `acknowledged` (card #1156).
-                if acknowledged && queue_enabled(&project) {
-                    acknowledge_early(&card);
-                }
                 let _ = tx.send(Err(e.text));
                 return;
             }
@@ -101,7 +89,7 @@ impl Host {
             crate::contract::keep(id, contract.as_ref());
             let mode = queue.unwrap_or_default();
             if mode != QueueMode::Now {
-                let _ = tx.send(self.queued_reply(&project, &card, mode, acknowledged, None));
+                let _ = tx.send(self.queued_reply(&project, &card, mode, None));
                 return;
             }
             // `now`: the lowest-priority building worker pauses; nobody to pause means the card takes the top of the line.
@@ -111,11 +99,11 @@ impl Host {
                 Some((v, Ok(()))) => paused = Some(v),
                 Some((v, Err(e))) => {
                     tracing::warn!(card = v, error = %e, "preemption refused");
-                    let _ = tx.send(self.queued_reply(&project, &card, mode, acknowledged, Some("no worker could be paused")));
+                    let _ = tx.send(self.queued_reply(&project, &card, mode, Some("no worker could be paused")));
                     return;
                 }
                 None => {
-                    let _ = tx.send(self.queued_reply(&project, &card, mode, acknowledged, Some("no worker could be paused (only gates, urgent or blocked cards are running)")));
+                    let _ = tx.send(self.queued_reply(&project, &card, mode, Some("no worker could be paused (only gates, urgent or blocked cards are running)")));
                     return;
                 }
             }
@@ -124,7 +112,7 @@ impl Host {
         store::log_card("brief", id, "brief", &brief);
         crate::contract::keep(id, contract.as_ref());
         // One actor message: the gate and what follows it cannot be interleaved with another spawn, so the slot checked above is the slot taken.
-        match self.consequences_gate(&card, acknowledged) {
+        match self.consequences_gate(&card) {
             Err(e) => {
                 let _ = tx.send(Err(e));
             }
@@ -149,20 +137,15 @@ impl Host {
     }
 
     /// The answer of a spawn that joined the queue: never an error, the place in line (and why, when the card could not start at once).
-    /// `acknowledged` is written on the card now: whoever starts it later (Autopilot) does not carry it. Without a report there is nothing to
-    /// acknowledge yet, and the answer says so. It is written before the card takes its place: a card in `needs_you` cannot queue, and that
-    /// refusal must not lose the go-ahead (card #1156).
-    fn queued_reply(&mut self, project: &Path, card: &moe_db::Card, mode: QueueMode, acknowledged: bool, why: Option<&str>) -> SpawnReply {
+    fn queued_reply(&mut self, project: &Path, card: &moe_db::Card, mode: QueueMode, why: Option<&str>) -> SpawnReply {
         let id = card.id;
-        let unrecorded = if acknowledged { acknowledge_early(card).filter(|_| super::gate_enabled()) } else { None };
         let pos = self.queue_card(project, id, mode.place())?;
-        let ack_note = unrecorded.map_or_default(|e| format!(". The acknowledgement was not recorded: {e}"));
         let autopilot = self.autopilot_on(project);
         let machine = MachineLoad::of(&self.cards_sorted, project).full_text();
         let why = why.or(machine.as_deref());
         let text = format!("queued: card {id_code} is number {pos} in line{}{}", why.map_or_default(|w| format!(" ({w})")), if autopilot { "; Autopilot starts it when a slot opens" } else { "; Autopilot is off for this project, so call spawn_worker again when a slot opens" }, id_code = store::code_of(id));
         tracing::info!(card = id, pos, "spawn_worker queued");
-        Ok(json!({"queued": true, "card": id, "position": pos, "message": text + &ack_note}).to_string())
+        Ok(json!({"queued": true, "card": id, "position": pos, "message": text}).to_string())
     }
 
     /// Past the gate: the base branch, the session, the card's cache entry and the lease (an awaited write on moe-io, never on the actor).

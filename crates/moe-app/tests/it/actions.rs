@@ -574,6 +574,7 @@ fn talking(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
             Item::Artifact {
                 id: "painel".into(),
                 version: 1,
+                plan: None,
             },
             Item::Files {
                 caption: String::new(),

@@ -311,7 +311,7 @@ pub enum Action {
     Form { sid: u64, idx: usize, pick: usize, note: String },
     /// Answer the worker's permission prompt.
     Permission { sid: u64, idx: usize, yes: bool, choice: String },
-    /// The gate was approved and acknowledged: move the card back to the inbox so Autopilot starts it.
+    /// The gate was approved: move the card back to the inbox so Autopilot starts it.
     StartCard { card: Card },
     /// An escalation was answered: resume the card ([`Host::resume_plan`]) with the record.
     Resume { card: Card, record: String },

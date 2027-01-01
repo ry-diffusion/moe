@@ -1,11 +1,11 @@
 //! An artifact the agent made (`moe-ui`, `artifacts.rs`): its card among the items, and what is in it, which a press on the card opens in its pane.
 
+use moe_core::artifact::Plan;
 use moe_core::steps::fence;
 use moe_core::tiles::Pane;
 use moe_core::{Artifact, parse_chart};
-use moe_i18n::I18n;
 use moe_kit::beside;
-use moe_kit::button::quiet;
+use moe_kit::button::{button, quiet};
 use moe_kit::composer::{Dress, picker, tool, words};
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::talk as look;
@@ -16,7 +16,7 @@ use rune_kit::{Button, Kit, TextArea};
 use super::words::{Known, chart_of, copy, markdown, picture};
 use super::{Talk, acts};
 use crate::app::{State, Surface};
-use crate::artifacts::{answer, newest, note, show, shown, versions};
+use crate::artifacts::{all, answer, newest, note, plan, settle, show, shown, versions};
 use crate::panel::is_visible;
 use crate::talk::{Picture, drawing};
 
@@ -30,13 +30,29 @@ pub(in crate::view) fn icon_of(kind: &str) -> &'static Icon {
     }
 }
 
-/// "Gráfico · v2". A kind of a newer Host has no name here.
-fn kind(i: &I18n, a: &Artifact) -> String {
+/// "Gráfico · v2", or how a plan stands: "Plano · Espera por você · v2". A kind of a newer Host has no name here.
+fn kind(s: &State, at: usize, a: &Artifact) -> String {
+    let i = &s.i18n;
+    if let Some(plan) = plan(s, at) {
+        let stands = match &plan.answer {
+            Some(a) if a.go => "art-plan-approved",
+            _ if is_old(s, a) => "art-plan-replaced",
+            Some(_) => "art-plan-later",
+            None => "art-plan-waits",
+        };
+        return format!("{} · {} · v{}", i.t("art-plan"), i.t(stands), a.version);
+    }
     if moe_core::artifact::KINDS.contains(&a.kind.as_str()) {
         format!("{} · v{}", i.t(&format!("art-{}", a.kind)), a.version)
     } else {
         format!("v{}", a.version)
     }
+}
+
+/// Another version of it came after this one.
+fn is_old(s: &State, a: &Artifact) -> bool {
+    let mut all = all(s).into_iter().rev();
+    all.any(|(_, b)| b.id == a.id && b.version > a.version)
 }
 
 pub(super) fn card(t: Talk<'_>, at: usize, id: &str, version: u32) -> El {
@@ -51,13 +67,14 @@ pub(super) fn card(t: Talk<'_>, at: usize, id: &str, version: u32) -> El {
         .then(|| shown(t.s))
         .flatten();
     let on = now.is_some_and(|(_, b)| (&b.id, b.version) == (&a.id, a.version));
+    let waits = plan(t.s, at).is_some_and(|p| p.answer.is_none()) && !is_old(t.s, a);
     let of = id.to_string();
     look::artifact(
         t.k,
         format!("artifact-{at}"),
         icon_of(&a.kind),
         a.title.clone(),
-        kind(t.i(), a),
+        (kind(t.s, at, a), waits),
         on,
     )
     .on_press(move |s: &mut State| show(s, of.clone(), Some(version)))
@@ -75,7 +92,7 @@ pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) 
     let browser = browser.then(|| acts::of_artifact(t, at, &icons::GLOBE_SIMPLE));
     let what = a.content.as_str().into();
     let copy = copy(t, "copy-artifact", "act-copy-content", what);
-    let name = beside::said(k, format!("{} · {}", a.title, kind(t.i(), a)));
+    let name = beside::said(k, format!("{} · {}", a.title, kind(s, at, a)));
     let head = [name];
     let head = head.into_iter().chain(others(s, k, layer, a));
     let head = head.chain(versions_of(s, k, layer, a));
@@ -87,18 +104,23 @@ pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) 
     let page = row().w_full().min_h(0.0).grow(1.0).shrink();
     let whole = col().w_full().h_full().min_h(0.0).child(head);
     let whole = whole.child(page.child(beside::scrolls(&place, body)));
-    whole.child(answers(s, k, a))
+    whole.child(answers(s, k, at, a))
 }
 
-/// What the person says of it, right under it: a comment, or that the agent may go on.
-fn answers(s: &State, k: &Kit, a: &Artifact) -> El {
+/// What the person says of it, right under it: a comment, or that the agent may go on. A plan has its own answers.
+fn answers(s: &State, k: &Kit, at: usize, a: &Artifact) -> El {
     let i = &s.i18n;
+    let plan = plan(s, at);
+    let name = i.t(match plan {
+        Some(_) => "art-plan-change",
+        None => "art-note",
+    });
     let empty = TextEdit::default();
     let edit = note(s, &a.id).unwrap_or(&empty);
     let id = a.id.clone();
     let field = TextArea::new(edit)
-        .label(i.t("art-note"))
-        .placeholder(i.t("art-note"))
+        .label(name.clone())
+        .placeholder(name)
         .on_edit_opt(move |s: &mut State| {
             // Words of another one are not of this.
             if s.inside.note.0 != id {
@@ -119,17 +141,63 @@ fn answers(s: &State, k: &Kit, a: &Artifact) -> El {
         off || edit.text.trim().is_empty(),
         |b| b.on_press(|s: &mut State, tx: &mut Tx| answer(s, tx.clock(), false)),
     );
-    let go = Button::new(i.t("art-go"))
-        .leading(rune::icon(&icons::CHECK, IC_SM).color(k.c.icon_muted))
-        .disabled(off)
-        .on_press(|s: &mut State, tx: &mut Tx| answer(s, tx.clock(), true));
-    let go = quiet(k, "artifact-go", go).help(i.t("art-go-help"));
+    let under = match plan {
+        Some(plan) => stands(s, k, at, a, plan),
+        None => row().w_full().justify_end().child(go(s, k)),
+    };
     let many = edit.text.contains('\n');
     let said = beside::box_of(k, "artifact-note-box", many, field, send.help(name));
     // As under the box of the conversation: what is not writing is not in the box.
-    let under = row().w_full().justify_end().child(go);
     let all = col().w_full().padding(SP_3).gap(SP_1);
     all.child(said).child(under)
+}
+
+fn go(s: &State, k: &Kit) -> El {
+    let i = &s.i18n;
+    let go = Button::new(i.t("art-go"))
+        .leading(rune::icon(&icons::CHECK, IC_SM).color(k.c.icon_muted))
+        .disabled(s.model.cut_off())
+        .on_press(|s: &mut State, tx: &mut Tx| answer(s, tx.clock(), true));
+    quiet(k, "artifact-go", go).help(i.t("art-go-help"))
+}
+
+/// How the plan stands, in words, with what can still be answered.
+fn stands(s: &State, k: &Kit, at: usize, a: &Artifact, plan: &Plan) -> El {
+    let i = &s.i18n;
+    let off = s.model.cut_off() || s.model.sending(at);
+    let start = || {
+        let b = Button::new(i.t("art-plan-start")).disabled(off);
+        let b = b.on_press(|s: &mut State, tx: &mut Tx| settle(s, tx.clock(), true));
+        button(k, "artifact-start", b).help(i.t("art-plan-start-help"))
+    };
+    let (said, acts) = match &plan.answer {
+        Some(was) => {
+            let id = match (was.go, was.said.is_some()) {
+                (true, false) => "art-plan-was-approved",
+                (true, true) => "art-plan-was-approved-said",
+                (false, false) => "art-plan-was-later",
+                (false, true) => "art-plan-was-later-said",
+            };
+            let time = moe_core::sleep::clock(i64::try_from(was.at).unwrap_or_default(), None);
+            let words = was.said.clone().unwrap_or_default();
+            let said = i.ta(id, &[("time", time.into()), ("said", words.into())]);
+            let again = !was.go && !is_old(s, a);
+            (said, again.then(start).into_iter().collect())
+        }
+        None if is_old(s, a) => {
+            let id = a.id.clone();
+            let b = Button::new(i.t("art-plan-newer-open"));
+            let b = b.on_press(move |s: &mut State| show(s, id.clone(), None));
+            (i.t("art-plan-newer"), vec![button(k, "artifact-newer", b)])
+        }
+        None => {
+            let no = Button::new(i.t("art-plan-no")).disabled(off);
+            let no = no.on_press(|s: &mut State, tx: &mut Tx| settle(s, tx.clock(), false));
+            let no = quiet(k, "artifact-no", no).help(i.t("art-plan-no-help"));
+            (i.t("art-plan-nothing-yet"), vec![no, start()])
+        }
+    };
+    beside::stands(k, said, acts)
 }
 
 /// The name of one of the two menus of the pane, and what a choice of it shows.

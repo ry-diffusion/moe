@@ -161,10 +161,10 @@ fn store_report(c: &moe_db::Card, score: u8) {
     moe_host::store::flush();
 }
 
-/// The report holds a card of high friction until the user acknowledges it (ADR 0030): without `acknowledged` the card goes to `needs_you`
-/// on the actor (the move is parked for the shell, no worker is started); with it, the gate lets the card start.
+/// The report holds a card of high friction until the user accepts it (ADR 0030): the card goes to `needs_you` on the actor (the move is
+/// parked for the shell, no worker is started); with their yes, the gate lets the card start.
 #[test]
-fn the_consequences_report_holds_a_high_card_without_acknowledged() {
+fn the_consequences_report_holds_a_high_card_until_the_person_accepts() {
     let project = "/tmp/p-511-conseq-gate";
     let (held, free) = (new_card(project, "breaks everyone"), new_card(project, "breaks everyone too"));
     let cards: Vec<_> = [held, free].iter().map(|id| moe_host::store::with("test: card", |db| db.card(*id)).unwrap()).collect();
@@ -177,13 +177,15 @@ fn the_consequences_report_holds_a_high_card_without_acknowledged() {
     let (without, with) = h.test_call("gate", move |host| {
         host.put_card_in_cache(&c0);
         host.put_card_in_cache(&c1);
-        (host.consequences_gate(&c0, false), host.consequences_gate(&c1, true))
+        host.acknowledge_card(c1.id).expect("accepted");
+        moe_host::store::flush();
+        (host.consequences_gate(&c0), host.consequences_gate(&c1))
     }).unwrap();
     let reply = without.expect("a gate answer").expect("held, not a failure");
-    assert!(reply.contains("acknowledged=true"), "{reply}");
-    assert_eq!(with, Ok(None), "acknowledged: the card starts");
+    assert!(reply.contains("only they can accept"), "{reply}");
+    assert_eq!(with, Ok(None), "accepted: the card starts");
     let done = h.test_read("take", Host::take_done).unwrap();
-    assert_eq!(done.card_moves.len(), 1, "only the unacknowledged card was held");
+    assert_eq!(done.card_moves.len(), 1, "only the card nobody accepted was held");
     assert_eq!((done.card_moves[0].card.id, done.card_moves[0].card.lane.as_str()), (held, "needs_you"));
 }
 

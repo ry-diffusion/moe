@@ -171,6 +171,8 @@ pub enum Reason {
     NotAsleep,
     /// There is no suggestion there, or it was sent already.
     SuggestionGone,
+    /// `AnswerPlan`: the plan is answered, or a newer version took its place.
+    PlanGone,
 
     /// The repository is not written `owner/repo`.
     RepositoryInvalid,

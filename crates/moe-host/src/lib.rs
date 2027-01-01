@@ -75,6 +75,7 @@ pub mod orchestra;
 pub mod ownership;
 pub mod pending;
 pub mod perm;
+mod plan;
 pub mod push_url;
 pub mod queue;
 pub mod relay;

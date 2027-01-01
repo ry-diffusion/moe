@@ -100,7 +100,7 @@ fn a_card_does_not_go_to_validating_with_a_file_out_of_its_contract() {
     let h = actor.handle();
     h.post(move |host| host.put_card_in_cache(&card));
     let contract = Contract { files: vec!["docs".into()], never: vec!["Bash(git push*)".into()] };
-    let req = SpawnRequest { project: p.to_path_buf(), card: id, brief: "make it so".into(), acknowledged: false, agent: None, model: None, from: None, free: None, queue: None, contract: Some(contract.clone()) };
+    let req = SpawnRequest { project: p.to_path_buf(), card: id, brief: "make it so".into(), agent: None, model: None, from: None, free: None, queue: None, contract: Some(contract.clone()) };
     let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
     let said: Value = serde_json::from_str(&futures::executor::block_on(rx).unwrap().unwrap()).unwrap();
     let prompt = agent.got("session/prompt", |_| true)["prompt"].to_string();

@@ -14,6 +14,27 @@ pub struct Artifact {
     pub version: u32,
 }
 
+/// What makes an artifact a plan: nothing of it starts before the person answers (MOE-1575). It is on the item, so an answer reaches every screen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    /// The cards it is about: a yes accepts their consequences.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<PlanAnswer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlanAnswer {
+    /// A yes, or a "not now".
+    pub go: bool,
+    /// Unix seconds.
+    pub at: u64,
+    /// The person's words, when they answered in the conversation and not with the button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+}
+
 pub const KINDS: [&str; 7] = ["markdown", "chart", "svg", "diff", "code", "html", "mermaid"];
 
 impl Artifact {

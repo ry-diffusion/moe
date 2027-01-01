@@ -86,8 +86,8 @@ pub fn ack_stored(c: &Card) -> bool {
     store::read("events", |db| db.events(c.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark)
 }
 
-/// Writes the go-ahead when the report gates the card and it is not there yet. The one writer: `spawn_worker`
-/// with `acknowledged` and the `AcknowledgeConsequences` command both come here. True when it wrote.
+/// Writes the go-ahead when the report gates the card and it is not there yet. Only the person gets here, on the card or with a plan
+/// (`plan.rs`): no tool of an agent does (MOE-1575). True when it wrote.
 pub fn record_ack(c: &Card, report: &Report, stored: bool) -> bool {
     if stored || !(report.irreversible || report.max_axis() >= cq::GATE_AT) {
         return false;
@@ -116,7 +116,7 @@ pub fn spec_report(c: &Card) -> Option<Report> {
 
 /// The report the gate reads for `c`: its own, except for a bundle (card #865), whose consequences are the highest among its members': each axis
 /// takes the worst score, it is irreversible when a member is, and it lists what the members list. Starting the bundle then needs the same
-/// `acknowledged` the highest member would. A card that is not a bundle gets exactly [`spec_report`].
+/// yes the highest member would. A card that is not a bundle gets exactly [`spec_report`].
 pub fn gate_report(c: &Card) -> Option<Report> {
     let own = spec_report(c)?;
     if !c.bundle {
@@ -631,29 +631,24 @@ impl Host {
         Some(format!("Consequences report unavailable for card {} ({kind}: {}); it proceeds without one.", card.code(), short(why, 160)))
     }
 
-    /// The gate in front of a worker (`spawn_worker`, and so Autopilot; ADR 0030). Records the user's acknowledgement when given.
-    pub fn consequences_gate_step(&mut self, card: &Card, acknowledged: bool) -> GateStep {
-        self.gate_step(card, acknowledged, moe_acp::which("claude").is_some())
+    /// The gate in front of a worker (`spawn_worker`, and so Autopilot; ADR 0030).
+    pub fn consequences_gate_step(&mut self, card: &Card) -> GateStep {
+        self.gate_step(card, moe_acp::which("claude").is_some())
     }
 
-    pub fn gate_step(&mut self, card: &Card, acknowledged: bool, cli: bool) -> GateStep {
+    pub fn gate_step(&mut self, card: &Card, cli: bool) -> GateStep {
         if !gate_enabled() {
             return GateStep::Start;
         }
-        let stored_ack = ack_stored(card);
         let Some(report) = gate_report(card) else {
             if self.consequences.unavailable_with(cli, card.id, &spec_key(card)) {
                 return GateStep::StartUnreported;
             }
             return GateStep::WaitForReport(format!("card {} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.code()));
         };
-        if acknowledged {
-            record_ack(card, &report, stored_ack);
-        }
-        let acked = acknowledged || stored_ack;
-        let cq::Gate::Ask(question) = cq::gate(&report, true, acked) else { return GateStep::Start };
+        let cq::Gate::Ask(question) = cq::gate(&report, true, ack_stored(card)) else { return GateStep::Start };
         tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
-        let reply = format!("card {} was not started: its consequences are high (max friction {}/5{}), so it waits in needs_you for the user. If the user says to go ahead, call spawn_worker again with acknowledged=true.", card.code(), report.max_axis(), if report.irreversible { ", irreversible" } else { "" });
+        let reply = format!("card {} was not started: its consequences are high (max friction {}/5{}), so it waits in needs_you for the user, and only they can accept them. Show them the plan with artifact (plan: true, cards: [\"{}\"]) in their language, with what changes for them and what can go wrong, and end your turn: Moe tells you their answer. Do not start it another way.", card.code(), report.max_axis(), if report.irreversible { ", irreversible" } else { "" }, card.code());
         GateStep::Hold { question, council: !report.irreversible, reply }
     }
 }
@@ -736,8 +731,8 @@ impl Host {
     /// The gate in front of a worker (`spawn_worker`, and so Autopilot; ADR 0030), whole on the actor. `Ok(None)`: start. `Ok(Some(msg))`: the card
     /// was held in `needs_you` (the move is parked for the shell, and FSD's council is asked unless the impact is irreversible, ADR 0029).
     /// `Err`: the report is not ready (it is requested now), retry.
-    pub fn consequences_gate(&mut self, card: &Card, acknowledged: bool) -> Result<Option<String>, String> {
-        match self.consequences_gate_step(card, acknowledged) {
+    pub fn consequences_gate(&mut self, card: &Card) -> Result<Option<String>, String> {
+        match self.consequences_gate_step(card) {
             GateStep::Start => Ok(None),
             GateStep::StartUnreported => {
                 self.proceed_unreported(card, "spec", "analysis unavailable");
@@ -784,9 +779,9 @@ mod host_tests {
         let mut h = Host::new();
         let c = card(880_001, "breaks everyone");
         store_report(&c, cq::GATE_AT, false);
-        let GateStep::Hold { question, council, reply } = h.gate_step(&c, false, true) else { panic!("held") };
+        let GateStep::Hold { question, council, reply } = h.gate_step(&c, true) else { panic!("held") };
         assert!(!question.is_empty() && council);
-        assert!(reply.contains("max friction 4/5") && reply.contains("acknowledged=true") && !reply.contains("irreversible"), "{reply}");
+        assert!(reply.contains("max friction 4/5") && reply.contains("only they can accept") && !reply.contains("irreversible"), "{reply}");
     }
 
     #[test]
@@ -795,7 +790,7 @@ mod host_tests {
         let mut h = Host::new();
         let c = card(880_002, "drops the table");
         store_report(&c, 1, true);
-        let GateStep::Hold { council, reply, .. } = h.gate_step(&c, false, true) else { panic!("held") };
+        let GateStep::Hold { council, reply, .. } = h.gate_step(&c, true) else { panic!("held") };
         assert!(!council && reply.contains(", irreversible"));
     }
 
@@ -805,12 +800,12 @@ mod host_tests {
         let mut h = Host::new();
         let c = card(880_003, "risky but wanted");
         store_report(&c, 5, false);
-        assert_eq!(h.gate_step(&c, true, true), GateStep::Start, "acknowledged: starts");
+        assert!(record_ack(&c, &gate_report(&c).expect("a report"), false));
         store::flush();
-        assert_eq!(h.gate_step(&c, false, true), GateStep::Start, "the mark is on the log: a later spawn finds it");
+        assert_eq!(h.gate_step(&c, true), GateStep::Start, "the mark is on the log: a later spawn finds it");
         let other = card(880_003, "a different spec");
         store_report(&other, 5, false);
-        assert!(matches!(h.gate_step(&other, false, true), GateStep::Hold { .. }), "the mark follows the spec text only");
+        assert!(matches!(h.gate_step(&other, true), GateStep::Hold { .. }), "the mark follows the spec text only");
     }
 
     #[test]
@@ -819,12 +814,12 @@ mod host_tests {
         let mut h = Host::new();
         let low = card(880_004, "tiny");
         store_report(&low, 2, false);
-        assert_eq!(h.gate_step(&low, false, true), GateStep::Start);
+        assert_eq!(h.gate_step(&low, true), GateStep::Start);
         let fresh = card(880_005, "no report yet");
-        assert!(matches!(h.gate_step(&fresh, false, true), GateStep::WaitForReport(m) if m.contains("no consequences report yet")), "the report can still arrive");
-        assert_eq!(h.gate_step(&fresh, false, false), GateStep::StartUnreported, "no claude CLI: never a permanent hold");
+        assert!(matches!(h.gate_step(&fresh, true), GateStep::WaitForReport(m) if m.contains("no consequences report yet")), "the report can still arrive");
+        assert_eq!(h.gate_step(&fresh, false), GateStep::StartUnreported, "no claude CLI: never a permanent hold");
         h.consequences.failed.insert((880_005, spec_key(&fresh)));
-        assert_eq!(h.gate_step(&fresh, false, true), GateStep::StartUnreported, "a failed analysis: same");
+        assert_eq!(h.gate_step(&fresh, true), GateStep::StartUnreported, "a failed analysis: same");
     }
 
     #[test]

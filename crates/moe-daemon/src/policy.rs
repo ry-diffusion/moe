@@ -169,6 +169,7 @@ pub fn need(c: &Command) -> Need {
         | Command::SetContract { .. }
         | Command::ClearSession { .. }
         | Command::SendSuggestion { .. }
+        | Command::AnswerPlan { .. }
         | Command::WakeSession { .. }
         | Command::MigrateSession { .. }
         // Card MOE-1105: the side panels, reads too, for the same reason: they show screens, commands, files and processes.
@@ -301,6 +302,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ClearSession { session_id }
         | Command::RememberRule { session_id, .. }
         | Command::SendSuggestion { session_id, .. }
+        | Command::AnswerPlan { session_id, .. }
         | Command::WakeSession { session_id }
         | Command::MigrateSession { session_id, .. }
         | Command::TermOpen { session_id: Some(session_id), .. }

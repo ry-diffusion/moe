@@ -85,6 +85,8 @@ pub enum SessionEdit {
     CouncilForm { idx: usize, pick: usize, note: String },
     /// Marks suggestion `idx` sent and returns its prompt.
     TakeSuggestion { idx: usize },
+    /// The person answered the plan at `idx`.
+    AnswerPlan { idx: usize, answer: moe_core::artifact::PlanAnswer },
     FillSlot { slot: u64, blocks: Vec<Value>, first: bool },
     Enqueue { message: PendingMessage, place: Place },
     HaltAndArchive,
@@ -178,7 +180,7 @@ pub struct ConnectMeta {
     pub commits: bool,
 }
 
-fn brief_row(text: &str) -> Item {
+pub(crate) fn brief_row(text: &str) -> Item {
     Item::User { text: text.to_string(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) }
 }
 
@@ -294,6 +296,12 @@ impl Host {
                             c.respond(p.rpc_id.to_json(), moe_acp::permission_answered(&Value::Object(answers.iter().map(|(q, c)| (q.clone(), serde_json::json!(c))).collect())));
                         }
                     }
+                }
+                Edited::Done
+            }
+            SessionEdit::AnswerPlan { idx, answer } => {
+                if let Some(Item::Artifact { plan: Some(plan), .. }) = s.t.items.get_mut(idx) {
+                    plan.answer = Some(answer);
                 }
                 Edited::Done
             }
