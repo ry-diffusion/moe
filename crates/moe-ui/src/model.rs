@@ -52,6 +52,8 @@ pub const SLOW_AFTER: f64 = 10.0;
 pub const OPEN_AGAIN_AFTER: f64 = 20.0;
 /// How often the steps a person does outside Moe are looked at again.
 pub const SETUP_AFTER: f64 = 2.0;
+/// How long a machine that is still connecting is waited for, to go back to a conversation of it.
+pub const COME_BACK_AFTER: f64 = 10.0;
 /// What is typed is looked for in the conversations once the typing stops for this long.
 pub const SEARCH_AFTER: f64 = 0.2;
 /// How long what was done offers to be undone.
@@ -206,6 +208,42 @@ pub enum Read {
 }
 
 impl Read {
+    /// What the lists of every machine are made of. The rest is only for the screen of the one in use.
+    fn is_of_lists(&self) -> bool {
+        matches!(
+            self,
+            Read::Sessions
+                | Read::Projects
+                | Read::Cards
+                | Read::Logo(_)
+                | Read::Peers
+                | Read::Search(_)
+                | Read::File(_)
+                | Read::Settings(settings::Ask::Preferences)
+        )
+    }
+
+    /// What is asked for in the place of this when its machine is in use again. `None`: whatever needs it asks by itself then.
+    fn for_later(self) -> Option<Self> {
+        match self {
+            // One for all its items: many may come before somebody looks.
+            Read::Details(key, _) => Some(Read::Conversation(key)),
+            Read::Older(..)
+            | Read::Picture(_)
+            | Read::Progress
+            | Read::Digest(_)
+            | Read::Tasks(_)
+            | Read::Queue(_)
+            | Read::Found(..)
+            | Read::Output(..)
+            | Read::Names(..)
+            | Read::Panel(_)
+            | Read::Beside(_)
+            | Read::Group(_) => None,
+            other => Some(other),
+        }
+    }
+
     pub fn command(&self, page: usize) -> Command {
         match self {
             Read::Sessions => Command::ListSessions {
@@ -664,6 +702,12 @@ pub struct Model {
     count: u64,
     /// The [`Pending::id`] of the last write that was asked for, also when it did not leave.
     pub(crate) last_write: u64,
+    /// Another machine is in use (ADR 0233): this one goes on with its lists, and asks for nothing that only the screen needs.
+    pub(crate) aside: bool,
+    /// What it would have asked for meanwhile.
+    missed: HashSet<Read>,
+    /// The settings of the computer the window is on, while this is another one.
+    pub(crate) of_window: Option<Preferences>,
 }
 
 impl Default for Model {
@@ -765,6 +809,9 @@ impl Default for Model {
             asked: HashMap::new(),
             count: 0,
             last_write: 0,
+            aside: false,
+            missed: HashSet::new(),
+            of_window: None,
         }
     }
 }
@@ -888,6 +935,9 @@ pub enum Event {
         write: u64,
     },
     Arrived(Envelope),
+    /// Another machine is in use from now on, or this one is again. Nothing that was read goes.
+    Leave,
+    TakeUp,
     /// Time passed.
     Tick,
 }
@@ -1059,7 +1109,8 @@ impl Model {
 
     /// The settings that rule this window: the ones of the Moe of its own computer.
     pub fn own(&self) -> Option<std::borrow::Cow<'_, Preferences>> {
-        self.preferences().filter(|_| self.local)
+        let of_window = self.of_window.as_ref().map(std::borrow::Cow::Borrowed);
+        self.preferences().filter(|_| self.local).or(of_window)
     }
 
     /// The style of the chat the person picked; none is the default.
@@ -1108,6 +1159,12 @@ impl Model {
         listed.contains(focus).then_some(focus.as_str())
     }
 
+    /// Whether this folder is a project of its list.
+    pub(crate) fn lists(&self, path: &str) -> bool {
+        let all = self.grouped();
+        all.is_some_and(|p| p.projects.iter().any(|p| p == path))
+    }
+
     /// A list of one project goes after what is on screen, which may be of another.
     pub(crate) fn follow(&mut self, project: Option<String>) {
         if self.focus.is_none() && !self.narrow {
@@ -1116,9 +1173,26 @@ impl Model {
         self.focus = project.or(self.focus.take());
     }
 
+    /// The window lists one project, or all of them: this one does the same when it is put in use.
+    pub(crate) fn narrow_as(&mut self, one: bool) {
+        if !one {
+            self.focus = None;
+        }
+        self.narrow |= one;
+        self.narrowed = !one || self.focus.is_some();
+    }
+
+    /// Whether a picture that was decoded is still of something here.
+    pub(crate) fn keeps(&self, picture: &Picture) -> bool {
+        matches!(picture, Picture::Content(sha) if self.logos.contains_key(sha))
+            || self.pictures.contains_key(picture)
+            || self.beside.has_picture(picture)
+            || self.pictures_beside().any(|p| p == picture)
+    }
+
     /// Once, when the projects came: the list is of the one on screen, or of the first.
     fn start_narrow(&mut self) {
-        if !self.narrow || self.narrowed {
+        if !self.narrow || self.narrowed || self.aside {
             return;
         }
         let Some(all) = self.grouped().map(|p| p.projects.clone()) else {
@@ -1139,7 +1213,8 @@ impl Model {
             filter: self.filter,
             folds: &self.folds,
             finished: &self.finished,
-            focus: self.focused(),
+            // The list of one project is of the machine in use; of the others all is seen.
+            focus: self.focused().filter(|_| !self.aside),
             live: &self.live_views,
             saved: self.saved_views(),
         }
@@ -1254,6 +1329,9 @@ impl Model {
 
     /// When the screen has to look at the clock again. `None` when nothing is awaited, so a still window asks for no frame.
     pub fn due(&self) -> Option<f64> {
+        if self.aside {
+            return self.due_aside();
+        }
         let open = self.conversation().and_then(|(_, f)| f.due());
         let opening = self.opening.map(|since| since + OPEN_AGAIN_AFTER);
         let search = self.search.as_ref().and_then(|s| s.at.or(s.hits.due()));
@@ -1296,17 +1374,101 @@ impl Model {
             self.set.due(),
         ];
         let branches = self.branches.values().map(Fetch::due);
-        let writes = self.pending.iter().map(|p| due_at(p.patience, p.since));
-        let notices = self.notices.iter().map(|n| n.until.filter(|_| !self.held));
         one.into_iter()
             .chain(branches)
-            .chain(writes)
-            .chain(notices)
             .flatten()
+            .chain(self.writes_due())
             .min_by(f64::total_cmp)
     }
 
+    fn writes_due(&self) -> impl Iterator<Item = f64> {
+        let writes = self.pending.iter().map(|p| due_at(p.patience, p.since));
+        let notices = self.notices.iter().map(|n| n.until.filter(|_| !self.held));
+        writes.chain(notices).flatten()
+    }
+
+    fn due_aside(&self) -> Option<f64> {
+        let search = self.search.as_ref().and_then(|s| s.at.or(s.hits.due()));
+        let lists = [
+            self.sessions.due(),
+            self.projects.due(),
+            self.peers_due(),
+            self.clock_at,
+            search,
+        ];
+        let all = lists.into_iter().flatten().chain(self.writes_due());
+        all.min_by(f64::total_cmp)
+    }
+
+    /// The same as [`Event::Tick`] while another machine is in use: only what the lists show.
+    fn tick_aside(&mut self, now: f64) -> Effects<Effect> {
+        let mut changed = self.sessions.tick(now) | self.projects.tick(now);
+        changed |= self.tick_writes(now);
+        let mut effects = Effects::none();
+        if let Some(s) = &mut self.search {
+            changed |= s.hits.tick(now);
+            if s.at.is_some_and(|at| now >= at) {
+                let words = s.words.clone();
+                effects.extend(self.ask(now, Read::Search(words)));
+            }
+        }
+        changed |= self.clock(now);
+        effects.extend(self.ask_peers(now));
+        if changed {
+            effects.push(Effect::Redraw);
+        }
+        effects
+    }
+
+    /// The waits of the writes grow, and the notices that were seen leave.
+    fn tick_writes(&mut self, now: f64) -> bool {
+        let mut changed = false;
+        for p in &mut self.pending {
+            changed |= grow(&mut p.patience, now - p.since);
+        }
+        if !self.held {
+            let before = self.notices.len();
+            self.notices.retain(|n| n.until.is_none_or(|at| now < at));
+            changed |= self.notices.len() != before;
+        }
+        changed
+    }
+
+    /// It is in use again: what it did not ask for is asked for now, and what was read stays as it is.
+    fn take_up(&mut self, now: f64) -> Effects<Effect> {
+        self.aside = false;
+        let mut effects = Effects::one(Effect::Redraw);
+        if !self.cut_off() {
+            effects.extend(self.ask_lost(now));
+        }
+        let on_screen: Vec<String> = self
+            .open
+            .clone()
+            .into_iter()
+            .chain(self.beside_open())
+            .collect();
+        for key in &on_screen {
+            self.finished.remove(key);
+        }
+        for read in std::mem::take(&mut self.missed) {
+            match &read {
+                // Opening it reads it again.
+                Read::Conversation(key) if !on_screen.contains(key) => {
+                    self.conversations.remove(key);
+                }
+                _ => effects.extend(self.ask(now, read)),
+            }
+        }
+        self.look_at_tasks(now);
+        self.look_at_queue(now);
+        effects
+    }
+
     pub(crate) fn ask(&mut self, now: f64, read: Read) -> Effects<Effect> {
+        if self.aside && !read.is_of_lists() {
+            self.missed.extend(read.for_later());
+            return Effects::none();
+        }
         let attempt = self.seq.next();
         match &read {
             // The list is the window's own structure: its loader is there from the first frame.
@@ -1881,6 +2043,24 @@ impl Model {
         if self.projects.load.is_offline() {
             effects.extend(self.ask(now, Read::Projects));
         }
+        let lost = self.logos.iter().filter(|(_, l)| l.is_offline());
+        for sha in lost.map(|(s, _)| s.clone()).collect::<Vec<_>>() {
+            effects.extend(self.ask(now, Read::Logo(sha)));
+        }
+        if let Some(s) = self.search.as_ref().filter(|s| s.hits.load.is_offline()) {
+            let read = Read::Search(s.words.clone());
+            effects.extend(self.ask(now, read));
+        }
+        // One that is not in use has these asked for when it is ([`Model::take_up`]).
+        if !self.aside {
+            effects.extend(self.ask_lost(now));
+        }
+        effects
+    }
+
+    /// What the screen needs and the connection took with it.
+    fn ask_lost(&mut self, now: f64) -> Effects<Effect> {
+        let mut effects = Effects::none();
         if self.told.load.is_offline() {
             effects.extend(self.ask(now, Read::Notices));
         }
@@ -1915,10 +2095,6 @@ impl Model {
         for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
             effects.extend(self.ask(now, Read::Places(project)));
         }
-        if let Some(s) = self.search.as_ref().filter(|s| s.hits.load.is_offline()) {
-            let read = Read::Search(s.words.clone());
-            effects.extend(self.ask(now, read));
-        }
         effects.extend(self.relink_talk(now));
         for key in self.beside_open() {
             effects.extend(
@@ -1932,10 +2108,6 @@ impl Model {
         }
         // These are asked for by the next tick, when what needs them is still on screen.
         self.older.retain(|_, o| !o.is_offline());
-        let lost = self.logos.iter().filter(|(_, l)| l.is_offline());
-        for sha in lost.map(|(s, _)| s.clone()).collect::<Vec<_>>() {
-            effects.extend(self.ask(now, Read::Logo(sha)));
-        }
         effects.extend(self.relink_group_and_create(now));
         effects
     }
@@ -3028,7 +3200,8 @@ impl Model {
         let works = |s| matches!(s, SessionStatus::Running | SessionStatus::Connecting);
         if works(is) {
             self.finished.remove(id);
-        } else if was == SessionStatus::Running && self.open.as_deref() != Some(id) {
+        } else if was == SessionStatus::Running && (self.aside || self.open.as_deref() != Some(id))
+        {
             self.finished.insert(id.to_string());
         }
     }
@@ -3648,6 +3821,16 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             Effects::none()
         }
         Event::Arrived(env) => m.arrived(now, env),
+        Event::Leave => {
+            m.aside = true;
+            // The pointer is not on a notice of it any more, as far as anybody tells it.
+            m.held = false;
+            // The page it made known is not one of the machine in use.
+            m.notices.retain(|n| !matches!(n.end, End::Served { .. }));
+            Effects::one(Effect::Redraw)
+        }
+        Event::TakeUp => m.take_up(now),
+        Event::Tick if m.aside => m.tick_aside(now),
         Event::Tick => {
             let open = m.tick_talk(now);
             let gave_up = m
@@ -3674,14 +3857,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             if let Some(c) = &mut m.card {
                 changed |= c.full.tick(now) | c.log.tick(now);
             }
-            for p in &mut m.pending {
-                changed |= grow(&mut p.patience, now - p.since);
-            }
-            if !m.held {
-                let before = m.notices.len();
-                m.notices.retain(|n| n.until.is_none_or(|at| now < at));
-                changed |= m.notices.len() != before;
-            }
+            changed |= m.tick_writes(now);
             let mut words = None;
             if let Some(s) = &mut m.search {
                 changed |= s.hits.tick(now);

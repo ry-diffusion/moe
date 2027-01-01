@@ -18,7 +18,7 @@ use rune_kit::Kit;
 
 use crate::app::{State, Surface};
 use crate::cards::Card;
-use crate::model::{Event, Fetch, Read};
+use crate::model::{Event, Fetch, Model, Read};
 use crate::project;
 use crate::sheets;
 use crate::writes::{self, End};
@@ -180,6 +180,14 @@ impl Form {
             turned: std::mem::take(&mut self.turned),
             ..Self::default()
         }
+    }
+}
+
+impl Form {
+    /// How the issues are shown is of the window, whichever machine they are of.
+    pub(crate) fn shown_as(&mut self, was: &Self) {
+        (self.details, self.columns, self.only) = (was.details, was.columns, was.only);
+        self.turned.clone_from(&was.turned);
     }
 }
 
@@ -737,14 +745,29 @@ pub(crate) fn ask_orchestrator(s: &mut State, tx: &mut Tx) {
 
 /// The projects with an orchestrator to ask, in the order of the list.
 pub(crate) fn asked_projects(s: &State) -> Vec<String> {
-    let Some(of) = s.model.grouped() else {
+    asked_in(&s.model)
+}
+
+/// The same of any machine.
+pub(crate) fn asked_in(m: &Model) -> Vec<String> {
+    let Some(of) = m.grouped() else {
         return Vec::new();
     };
     let layout = of.layout.clone().unwrap_or_default();
     let all = layout.sections(&of.projects).into_iter();
     all.flat_map(|s| s.projects)
-        .filter(|p| project::orchestrator(s, p).is_some())
+        .filter(|p| project::orchestrator_in(m, p).is_some())
         .collect()
+}
+
+/// What is asked at the start goes to this project, of this machine, with what was typed so far.
+pub(crate) fn ask_at(s: &mut State, now: f64, n: usize, project: String) {
+    if n != s.in_use() {
+        let typed = std::mem::take(&mut s.board.ask);
+        s.take_up(now, n);
+        s.board.ask = typed;
+    }
+    s.board.home_to = Some(project);
 }
 
 /// The one that what is asked at the start goes to: the one picked, or the first.

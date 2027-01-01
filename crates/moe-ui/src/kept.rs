@@ -1,6 +1,8 @@
 //! How the pages were left, kept for the next run and for coming back to a project (MOE-1274): the page of each project, how its issues are
 //! shown, and what is folded in the list. What is written and not sent is not here: that is of the conversation.
 
+use std::collections::{BTreeMap, HashMap};
+
 use moe_core::say::TranscriptView;
 use serde_json::{Map, Value, json};
 
@@ -102,22 +104,49 @@ fn read_split(v: &Value) -> Option<Columns> {
     Some(Columns::kept(all, at))
 }
 
+fn write_pages(pages: &BTreeMap<String, Page>) -> Value {
+    let all = pages.iter().map(|(of, p)| (of.clone(), p.write()));
+    Value::Object(all.collect())
+}
+
+fn read_pages(v: &Value) -> BTreeMap<String, Page> {
+    let all = v["pages"].as_object().cloned().unwrap_or_default();
+    let all = all.into_iter();
+    all.filter_map(|(of, p)| Some((of, Page::read(&p)?)))
+        .collect()
+}
+
+fn read_folds(v: &Value) -> HashMap<String, bool> {
+    let all = v["folds"].as_object().cloned().unwrap_or_default();
+    let all = all.into_iter();
+    all.filter_map(|(key, is)| Some((key, is.as_bool()?)))
+        .collect()
+}
+
 pub(crate) fn write(s: &State) -> String {
-    let pages: Map<String, Value> = s
-        .pages
-        .iter()
-        .map(|(of, p)| (of.clone(), p.write()))
-        .collect();
-    let folds: Map<String, Value> = s
-        .model
-        .folds()
-        .iter()
-        .map(|(key, is)| ((*key).clone(), Value::Bool(**is)))
-        .collect();
+    let (mut pages, mut folds) = (Value::Null, Value::Null);
+    // The ones that did not come in this run stay as the last one left them.
+    let left = s.left.iter().map(|(id, l)| {
+        let folds: BTreeMap<_, _> = l.folds.iter().collect();
+        (
+            id.clone(),
+            json!({"pages": write_pages(&l.pages), "folds": folds}),
+        )
+    });
+    let mut machines: Map<String, Value> = left.collect();
+    for (id, model, of, _) in s.left_of() {
+        let (p, f) = (write_pages(of), json!(model.folds()));
+        match id {
+            None => (pages, folds) = (p, f),
+            Some(id) => {
+                machines.insert(id.into(), json!({"pages": p, "folds": f}));
+            }
+        }
+    }
     let only = Only::ALL.iter().position(|o| *o == s.board.only);
     let turned: Vec<&str> = s.board.turned.iter().map(|l| l.code()).collect();
     json!({
-        "pages": pages, "folds": folds, "only": only, "turned": turned,
+        "pages": pages, "folds": folds, "machines": machines, "only": only, "turned": turned,
         "columns": s.board.columns,
         "side": !s.sidebar_hidden, "side_hub": s.side_in_hub,
         "relayed": s.views.relayed, "view_size": s.views.size,
@@ -132,14 +161,12 @@ pub fn read(s: &mut State, kept: &str) {
     let Ok(v) = serde_json::from_str::<Value>(kept) else {
         return;
     };
-    let all = |key: &str| v[key].as_object().cloned().unwrap_or_default();
-    let pages = all("pages").into_iter();
-    s.pages = pages
-        .filter_map(|(of, p)| Some((of, Page::read(&p)?)))
-        .collect();
-    let folds = all("folds").into_iter();
-    let folds = folds.filter_map(|(key, is)| Some((key, is.as_bool()?)));
-    s.model.fold_as(folds.collect());
+    s.pages = read_pages(&v);
+    s.model.fold_as(read_folds(&v));
+    for (id, v) in v["machines"].as_object().into_iter().flatten() {
+        let left = s.left.entry(id.clone()).or_default();
+        (left.pages, left.folds) = (read_pages(v), read_folds(v));
+    }
     let only = v["only"].as_u64().and_then(|n| usize::try_from(n).ok());
     s.board.only = only
         .and_then(|n| Only::ALL.get(n).copied())

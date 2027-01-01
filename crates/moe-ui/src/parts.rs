@@ -454,8 +454,16 @@ const MANY: &[Part] = &[
     Part::new("setup-ok-"),
 ];
 
+/// What is of a machine that is not in use has the key it would have in the one that is, after the number of its own (`m2-`).
+fn of_held(key: &str) -> &str {
+    let number = key.strip_prefix('m').and_then(|k| k.split_once('-'));
+    let of = number.filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    of.map_or(key, |(_, rest)| rest)
+}
+
 /// The part with this key. Its name is from the source, so it can be logged: the key has folders and branches in it.
 pub fn part(key: &str) -> Option<Part> {
+    let key = of_held(key);
     let mut places = ACTIONS.iter().flat_map(|a| a.path);
     let action = places.find(|p| **p == key).map(|p| Part::new(p));
     let one = || OTHERS.iter().find(|p| p.name == key).copied();

@@ -23,6 +23,7 @@ fn from_another_computer_it_is_there_and_off_with_why() {
     let host = TestHost::new(Scenario::Ready);
     let remote = Connection {
         open_host: None,
+        peer: None,
         ..host.named("a")
     };
     let w = Bare::new(window(vec![remote]));

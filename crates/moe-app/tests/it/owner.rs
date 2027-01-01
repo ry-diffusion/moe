@@ -253,6 +253,7 @@ fn window_and_autopilot() {
         name: "aqui".into(),
         connect: Box::new(moe.clients()),
         open_host: None,
+        peer: None,
     };
     let mut state = State::new(Lang::PtBr, vec![here]);
     accompany(&mut state, host.clone(), Default::default());

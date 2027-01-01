@@ -44,23 +44,49 @@ fn body(key: &'static str, top: f32, inside: El) -> El {
 
 fn all(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
-    let works = s.model.activity.values().filter(|(_, works)| *works);
-    let said = match s.model.grouped() {
-        Some(_) => i.ta("projects-now", &[("n", works.count().into())]),
-        None => i.t("home-looking"),
+    let all = s.machines();
+    let works = all.iter().flat_map(|(_, m)| m.activity.values());
+    let works = works.filter(|(_, works)| *works);
+    let said = if all.iter().any(|(_, m)| m.grouped().is_some()) {
+        i.ta("projects-now", &[("n", works.count().into())])
+    } else {
+        i.t("home-looking")
     };
     let head = look::hello(k, i.t("home-projects"), said, false);
     let inside = look::column()
         .child(head)
+        .children(crate::connection::missing(s, k))
         .children(super::first_wait(s, k))
-        .children(super::home::cards(s, k, "projects-one"));
+        .children(super::home::cards(s, k, "projects-one"))
+        .children(hubs(s, k));
     let inside = body("projects-body", above(k), inside);
     framed(s, k, "projects", col(), inside)
 }
 
+/// The Hub of each machine that is not in use. The one of the one that is has its place at the foot.
+fn hubs(s: &State, k: &Kit) -> Option<El> {
+    let others = s.machines().into_iter().filter(|(n, _)| *n != s.in_use());
+    let all = others.filter_map(|(n, m)| {
+        let (id, mark) = crate::hub::of(m)?;
+        let row = ListRow {
+            title: crate::connection::at(s, n, s.i18n.t("hub-name")),
+            icon: Some(&icons::CHAT_CIRCLE),
+            dot: (mark.waits > 0).then_some(k.c.warning.fg),
+            ..ListRow::default()
+        };
+        let id = id.to_string();
+        let row = list_row(k, "projects-hubs", &format!("projects-hub-{n}"), row);
+        Some(raised(k, row).on_press(move |s: &mut State, tx: &mut Tx| {
+            s.open_at(tx.clock(), n, id.clone());
+        }))
+    });
+    let all: Vec<El> = all.collect();
+    (!all.is_empty()).then(|| col().w_full().gap(SP_1).children(all))
+}
+
 fn one(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
     let i = &s.i18n;
-    let name = project::name(s, of);
+    let name = crate::connection::at(s, s.in_use(), project::name(s, of));
     let said = text(name).font(k.ty.ui_medium).color(k.c.text_base);
     let bar = bar_of(s, k, layer, vec![said.truncate()], Vec::new());
     let path = of.to_string();

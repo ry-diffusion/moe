@@ -26,6 +26,7 @@ pub fn connection(cfg: WsConfig) -> Connection {
         name: cfg.addr.clone(),
         connect: Box::new(move |waker| Box::new(WsClient::connect(cfg.clone(), Some(waker)))),
         open_host: None,
+        peer: None,
     }
 }
 
@@ -34,6 +35,7 @@ pub fn this_computer(name: String, socket: PathBuf) -> Connection {
     Connection {
         name,
         open_host: Some(Box::new(open_moe)),
+        peer: None,
         ..connection(WsConfig::local(socket))
     }
 }

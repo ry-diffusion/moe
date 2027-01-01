@@ -7,7 +7,7 @@ use moe_proto::{Command, LayoutOp, SessionInfo, SidebarLayout, Slot};
 use rune::{FileDialogError, FileDialogOptions, FileDialogResult, TextEdit, Tx};
 
 use crate::app::{State, Surface};
-use crate::model::{Event, Read};
+use crate::model::{Event, Model, Read};
 use crate::tree::{Row, folder, project_key, project_name, project_of, section_key};
 use crate::writes::{ADD_PROJECT, EDIT_PROJECT, NEW_PROJECT, orchestrates};
 
@@ -89,7 +89,11 @@ pub(crate) fn layout(s: &State) -> SidebarLayout {
 }
 
 pub(crate) fn orchestrator<'a>(s: &'a State, project: &str) -> Option<&'a SessionInfo> {
-    let mut all = s.model.listed().iter();
+    orchestrator_in(&s.model, project)
+}
+
+pub(crate) fn orchestrator_in<'a>(m: &'a Model, project: &str) -> Option<&'a SessionInfo> {
+    let mut all = m.listed().iter();
     all.find(|i| orchestrates(i) && i.cwd == project)
 }
 

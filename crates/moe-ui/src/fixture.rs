@@ -50,6 +50,8 @@ pub enum Scenario {
     ConversationEmpty,
     /// It answers the conversation, and then the link is gone.
     LosesLink,
+    /// The same, once its lists were read.
+    FallsListed,
     ProjectsFail,
     /// It takes no write.
     Refuses,
@@ -809,15 +811,30 @@ fn scene_on(s: &mut State, host: &TestHost, open: bool) {
     s.open_first = open.then(|| session_key(0));
 }
 
-/// A Moe with two others on its line.
+/// A Moe with two others on its line: one that is there, with conversations of its own, and one that is not.
 pub(crate) fn computers(s: &mut State) {
     let host = TestHost::new(Scenario::Ready);
+    let host = host.with_first(5);
     host.on_the_line(&[("d-1", "Notebook"), ("d-2", "Oficina")]);
     host.away("d-2", true);
     scene_on(s, &host, false);
-    // As a page of the web is: at no computer of the person's own.
-    s.connections[0].open_host = None;
-    s.goes_through(Box::new(move |_| host.named("").connect));
+    s.goes_through(through_others(Scenario::Ready));
+}
+
+/// Each of the others is a Moe of its own, with the same projects as the first and other conversations.
+fn through_others(scenario: Scenario) -> crate::app::Through {
+    Box::new(move |id| {
+        let host = TestHost::new(scenario).with_first(5).of(id);
+        host.named("").connect
+    })
+}
+
+/// The same after one of them was read and then fell: what is known of it stays, and it says so.
+pub(crate) fn computer_fell(s: &mut State) {
+    let host = TestHost::new(Scenario::Ready).with_first(5);
+    host.on_the_line(&[("d-1", "Notebook")]);
+    scene_on(s, &host, false);
+    s.goes_through(through_others(Scenario::FallsListed));
 }
 
 /// The menu of the computers with two of them, both on, and the tasks on the other one.
@@ -827,7 +844,7 @@ pub(crate) fn two_computers(s: &mut State) {
     host.away("d-3", true);
     host.tasks_at("oficina");
     scene_on(s, &host, true);
-    s.goes_through(Box::new(move |_| host.named("").connect));
+    s.goes_through(through_others(Scenario::Ready));
     s.once_listed = Some(|s, _| s.surface = Some(crate::app::Surface::Machine));
 }
 
@@ -955,6 +972,8 @@ struct Inner {
     sheets: board::Sheets,
     /// The writes that arrived.
     wrote: Vec<Command>,
+    /// All that was asked for, in order.
+    sent: Vec<Command>,
 }
 
 fn is_write(cmd: &Command) -> bool {
@@ -1095,6 +1114,7 @@ impl TestHost {
             },
             sheets: board::Sheets::new(scenario),
             wrote: Vec::new(),
+            sent: Vec::new(),
             scenario,
             waker: None,
             link: None,
@@ -1121,6 +1141,27 @@ impl TestHost {
                 s.plan.clear();
             }
         });
+        self
+    }
+
+    /// The same Host with conversations of its own: their keys start with this, and their names end with it.
+    pub fn of(self, name: &str) -> Self {
+        self.with(|h| {
+            for s in &mut h.sessions {
+                s.session_id = format!("{name}-{}", s.session_id);
+                s.title = format!("{} {name}", s.title);
+                s.parent = s.parent.take().map(|p| format!("{name}-{p}"));
+            }
+            for c in &mut h.cards {
+                c.worker = c.worker.take().map(|w| format!("{name}-{w}"));
+            }
+        });
+        self
+    }
+
+    /// The same Host with no more conversations than this.
+    pub fn with_first(self, many: usize) -> Self {
+        self.with(|h| h.sessions.truncate(many));
         self
     }
 
@@ -1177,6 +1218,7 @@ impl TestHost {
                 })
             }),
             open_host: Some(Box::new(move || closed.with(|h| h.opened += 1))),
+            peer: None,
         }
     }
 
@@ -1260,6 +1302,11 @@ impl TestHost {
     /// The tasks of the projects run on this machine.
     pub fn tasks_at(&self, machine: &str) {
         self.with(|h| h.machine = Some(machine.into()));
+    }
+
+    /// All that arrived, in order.
+    pub fn sent(&self) -> Vec<Command> {
+        self.with(|h| h.sent.clone())
     }
 
     /// The writes that arrived, in order.
@@ -1933,6 +1980,7 @@ impl Client for TestClient {
         let id = RequestId(self.next);
         self.next += 1;
         self.host.with(|h| {
+            h.sent.push(cmd.clone());
             let holds = matches!(
                 (&cmd, h.scenario),
                 (
@@ -1980,6 +2028,12 @@ impl Client for TestClient {
                 h.tell_screens();
                 if h.scenario == Scenario::LosesLink
                     && matches!(cmd, Command::GetTranscriptPage { .. })
+                {
+                    h.link = Some(reconnecting());
+                }
+                // The cards are the last of the lists.
+                if h.scenario == Scenario::FallsListed
+                    && matches!(cmd, Command::BoardSnapshot { .. })
                 {
                     h.link = Some(reconnecting());
                 }

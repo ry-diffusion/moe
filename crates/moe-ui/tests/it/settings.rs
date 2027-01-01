@@ -43,6 +43,7 @@ fn open_in(connection: Connection) -> Runtime<State> {
 fn remote(host: &TestHost) -> Connection {
     Connection {
         open_host: None,
+        peer: None,
         ..host.named("a")
     }
 }
@@ -1024,10 +1025,12 @@ fn the_machine_menu_of_the_box_leads_to_the_settings() {
     assert_eq!(rt.state.settings.page, Some(Page::Devices));
     click(&mut rt, "set-back");
     assert_eq!(rt.state.settings.page, None);
-    pick(&mut rt, "machine-1");
+    // Whose settings they are is chosen there, and the page stays.
+    pick(&mut rt, "machine-set");
+    click(&mut rt, "set-of-1");
     assert_eq!(
         (rt.state.settings.page, rt.state.model.connection),
-        (None, 1)
+        (Some(Page::Devices), 1)
     );
 }
 
@@ -1222,46 +1225,36 @@ fn the_other_moes_on_the_line_of_the_first_are_opened_through_it() {
         assert_eq!(id, "d-1");
         to.named("").connect
     }));
-    let mut rt = app(state).headless_runtime((1200.0, 900.0), Env::new(false, 1.0));
+    let mut rt = app(state).headless_runtime((1200.0, 4000.0), Env::new(false, 1.0));
     run(&mut rt, 0.5);
-    // They are in the menu beside the person's name.
-    click(&mut rt, "computers");
-    run(&mut rt, 0.3);
-    assert!(get(&rt, "connection-1").is_some());
-    assert_eq!(laptop.connected(), 0);
-    click(&mut rt, "connection-1");
+    // It is connected by itself, and its name is in the list.
     assert_eq!((laptop.connected(), hub.connected()), (1, 1));
+    click(&mut rt, "machine-1");
+    assert_eq!(rt.state.model.connection, 1);
     // The one that was opened has a line of its own, or none: the way back stays.
     run(&mut rt, 25.0);
-    click(&mut rt, "computers");
-    run(&mut rt, 0.3);
-    assert!(get(&rt, "connection-1").is_some());
-    click(&mut rt, "connection-0");
-    assert_eq!(hub.connected(), 2);
-    // Off the line for a while (card MOE-1361): it stays there, and is not opened.
+    click(&mut rt, "machine-0");
+    assert_eq!(rt.state.model.connection, 0);
+    assert_eq!((laptop.connected(), hub.connected()), (1, 1));
+    // Off the line for a while (card MOE-1361): it stays there, and says so.
     hub.away("d-1", true);
+    laptop.link(Link::Reconnecting {
+        attempt: 1,
+        reason: "gone".into(),
+    });
     run(&mut rt, 25.0);
-    click(&mut rt, "computers");
-    run(&mut rt, 0.3);
     assert!(says(&rt, "Sem ligação agora"));
-    assert!(get(&rt, "connection-1").is_some_and(|e| e.disabled));
-    rt.click("connection-1");
-    run(&mut rt, 0.3);
-    assert_eq!((laptop.connected(), hub.connected()), (1, 2));
-    rt.update(|s, _| s.surface = None);
+    assert!(get(&rt, "machine-1").is_some());
     hub.away("d-1", false);
+    laptop.link(Link::Connected { head_seq: 1 });
     run(&mut rt, 25.0);
-    click(&mut rt, "computers");
-    run(&mut rt, 0.3);
-    assert!(get(&rt, "connection-1").is_some_and(|e| !e.disabled));
     assert!(!says(&rt, "Sem ligação agora"));
-    rt.update(|s, _| s.surface = None);
-    // It went away: the list is asked for again.
+    assert_eq!((laptop.connected(), hub.connected()), (1, 1));
+    // It is no computer of the account any more: the list is as it is with one.
     hub.on_the_line(&[]);
     run(&mut rt, 25.0);
-    click(&mut rt, "computers");
-    run(&mut rt, 0.3);
-    assert!(get(&rt, "connection-0").is_some() && get(&rt, "connection-1").is_none());
+    assert!(get(&rt, "machine-0").is_none() && get(&rt, "machine-1").is_none());
+    assert!(get(&rt, "session-s0").is_some());
 }
 
 #[test]

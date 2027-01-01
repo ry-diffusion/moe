@@ -186,6 +186,8 @@ const PHONE: &[&str] = &[
     "moe-style-cards",
     "moe-style-typed",
     "computers",
+    "computers-fell",
+    "computers-settings",
     "ready",
     "list",
     "project",
@@ -337,8 +339,14 @@ fn every_state_is_drawn(of: &str) {
         (
             "computers",
             "3",
-            "connection-2 + Oficina + Sem ligação agora",
+            "machine-2 + Oficina + Sem ligação agora + m1-session-d-1-s0",
         ),
+        (
+            "computers-fell",
+            "3",
+            "machine-1 + Notebook + Sem ligação agora + m1-session-d-1-s0",
+        ),
+        ("computers-settings", "3", "set-of-1 + Notebook"),
         ("conversation", "3", "item-4999"),
         ("view", "3", "Compra com cupom + picture-open-view-1-0"),
         ("card", "3", "card-state + Comentários e atividade"),
@@ -617,11 +625,11 @@ fn every_state_is_drawn(of: &str) {
         ("question", "3", "Qual cor a loja usa?"),
         ("model-menu", "3", "Modelo leve"),
         ("mode-menu", "3", "Planejamento"),
-        ("machine-menu", "3", "machine-0 + machine-set"),
+        ("machine-menu", "3", "machine-owner + machine-set"),
         (
             "machine-menu-two",
             "3",
-            "Dona da sessão + machine-1 + Sem ligação agora + Tarefas e compilação + tasks-on-1",
+            "Dona da sessão + machine-owner + Tarefas e compilação + tasks-on-1",
         ),
         (
             "context",
