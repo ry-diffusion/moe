@@ -60,7 +60,7 @@ fn send_message_next_later_now_and_the_loop_guard_on_the_host() {
     assert_eq!(send(&h, msg("three", Some("now"))).unwrap(), format!("interrupted: session {kid}'s turn was stopped; it reads this next"));
     let q = queued(&h, kid);
     assert_eq!(q.len(), 3);
-    assert!(q[0].0.ends_with("\nthree") && q[1].0.ends_with("\none") && q[2].0.ends_with("\ntwo"), "now goes first: {q:?}");
+    assert!(q[0].0.ends_with("\n> three") && q[1].0.ends_with("\n> one") && q[2].0.ends_with("\n> two"), "now goes first: {q:?}");
     assert!(q.iter().all(|(t, sys)| sys.as_deref() == Some("note") && t.starts_with("[moe] Message from session 1 (")), "{q:?}");
 
     // The same JSON in `pending_queues` as the app wrote: the queue by session key, in the same order, all notes. Nothing to migrate.
@@ -68,7 +68,7 @@ fn send_message_next_later_now_and_the_loop_guard_on_the_host() {
     moe_host::store::flush();
     let snap = moe_host::store::load_pending();
     let saved: Vec<&str> = snap.queued["sm-kid"].iter().map(|s| s.text.rsplit('\n').next().unwrap()).collect();
-    assert_eq!(saved, ["three", "one", "two"]);
+    assert_eq!(saved, ["> three", "> one", "> two"]);
     assert!(snap.queued["sm-kid"].iter().all(|s| s.system.as_deref() == Some("note")));
 
     // Bad input is refused before anything is queued.
