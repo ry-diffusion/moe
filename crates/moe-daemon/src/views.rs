@@ -19,8 +19,10 @@ use crate::policy::Scope;
 use crate::streams::{Backend, Read};
 
 mod direct;
+mod draw;
 mod mirror;
 mod shares;
+pub(crate) use draw::Drawing;
 pub(crate) use shares::{serve as serve_guest, serve_site};
 
 /// More than these and the oldest that nobody holds or looks at goes.
@@ -114,8 +116,13 @@ pub trait Source: Send + Sync {
     fn start(&self) -> Result<Arc<dyn Engine>, String>;
 }
 
-/// Says where a page is each time it is opened: its address is good once.
-pub type Door = Box<dyn Fn() -> Result<String, String> + Send + Sync>;
+/// Where a page of a design is each time it is opened: its address is good once. And the server's copy of the file that it goes into.
+pub struct Opened {
+    pub url: String,
+    pub copy: String,
+}
+
+pub type Door = Box<dyn Fn() -> Result<Opened, String> + Send + Sync>;
 
 /// A design of a project, in the editor's own page (ADR 0196).
 struct Design {
@@ -153,6 +160,8 @@ struct View {
     /// What draws it, when it is not a page.
     own: Option<Arc<dyn Engine>>,
     design: Option<Arc<Design>>,
+    /// The server's copy of the design that its page went into last.
+    copy: String,
     /// Why it did not open for the last who looked.
     trouble: Option<String>,
     share: Option<shares::Share>,
@@ -184,6 +193,7 @@ impl View {
             kind: ViewKind::Page,
             own: None,
             design: None,
+            copy: String::new(),
             trouble: None,
             share: None,
             mirror: Weak::new(),
@@ -230,6 +240,17 @@ struct State {
     engine: Option<Arc<dyn Engine>>,
     views: Vec<View>,
     next: u16,
+    /// The pages agents draw in, which nobody is shown.
+    drawn: Vec<draw::Drawn>,
+}
+
+impl State {
+    /// Lets the engine go when no page is left.
+    fn rest(&mut self) {
+        if self.drawn.is_empty() && self.views.iter().all(|v| v.page.is_none() || v.own.is_some()) {
+            self.engine = None;
+        }
+    }
 }
 
 type Waker = Box<dyn Fn() -> bool + Send>;
@@ -289,6 +310,7 @@ impl Views {
     pub fn shutdown(&self) {
         let mut state = lock(&self.state);
         state.views.clear();
+        state.drawn.clear();
         state.engine = None;
     }
 
@@ -318,6 +340,7 @@ impl Views {
         state.engine = Some(engine.clone());
         // The pages of an engine that ended went with it.
         state.views.iter_mut().filter(|v| v.own.is_none()).for_each(|v| (v.page, v.cast) = (None, None));
+        state.drawn.clear();
         drop(state);
         tick(self.me.clone(), Arc::downgrade(&engine));
         Ok(engine)
@@ -361,11 +384,12 @@ impl Views {
         Ok(no)
     }
 
-    /// The file a design is now, from its page, which is opened when it sleeps. `None`: no view is of it.
-    pub fn saved(&self, project: &str, path: &str) -> Option<Result<Vec<u8>, String>> {
+    /// The file a design is now, from its page, which is opened when it sleeps, and the server's copy it is of. `None`: no view is of it.
+    pub fn saved(&self, project: &str, path: &str) -> Option<Result<(Vec<u8>, String), String>> {
         let same = |v: &&View| v.design.as_ref().is_some_and(|d| d.project == project && d.path == path);
         let no = lock(&self.state).views.iter().find(same)?.no;
-        Some(self.file_of(no))
+        let copy = || lock(&self.state).views.iter().find(|v| v.no == no).map(|v| v.copy.clone()).unwrap_or_default();
+        Some(self.file_of(no).map(|bytes| (bytes, copy())))
     }
 
     fn file_of(&self, no: u16) -> Result<Vec<u8>, String> {
@@ -479,9 +503,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         if let (Some(engine), Some(page)) = (gone.drawn_by(state.engine.as_ref()), gone.page) {
             engine.close(page);
         }
-        if state.views.iter().all(|v| v.own.is_some()) {
-            state.engine = None;
-        }
+        state.rest();
         drop(state);
         self.changed();
         true
@@ -493,11 +515,12 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
         let asleep = |v: &&View| v.no == no && v.page.is_none();
         let design = lock(&self.state).views.iter().find(asleep).and_then(|v| v.design.clone());
         // It starts the editor's server: not with the views held, and before the engine, which is let go while it has no page.
-        let url = design.filter(|_| self.ready()).map(|d| (d.door)()).transpose()?;
+        let opened = design.filter(|_| self.ready()).map(|d| (d.door)()).transpose()?;
         let engine = own.map_or_else(|| self.engine(), Ok)?;
         let mut state = lock(&self.state);
-        if let Some((view, url)) = state.views.iter_mut().find(|v| v.no == no).zip(url) {
-            view.url = url;
+        // Another who looks may have opened it meanwhile: it is in the copy of that one.
+        if let Some((view, opened)) = state.views.iter_mut().find(|v| v.no == no && v.page.is_none()).zip(opened) {
+            (view.url, view.copy) = (opened.url, opened.copy);
         }
         wake(&mut state, no);
         let view = state.views.iter_mut().find(|v| v.no == no).ok_or("there is no such view")?;
@@ -657,13 +680,13 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
                 v.frozen = true;
             }
         }
+        draw::follow(&mut state.drawn, engine.as_ref());
         if engine.gone() {
             state.views.iter_mut().filter(|v| v.own.is_none()).for_each(|v| (v.page, v.cast) = (None, None));
+            state.drawn.clear();
             changed = true;
         }
-        if engine.gone() || state.views.iter().all(|v| v.page.is_none() || v.own.is_some()) {
-            state.engine = None;
-        }
+        state.rest();
         drop(state);
         for (url, session, from) in popups {
             if let Err(why) = self.open(&url, session, Some(from)) {
@@ -709,6 +732,19 @@ fn wake(state: &mut State, no: u16) {
             v.frozen = false;
         }
         Some(_) => {}
+    }
+}
+
+/// What script `seq` of the page said; nothing when it does not end.
+fn heard(engine: &dyn Engine, page: u64, seq: u64, until: Instant) -> String {
+    loop {
+        if let Some(said) = engine.ran(page, seq) {
+            return said;
+        }
+        if engine.gone() || engine.crashed(page) || Instant::now() >= until {
+            return String::new();
+        }
+        std::thread::sleep(POLL);
     }
 }
 
@@ -978,16 +1014,7 @@ impl Views {
     fn asked(&self, no: u16, body: &str) -> Result<String, String> {
         let (page, seq) = self.with(no, |engine, page, _| (page, engine.run(page, body)))?;
         let engine = self.engine()?;
-        let until = Instant::now() + LOAD_WAIT;
-        loop {
-            if let Some(said) = engine.ran(page, seq) {
-                return Ok(said);
-            }
-            if engine.gone() || engine.crashed(page) || Instant::now() >= until {
-                return Ok(String::new());
-            }
-            std::thread::sleep(POLL);
-        }
+        Ok(heard(engine.as_ref(), page, seq, Instant::now() + LOAD_WAIT))
     }
 
     pub fn tool(&self, session: &str, tool: &str, args: &Value) -> Result<String, String> {
