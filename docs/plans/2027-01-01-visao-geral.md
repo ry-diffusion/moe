@@ -1,5 +1,7 @@
 # Ver o que está acontecendo no projeto
 
+Aprovado em 2027-01-01.
+
 **O que mudou:** o desenho agora está no FigCraft, no lugar do que eu tinha feito à parte. O resto do plano é o mesmo.
 
 ## O que eu entendi
