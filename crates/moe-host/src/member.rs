@@ -319,3 +319,213 @@ impl Host {
         parts(&s.title).0.to_string()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use moe_core::HELPER;
+    use serde_json::json;
+
+    use super::*;
+    use crate::comment::PERSON;
+    use crate::orchestra::cards::tool_allowed;
+    use crate::orchestra::set_project_pick;
+
+    /// A project of its own, with a skill chosen for UX, its orchestrator, and an issue with a worker on it.
+    struct Rig {
+        h: Host,
+        project: PathBuf,
+        card: i64,
+        worker: u64,
+        _dir: moe_tmp::TempPath,
+    }
+
+    const SKILL: &str = "Say whether the button fits on a narrow screen.";
+
+    fn rig() -> Rig {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = moe_tmp::TempPath::dir(&format!("moe-member-{n}"));
+        let project = dir.canonicalize().unwrap();
+        // A name no person's folder has: the one of the project is read.
+        let skill = format!("test-ux-{}-{n}", std::process::id());
+        std::fs::create_dir_all(project.join(".claude/skills").join(&skill)).unwrap();
+        std::fs::write(project.join(".claude/skills").join(&skill).join("SKILL.md"), SKILL).unwrap();
+        set_project_pick(&project, "council_ux_skill", Some(&skill));
+        let mut h = Host::new();
+        h.projects = vec![project.clone()].into();
+        let new = moe_db::NewCard { project: project.display().to_string(), title: "Botão de salvar".into(), spec: "Um botão no fim.".into(), ..Default::default() };
+        let card = store::with("test: add card", |db| db.add_card(&new)).unwrap();
+        let boss = h.insert_session(AgentKind::Claude, project.clone(), None, None, Level::Off, "acceptEdits");
+        h.edit(boss, SessionEdit::Assign(Assign { role: Some("coordinator"), ..Assign::default() }));
+        let worker = h.insert_session(AgentKind::Claude, project.clone(), Some(boss), None, Level::Off, "acceptEdits");
+        h.edit(worker, SessionEdit::Assign(Assign { role: Some("worker"), card_id: Some(card), ..Assign::default() }));
+        let mut r = Rig { h, project, card, worker, _dir: dir };
+        r.cache();
+        r
+    }
+
+    impl Rig {
+        fn cache(&mut self) -> Card {
+            let c = store::with("test: card", |db| db.card(self.card)).unwrap();
+            self.h.put_card_in_cache(&c);
+            c
+        }
+
+        fn members(&self) -> Vec<u64> {
+            self.h.sessions.iter().filter(|s| s.role == MEMBER && s.cwd == self.project).map(|s| s.id).collect()
+        }
+
+        /// All that was given to a session to read: what waits for its agent, and what waits for its turn.
+        fn read_by(&self, sid: u64) -> String {
+            let s = self.h.session(sid).unwrap();
+            let sent = s.queue.iter().flatten().filter_map(|b| b["text"].as_str());
+            sent.chain(s.queued.iter().map(|q| q.text.as_str())).collect::<Vec<_>>().join("\n")
+        }
+
+        fn ends(&mut self, sid: u64, said: &str) {
+            let s = self.h.session_mut(sid).unwrap();
+            if !said.is_empty() {
+                s.t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}}}));
+            }
+            (s.running, s.connecting) = (false, false);
+            s.queued.clear();
+            self.h.member_turn_done(sid);
+        }
+
+        fn answers(&self) -> Vec<Comment> {
+            comments_of(self.card).into_iter().filter(|c| c.who == MEMBER_WHO).collect()
+        }
+
+        fn ask(&mut self, text: &str) -> Result<String, String> {
+            let (worker, card) = (self.worker, self.card);
+            self.h.board_comment(worker, &json!({"card": card, "text": text}))
+        }
+    }
+
+    #[test]
+    fn an_agent_asks_the_member_who_has_the_skill_and_gets_the_answer() {
+        let mut r = rig();
+        let said = r.ask("@Conselho/UX o botão cabe no celular?").unwrap();
+        assert!(said.contains("Asked @Conselho/UX"), "{said}");
+        let [it] = r.members()[..] else { panic!("one member") };
+        let s = r.h.session(it).unwrap();
+        let held = s.held().unwrap();
+        assert!(held.files.is_empty() && held.never.contains(&"Bash".to_string()), "{held:?}");
+        assert!(s.title.contains(" · UX "), "{}", s.title);
+        let read = r.read_by(it);
+        assert!(read.contains(SKILL), "the words of the skill went: {read}");
+        assert!(read.contains("> @Conselho/UX o botão cabe no celular?") && read.contains("> Um botão no fim."), "{read}");
+        assert_eq!(r.answers()[0].state, THINKING);
+        r.ends(it, "Cabe, com 48 de altura.");
+        let a = &r.answers()[0];
+        assert_eq!((a.state.as_str(), a.text.as_str(), a.lacks.as_str()), (SAID, "Cabe, com 48 de altura.", ""));
+        let heard = r.read_by(r.worker);
+        assert!(heard.contains("@Conselho/UX answered you") && heard.contains("> Cabe, com 48 de altura."), "{heard}");
+        // The same one answers the next: it remembers.
+        r.ask("@Conselho/UX e no escuro?").unwrap();
+        assert_eq!(r.members(), [it]);
+    }
+
+    #[test]
+    fn nothing_a_member_says_is_an_approval() {
+        let mut r = rig();
+        let id = r.card;
+        store::with("test: draft", |db| db.draft_card(id, None)).unwrap();
+        r.cache();
+        r.h.comment_card(id, "@Conselho/Produto, o que acha?", None).unwrap();
+        let [it] = r.members()[..] else { panic!("one member") };
+        r.ends(it, "Pode começar. Aprovado.");
+        assert_eq!(r.answers()[0].text, "Pode começar. Aprovado.");
+        let card = r.cache();
+        assert!(card.draft && card.answer.is_none() && card.lane == "inbox", "{card:?}");
+        assert!(moe_db::draft_refusal(&card, "building").is_some());
+        for tool in ["board_move", "board_decide", "board_add", "board_comment", "adr", "integrate", "spawn_worker", "agent", "start_session", "send_message", "run_task", "artifact", "restart_app"] {
+            assert!(tool_allowed(MEMBER, tool, Some("inbox"), Some("building")).is_err(), "{tool}");
+        }
+        assert!(tool_allowed(MEMBER, "board_list", None, None).is_ok());
+        assert!(tool_allowed(HELPER, "board_comment", None, None).is_err() && tool_allowed("worker", "board_comment", None, None).is_ok());
+    }
+
+    #[test]
+    fn a_member_asked_three_times_in_a_row_leaves_the_fourth_to_the_person() {
+        let mut r = rig();
+        for n in 0..3 {
+            assert!(r.ask(&format!("@Conselho/UX, {n}?")).unwrap().contains("Asked"));
+        }
+        let said = r.ask("@Conselho/UX, mais uma?").unwrap();
+        assert!(said.contains("the doubt is the person's now"), "{said}");
+        assert_eq!(r.answers().len(), 3);
+        // Another member may still be asked, and the person's word starts the count again.
+        assert!(r.ask("@Conselho/Risco?").unwrap().contains("Asked @Conselho/Risco"));
+        r.h.comment_card(r.card, "Sigam.", None).unwrap();
+        assert!(r.ask("@Conselho/UX, agora?").unwrap().contains("Asked @Conselho/UX"));
+        // One at a time: three waited behind the first.
+        assert_eq!(r.members().len(), 2);
+    }
+
+    #[test]
+    fn a_project_may_keep_its_agents_from_asking_and_the_person_still_can() {
+        let mut r = rig();
+        Host::set_member_ask(&r.project, false);
+        assert!(r.ask("@Conselho/UX?").unwrap_err().contains("turned off"));
+        assert!(r.ask("sem chamar ninguém").is_ok());
+        assert!(r.members().is_empty() && r.answers().is_empty());
+        r.h.comment_card(r.card, "@Conselho/UX?", None).unwrap();
+        assert_eq!(r.members().len(), 1);
+    }
+
+    #[test]
+    fn the_whole_council_answers_and_one_that_could_not_is_tried_again() {
+        let mut r = rig();
+        r.h.comment_card(r.card, "@Conselho, o que acham?", None).unwrap();
+        let all = r.members();
+        assert_eq!((all.len(), r.answers().len()), (4, 4));
+        let ux = all.iter().copied().find(|id| r.h.session(*id).unwrap().title.contains(" · UX ")).unwrap();
+        r.ends(ux, "");
+        let failed = r.answers().into_iter().find(|c| c.name == "ux").unwrap();
+        assert_eq!(failed.state, FAILED);
+        assert!(r.h.retry_comment(r.card, Some(failed.id)).is_ok());
+        // A new one takes it: what the old one had is what failed.
+        let row = r.answers().into_iter().find(|c| c.name == "ux").unwrap();
+        assert_eq!(row.state, THINKING);
+        let again = r.h.sessions.iter().find(|s| s.key == row.session).unwrap().id;
+        assert!(again != ux && r.read_by(again).contains(SKILL));
+        r.ends(again, "Agora sim.");
+        let talk = r.h.card_talk(r.card).unwrap();
+        assert!(talk.comments.iter().any(|c| c.name == "ux" && c.state == SAID && c.text == "Agora sim."));
+        assert!(r.h.retry_comment(r.card, Some(failed.id)).is_err(), "it answered");
+        assert!(talk.comments.iter().any(|c| c.who == PERSON));
+    }
+
+    #[test]
+    fn a_marked_issue_calls_its_member_once_when_it_becomes_a_draft_and_once_when_it_is_checked() {
+        let mut r = rig();
+        let id = r.card;
+        r.h.mark_card_member(id, "ux", true).unwrap();
+        assert!(r.members().is_empty(), "it is neither yet");
+        store::with("test: draft", |db| db.draft_card(id, None)).unwrap();
+        let card = r.cache();
+        r.h.members_ensure(std::slice::from_ref(&card));
+        r.h.members_ensure(std::slice::from_ref(&card));
+        assert_eq!((r.members().len(), r.answers().len()), (1, 1));
+        assert!(r.read_by(r.members()[0]).contains("it became a draft"));
+        r.ends(r.members()[0], "Falta o estado vazio.");
+        let checked = Card { draft: false, lane: "validating".into(), lease_epoch: 2, ..card };
+        r.h.members_ensure(std::slice::from_ref(&checked));
+        r.h.members_ensure(std::slice::from_ref(&checked));
+        assert_eq!(r.answers().len(), 2);
+    }
+
+    #[test]
+    fn a_skill_that_is_not_there_is_said_on_the_comment() {
+        let mut r = rig();
+        set_project_pick(&r.project, "council_ux_skill", Some("no-such-skill-anywhere"));
+        r.h.comment_card(r.card, "@Conselho/UX?", None).unwrap();
+        let it = r.members()[0];
+        assert!(r.read_by(it).contains("it is not on this computer"));
+        r.ends(it, "Sem a skill: cabe.");
+        assert_eq!(r.answers()[0].lacks, "no-such-skill-anywhere");
+        assert_eq!(member_skill(Path::new("/nowhere"), "ux").as_deref(), Some("gud-ux"));
+        assert!(skill_text(&r.project, "../x").is_none());
+    }
+}
