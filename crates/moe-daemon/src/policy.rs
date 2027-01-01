@@ -172,6 +172,7 @@ pub fn need(c: &Command) -> Need {
         | Command::AnswerPlan { .. }
         // Card MOE-1589: the same answer, on the page of the issue.
         | Command::AnswerDraft { .. }
+        | Command::EditParts { .. }
         | Command::WakeSession { .. }
         | Command::MigrateSession { .. }
         // Card MOE-1105: the side panels, reads too, for the same reason: they show screens, commands, files and processes.
@@ -383,6 +384,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::DecideCard { card, .. }
         | Command::AcknowledgeConsequences { card, .. }
         | Command::AnswerDraft { card, .. }
+        | Command::EditParts { card, .. }
         | Command::GetCardLog { card }
         | Command::EditCard { card, .. }
         | Command::EditBundle { bundle: card, .. }

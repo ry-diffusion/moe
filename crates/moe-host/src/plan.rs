@@ -111,6 +111,18 @@ impl Host {
         left.unwrap_or_default().into_iter().filter(|_| go).map(|c| c.id).collect()
     }
 
+    /// `EditParts`: the steps of a draft in the order the person gave them, without the ones they took out.
+    pub(crate) fn order_parts(&mut self, id: i64, parts: Vec<i64>) -> Result<(), String> {
+        let later = PlanAnswer { go: false, at: u64::try_from(moe_db::now()).unwrap_or(0), said: None, picks: vec![] };
+        let json = serde_json::to_string(&later).unwrap_or_default();
+        let changed = store::with("order parts", move |db| Ok(db.order_parts(id, &parts, &json).and_then(|all| all.into_iter().map(|c| db.card(c)).collect::<moe_db::Result<Vec<_>>>()).map_err(|e| e.to_string())));
+        for c in &changed.ok_or("the database is not answering")?? {
+            self.put_card_in_cache(c);
+        }
+        self.board_dirty();
+        Ok(())
+    }
+
     /// The last part of an issue is done: so is the issue, when nobody works on it.
     pub(crate) fn whole_done(&mut self, part: &moe_db::Card) {
         let Some(of) = part.part_of.filter(|_| part.lane == "done") else { return };

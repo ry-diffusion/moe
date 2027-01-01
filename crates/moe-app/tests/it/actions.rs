@@ -1267,6 +1267,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     assert_ne!(stored(last).public_spec, public);
 
     bundles(p, moe, dir);
+    steps(p, moe, dir);
     designs(p, moe, last);
 
     p.w.board.at = Some(waits);
@@ -1526,6 +1527,35 @@ fn bundles(p: &mut Person, moe: &Moe, dir: &Path) {
     p.w.drop_on_card(c, pack);
     assert_eq!(p.refused("the same again"), Some(Reason::BundleRefused));
     seen(p, moe, c, "still in it", |c| c.pack_id == Some(pack));
+}
+
+/// The steps of a plan that waits change places, and one leaves it and comes back.
+fn steps(p: &mut Person, moe: &Moe, dir: &Path) {
+    let calm = Report::default();
+    let [whole, a, b] = ["Plano", "Passo um", "Passo dois"].map(|t| a_card(dir, t, &calm));
+    let draft = move |db: &mut moe_db::Db| {
+        db.draft_card(whole, None)?;
+        db.draft_card(a, Some(whole))?;
+        db.draft_card(b, Some(whole))
+    };
+    store::with("test: drafts", draft).unwrap();
+    seen(p, moe, b, "the steps", |c| c.part_of == Some(whole));
+    let held = || {
+        store::flush();
+        store::with("test: steps", move |db| db.parts_of(whole)).unwrap()
+    };
+    p.w.board.at = Some(b);
+    p.does("card-step-up");
+    assert_eq!(held(), [b, a]);
+    p.w.board.at = Some(b);
+    p.does("card-step-down");
+    assert_eq!(held(), [a, b]);
+    p.w.board.at = Some(a);
+    p.does("card-step-out");
+    assert_eq!((held(), stored(a).draft), (vec![b], true));
+    seen(p, moe, a, "on its own", |c| c.part_of.is_none());
+    p.does("undo");
+    assert_eq!(held(), [a, b]);
 }
 
 /// Each of these panes opens beside the conversation and hears from the Host. The others, and where a pane can go, are in `common/panels.rs`.

@@ -27,6 +27,7 @@ Envelope {
                 draft: false,
                 answer: None,
                 part_of: None,
+                part_pos: None,
                 project: "",
                 created_at: 0,
                 external_id: None,

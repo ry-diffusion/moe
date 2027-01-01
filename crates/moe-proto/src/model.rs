@@ -253,6 +253,9 @@ pub struct CardView {
     /// The issue it is a part of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_of: Option<i64>,
+    /// Its place among the parts, 1 first, once the person put them in order (card MOE-1611). Additive in v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_pos: Option<i64>,
     /// The project the card belongs to (its path). Additive in v1: empty when unknown.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project: String,

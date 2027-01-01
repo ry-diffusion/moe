@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use moe_core::bundle::{MemberState, done_count, member_state};
-use moe_core::consequences::Badge;
+use moe_core::consequences::{Back, Badge, Report};
 use moe_core::grade::effort_of;
 use moe_core::one_line;
 use moe_core::text::{clean_status_line, model_label};
@@ -650,19 +650,46 @@ fn waits(s: &State, k: &Kit, c: &Card) -> Option<El> {
     Some(look::chip(k, None, said, Tone::Warning))
 }
 
-fn risk(s: &State, k: &Kit, badge: Badge) -> El {
-    let tone = match badge {
+/// What weighs most in it, in few words, when something does: how much alone says nothing of what to look at.
+fn risk(s: &State, k: &Kit, r: &Report) -> Option<El> {
+    let weighs = if r.irreversible {
+        "back-no"
+    } else {
+        r.worst()?
+    };
+    let said = s.i18n.t(&format!("impact-{weighs}"));
+    let chip = look::chip(k, Some(&icons::WARNING_CIRCLE), said, weight(r));
+    Some(chip.help(impact(s, r)))
+}
+
+pub(super) fn weight(r: &Report) -> Tone {
+    match r.badge() {
         Badge::Low => Tone::Success,
         Badge::Medium => Tone::Warning,
         Badge::High => Tone::Danger,
+    }
+}
+
+/// Who feels the change, what can go wrong and whether it can be taken back. A report from before the sentence (MOE-1611) says what weighs.
+pub(super) fn impact(s: &State, r: &Report) -> String {
+    let say = |id: &str| s.i18n.t(&format!("impact-{id}"));
+    let line = r.line.clone().or_else(|| match r.worst() {
+        // What comes after it already says it.
+        Some("rollback") => None,
+        Some(axis) => Some(format!("{}.", say(axis))),
+        None => Some(say("none")),
+    });
+    let back = match r.back() {
+        Back::Yes => "can-go-back",
+        Back::Hard => "hard-to-go-back",
+        Back::No => "cannot-go-back",
     };
-    let level = s.i18n.t(&format!("consequences-{}", badge.code()));
-    look::chip(k, Some(&icons::WARNING_CIRCLE), level, tone)
+    let all: Vec<String> = line.into_iter().chain([say(back)]).collect();
+    all.join(" ")
 }
 
 /// What a line or a card says at a glance: only what the person acts on or decides by, and two at most.
 fn signs(s: &State, k: &Kit, c: &Card) -> Vec<El> {
-    let badge = c.consequences.as_ref().map(|r| r.badge());
     let whole = c.part_of.filter(|_| c.draft).map(|of| {
         let said = s.i18n.ta("card-part-of", &[("of", code_of(s, of).into())]);
         look::chip(k, None, said, Tone::Neutral)
@@ -672,9 +699,7 @@ fn signs(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     let all = [
         whole.or(later),
         c.urgent.then(|| urgent(s, k)),
-        badge
-            .filter(|b| !matches!(b, Badge::Low))
-            .map(|b| risk(s, k, b)),
+        c.consequences.as_ref().and_then(|r| risk(s, k, r)),
         waits(s, k, c),
         c.queue_place.map(|n| queued(s, k, n)),
     ];
@@ -722,7 +747,6 @@ pub(super) fn chips(s: &State, k: &Kit, c: &Card) -> Vec<El> {
         out.push(say(i.t("card-holds-slot"), Tone::Warning));
     }
     out.extend(waits(s, k, c));
-    out.extend(c.consequences.as_ref().map(|r| risk(s, k, r.badge())));
     if c.attempts > 1 {
         let n = i.ta("card-attempt", &[("n", c.attempts.into())]);
         out.push(say(n, Tone::Neutral));
@@ -953,7 +977,7 @@ fn acts(s: &State, k: &Kit, c: &Card, in_line: bool) -> Vec<El> {
 }
 
 /// The ⋯ of a card. The keyboard has Shift+F10 on the card, and the search.
-fn more(s: &State, k: &Kit, id: i64) -> Option<El> {
+pub(super) fn more(s: &State, k: &Kit, id: i64) -> Option<El> {
     let name = s.i18n.t("ui-more-actions");
     let press = move |s: &mut State| board::ask(s, id, None);
     let look = IconButton::new(&icons::DOTS_THREE)
@@ -971,7 +995,7 @@ fn more(s: &State, k: &Kit, id: i64) -> Option<El> {
     (!actions::menu(MORE).is_empty()).then_some(place)
 }
 
-fn menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
+pub(super) fn menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if s.surface != Some(Surface::CardMenu) {
         return;
     }
@@ -979,6 +1003,8 @@ fn menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
     // Under a bundle it is a line, not a card.
     let pack = s.model.card_of(id).and_then(|c| c.pack_id);
     let part = match pack.and_then(|p| s.model.card_of(p)) {
+        // On the page of an issue it is one of its parts.
+        _ if board::page(s).is_some() => format!("issue-part-{id}"),
         Some(_) => format!("member-{id}"),
         None => key_of(id),
     };

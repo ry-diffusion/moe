@@ -1751,6 +1751,7 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     fixture::board::opens(s, now);
                     s.surface = Some(Surface::Card(14));
+                    s.board.report = true;
                 });
             }),
             ("board-edit", |s| {

@@ -90,12 +90,18 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .chain((!compact && !tabs::has_tabs(s)).then_some(close))
         .collect();
     let bar = bar_of(s, k, layer, said, ends);
+    super::board::menu(s, k, layer);
     let title = look::title(k, c.title.clone()).wrap().w_full();
     let title = look::same(k, &crate::board::key(c.id), title);
     let (words, props) = body(s, k, layer, c);
     // The title gets there first.
     let words = words.into_iter().map(motion::follows);
+    let impact = c.consequences.as_ref().map(|r| {
+        let (said, tone) = (super::board::impact(s, r), super::board::weight(r));
+        look::impact(k, "card-impact", said, tone)
+    });
     let main = col().w_full().max_w(TALK_W).gap(SP_4).child(title);
+    let main = main.children(impact.map(motion::follows));
     let side = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
     let scrolls = |e: El| e.h_full().min_h(0.0).scroll(ScrollSpec::default());
     // What is answered stays under the words, whatever is scrolled.
@@ -236,9 +242,7 @@ fn asked(s: &State, k: &Kit, c: &Card, spec: &str, whole: bool) -> El {
 
 /// The parts of an issue: each with how it stands and who does it. A press opens it.
 fn parts(s: &State, k: &Kit, whole: &Card) -> Vec<El> {
-    let all = crate::board::cards(s).into_iter();
-    let all = all.filter(|c| c.part_of == Some(whole.id));
-    let line = |c: Card| {
+    let line = |c: &Card| {
         let i = &s.i18n;
         let (stands, tone) = match (c.draft, &c.answer) {
             (true, None) => (i.t("art-plan-waits"), Tone::Warning),
@@ -246,15 +250,19 @@ fn parts(s: &State, k: &Kit, whole: &Card) -> Vec<El> {
             _ if c.lane == Lane::Done => (lane_name(s, c.lane), Tone::Success),
             _ => (lane_name(s, c.lane), Tone::Accent),
         };
-        let who = crate::board::who(s, &c).unwrap_or_else(|| i.t("card-who-none"));
+        let who = crate::board::who(s, c).unwrap_or_else(|| i.t("card-who-none"));
         let key = format!("issue-part-{}", c.id);
         let stands = format!("{stands} · {who}");
         let id = c.id;
-        look::piece(k, &key, c.code, c.title, stands, tone).on_press(move |s: &mut State| {
+        // The steps of a plan that waits are put in order, and taken out, by its menu.
+        let more = crate::board::steps(s, c).and_then(|_| super::board::more(s, k, id));
+        let (code, title) = (c.code.clone(), c.title.clone());
+        look::piece(k, &key, code, title, stands, tone, more).on_press(move |s: &mut State| {
             crate::board::go_to(s, id);
         })
     };
-    all.map(line).collect()
+    let all = crate::board::parts(s, whole.id);
+    all.into_iter().map(line).collect()
 }
 
 /// The form and the questions about a card.
@@ -838,7 +846,25 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
     (out, props)
 }
 
+/// The report behind the sentence under the title, closed until it is asked for: it is written for the agents.
 fn consequences(s: &State, k: &Kit, r: &Report) -> El {
+    let i = &s.i18n;
+    let open = s.board.report;
+    let name = match open {
+        true => "impact-report-hide",
+        false => "impact-report-show",
+    };
+    let turn = small(k, "card-report", i.t(name), |b| {
+        b.on_press(|s: &mut State| s.board.report = !s.board.report)
+    });
+    let ends = act(s, k, "card-accept").into_iter().chain([turn]);
+    let ends = row().w_full().flex_wrap().gap(SP_2).children(ends);
+    let body = open.then(|| report(s, k, r)).into_iter().flatten();
+    let body = body.chain([ends]);
+    look::part(k, "card-consequences", i.t("consequences-title"), body)
+}
+
+fn report(s: &State, k: &Kit, r: &Report) -> Vec<El> {
     let i = &s.i18n;
     let small = |said: String, ink| text(said).font(k.ty.small).color(ink).wrap().w_full();
     let strong = |id: &str| text(i.t(id)).font(k.ty.small_medium).color(k.c.text_muted);
@@ -863,8 +889,7 @@ fn consequences(s: &State, k: &Kit, r: &Report) -> El {
         let all = r.mitigations.iter();
         body.extend(all.map(|m| small(format!("· {m}"), k.c.text_base)));
     }
-    body.extend(act(s, k, "card-accept").map(|b| row().child(b)));
-    look::part(k, "card-consequences", i.t("consequences-title"), body)
+    body
 }
 
 /// The words of a line of the log. A move has the codes of two lanes, which a person knows by their names, and what happened to a draft is
@@ -875,6 +900,16 @@ fn moved(s: &State, e: &CardLogEntry) -> String {
             "waits for the user's yes" => "card-draft-waits",
             "approved by the user" => "card-draft-approved",
             "put off by the user" => "card-draft-later",
+            other
+                if let Some(steps) =
+                    other.strip_prefix("the user put the steps in this order: ") =>
+            {
+                return s.i18n.ta("card-steps-ordered", &[("steps", steps.into())]);
+            }
+            other if let Some(of) = other.strip_prefix("taken out of ") => {
+                let of = of.strip_suffix(" by the user").unwrap_or(of);
+                return s.i18n.ta("card-step-taken", &[("of", of.into())]);
+            }
             other => {
                 let of = other.strip_prefix("a part of ").unwrap_or(other);
                 return s.i18n.ta("card-part-of", &[("of", of.into())]);

@@ -236,6 +236,9 @@ pub struct Card {
     /// The issue it is a part of.
     #[serde(default)]
     pub part_of: Option<i64>,
+    /// Its place among the parts, 1 first, once the person put them in order (card MOE-1611).
+    #[serde(default)]
+    pub part_pos: Option<i64>,
 }
 
 /// What [`Db::edit_card`] changes: only the fields that are given (card #1125). An empty `model` or `agent` clears it.
@@ -423,7 +426,7 @@ CREATE TABLE IF NOT EXISTS cards(
   external_id TEXT UNIQUE, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   pack_id INTEGER, bundle INTEGER NOT NULL DEFAULT 0, model TEXT, agent TEXT, queue_pos INTEGER, paused_session TEXT,
   issue INTEGER, person TEXT, public_spec INTEGER NOT NULL DEFAULT 0,
-  draft INTEGER NOT NULL DEFAULT 0, answer TEXT, part_of INTEGER);
+  draft INTEGER NOT NULL DEFAULT 0, answer TEXT, part_of INTEGER, part_pos INTEGER);
 CREATE INDEX IF NOT EXISTS cards_project ON cards(project, lane);
 CREATE TABLE IF NOT EXISTS card_events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -579,6 +582,8 @@ const MIGRATIONS: &[Migration] = &[
         add_column(conn, "cards", "answer", "TEXT")?;
         add_column(conn, "cards", "part_of", "INTEGER")
     },
+    // 19 -> 20: `cards.part_pos` (card MOE-1611). Additive: the parts of every issue stay in the order of their numbers.
+    |conn| add_column(conn, "cards", "part_pos", "INTEGER"),
 ];
 
 fn views_table(conn: &Connection) -> Result<()> {
@@ -778,7 +783,7 @@ pub use draft::draft_refusal;
 pub use github::GithubRow;
 pub use bundle::{MAX_MEMBERS, SPEC_MARK, compose_spec, member_move_refusal};
 
-const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, model, agent, queue_pos, paused_session, (SELECT code FROM project_codes p WHERE p.project = cards.project), issue, person, public_spec, draft, answer, part_of";
+const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, model, agent, queue_pos, paused_session, (SELECT code FROM project_codes p WHERE p.project = cards.project), issue, person, public_spec, draft, answer, part_of, part_pos";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -816,6 +821,7 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         draft: r.get(31)?,
         answer: r.get(32)?,
         part_of: r.get(33)?,
+        part_pos: r.get(34)?,
     })
 }
 
@@ -2952,6 +2958,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 20 {
+            conn.execute_batch("ALTER TABLE cards DROP COLUMN part_pos").unwrap();
+        }
         if v < 19 {
             conn.execute_batch("ALTER TABLE cards DROP COLUMN draft; ALTER TABLE cards DROP COLUMN answer; ALTER TABLE cards DROP COLUMN part_of").unwrap();
         }
@@ -3012,7 +3021,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 19, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 20, "append a step, then update this and the rewind helper");
     }
 
     /// Card MOE-1308: the board asks this at each change; it read the log of every card to find a handful of lines.

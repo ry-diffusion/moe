@@ -639,6 +639,7 @@ mod tests {
             draft: false,
             answer: None,
             part_of: None,
+        part_pos: None,
         }
     }
 

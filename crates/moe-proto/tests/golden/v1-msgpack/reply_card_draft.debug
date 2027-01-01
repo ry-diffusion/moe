@@ -38,6 +38,9 @@ Envelope {
                 part_of: Some(
                     6,
                 ),
+                part_pos: Some(
+                    2,
+                ),
                 project: "",
                 created_at: 0,
                 external_id: None,

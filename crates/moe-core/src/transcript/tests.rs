@@ -82,6 +82,22 @@ fn a_tool_started_before_a_steer_is_closed_with_the_turn() {
     assert!(!cut.failed() && !cut.succeeded(), "nobody saw its end");
 }
 
+/// The screens hold the conversation while the agent works. A step nobody told of before was looked for with a walk that writes, and each one
+/// copied the whole conversation: with a long one Moe kept a core busy.
+#[test]
+fn a_new_step_copies_one_block_of_what_the_screens_hold() {
+    let mut t = Transcript::default();
+    (0..ITEM_BLOCK * 10 + 1).for_each(|i| t.push_user(i.to_string(), vec![]));
+    let held = t.items.clone();
+    t.apply(&up(json!({"sessionUpdate": "tool_call", "toolCallId": "new", "title": "ls", "status": "in_progress"})));
+    t.apply(&up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "new", "status": "completed"})));
+    t.apply(&up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "nobody", "status": "completed"})));
+    t.apply(&up(json!({"sessionUpdate": "plan", "entries": [{"content": "a", "status": "pending"}]})));
+    t.apply(&up(json!({"sessionUpdate": "compaction", "status": "started"})));
+    assert_eq!(t.items.len(), held.len() + 3);
+    assert_eq!(t.items.shared_blocks(&held), 10);
+}
+
 #[test]
 fn an_end_that_comes_late_takes_the_cut_away() {
     for (stop, said, status) in [("cancelled", "completed", ToolStatus::Done), ("end_turn", "failed", ToolStatus::Failed)] {

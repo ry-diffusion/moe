@@ -1061,6 +1061,7 @@ fn is_write(cmd: &Command) -> bool {
                 | Command::DecideCard { .. }
                 | Command::AcknowledgeConsequences { .. }
                 | Command::AnswerDraft { .. }
+                | Command::EditParts { .. }
                 | Command::IntegrateCard { .. }
                 | Command::SetCardPublic { .. }
                 | Command::LinkDesign { .. }
@@ -2326,6 +2327,7 @@ pub fn cards() -> Vec<CardView> {
         draft: false,
         answer: None,
         part_of: None,
+        part_pos: None,
     };
     vec![
         card(
