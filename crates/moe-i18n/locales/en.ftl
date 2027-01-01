@@ -3676,6 +3676,29 @@ edit-redo = Redo
 edit-open-link = Open link
 edit-copy-link = Copy link
 
+# The menu bar of the Mac (MOE-1562). The name of the app comes after about, hide and quit.
+bar-file = File
+bar-edit = Edit
+bar-view = View
+bar-project = Project
+bar-window = Window
+bar-help = Help
+bar-filter = Show in the list
+bar-detail = Detail of the conversation
+bar-folder = Open the folder in
+bar-about = About
+bar-hide = Hide
+bar-quit = Quit
+bar-services = Services
+bar-hide-others = Hide others
+bar-show-all = Show all
+bar-minimize = Minimize
+bar-zoom = Zoom
+bar-close = Close
+bar-to-front = Bring all to front
+bar-dictation = Start dictation…
+bar-emoji = Emoji and symbols
+
 # How the others are in a shared view (MOE-1390).
 share-mode = How they are in it
 share-together = Together
