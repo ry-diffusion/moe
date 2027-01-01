@@ -13,6 +13,8 @@ Sim, e metade já existe, escondida. Hoje um revisor lê o código e devolve com
 - **Os comentários ficam na linha do código**, e quem fez responde em cada um: arrumei, ou discordo e por quê.
 - **O conselho revisa quando você quer.** O Orquestrador pergunta a você, na issue, se ela precisa do conselho, e diz qual membro ele chamaria e por quê. Com o seu sim, `@Conselho/Engenharia`, `@Conselho/Risco` ou `@Conselho/UX` olham cada um pelo seu lado, sem ver a opinião dos outros antes.
 - **Revisão adversarial:** um revisor tenta quebrar a mudança e tem que provar a falha. Sem prova, é só um comentário.
+- **Os testes aparecem na issue**, um por linha, como no GitHub: passou, falhou ou rodando, quanto demorou, e o que falhou a um toque.
+- **Uma caixa no fim diz se dá para integrar:** testes, revisões e conflitos, cada um com o seu estado, e o botão **Integrar**. Se algo impede, ela diz o que é e o que fazer.
 - **Recusar** devolve a issue a rascunho, com o motivo, e você decide.
 
 ## Passos
