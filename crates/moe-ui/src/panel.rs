@@ -97,6 +97,29 @@ pub(crate) fn covered(s: &State) -> bool {
         || crate::board::page(s).is_some()
 }
 
+/// Something is over the whole window, and not only over what is in a tab.
+pub(crate) fn covers_all(s: &State) -> bool {
+    let set = s.model.board.is_some() && s.board.settings.is_some();
+    s.inbox
+        || s.home
+        || s.list
+        || s.settings.page.is_some()
+        || s.model.create.shown
+        || s.model.columns.away
+        || set && crate::board::page(s).is_none()
+}
+
+impl Panels {
+    /// The page of a pane is of its tab.
+    pub(crate) fn trade(&mut self, page: &mut Option<Pane>) {
+        std::mem::swap(&mut self.page, page);
+    }
+
+    pub(crate) fn has_page(&self) -> bool {
+        self.page.is_some()
+    }
+}
+
 /// The panes of the conversation on screen, when it is there.
 pub fn layout(s: &State) -> Option<&Layout> {
     let covered = covered(s) || page(s).is_some();

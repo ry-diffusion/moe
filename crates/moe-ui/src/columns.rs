@@ -1,13 +1,15 @@
-//! The conversations that share the window, side by side (MOE-1614 and docs/state-machines/columns.md). One of them is
-//! the active one, which is [`Model::open`]: what every action, key and question is about. What the window keeps of the others while they are on
-//! screen waits in an [`Aside`], and is put in the place of the active one's for as long as something happens to them.
+//! The tabs that share the window, side by side (ADR 0234 and docs/state-machines/columns.md). One of them is the active one, which is what the
+//! model has in hand: what every action, key and question is about. What is kept of the others waits in an [`Aside`], and is put in the place of
+//! the active one's for as long as something happens to them. What only the window keeps of each is in [`tabs`](crate::tabs).
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use moe_core::Img;
 use moe_proto::{
-    Composer, Item, QueuedMessage, SessionInfo, SessionStatus, TaskOutput, TasksReply, Watch,
+    BoardSettings, Composer, DesignFrames, Item, QueuedMessage, SessionInfo, SessionStatus,
+    TaskOutput, TasksReply, Watch,
 };
 use rune::Tx;
 use rune::machine::{Attempt, Effects};
@@ -17,29 +19,61 @@ use moe_kit::columns::EVEN;
 use crate::app::State;
 use crate::composer::Draft;
 use crate::load::Load;
-use crate::model::{Conversation, Effect, Event, Fetch, Found, Model, Read, TURN_SAID};
+use crate::board::{Lanes, OpenCard};
+use crate::model::{Conversation, Effect, Event, Fetch, Found, Model, Read, Saved, TURN_SAID};
 use crate::panes::Panes;
+use crate::sheets::Sheets;
 use crate::talk::{self, Mark, Picture};
 use crate::tree::archived;
 use crate::writes::Pending;
 
 /// How many there may be.
-pub const MOST: usize = 4;
+pub const MOST: usize = 8;
+
+/// What the key of a tab that is of no conversation starts with.
+const PAGE: &str = "page-";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
-    /// The session it shows.
+    /// Given once, and the same whatever the tab goes to show.
+    pub no: u32,
+    /// The session it shows, or a name of its own when what it shows is no conversation.
     pub key: String,
     /// Its part of the width, against the parts of the others.
     pub share: f32,
 }
 
-/// From the left. None at all while there is only the conversation, which is how the window starts.
+impl Column {
+    pub fn new(key: String, share: f32) -> Self {
+        Self { no: 0, key, share }
+    }
+
+    /// One of no conversation, the `n`th of those that were kept.
+    pub(crate) fn page(n: usize, share: f32) -> Self {
+        Self::new(format!("{PAGE}kept-{n}"), share)
+    }
+
+    pub fn is_page(&self) -> bool {
+        is_page(&self.key)
+    }
+}
+
+pub(crate) fn is_page(key: &str) -> bool {
+    key.starts_with(PAGE)
+}
+
+/// From the left. None at all while there is only one tab, which is how the window starts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Columns {
     pub all: Vec<Column>,
-    /// Which one is active. It stays while a board or another page is over them.
+    /// Which one is active.
     pub at: usize,
+    /// The number of what the model has in hand: of the active one, also while it is alone, or of the Hub over all of them.
+    pub(crate) now: u32,
+    /// The last number that was given.
+    given: u32,
+    /// The Hub is over them, and each of them is beside.
+    pub(crate) away: bool,
     /// The first one that shows, while there is no room for all.
     from: usize,
     /// The ones that were in the list while they had a column: when they are archived they leave it. One that was opened from the archive stays.
@@ -64,6 +98,25 @@ impl Columns {
         self.place(key).is_some()
     }
 
+    fn number(&self, no: u32) -> Option<&Column> {
+        self.all.iter().find(|c| c.no == no)
+    }
+
+    fn give(&mut self) -> u32 {
+        self.given += 1;
+        self.given
+    }
+
+    /// Nothing that was of a tab before is of one now.
+    pub(crate) fn start_again(&mut self) {
+        let given = self.given + 1;
+        *self = Self {
+            now: given,
+            given,
+            ..Self::default()
+        };
+    }
+
     /// The ones that show when there is room for `room`: always the active one, and the same as before for as long as it is one of them, so
     /// that a press in one never moves it.
     pub fn shown(&self, room: usize) -> Range<usize> {
@@ -78,18 +131,31 @@ impl Columns {
         self.from = self.shown(room).start;
     }
 
-    /// With one left there are no columns: the conversation has the window.
+    /// With one left it is alone: it has the window, and is no column.
     fn settle(&mut self) {
-        if self.all.len() < 2 {
+        if self.all.len() < 2 && !self.away {
             self.all.clear();
         }
         self.at = self.at.min(self.all.len().saturating_sub(1));
     }
 }
 
-/// What the window keeps of a conversation only while it is on screen.
+/// What is kept of a tab only while there is one: of its conversation, and of the page it is at.
 #[derive(Debug)]
 pub(crate) struct Aside {
+    /// The conversation that is open in it, which may be under a page.
+    pub(crate) open: Option<String>,
+    pub(crate) board: Option<String>,
+    pub(crate) lanes: Arc<Lanes>,
+    pub(crate) settings: Fetch<BoardSettings>,
+    pub(crate) card: Option<OpenCard>,
+    pub(crate) sheets: Sheets,
+    pub(crate) frames: Option<(String, Fetch<DesignFrames>)>,
+    saved: Saved,
+    pub(crate) back: Vec<String>,
+    pub(crate) forward: Vec<String>,
+    /// The project the list is of while it is the active one. `None`: it never was.
+    focus: Option<Option<String>>,
     pictures: HashMap<Picture, Load<Img>>,
     tasks: Load<TasksReply>,
     tasks_at: Option<f64>,
@@ -116,6 +182,17 @@ pub(crate) struct Aside {
 impl Default for Aside {
     fn default() -> Self {
         Self {
+            open: None,
+            board: None,
+            lanes: Arc::default(),
+            settings: Fetch::default(),
+            card: None,
+            sheets: Sheets::default(),
+            frames: None,
+            saved: Saved::default(),
+            back: Vec::new(),
+            forward: Vec::new(),
+            focus: None,
             pictures: HashMap::new(),
             tasks: Load::default(),
             tasks_at: None,
@@ -141,11 +218,21 @@ impl Default for Aside {
     }
 }
 
+/// What the active tab has, while another is in its place.
+pub(crate) struct Swapped {
+    active: Aside,
+    no: u32,
+    now: u32,
+    parked: bool,
+}
+
 /// A conversation on screen, the active one or another: what is asked of the model about it.
 #[derive(Clone, Copy)]
 pub struct Of<'a> {
     m: &'a Model,
     key: &'a str,
+    /// The tab it is in.
+    tab: &'a str,
     aside: Option<&'a Aside>,
 }
 
@@ -201,7 +288,7 @@ impl<'a> Of<'a> {
 
     /// It is the one that actions are about.
     pub fn is_active(self) -> bool {
-        self.m.open.as_deref() == Some(self.key)
+        self.m.tab_key() == Some(self.tab)
     }
 
     pub fn key(self) -> &'a str {
@@ -280,18 +367,33 @@ impl<'a> Of<'a> {
 }
 
 impl Model {
-    /// What is known of the conversation of a column.
+    /// The key of the active tab, which is the one of its conversation unless it shows another place.
+    pub(crate) fn tab_key(&self) -> Option<&str> {
+        let tab = self.columns.number(self.columns.now);
+        tab.map(|c| c.key.as_str()).or(self.open.as_deref())
+    }
+
+    /// What is known of the conversation of a tab, by the key of any of the two.
     pub fn of<'a>(&'a self, key: &'a str) -> Of<'a> {
+        let aside = self.asides.get(key);
+        let here = || (self.tab_key() == Some(key)).then_some(self.open.as_deref());
+        let session = aside.map(|a| a.open.as_deref()).or_else(here).flatten();
+        let tab = match self.tab_key() {
+            Some(tab) if aside.is_none() && self.open.as_deref() == Some(key) => tab,
+            _ => key,
+        };
         Of {
             m: self,
-            key,
-            aside: self.asides.get(key),
+            key: session.unwrap_or(key),
+            tab,
+            aside,
         }
     }
 
     /// The same of the active one, while a conversation is open.
     pub(crate) fn here(&self) -> Option<Of<'_>> {
-        self.open.as_deref().map(|key| self.of(key))
+        self.open.as_deref()?;
+        self.tab_key().map(|key| self.of(key))
     }
 
     /// The same of this one, while it is on screen: only then is anything kept of it.
@@ -335,10 +437,10 @@ impl Model {
     }
 
     fn in_place(&mut self, key: &str, does: impl FnOnce(&mut Self) -> bool) -> bool {
-        if self.open.as_deref() == Some(key) {
-            return does(self);
+        if self.asides.contains_key(key) {
+            return self.as_open(key, does).unwrap_or(false);
         }
-        self.as_open(key, does).unwrap_or(false)
+        (self.of(key).is_active()) && does(self)
     }
 
     /// The box of this conversation.
@@ -356,13 +458,31 @@ impl Model {
         }
     }
 
-    /// The keys of the columns that are not the active one.
+    /// The keys of the tabs that are not the active one.
     pub(crate) fn beside_open(&self) -> Vec<String> {
         self.asides.keys().cloned().collect()
     }
 
+    /// The same of the ones of conversations.
+    pub(crate) fn talks_beside(&self) -> Vec<String> {
+        let all = self.asides.keys().filter(|k| !is_page(k));
+        all.cloned().collect()
+    }
+
     fn trade(&mut self, a: &mut Aside) {
         use std::mem::swap;
+        swap(&mut self.open, &mut a.open);
+        swap(&mut self.board, &mut a.board);
+        swap(&mut self.lanes, &mut a.lanes);
+        swap(&mut self.settings, &mut a.settings);
+        swap(&mut self.card, &mut a.card);
+        swap(&mut self.sheets, &mut a.sheets);
+        swap(&mut self.frames, &mut a.frames);
+        swap(&mut self.saved, &mut a.saved);
+        swap(&mut self.back, &mut a.back);
+        swap(&mut self.forward, &mut a.forward);
+        let focus = a.focus.take().unwrap_or_else(|| self.focus.clone());
+        a.focus = Some(std::mem::replace(&mut self.focus, focus));
         swap(&mut self.pictures, &mut a.pictures);
         swap(&mut self.tasks, &mut a.tasks);
         swap(&mut self.tasks_at, &mut a.tasks_at);
@@ -386,50 +506,122 @@ impl Model {
         swap(&mut self.panes, &mut a.panes);
     }
 
-    /// Does this as if the conversation of this column were the open one. `None` when it is in none, or is the active one.
+    /// Does this as if this tab were the active one. `None` when there is no such tab, or it is the active one.
     pub(crate) fn as_open<T>(&mut self, key: &str, does: impl FnOnce(&mut Self) -> T) -> Option<T> {
-        let mut aside = self.asides.remove(key)?;
-        let open = self.open.replace(key.to_string());
-        self.trade(&mut aside);
+        let swapped = self.swap_in(key)?;
         let out = does(self);
-        self.trade(&mut aside);
-        self.open = open;
-        self.asides.insert(key.to_string(), aside);
+        self.swap_out(swapped);
         Some(out)
     }
 
-    /// Makes this column the active one, without changing where it is. What is shown of the two stays as it was.
-    fn turn_to(&mut self, at: usize) {
-        let Some(key) = self.columns.all.get(at).map(|c| c.key.clone()) else {
-            return;
-        };
-        if self.open.as_ref() == Some(&key) {
-            return;
-        }
-        let left = self.open.take();
-        // Over a board nobody is open, and the one that was has nothing kept of it.
-        let left = left.or_else(|| Some(self.columns.all.get(self.columns.at)?.key.clone()));
-        // The search is of whoever looks for something, and the log is of a pane that closes with this.
-        (self.found, self.seek, self.output, self.output_at) = (None, None, None, None);
-        let mut aside = self.asides.remove(&key).unwrap_or_default();
-        self.panes.hands_over(&mut aside.panes);
-        self.trade(&mut aside);
-        if let Some(left) = left.filter(|left| *left != key) {
-            self.asides.insert(left, aside);
-        }
-        self.finished.remove(&key);
-        self.columns.at = at;
-        self.open = Some(key);
+    /// This tab has the place of the active one until [`Model::swap_out`].
+    pub(crate) fn swap_in(&mut self, key: &str) -> Option<Swapped> {
+        let no = self.columns.all.iter().find(|c| c.key == key)?.no;
+        let mut active = self.asides.remove(key)?;
+        self.trade(&mut active);
+        Some(Swapped {
+            active,
+            no,
+            now: std::mem::replace(&mut self.columns.now, no),
+            parked: std::mem::replace(&mut self.parked, true),
+        })
     }
 
-    /// The active column is the one of this conversation, which is in one.
+    pub(crate) fn swap_out(&mut self, was: Swapped) {
+        let mut aside = was.active;
+        (self.columns.now, self.parked) = (was.now, was.parked);
+        self.trade(&mut aside);
+        // It may have gone to another place meanwhile.
+        if let Some(tab) = self.columns.number(was.no) {
+            self.asides.insert(tab.key.clone(), aside);
+        }
+    }
+
+    /// Makes this tab the active one, without changing where it is. What is shown of the two stays as it was.
+    fn turn_to(&mut self, at: usize) {
+        let Some((key, no)) = self.columns.all.get(at).map(|c| (c.key.clone(), c.no)) else {
+            return;
+        };
+        if self.columns.now == no {
+            return;
+        }
+        // The search is of whoever looks for something, and the log is of a pane that closes with this.
+        (self.found, self.seek, self.output, self.output_at) = (None, None, None, None);
+        let mut aside = self.asides.remove(&key).unwrap_or_else(|| Aside {
+            open: (!is_page(&key)).then(|| key.clone()),
+            ..Aside::default()
+        });
+        self.panes.hands_over(&mut aside.panes);
+        let was = self.focus.clone();
+        self.trade(&mut aside);
+        if !is_page(&key) {
+            // The list goes after the conversation, and only when it is of one project.
+            self.focus = was;
+        }
+        if let Some(left) = self.columns.number(self.columns.now) {
+            // A new app was over its conversation, which was let go of: it is read again when it is asked for.
+            if aside.open.is_none() && !left.is_page() {
+                aside.open = Some(left.key.clone());
+                aside.back.pop_if(|last| *last == left.key);
+            }
+            self.asides.insert(left.key.clone(), aside);
+        }
+        if let Some(open) = &self.open {
+            self.finished.remove(open);
+        }
+        (self.columns.at, self.columns.now, self.columns.away) = (at, no, false);
+        self.columns.settle();
+    }
+
+    /// The Hub goes over the tabs: each of them is beside, and none is the active one.
+    fn lift(&mut self) {
+        let Some(key) = self.columns.number(self.columns.now).map(|c| c.key.clone()) else {
+            return;
+        };
+        let (mut aside, focus) = (Aside::default(), self.focus.clone());
+        self.panes.hands_over(&mut aside.panes);
+        self.trade(&mut aside);
+        self.focus = focus;
+        self.asides.insert(key, aside);
+        self.columns.now = self.columns.give();
+        self.columns.away = true;
+    }
+
+    /// What is over the tabs gives them their place back.
+    pub(crate) fn land(&mut self) {
+        if self.columns.away {
+            self.turn_to(self.columns.at);
+        }
+    }
+
+    /// Before this conversation is open: the Hub goes over the tabs, and any other goes in the active one.
+    pub(crate) fn make_way(&mut self, hub: bool) {
+        if !hub {
+            self.land();
+        } else if !self.columns.all.is_empty() && !self.columns.away {
+            self.lift();
+        }
+    }
+
+    /// The active tab is of this conversation, or of no conversation.
+    pub(crate) fn name_tab(&mut self, open: Option<&str>) {
+        let now = self.columns.now;
+        let free = |key: &&str| !self.columns.all.iter().any(|c| c.key == **key && c.no != now);
+        let other = open.filter(free).map(String::from);
+        if let Some(tab) = self.columns.all.iter_mut().find(|c| c.no == now) {
+            tab.key = other.unwrap_or_else(|| format!("{PAGE}{now}"));
+        }
+    }
+
+    /// This tab is the active one.
     pub(crate) fn enter_column(&mut self, now: f64, key: &str) -> Effects<Effect> {
         let Some(at) = self.columns.place(key) else {
             return Effects::none();
         };
-        let covered = self.open.is_none();
-        let known = self.asides.contains_key(key);
-        self.board = None;
+        let known = self.asides.contains_key(key) || is_page(key);
+        // A new app was over the one that is left.
+        let under = self.tab_key().filter(|k| !is_page(k));
+        let under = under.filter(|_| self.open.is_none()).map(String::from);
         self.leave_create();
         self.turn_to(at);
         self.follow_open();
@@ -439,11 +631,8 @@ impl Model {
             self.hub_opened();
             effects.extend(self.ask(now, Read::Conversation(key.to_string())));
         }
-        // What was under the board was let go of.
-        if covered {
-            for key in self.beside_open() {
-                effects.extend(self.wake(now, &key));
-            }
+        if let Some(under) = under {
+            effects.extend(self.wake(now, &under));
         }
         effects.extend(self.look_at_places(now, false));
         effects
@@ -454,17 +643,18 @@ impl Model {
         let read = |m: &mut Self| {
             m.hub_opened();
             m.draft_mut();
-            m.ask(now, Read::Conversation(key.to_string()))
+            let open = m.open.clone();
+            open.map_or_else(Effects::none, |key| m.ask(now, Read::Conversation(key)))
         };
         self.as_open(key, read).unwrap_or_else(Effects::none)
     }
 
-    /// Whether one more may be put beside the active one.
+    /// Whether there may be one more.
     pub fn may_add(&self) -> bool {
-        self.open.is_some() && self.columns.all.len() < MOST
+        self.columns.all.len() < MOST
     }
 
-    /// Opens this conversation in a column of its own, at the right of the active one, and goes to it. One that is in a column already is gone to.
+    /// Opens this conversation in a tab of its own, at the right of the active one, and goes to it. One that is in a tab already is gone to.
     pub(crate) fn open_beside(&mut self, now: f64, key: String) -> Effects<Effect> {
         let at = self.columns.at + 1;
         self.open_at(now, key, at)
@@ -472,22 +662,52 @@ impl Model {
 
     /// The same at this place, or as near to it as there is.
     pub(crate) fn open_at(&mut self, now: f64, key: String, at: usize) -> Effects<Effect> {
-        if self.open.as_ref() == Some(&key) {
-            return Effects::none();
-        }
+        self.land();
         if self.columns.has(&key) {
             return self.enter_column(now, &key);
         }
+        if self.tab_key() == Some(&key) || !self.may_add() {
+            return Effects::none();
+        }
+        self.back.retain(|k| *k != key);
+        self.add(Some(key.clone()), at);
+        self.enter_column(now, &key)
+    }
+
+    /// Opens a tab with nothing in it at this place, and goes to it: what it shows is opened in it next. `under` is the conversation its page is
+    /// about, which may be in a tab of its own too.
+    pub(crate) fn open_page(
+        &mut self,
+        now: f64,
+        at: usize,
+        under: Option<String>,
+    ) -> Effects<Effect> {
+        self.land();
         if !self.may_add() {
             return Effects::none();
         }
-        let (Some(open), all) = (&self.open, &mut self.columns.all) else {
-            return Effects::none();
+        let key = self.add(None, at);
+        let aside = Aside {
+            open: under,
+            ..Aside::default()
         };
-        if all.is_empty() {
-            let key = open.clone();
-            all.push(Column { key, share: EVEN });
+        self.asides.insert(key.clone(), aside);
+        self.enter_column(now, &key)
+    }
+
+    /// One more, which is not gone to.
+    fn add(&mut self, key: Option<String>, at: usize) -> String {
+        if self.columns.all.is_empty() {
+            let no = self.columns.now;
+            let key = self.open.clone();
+            let key = key.unwrap_or_else(|| format!("{PAGE}{no}"));
+            let share = EVEN;
+            self.columns.all.push(Column { no, key, share });
+            self.columns.at = 0;
         }
+        let no = self.columns.give();
+        let key = key.unwrap_or_else(|| format!("{PAGE}{no}"));
+        let all = &mut self.columns.all;
         // As wide as the others are between them.
         let wide: f32 = all.iter().map(|c| c.share).sum();
         let many = all.iter().fold(0.0, |n, _| n + EVEN);
@@ -496,6 +716,7 @@ impl Model {
         all.insert(
             at,
             Column {
+                no,
                 key: key.clone(),
                 share,
             },
@@ -503,20 +724,16 @@ impl Model {
         if at <= self.columns.at {
             self.columns.at += 1;
         }
-        self.back.retain(|k| *k != key);
-        self.enter_column(now, &key)
+        key
     }
 
-    /// The column of a conversation leaves. When it is the active one, the one at its right is, or at its left when there is none. The last one
-    /// stays.
+    /// A tab leaves. When it is the active one, the one at its right is, or at its left when there is none. The last one stays.
     pub(crate) fn close_column(&mut self, key: &str) -> Effects<Effect> {
         let Some(at) = self.columns.place(key) else {
             return Effects::none();
         };
-        if at == self.columns.at && self.open.is_none() {
-            return self.close_under(at);
-        }
-        if at == self.columns.at {
+        let no = self.columns.all[at].no;
+        if no == self.columns.now {
             let next = if at + 1 < self.columns.all.len() {
                 at + 1
             } else {
@@ -525,30 +742,14 @@ impl Model {
             self.turn_to(next);
             self.follow_open();
         }
-        self.drop_column(at);
+        self.drop_column(no);
         Effects::one(Effect::Redraw)
     }
 
-    /// The active one leaves while a board is over them: the next is the active one when they are seen again, and nobody is opened meanwhile.
-    fn close_under(&mut self, at: usize) -> Effects<Effect> {
-        let all = &self.columns.all;
-        let next = all.get(at + 1).or_else(|| all.get(at.checked_sub(1)?));
-        let next = next.map(|c| c.key.clone());
-        let gone = all[at].key.clone();
-        if let Some(next) = next {
-            let mut aside = self.asides.remove(&next).unwrap_or_default();
-            self.panes.hands_over(&mut aside.panes);
-            self.panes = aside.panes;
-            // The way back from the board is to it.
-            if let Some(last) = self.back.last_mut().filter(|k| **k == gone) {
-                *last = next;
-            }
-        }
-        self.drop_column(at);
-        Effects::one(Effect::Redraw)
-    }
-
-    fn drop_column(&mut self, at: usize) {
+    fn drop_column(&mut self, no: u32) {
+        let Some(at) = self.columns.all.iter().position(|c| c.no == no) else {
+            return;
+        };
         let gone = self.columns.all.remove(at);
         self.asides.remove(&gone.key);
         if at < self.columns.at {
@@ -559,10 +760,29 @@ impl Model {
         self.asides.retain(|k, _| self.columns.has(k));
     }
 
+    /// The page of a pane was left. The conversation it was about is there, in the tab it has or else in this one.
+    pub(crate) fn leave_pane(&mut self, now: f64) -> Effects<Effect> {
+        let tab = self.tab_key().filter(|k| is_page(k)).map(String::from);
+        let (Some(tab), Some(open)) = (tab, self.open.clone()) else {
+            return Effects::none();
+        };
+        if self.columns.has(&open) {
+            let effects = self.enter_column(now, &open);
+            self.close_column(&tab);
+            return effects;
+        }
+        self.name_tab(Some(&open));
+        self.hub_opened();
+        self.draft_mut();
+        self.ask(now, Read::Conversation(open))
+    }
+
     /// Only the active one stays.
     pub(crate) fn only_column(&mut self) -> Effects<Effect> {
+        self.land();
         self.asides.clear();
-        self.columns = Columns::default();
+        self.columns.all.clear();
+        self.columns.settle();
         Effects::one(Effect::Redraw)
     }
 
@@ -610,36 +830,60 @@ impl Model {
         }
     }
 
-    /// The columns the last run ended with, without the conversations that are gone.
+    /// The tabs the last run ended with, without the conversations that are gone. The ones that are no conversation are empty: who kept what they
+    /// showed opens it in them.
     pub(crate) fn bring_columns(&mut self, now: f64, kept: Columns) -> Effects<Effect> {
         let active = kept.all.get(kept.at).map(|c| c.key.clone());
         let mut all = kept.all;
-        all.retain(|c| self.session(&c.key).is_some_and(|s| !archived(s)));
+        all.retain(|c| c.is_page() || self.session(&c.key).is_some_and(|s| !archived(s)));
         all.truncate(MOST);
         let of = |key: &String| all.iter().position(|c| c.key == *key);
-        let at = self.open.as_ref().or(active.as_ref()).and_then(of);
         // What is open was opened otherwise, and it is what the person sees.
-        let Some(at) = at.filter(|_| all.len() > 1) else {
+        let at = self.open.as_ref().or(active.as_ref()).and_then(of);
+        let Some(at) = at.filter(|_| all.len() > 1 && self.columns.all.is_empty()) else {
             return Effects::none();
         };
-        self.columns = Columns::kept(all, at);
+        for (n, c) in all.iter_mut().enumerate() {
+            c.no = if n == at {
+                self.columns.now
+            } else {
+                self.columns.give()
+            };
+        }
+        (self.columns.all, self.columns.at) = (all, at);
         let others = self.columns.all.iter().enumerate();
         let others = others.filter(|(n, _)| *n != at).map(|(_, c)| c.key.clone());
         let mut effects = Effects::one(Effect::Redraw);
         for key in others.collect::<Vec<_>>() {
-            self.asides.insert(key.clone(), Aside::default());
+            let aside = Aside {
+                open: (!is_page(&key)).then(|| key.clone()),
+                ..Aside::default()
+            };
+            self.asides.insert(key.clone(), aside);
             effects.extend(self.wake(now, &key));
         }
         effects
     }
 
-    /// The columns of these sessions leave: nothing leads to them any more.
+    /// The tabs of these sessions leave: nothing leads to them any more.
     pub(crate) fn forget_columns(&mut self, ids: &[String]) {
-        for id in ids {
-            if self.columns.has(id) {
-                self.close_column(id);
-            }
+        for key in self.tabs_of(|id| ids.iter().any(|i| i == id)) {
+            self.close_column(&key);
         }
+        for a in self.asides.values_mut() {
+            a.back.retain(|k| !ids.contains(k));
+            a.forward.retain(|k| !ids.contains(k));
+        }
+    }
+
+    /// The tabs that are about one of these sessions: its conversation, or the page of one of its panes.
+    fn tabs_of(&self, is: impl Fn(&str) -> bool) -> Vec<String> {
+        let all = self.columns.all.iter().map(|c| c.key.as_str());
+        let of = |key: &&str| {
+            let session = self.of(key).key;
+            !is_page(session) && is(session)
+        };
+        all.filter(of).map(String::from).collect()
     }
 
     /// The ones that the list does not have any more.
@@ -647,14 +891,14 @@ impl Model {
         if self.columns.all.is_empty() || self.sessions.load.shown().is_none() {
             return;
         }
-        let all = self.columns.all.iter().map(|c| c.key.clone());
-        let gone: Vec<_> = all
-            .filter(|k| self.open.as_ref() != Some(k) && self.session(k).is_none())
-            .collect();
-        self.forget_columns(&gone);
+        let gone = self
+            .tabs_of(|id| self.open.as_deref() != Some(id) && self.session(id).is_none());
+        for key in gone {
+            self.close_column(&key);
+        }
     }
 
-    /// The ones that were archived since they have a column. Whether any was.
+    /// The ones that were archived since they have a tab. Whether any was.
     fn archived_columns(&mut self) -> bool {
         let (mut live, mut gone) = (HashSet::new(), Vec::new());
         for Column { key, .. } in &self.columns.all {
@@ -669,23 +913,14 @@ impl Model {
         !gone.is_empty()
     }
 
-    /// The column whose question this answer is of, when it is not the active one.
-    pub(crate) fn asker(&self, read: &Read, attempt: Attempt) -> Option<String> {
-        let waits = |key: &&String| {
-            let a = &self.asides[*key];
-            match read {
-                Read::Picture(p) => a.pictures.get(p).and_then(Load::waiting_for) == Some(attempt),
-                Read::Panel(ask) => a.panes.waits_for(ask, attempt),
-                Read::Tasks(of)
-                | Read::Queue(of)
-                | Read::Conversation(of)
-                | Read::Older(of, _)
-                | Read::Found(of, _)
-                | Read::Output(of, _) => of == *key,
-                _ => false,
-            }
-        };
-        self.asides.keys().find(waits).cloned()
+    /// The tab this answer is for, when it is not the active one.
+    pub(crate) fn asker(&mut self, read: &Read, attempt: Attempt) -> Option<String> {
+        let tab = self.askers.remove(&attempt);
+        if let Read::Conversation(of) | Read::Older(of, _) = read {
+            return self.asides.contains_key(of).then(|| of.clone());
+        }
+        let tab = self.columns.number(tab?)?;
+        self.asides.contains_key(&tab.key).then(|| tab.key.clone())
     }
 
     /// The clock, for the ones that are not active: what they wait for, what they show of the time and what the rows in sight need.
@@ -694,8 +929,13 @@ impl Model {
         for key in self.beside_open() {
             let ticked = self.as_open(&key, |m| {
                 let changed = m.tick_talk(now);
+                let changed = changed | m.tick_page(now);
                 let mut effects = m.ask_for_seen(now);
                 effects.extend(m.ask_for_panes(now));
+                effects.extend(m.look_for_views(now));
+                if let Some(read) = m.sheets.map_again(now).filter(|_| !m.cut_off()) {
+                    effects.extend(m.ask(now, read));
+                }
                 effects.extend(m.look_at_places(now, false));
                 effects.extend(m.see_hub(now));
                 (changed, effects)
@@ -711,7 +951,7 @@ impl Model {
     /// When the clock matters to one of them.
     pub(crate) fn columns_due(&self) -> Option<f64> {
         let one = |(key, a): (&String, &Aside)| {
-            let held = self.conversations.get(key);
+            let held = self.conversations.get(a.open.as_ref().unwrap_or(key));
             let up = !self.cut_off();
             [
                 held.and_then(Fetch::due),
@@ -721,6 +961,12 @@ impl Model {
                 a.verb_at,
                 a.turn_at,
                 a.panes.due().filter(|_| up),
+                a.settings.due(),
+                a.sheets.due(),
+                a.sheets.map_at.filter(|_| up),
+                a.frames.as_ref().and_then(|f| f.1.due()),
+                a.card.as_ref().and_then(|c| c.full.due()),
+                a.card.as_ref().and_then(|c| c.log.due()),
             ]
             .into_iter()
             .flatten()

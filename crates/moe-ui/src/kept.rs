@@ -96,7 +96,7 @@ fn read_split(v: &Value) -> Option<Columns> {
     let one = |c: &Value| {
         let share: f32 = serde_json::from_value(c["share"].clone()).ok()?;
         let key = c["id"].as_str()?.to_string();
-        (share.is_normal() && share > 0.0).then_some(Column { key, share })
+        (share.is_normal() && share > 0.0).then(|| Column::new(key, share))
     };
     let all: Option<Vec<_>> = v["all"].as_array()?.iter().map(one).collect();
     let at = usize::try_from(v["at"].as_u64()?).ok()?;

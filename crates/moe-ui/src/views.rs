@@ -108,6 +108,22 @@ pub struct Views {
     pub(crate) scrolling: bool,
 }
 
+/// What the page "Views" of one tab is at ([`tabs`](crate::tabs)): what [`Views`] has under the same names while that tab is the active one.
+#[derive(Default)]
+pub(crate) struct At {
+    pub(crate) page: bool,
+    pub(crate) open: Option<u16>,
+    results: bool,
+    saved: Option<SavedView>,
+    step: Option<usize>,
+    fresh: bool,
+    under: Option<Under>,
+    opens: Option<(RequestId, Vec<u16>)>,
+    trouble: Option<String>,
+    address: TextEdit,
+    refused: bool,
+}
+
 /// What was on screen, to go back to.
 struct Under {
     focus: Option<String>,
@@ -115,6 +131,38 @@ struct Under {
     home: bool,
     list: bool,
     shelf: Option<Shelf>,
+}
+
+impl At {
+    /// The same, for the page of a tab: the new one it waits for, and the one it is at, which may have closed.
+    pub(crate) fn heard(&mut self, env: &Envelope) {
+        let views = match &env.event {
+            Event::ViewsChanged { views } => views,
+            Event::Reply {
+                id,
+                reply: Reply::Views(all),
+            } => {
+                // The tab that was asked for is the one that was not there.
+                if let Some((_, had)) = self.opens.take_if(|o| o.0 == *id)
+                    && let Some(new) = all.views.iter().find(|v| !had.contains(&v.view))
+                {
+                    (self.open, self.fresh) = (Some(new.view), false);
+                    self.address.text.clear();
+                }
+                &all.views
+            }
+            Event::Error {
+                id: Some(id),
+                error,
+            } if self.opens.as_ref().is_some_and(|o| o.0 == *id) => {
+                (self.opens, self.trouble) = (None, Some(error.message.clone()));
+                return;
+            }
+            _ => return,
+        };
+        let gone = |open: &mut u16| *open < OWN && !views.iter().any(|v| v.view == *open);
+        self.open.take_if(gone);
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -164,6 +212,27 @@ impl Views {
         };
     }
 
+    /// Changes places with what another tab is at. The page that had the keyboard has it no more.
+    pub(crate) fn trade(&mut self, at: &mut At) {
+        use std::mem::swap;
+        swap(&mut self.page, &mut at.page);
+        swap(&mut self.open, &mut at.open);
+        swap(&mut self.results, &mut at.results);
+        swap(&mut self.saved, &mut at.saved);
+        swap(&mut self.step, &mut at.step);
+        swap(&mut self.fresh, &mut at.fresh);
+        swap(&mut self.under, &mut at.under);
+        swap(&mut self.opens, &mut at.opens);
+        swap(&mut self.trouble, &mut at.trouble);
+        swap(&mut self.address, &mut at.address);
+        swap(&mut self.refused, &mut at.refused);
+    }
+
+    /// The view the Host sends now.
+    pub(crate) fn sent(&self) -> Option<u16> {
+        self.of
+    }
+
     /// Another machine is in use: the page of it is not sent any more.
     pub(crate) fn look_away(&mut self, client: &mut dyn Client) {
         if self.of.is_some() {
@@ -180,22 +249,22 @@ impl Views {
 
     /// What of the connection is about the views.
     pub fn heard(&mut self, env: &Envelope) {
+        let mut at = At::default();
+        // The blocked one is looked for while it is still the one that is open.
+        self.hears(env);
+        self.trade(&mut at);
+        at.heard(env);
+        self.trade(&mut at);
+    }
+
+    fn hears(&mut self, env: &Envelope) {
         if let Event::Reply { id, .. } = &env.event {
             self.shares.take_if(|asked| asked == id);
         }
         match &env.event {
             Event::ViewsChanged { views } => self.lists(views.clone()),
             Event::Reply { id, reply } => match reply {
-                Reply::Views(all) => {
-                    self.lists(all.views.clone());
-                    // The tab that was asked for is the one that was not there.
-                    if let Some((_, had)) = self.opens.take_if(|o| o.0 == *id)
-                        && let Some(new) = all.views.iter().find(|v| !had.contains(&v.view))
-                    {
-                        (self.open, self.fresh) = (Some(new.view), false);
-                        self.address.text.clear();
-                    }
-                }
+                Reply::Views(all) => self.lists(all.views.clone()),
                 Reply::StreamOpened(o) if Some(*id) == self.asked => {
                     self.asked = None;
                     self.stream = Some(o.stream);
@@ -203,12 +272,6 @@ impl Views {
                 }
                 _ => {}
             },
-            Event::Error {
-                id: Some(id),
-                error,
-            } if self.opens.as_ref().is_some_and(|o| o.0 == *id) => {
-                (self.opens, self.trouble) = (None, Some(error.message.clone()));
-            }
             Event::Error {
                 id: Some(id),
                 error,
@@ -228,12 +291,6 @@ impl Views {
     fn lists(&mut self, views: Vec<ViewInfo>) {
         self.thumbs
             .retain(|no, _| views.iter().any(|v| v.view == *no));
-        if self
-            .open
-            .is_some_and(|open| open < OWN && !views.iter().any(|v| v.view == open))
-        {
-            self.open = None;
-        }
         // The engine is there now: the page opens for who waits for it, once its room is said again.
         let waits = |all: &[ViewInfo]| all.iter().any(|v| Some(v.view) == self.open && v.blocked);
         if waits(&self.list) && !waits(&views) {
