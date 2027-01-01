@@ -640,6 +640,7 @@ set-default-engine = Agent for new chats
 set-default-engine-hint = The agent a new chat starts with.
 set-grades = What each profile means
 set-grades-hint = Change a model here and everything that uses the profile changes with it.
+set-grades-same = On { $engine } the four profiles use the same model.
 grade-spare = reserve
 grade-spare-none = none
 grade-lite = Lite

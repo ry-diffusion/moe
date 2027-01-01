@@ -87,6 +87,18 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(said)
 }
 
+/// MOE-1587: an engine that runs the same on the four profiles says so, and one with a model for each does not.
+#[test]
+fn an_engine_with_one_model_for_the_four_profiles_says_so() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::Engines);
+    for (engine, same) in [("claude", false), ("codex", true), ("agy", true)] {
+        let said = get(&rt, &format!("set-same-{engine}"));
+        assert_eq!(said.is_some(), same, "{engine}");
+    }
+}
+
 fn set(preference: Preference) -> Command {
     Command::SetPreference { preference }
 }
