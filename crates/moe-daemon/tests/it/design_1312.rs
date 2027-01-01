@@ -232,6 +232,28 @@ pub(crate) fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Seen on 2027-01-01: the server of a Moe that had closed held the store, and the next one could not draw.
+#[test]
+fn a_server_left_behind_ends_before_another_starts() {
+    let rig = Rig::new("orphan");
+    let data = rig.tmp.path().join("figcraft");
+    let spawn = |args: &[&str]| std::process::Command::new("sh").args(["-c", "while :; do sleep 0.1; done"]).args(args).spawn().unwrap();
+    let mut orphan = spawn(&[data.join(VERSION).join(SERVER).to_str().unwrap()]);
+    std::fs::write(data.join("server.pid"), orphan.id().to_string()).unwrap();
+    rig.open(&rig.control.1, "design/app.figcraft", true).unwrap();
+    assert!(!orphan.wait().unwrap().success(), "it was ended");
+    let kept = std::fs::read_to_string(data.join("server.pid")).unwrap();
+    assert_ne!(kept, orphan.id().to_string());
+    // A number that is another program's by now is left alone.
+    let other = Rig::new("not-ours");
+    let mut alive = spawn(&[]);
+    std::fs::write(other.tmp.path().join("figcraft/server.pid"), alive.id().to_string()).unwrap();
+    other.open(&other.control.1, "design/app.figcraft", true).unwrap();
+    assert!(alive.try_wait().unwrap().is_none());
+    alive.kill().unwrap();
+    alive.wait().unwrap();
+}
+
 #[test]
 fn a_ticket_opens_the_socket_once_and_only_from_the_sandboxed_page() {
     let rig = Rig::new("ticket");

@@ -34,6 +34,9 @@ struct Pages {
     asked: Vec<Value>,
     /// The next question finds that the page lost the file.
     lost: bool,
+    /// The server takes nothing more, and the page says it when it is asked whether all is kept.
+    refuses: bool,
+    undid: bool,
     seq: u64,
 }
 
@@ -51,10 +54,15 @@ impl Pages {
         let (method, params) = (asked["method"].as_str().unwrap(), &asked["params"]);
         match (method, params["command"].as_str().unwrap_or_default()) {
             ("settled", _) if std::mem::take(&mut self.lost) => json!([false, "the live session of the design is failed"]),
+            ("settled", _) if std::mem::take(&mut self.undid) => json!([false, "Your change couldn't be applied: this file has reached the server's limit of 512 MiB: that change wasn't kept"]),
             ("settled", _) => json!([true, true]),
             ("commands", _) => json!([true, [{"id": "fill.set", "label": "Set fill", "params": "{ids}"}, {"id": "file.save", "label": "Save", "params": "{}"}]]),
             ("document.inspect", _) => json!([true, {"layers": layers.iter().map(|l| &l.1).collect::<Vec<_>>()}]),
             ("ui.render", _) => json!([true, {"data": base64::engine::general_purpose::STANDARD.encode(b"\x89PNG...")}]),
+            (_, "node.create") if self.refuses => {
+                self.undid = true;
+                json!([true, {"id": 99}])
+            }
             (_, "node.create") => {
                 layers.push((page, params["params"]["name"].as_str().unwrap().into()));
                 json!([true, {"id": layers.len()}])
@@ -390,6 +398,31 @@ fn a_file_that_changed_outside_refuses_the_save_from_any_page() {
     assert_eq!(desk.rig.save(token, false).unwrap_err().reason, Some(Reason::DesignChanged));
     assert!(desk.call(&a, "design_save", json!({"path": FILE})).unwrap_err().contains("changed on the disk"));
     assert_eq!(desk.on_disk(), "pulled again");
+}
+
+/// A call that comes while Moe closes starts no server: nobody would end it.
+#[test]
+fn nothing_starts_while_moe_closes() {
+    let desk = Desk::new("closing");
+    desk.draws(&desk.agent("a"), "um").unwrap();
+    let started = || desk.rig.calls().matches("serve --listen").count();
+    assert_eq!(started(), 1);
+    desk.rig.remote.stop();
+    assert!(desk.draws(&desk.agent("b"), "dois").unwrap_err().contains("closing"));
+    assert_eq!(started(), 1);
+}
+
+/// A design past the size of its server takes nothing more: the agent is told, and not that it drew.
+#[test]
+fn what_the_server_undoes_is_not_said_to_be_drawn() {
+    let desk = Desk::new("refused");
+    let by = desk.agent("a");
+    desk.draws(&by, "fica").unwrap();
+    desk.editor.pages().refuses = true;
+    let said = desk.draws(&by, "some").unwrap_err();
+    assert!(said.contains("did not keep") && said.contains("another file") && !said.contains("Drawn"), "{said}");
+    desk.editor.pages().refuses = false;
+    assert!(desk.layers(&by).contains("fica") && !desk.layers(&by).contains("some"));
 }
 
 /// Each agent is somebody of its own in the file: its arrow is where it draws, and to read moves nothing.
@@ -750,6 +783,31 @@ fn real_agents_draw_beside_the_person() {
     let new = tool(&rig.remote, &juno, "design_run", &json!({"path": "design/new.figcraft", "create": true, "commands": [{"command": "node.create", "params": {"type": "frame", "name": "Novo"}}, {"command": "document.inspect"}]})).unwrap();
     println!("{new:.600}");
     tool(&rig.remote, &juno, "design_save", &json!({"path": "design/new.figcraft"})).unwrap();
+    views.shutdown();
+}
+
+/// An agent that draws for an hour: what it changed is far more than the design has, and it goes on being kept. By hand, as the test above.
+#[test]
+#[ignore = "needs the engine and FigCraft installed"]
+fn a_real_design_takes_far_more_changes_than_it_has() {
+    let rig = real("real-many");
+    let views = Views::new(Box::new(moe_daemon::views::Installed::new(&var("MOE_VIEW_OUT").join("data"), true)));
+    rig.remote.set_views(views.clone());
+    let project = PathBuf::from(rig.project());
+    let by = Caller { key: "a".into(), name: "a".into(), cwd: project.clone(), project, contract: None };
+    let run = |commands: Value| tool(&rig.remote, &by, "design_run", &json!({"path": FILE, "commands": commands}));
+    let made = run(json!([{"command": "node.create", "params": {"type": "rectangle", "name": "x", "width": 9, "height": 9}}])).unwrap();
+    let id: u64 = made.split("\"id\":").nth(1).unwrap().split('}').next().unwrap().parse().unwrap();
+    let mut sent = 0_usize;
+    while sent < 80 << 20 {
+        let name = |n: usize| format!("{}{}", sent + n, "abcdefgh".repeat(40_000));
+        let all: Vec<Value> = (0..3).map(|n| json!({"command": "node.set", "params": {"ids": [id], "props": {"name": name(n)}}})).collect();
+        sent += 3 * 320_000;
+        run(all.into()).unwrap_or_else(|why| panic!("after {} MiB: {why:.400}", sent >> 20));
+        println!("{} MiB", sent >> 20);
+    }
+    run(json!([{"command": "node.set", "params": {"ids": [id], "props": {"name": "o último"}}}])).unwrap();
+    assert!(run(json!([{"command": "document.inspect"}])).unwrap().contains("o último"));
     views.shutdown();
 }
 
