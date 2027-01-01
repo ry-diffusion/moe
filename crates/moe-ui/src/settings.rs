@@ -7,12 +7,13 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use moe_core::grade::spare_of;
 use moe_kit::motion;
 use moe_proto::{
     AccountEdit, Accounts, Command, ConnectionEdit, Connections, DeviceHistory, DeviceInfo,
     DevicesReply, MachineEdit, MachineSetup, MachineTest, MachineWorkersList, Machines,
     PairingCode, Plugins, Preference, Preferences, RemoteAccess, Reply, RuleFileText, RuleFiles,
-    SecretText,
+    SecretText, TeamPick,
 };
 use rune::machine::Attempt;
 
@@ -652,6 +653,15 @@ pub(crate) fn apply(change: &Preference, p: &mut Preferences) {
             of.agent = agent;
         }
         Preference::RoleModel { role, model } => p.roles.entry(role).or_default().model = model,
+        Preference::Grade {
+            grade,
+            spare,
+            agent,
+            model,
+        } => {
+            let role = if spare { spare_of(&grade) } else { grade };
+            p.roles.insert(role, TeamPick { agent, model });
+        }
         Preference::LimitMode(v) => p.limit_mode = v,
         Preference::Signature { project, mode } => match (project, mode) {
             (None, mode) => p.signature = mode.unwrap_or_default(),

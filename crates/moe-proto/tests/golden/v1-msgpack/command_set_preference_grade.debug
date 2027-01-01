@@ -1,0 +1,20 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: SetPreference {
+        preference: Grade {
+            grade: "normal",
+            spare: true,
+            agent: Some(
+                "claude",
+            ),
+            model: Some(
+                "sonnet",
+            ),
+        },
+    },
+}

@@ -193,6 +193,11 @@ impl Host {
             design: is_design_card(&card.title, has_frames),
             worker: Some(agent),
         });
+        // A grade is an engine and a model of the person's own choice: it goes before their pick for workers.
+        let (agent, model, source, why) = match self.grade(model.as_deref(), agent) {
+            Some(g) => (g.agent, g.model, ModelSource::Grade, g.why),
+            None => (agent, model, source, None),
+        };
         // An explicit model is named for the engine the caller declared, else the orchestrator's.
         let named_for = if source == ModelSource::SpawnArg { agent_arg } else { card_agent }.or(caller_agent).unwrap_or(self.new_session.agent);
         if let Err(e) = check_model_engine(source, model.as_deref(), named_for, agent) {
@@ -201,7 +206,7 @@ impl Host {
             return;
         }
         tracing::info!(card = id, agent = agent.code(), model = model.as_deref().unwrap_or("default"), source = source.label(), "worker model chosen");
-        store::log_card("spawn model", id, "note", &format!("worker model: {} ({}, {})", model.as_deref().unwrap_or("engine default"), source.label(), agent.code()));
+        store::log_card("spawn model", id, "note", &format!("worker model: {} ({}, {}){}", model.as_deref().unwrap_or("engine default"), source.label(), agent.code(), why.map_or_default(|w| format!(": {w}"))));
         // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
         let parent = from.or_else(|| self.coordinator(project));
         // A worker's worktree is never a project of its own (`add_project` skips it), so the sidebar's project list does not change here.

@@ -8,7 +8,7 @@ use moe_proto::{
     Connections, DeviceAction, DeviceHistory, DeviceInfo, DevicesReply, EngineAccounts, ErrorCode,
     MachineEdit, MachineInfo, MachineSetup, MachineTest, Machines, PairingCode, PluginCreated,
     PluginInfo, Plugins, Preference, Preferences, ProtoError, Reason, RemoteAccess, Reply,
-    RuleFileInfo, RuleFileText, RuleFiles, SetupStep, ThisComputer, Through,
+    RuleFileInfo, RuleFileText, RuleFiles, SetupStep, TeamPick, ThisComputer, Through,
 };
 
 use crate::app::State;
@@ -97,6 +97,14 @@ impl Kept {
                 auto_archive: true,
                 notifications: true,
                 default_agent: "claude".into(),
+                roles: [(
+                    "normal".to_string(),
+                    TeamPick {
+                        agent: Some("codex".into()),
+                        model: None,
+                    },
+                )]
+                .into(),
                 limit_mode: "sleep".into(),
                 signature: "none".into(),
                 run_task: true,

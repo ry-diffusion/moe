@@ -148,7 +148,14 @@ impl Host {
                 }));
             }
             "get_session" => {
-                prepared.text = Some(target().and_then(|id| self.session_data(id)).map(|info| serde_json::to_string_pretty(&for_agents(info)).unwrap_or_default()));
+                let of = target();
+                let unread = of.as_ref().ok().filter(|id| self.session(**id).is_some_and(|s| !s.transcript_loaded)).copied();
+                let text = of.and_then(|id| self.session_data(id)).map(|info| serde_json::to_string_pretty(&for_agents(info)).unwrap_or_default());
+                if let Some(id) = unread {
+                    self.begin_load(id);
+                }
+                // After the data, which stays what it was: nothing said is not the same as not read yet.
+                prepared.text = Some(text.map(|t| if unread.is_some() { t + "\n[its conversation is being read from the disk: ask again in a moment for its turns and its last message]" } else { t }));
             }
             "send_message" => {
                 // "@Lia" is an agent of the caller's project, and "@Project" that project's orchestrator; only here, so no other tool gains a

@@ -6,7 +6,7 @@ It is a session as any other, with no card. The parent, who started it, says its
 
 | State | Event | Goes to | Condition | What else happens |
 |---|---|---|---|---|
-| none | the parent asks with a name and a prompt | running | less than 8 of the parent are at work, and the contract is one it may have | it has the folder, the branch, the permission mode, a contract and, if none was asked for, the model of the parent; its brief says who else is at work in the project, with the task and the files of each |
+| none | the parent asks with a name and a prompt | running | less than 8 of the parent are at work, and the contract is one it may have | it has the folder, the branch, the permission mode, a contract and the engine and model of what it was asked for (see "How strong it is"); its brief says who else is at work in the project, with the task and the files of each |
 | running | it needs a permission | asks the person | | the person answers in its conversation, as with any other |
 | asks the person | the person answers | running | | |
 | running | its turn ends | done | | its last message is the answer; its agent goes and gives its memory back; the parent is told, unless it waits, with the answer when it has at most 4,000 letters |
@@ -16,6 +16,23 @@ It is a session as any other, with no card. The parent, who started it, says its
 | done, failed | the parent asks with the same name and another prompt | running | | it goes on from what it did before |
 | done, failed | the parent is archived, or 15 minutes passed since it ended | archived | archiving by itself is on, the person did not bring it back by hand, and it is not on the screen | in the pass of each minute; its name is free again |
 | archived | the parent asks for it again | running | Moe archived it | |
+
+## How strong it is
+
+Card MOE-1553, ADR 0226. In the code: `moe_core::grade`, `moe_host::orchestra::picks` (`Host::grade`), `strength` in `moe_host::helper`. The parent says `model`: a grade (`lite`, `normal`, `hard`, `extreme`) or the id of a model of its own engine. In the settings the person chooses the engine and the model of each grade, and of its spare. The same grades go in `start_session`, `spawn_worker` and the model of a card, and are read when one starts.
+
+| What was asked | What it runs on |
+|---|---|
+| a grade, and the engine the person chose used up to 80% of its plan | that engine, with the model they chose, or the one the grade has on Claude, or the engine's own |
+| a grade, and that plan is past 80%, or the engine sleeps | the spare one, when less of its plan is used and it is on this computer; else the same as above |
+| a grade with no engine chosen | the engine of the parent, the same way, with a spare only if the person chose one |
+| a model | the engine of the parent, with it |
+| nothing, and no files | as `lite` |
+| nothing, and files | the engine and the model of the parent |
+
+With no spare chosen it is Claude, with the model the grade has there; a grade that is of Claude has none. How much is used is the fullest of the five hours, the week and the week of that model. A plan nothing is known of counts as free.
+
+One that goes on keeps what it runs on, unless the parent names another of the same engine, or gives files to one that only read: then it is as strong as the parent. A grade that is of another engine by then changes nothing in one that already began, so nobody changes engine in the middle of its work.
 
 ## What it may change
 
@@ -40,13 +57,13 @@ Card MOE-1522. In the code: `moe_core::contract` (the rules), `moe_host::contrac
 | `$` where nothing can hold it: Linux with no bubblewrap or no user namespaces, Windows | runs | refused, with why and what to install. Never an open shell |
 | `moe.run` with a shell operator in its arguments | runs in `bypassPermissions`, refused in the other modes | refused in every mode |
 
-Only the script holds it, so an agent that has a contract works by the script whatever the person's setting says. An agy has no script: its contract is only told.
+Only the script holds it, so an agent that has a contract works by the script whatever the person's setting says.
 
 The worker of a card may have one too (`spawn_worker` with `files`); with none it may change all of its copy. It is kept in the log of the card, with what the person changed in it, so Autopilot starts it again with the same, and what its branch changed is compared with it before the card goes to validating ([card](card.md)).
 
 ## Called by its name
 
-Card MOE-1516. A helper has the name that was drawn for it, and the worker of a card the name of who works on it. In one project:
+Card MOE-1516. A helper has the name that was drawn for it, the worker of a card the name of who works on it, and a conversation the person starts with no title has one drawn too (MOE-1552): it is "Davi", "Davi · oi" from its first message on, and "Davi · Greeting" when its engine says a title. The name is the beginning of the title, so who renames it to something else has a conversation with no name. In one project:
 
 | State | Event | Goes to | Condition | What else happens |
 |---|---|---|---|---|
@@ -67,4 +84,6 @@ Two with one name: nobody gets it, and who called is told who they are. A name n
 - A contract that cannot be read, or a helper from before the contracts: it may change no file.
 - An agent started by a Moe from before the contracts, still at work when Moe is updated: nothing holds it until its turn ends.
 - The script of the parent ends before it: it goes on, and the script says how to wait for it again.
-- Moe starts again: one that was running goes on as any session does, and the parent is told when it ends.
+- Moe starts again: one that was running goes on as any session does, and the parent is told when it ends. What one that rests said is read from the disk when the parent asks for it, which waits; when it cannot be read the state is failed, never an empty answer.
+- The script of the parent ends by its time while it waits: the parent is told of each that ends from then on, and the same `agent({name})` says again what one that ended before said.
+- What it answers, and what any agent says to another, comes with `> ` before each line: only a line without it is Moe's.

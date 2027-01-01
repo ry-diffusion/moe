@@ -47,6 +47,17 @@ pub enum Preference {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// What an agent asked for by `grade` (`lite`, `normal`, `hard` or `extreme`) runs on (MOE-1553), or with `spare` what it runs on when that
+    /// plan is nearly spent. No `agent`: Moe chooses. It is read in `roles`, as `normal` and `normal-spare`.
+    Grade {
+        grade: String,
+        #[serde(default)]
+        spare: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
     /// `sleep` or `migrate`.
     LimitMode(String),
     /// `none`, `agent` or `custom`; `None` on a project: it follows the global one.

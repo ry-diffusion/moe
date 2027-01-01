@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use moe_acp::{AgentKind, Client};
 use moe_core::contract::Contract;
-use moe_core::{Level, Transcript};
+use moe_core::{Level, Transcript, persona};
 use serde_json::Value;
 
 /// One prompt waiting its turn to be sent (see [`Session::send_slots`]).
@@ -667,7 +667,17 @@ impl Session {
             || self.role != "chat"
             || self.card_id.is_some()
             || self.parent.is_some()
+            || persona::named(&self.title).is_some()
             || self.t.items.iter().any(|it| matches!(it, moe_core::Item::Migrated { .. }))
+    }
+
+    /// What a conversation with a person's name is about goes after the name: its first message, then what its engine calls it. One the
+    /// user renamed stays.
+    pub fn is_about(&mut self, what: &str) {
+        let mine = self.role == "chat" && self.parent.is_none() && !self.title_locked && !what.is_empty();
+        if let Some(name) = persona::named(&self.title).filter(|_| mine) {
+            self.title = format!("{name} · {what}");
+        }
     }
 
     pub fn display_title(&self) -> &str {

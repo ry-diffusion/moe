@@ -17,6 +17,8 @@ pub enum ModelSource {
     Card,
     DesignDefault,
     Project,
+    /// The card or the argument named a grade.
+    Grade,
     EngineDefault,
 }
 
@@ -27,6 +29,7 @@ impl ModelSource {
             Self::Card => "card model",
             Self::DesignDefault => "design default",
             Self::Project => "project worker_model",
+            Self::Grade => "grade",
             Self::EngineDefault => "engine default",
         }
     }

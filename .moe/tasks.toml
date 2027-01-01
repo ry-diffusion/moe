@@ -30,6 +30,12 @@ cmd = "cargo build ${args}"
 name = "test-cache"
 cmd = "python3 -I scripts/test-cache.py -- cargo nextest run ${args}"
 
+# The tests that hold the rules of the project, in seconds: run it before the whole of a group, which finds the same minutes later.
+[[task]]
+name = "rules"
+queue = "test"
+cmd = "sh scripts/cargo-task.sh cargo nextest run -p moe-ui -p moe-proto -p moe-i18n -p moe-core ${args} -E 'test(/^values::/) + test(every_kind_has_a_fixture) + package(moe-i18n) + binary(no_screen_capture)'"
+
 # Writes the protocol's fixtures again after an intended change, JSON first because the MessagePack ones are made from it, then
 # checks them: the test that lists them may run before the last one is written. The task
 # brings them back from the machine it ran on (ADR 0134); read their diff before the commit.

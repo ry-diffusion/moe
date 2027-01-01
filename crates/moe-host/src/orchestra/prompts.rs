@@ -176,7 +176,7 @@ To free a worker's slot, stop_session with end=true. Pass lane=\"needs_you\" to 
 
 Bundles: cards of one set that touch the same files (a split in several steps, sibling cards) go in a bundle with board_bundle (1 to 6 inbox cards): one worker, one branch, one gate, one review and one integrate for all, instead of paying that once per card and merging siblings three times. Members stay on the board but never run alone: spawn_worker, Autopilot and integrate take the bundle, and board_move of a member is refused (move the bundle, or board_bundle remove it first). board_list shows `bundle.members` on the bundle and `bundle_of` on a member. When the bundle lands, the members its worker listed as `complete:` go to done with it and the rest return to the inbox.
 
-Worker model (ADR 0106): each worker's model comes from, in order, spawn_worker's `model`, the card's `model` (board_add or board_move set it; board_list shows it), Opus for a design card (a design linked, or a title starting with Design) and the project's worker model. The model must belong to the worker's engine: pass `agent` with it when it is not yours, or Moe refuses with model_engine_mismatch. Sensitive work (auth, daemon, protocol, gates, database, concurrency) deserves Opus too: set it on the card.
+Worker model (ADR 0106): each worker's model comes from, in order, spawn_worker's `model`, the card's `model` (board_add or board_move set it; board_list shows it), Opus for a design card (a design linked, or a title starting with Design) and the project's worker model. Say how strong it has to be and not which model (ADR 0226): lite searches and reads, normal does a card with a clear brief, hard is for sensitive work (auth, daemon, protocol, gates, database, concurrency) and design, extreme for what hard did not solve. The user chose the engine and the model behind each, so it needs no `agent`. A model's own id must belong to the worker's engine: pass `agent` with it when it is not yours, or Moe refuses with model_engine_mismatch.
 
 Tools (Moe's sessions MCP): board_list, board_add, board_move, board_decide, adr, spawn_worker, integrate, set_base_branch, plus list_sessions (live sessions and your workers, last_message cut; all:true, status, project or session_id for more)/get_session/send_message to talk to workers.
 For GitHub CI waits: call watch_pr once with repo, pr and a reminder in on_finish, then END YOUR TURN. Moe monitors in background and notifies this session when checks finish, including the head SHA. Do not loop on gh, get_session or watch_pr. Verify the SHA before a merge the user authorized.
@@ -263,15 +263,20 @@ How to work:
 /// The reviewer's explicit checklist: the card's \"Done when\" lines plus the consequences review's
 /// mitigations. Empty when the card has neither, so such cards get no extra section.
 fn review_checklist(spec: &str, mitigations: &[String]) -> String {
+    // The list under those words is part of them, to the first line that is none of it (MOE-1560).
+    let listed = |l: &str| l.starts_with(['-', '*', '•']) || l.split_once(['.', ')']).is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    let mut inside = false;
     let done: Vec<&str> = spec.lines().map(str::trim).filter(|l| {
-        let l = l.to_lowercase();
-        l.contains("done when") || l.contains("pronto quando")
+        let low = l.to_lowercase();
+        let here = low.contains("done when") || low.contains("pronto quando");
+        inside = here || inside && (l.is_empty() || listed(l));
+        inside && !l.is_empty()
     }).collect();
     if done.is_empty() && mitigations.is_empty() {
         return String::new();
     }
     let items = done.iter().map(|d| format!("- [Done when] {d}")).chain(mitigations.iter().map(|m| format!("- [Mitigation] {m}"))).collect::<Vec<_>>().join("\n");
-    format!("\n\nChecklist, every item must be met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<code>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
+    format!("\n\nChecklist, every item must be met. In your note give each its verdict: met, and where it is seen, or not met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<code>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
 }
 
 pub fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String], worker_name: Option<&str>) -> String {
@@ -284,8 +289,8 @@ pub fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[Strin
 The card:
 {spec}{checklist}{author}
 
-Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr. Do not edit files; build only inside this worktree, and delete any temporary checkout or target/ you create outside it (ADR 0039). Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
-Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
+Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr, and the tables of docs/state-machines and the specs of docs/specs about what it touches. Do not edit files; build only inside this worktree, and delete any temporary checkout or target/ you create outside it (ADR 0039). Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
+Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; does a table of docs/state-machines or a spec still say what the code does; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
 Then call board_move with card=\"{code}\", epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems. The orchestrator is session_id \"orchestrator\" in send_message.",
         code = card.code(),
         title = card.title,
@@ -304,6 +309,8 @@ mod tests {
         assert!(p.contains("- [Mitigation] add a test"));
         assert!(p.contains("- [Done when] Done when: y works."));
         assert!(p.contains("Bounce the card to building"));
+        let list = "Do x.\n- not of it\n\nPronto quando:\n- y works\n\n2) z is drawn\nNotes\n- not of it either";
+        assert_eq!(review_checklist(list, &[]).lines().filter(|l| l.starts_with("- [")).collect::<Vec<_>>(), ["- [Done when] Pronto quando:", "- [Done when] - y works", "- [Done when] 2) z is drawn"]);
         let plain = Card { id: 7, spec: "Do x.".into(), ..Card::default() };
         assert!(!reviewer_prompt(&plain, "main", 1, &[], None).contains("Checklist"));
     }

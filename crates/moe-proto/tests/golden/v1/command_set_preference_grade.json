@@ -1,0 +1,16 @@
+{
+  "data": {
+    "preference": {
+      "key": "grade",
+      "value": {
+        "agent": "claude",
+        "grade": "normal",
+        "model": "sonnet",
+        "spare": true
+      }
+    }
+  },
+  "id": "c-1",
+  "type": "set_preference",
+  "v": 1
+}

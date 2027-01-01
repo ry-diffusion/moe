@@ -94,7 +94,7 @@ pub fn switch_branch(project: &Path, branch: &str) -> Result<(), SwitchError> {
 }
 
 pub fn git_changes(dir: &std::path::Path) -> Option<(u64, u64, usize)> {
-    let run = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(dir).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let run = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(dir).env("GIT_OPTIONAL_LOCKS", "0").output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let numstat = run(&["diff", "--numstat", "HEAD"]).or_else(|| run(&["diff", "--numstat"]))?;
     let (mut add, mut del, mut files) = (0, 0, 0);
     for l in numstat.lines() {
