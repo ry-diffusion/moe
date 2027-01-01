@@ -208,6 +208,41 @@ pub fn face(k: &Kit, name: Option<&str>, photo: Option<&Image>, size: f32) -> El
     )
 }
 
+/// The same person in the square of a mark, where the ones beside it are marks of engines.
+pub fn portrait(k: &Kit, name: &str, photo: Option<&Image>, size: f32) -> El {
+    if let Some(photo) = photo.filter(|i| i.is_ready()) {
+        return el()
+            .size(size, size)
+            .radius(size * 0.28)
+            .pixels_fit(photo.pixels(), SurfaceFit::Fill)
+            .a11y_hidden();
+    }
+    let first = name.chars().next().map(|c| c.to_uppercase().to_string());
+    letters(
+        size,
+        size * 0.28,
+        first.unwrap_or_default(),
+        TextStyle::new(size * 0.5, 600.0).lh(size),
+        roles(k).on_secondary_container,
+        roles(k).secondary_container,
+    )
+}
+
+/// The mark of who speaks when it is no person: the one of its engine, in its own colours.
+pub fn engine_mark(k: &Kit, drawn: Option<&'static Icon>, size: f32) -> El {
+    let mark = match drawn {
+        Some(own) => icon(own, size * 0.66),
+        None => icon(&icons::ROBOT, size * 0.66).color(k.c.icon_muted),
+    };
+    row()
+        .size(size, size)
+        .center()
+        .radius(size * 0.28)
+        .fill(roles(k).container_high)
+        .child(mark)
+        .a11y_hidden()
+}
+
 /// The caret after a name that opens a menu, or before one that opens a list.
 pub fn caret(k: &Kit, folded: bool) -> El {
     let turn = if folded {

@@ -274,9 +274,133 @@ pub fn output_tail(t: &Tool) -> String {
     lines[lines.len().saturating_sub(OUTPUT_LINES)..].join("\n")
 }
 
+/// What keeps the last bytes of a command's output keeps this many of them: from here on nobody knows how many lines there were.
+const WHOLE_OUTPUT: usize = 20_000;
+
+/// How many lines were read. The ones left out are counted in the last line, "… +120".
+fn lines_read(output: &str) -> usize {
+    let all = output.lines().count();
+    let left = output.lines().last().and_then(|l| l.strip_prefix("… +")?.parse::<usize>().ok());
+    left.map_or(all, |left| all - 1 + left)
+}
+
+/// What came of a step that ended well, for the end of its line: "6 lines", "3 in 2 files". `None` when nothing is known: a count is only said
+/// when it was made.
+pub fn came_of(i: &I18n, t: &Tool) -> Option<String> {
+    if t.status != ToolStatus::Done || t.server.is_some() || t.is_script() {
+        return None;
+    }
+    let n = |key: &str, n: usize| i.ta(key, &[("n", n.into())]);
+    match t.kind.as_str() {
+        "read" if !t.output.is_empty() => Some(n("step-lines", lines_read(&t.output))),
+        "search" => {
+            let first = t.output.lines().next()?;
+            let mut words = first.split(' ');
+            let mut number = || words.next().and_then(|w| w.parse::<usize>().ok());
+            if let Some((_, files)) = first.split_once(" lines in ") {
+                let files = files.strip_suffix(" files")?.parse::<usize>().ok()?;
+                return Some(i.ta("step-found", &[("n", number()?.into()), ("files", files.into())]));
+            }
+            let found = number().filter(|_| first.ends_with(" files") && first.split(' ').count() == 2);
+            Some(found.map_or_else(|| n("step-lines", lines_read(&t.output)), |files| n("step-files", files)))
+        }
+        "execute" if t.output.trim().is_empty() => Some(i.t("tool-no-output")),
+        "execute" if t.output.len() < WHOLE_OUTPUT => Some(n("step-lines", t.output.trim_end().lines().count())),
+        _ => None,
+    }
+}
+
+/// The last `most` lines of what a command said, as a terminal shows them: of a line written over itself, the last time.
+pub fn last_lines(t: &Tool, most: usize) -> Vec<String> {
+    let said = t.output.trim_end();
+    if said.is_empty() {
+        return Vec::new();
+    }
+    let last = said.rsplit('\n').take(most).map(|l| {
+        let l = l.trim_end_matches('\r');
+        crate::ansi::strip_ansi(l.rsplit('\r').next().unwrap_or(l)).replace('\t', "    ")
+    });
+    let mut last: Vec<String> = last.collect();
+    last.reverse();
+    last
+}
+
+/// The place a step is about with its lines as every tool writes them: "a.rs (1-40)" is "a.rs:1-40".
+fn with_lines(what: &str) -> String {
+    let lines = what.strip_suffix(')').and_then(|w| w.rsplit_once(" ("));
+    let lines = lines.filter(|(_, l)| !l.is_empty() && l.chars().all(|c| c.is_ascii_digit() || c == '-'));
+    lines.map_or_else(|| what.to_string(), |(path, lines)| format!("{path}:{lines}"))
+}
+
+/// [`StepLabel`] for the style that shows each step: a command is the command, not what it is for, a place has its lines, and a file that was
+/// not there was written.
+pub fn step_line(i: &I18n, t: &Tool, base: &str) -> StepLabel {
+    let is = step_label(i, t, base);
+    if t.server.is_some() {
+        return is;
+    }
+    let made = !t.diffs.is_empty() && t.diffs.iter().all(|d| d.old.is_none());
+    match (t.kind.as_str(), &t.command) {
+        ("execute", Some(c)) => StepLabel { what: one_line(&crate::text::display_command(c).replace(base, "")), ..is },
+        ("edit", _) if made => StepLabel { verb: Some(i.t(&verb_id("verb-wrote", t.status))), ..is },
+        ("read", _) => StepLabel { what: with_lines(&is.what), ..is },
+        _ => is,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn a(kind: &str, title: &str, output: &str) -> Tool {
+        serde_json::from_value(serde_json::json!({"id": "t", "title": title, "kind": kind, "status": "Done", "command": null, "output": output, "diffs": [], "images": []})).unwrap()
+    }
+
+    #[test]
+    fn what_came_of_a_step_is_said_only_when_it_was_counted() {
+        let i = I18n::new(moe_i18n::Lang::PtBr);
+        let of = |kind, output: &str| came_of(&i, &a(kind, "Read a.rs", output));
+        for (kind, output, said) in [
+            ("read", "a\nb", "2 linhas"),
+            ("read", "a", "1 linha"),
+            ("read", "a\nb\n… +120", "122 linhas"),
+            ("search", "3 lines in 2 files\na.rs:1: x", "3 em 2 arquivos"),
+            ("search", "1 lines in 1 files\na.rs:1: x", "1 em 1 arquivo"),
+            ("search", "0 lines in 0 files", "Nada encontrado"),
+            ("search", "4 files\na.rs", "4 arquivos"),
+            ("search", "a.rs\nb.rs", "2 linhas"),
+            ("execute", "a\nb\n\n", "2 linhas"),
+            ("execute", " \n", "Sem saída"),
+        ] {
+            assert_eq!(of(kind, output).as_deref(), Some(said), "{kind} {output}");
+        }
+        assert_eq!(of("execute", &"a\n".repeat(WHOLE_OUTPUT)), None, "the start of it was dropped");
+        assert_eq!(of("read", ""), None);
+        for status in [ToolStatus::Running, ToolStatus::Pending, ToolStatus::Failed] {
+            assert_eq!(came_of(&i, &Tool { status, ..a("read", "Read a.rs", "a") }), None, "it did not end well");
+        }
+    }
+
+    #[test]
+    fn a_step_in_sight_says_the_command_the_lines_and_a_new_file() {
+        let i = I18n::new(moe_i18n::Lang::PtBr);
+        let what = |t: &Tool| step_line(&i, t, "/exemplo/").what;
+        assert_eq!(what(&a("read", "Read /exemplo/a.rs (1-40)", "")), "a.rs:1-40");
+        assert_eq!(what(&a("read", "Read a (copy).rs", "")), "a (copy).rs");
+        let ran = Tool { command: Some("cargo test".into()), ..a("execute", "Roda os testes", "") };
+        assert_eq!(what(&ran), "cargo test");
+        let diff = |old: Option<&str>| crate::Diff { path: "a.rs".into(), old: old.map(Into::into), new: "x".into(), at: None };
+        let verb = |old| step_line(&i, &Tool { diffs: vec![diff(old)], ..a("edit", "Edit a.rs", "") }, "").verb.unwrap();
+        assert_eq!((verb(None), verb(Some("y"))), ("Escreveu".into(), "Editou".into()));
+    }
+
+    #[test]
+    fn the_last_lines_are_what_a_terminal_would_show() {
+        let of = |output: &str| last_lines(&a("execute", "x", output), 2);
+        assert_eq!(of("a\nb\nc\n\n"), ["b", "c"]);
+        assert_eq!(of("10%\r50%\r\nfim"), ["50%", "fim"]);
+        assert!(of("\n").is_empty());
+    }
 
     #[test]
     fn a_long_path_from_outside_is_told_by_its_end() {

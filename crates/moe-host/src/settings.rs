@@ -94,7 +94,7 @@ pub struct Settings {
     /// column: not written while `None`, so a file of before is written as before.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub tasks_full: Option<bool>,
-    /// The chat's style (card #756): "antigravity", or absent for the default ("claude"). The UI reads it leniently
+    /// The chat's style (card #756): "antigravity", "moe" (MOE-1556), or absent for the default ("claude"). The UI reads it leniently
     /// (`moe_ui::chat_look::Style::from_setting`): a value it does not know is the default.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub chat_style: Option<String>,
@@ -258,7 +258,7 @@ fn write_key(db: &mut moe_db::Db, key: &str, value: Value) -> moe_db::Result<()>
 
 /// The codes of the settings that are a choice and have no type of their own. The first is the default.
 pub const APPEARANCES: [&str; 3] = ["system", "light", "dark"];
-pub const CHAT_STYLES: [&str; 2] = ["claude", "antigravity"];
+pub const CHAT_STYLES: [&str; 3] = ["claude", "antigravity", "moe"];
 pub const THINKING_DISPLAYS: [&str; 3] = ["summarized", "highlights", "omitted"];
 
 /// The key of the remote-listener preference (ADR 0064 item 4: a setting opens nothing by itself).

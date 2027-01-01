@@ -1030,6 +1030,20 @@ pub fn app(state: State) -> App<State> {
             ("progress", fixture::progress),
             ("antigravity", fixture::antigravity),
             ("antigravity-asks", fixture::antigravity_asks),
+            ("moe-style", |s| fixture::in_sight(s, Scenario::InSight)),
+            ("moe-style-ended", |s| {
+                fixture::in_sight(s, Scenario::InSightEnded);
+            }),
+            ("moe-style-failed", |s| {
+                fixture::in_sight(s, Scenario::InSightFailed);
+            }),
+            ("moe-style-lost", |s| {
+                fixture::in_sight(s, Scenario::InSightLost);
+            }),
+            ("moe-style-asks", |s| {
+                fixture::in_sight(s, Scenario::Permission);
+            }),
+            ("moe-style-steps", |s| fixture::in_sight(s, Scenario::Steps)),
             ("more", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.surface = Some(Surface::More);

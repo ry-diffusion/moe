@@ -116,6 +116,10 @@ pub struct Conversation {
     stale: bool,
     /// Each script has a row, and its steps have none.
     scripts: bool,
+    /// Each tool has a row: none is folded with the ones beside it.
+    apart: bool,
+    /// The commands that were seen ending, and until when they keep the room they had while they ran.
+    resting: Vec<(usize, f64)>,
     details: Details,
 }
 
@@ -229,17 +233,68 @@ impl Conversation {
         }
     }
 
+    /// The style shows each step in a row of its own (`moe_kit::steps_apart`).
+    pub fn set_apart(&mut self, on: bool) {
+        if std::mem::replace(&mut self.apart, on) != on {
+            self.resting.clear();
+            self.cut_start();
+            self.rev += 1;
+        }
+    }
+
+    /// `new` is the end of a command that is running at `index`, in a style that shows it run.
+    pub fn is_end(&self, index: usize, new: &Item) -> bool {
+        let old = self.window().get(index);
+        self.apart
+            && matches!((old, new), (Some(Item::Tool(old)), Item::Tool(new)) if old.status.is_live() && !new.status.is_live() && new.command.is_some())
+    }
+
+    /// What ended at `index` keeps its room until then: what the person is reading does not fold under their eyes.
+    pub fn rest(&mut self, index: usize, until: f64) {
+        self.resting.retain(|(at, _)| *at != index);
+        self.resting.push((index, until));
+    }
+
+    pub fn is_resting(&self, index: usize) -> bool {
+        self.resting.iter().any(|(at, _)| *at == index)
+    }
+
+    /// When the next one folds.
+    pub fn rests_until(&self) -> Option<f64> {
+        self.resting
+            .iter()
+            .map(|(_, until)| *until)
+            .reduce(f64::min)
+    }
+
+    /// True when one folded.
+    pub fn tick(&mut self, now: f64) -> bool {
+        let before = self.resting.len();
+        self.resting.retain(|(_, until)| now < *until);
+        let folded = self.resting.len() != before;
+        self.rev += u64::from(folded);
+        folded
+    }
+
     /// The rows of `items` that are drawn.
     fn rows_of(&self, items: ItemWindow<'_>) -> Vec<(usize, usize)> {
-        let rows = rows_in(items, |i| own_card(i) || self.scripts && is_script(i));
+        let rows = rows_in(items, |i| {
+            own_card(i) || self.scripts && is_script(i) || self.is_apart(i)
+        });
         self.drawn(rows)
+    }
+
+    fn is_apart(&self, item: &Item) -> bool {
+        self.apart && matches!(item, Item::Tool(_))
     }
 
     fn cut_start(&mut self) {
         self.cut = 0;
-        let rows = rows_in(self.window(), own_card);
+        let rows = rows_in(self.window(), |i| own_card(i) || self.is_apart(i));
+        // A step with a row of its own goes on from nothing before it.
+        let goes_on = |i: &Item| matches!(kind(i), 1 | 2) && !self.is_apart(i);
         if let (true, [(from, to), _, ..]) = (self.base > 0, rows.as_slice())
-            && matches!(self.window().get(*from), Some(i) if matches!(kind(i), 1 | 2))
+            && self.window().get(*from).is_some_and(goes_on)
         {
             self.cut = to - self.base;
         }
