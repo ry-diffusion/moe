@@ -8,7 +8,7 @@ use moe_ui::actions::find;
 use moe_ui::app::{State, app};
 use moe_ui::files::Shelf;
 use moe_ui::fixture::overview::{Goes, host};
-use moe_ui::fixture::{TestHost, window};
+use moe_ui::fixture::{Scenario, TestHost, window};
 use moe_ui::kept;
 use moe_ui::parts::part;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -199,6 +199,32 @@ fn a_plan_is_put_off_from_its_line_and_reviewed_on_its_page() {
     run(&mut rt, 0.5);
     assert_eq!(moe_ui::board::page(&rt.state), Some(14));
     assert_eq!(pages(&rt), 1);
+}
+
+#[test]
+fn an_answer_that_is_refused_is_said_and_one_from_another_device_takes_the_plan_away() {
+    let host = host(Goes::Busy);
+    let mut rt = been(&host, WIDE);
+    press(&mut rt, "overview-line");
+    run(&mut rt, 0.5);
+    host.set(Scenario::Refuses);
+    press(&mut rt, "overview-later-81");
+    run(&mut rt, 0.5);
+    assert_eq!(rt.state.model.notices.len(), 1, "it is said");
+    assert!(there(&rt, "overview-later-81"), "and the plan still waits");
+
+    let mut all = moe_ui::fixture::board::drafts().into_iter();
+    let mut card = all.find(|c| c.id == 81).expect("it is there");
+    card.answer = Some(moe_core::artifact::PlanAnswer {
+        go: false,
+        at: 1_767_200_000,
+        said: None,
+        picks: vec![],
+    });
+    host.emit(Event::CardChanged { card });
+    run(&mut rt, 0.5);
+    assert!(!there(&rt, "overview-issue-81"));
+    assert!(says(&rt, "2 esperam por você"));
 }
 
 #[test]
