@@ -643,6 +643,7 @@ set-default-engine = Agente das novas conversas
 set-default-engine-hint = O agente com que uma conversa nova começa.
 set-grades = O que cada perfil quer dizer
 set-grades-hint = Troque um modelo aqui, e todo lugar que usa o perfil muda junto.
+set-grades-same = No { $engine } os quatro perfis usam o mesmo modelo.
 grade-spare = reserva
 grade-spare-none = nenhuma
 grade-lite = Leve

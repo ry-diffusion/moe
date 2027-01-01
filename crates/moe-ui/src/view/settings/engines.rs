@@ -174,6 +174,14 @@ fn grades(
             lines.push(line(k, name, hint, Some(cells)));
         }
     }
+    // One that runs the same on all four says so: picking a profile changes nothing there.
+    for (code, name) in &all {
+        let of = |grade: &str| p.profiles.get(grade).and_then(|all| all.get(code));
+        if GRADES.iter().all(|(g, _)| of(g) == of(GRADES[0].0)) {
+            let said = i.ta("set-grades-same", &[("engine", name.clone().into())]);
+            lines.push(faint(k, said).key(format!("set-same-{code}")));
+        }
+    }
     let hint = Some(i.t("set-grades-hint"));
     group(k, "set-grades", i.t("set-grades"), hint, lines)
 }
