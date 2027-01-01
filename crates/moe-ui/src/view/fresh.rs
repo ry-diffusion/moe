@@ -3,8 +3,8 @@
 
 use moe_kit::containers::{ListRow, list_row};
 use moe_kit::home::grid;
-use moe_kit::{BAR_H, HOME_CARD_W, SP_2, SP_4, SP_5, TALK_W, icons};
-use rune::{El, Key, KeyEvent, Tx, col, row, text};
+use moe_kit::{BAR_H, SP_2, SP_4, SP_5, TAB_PAGE_W, TALK_W, icons};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::Kit;
 
 use super::conversation::{bar_of, framed};
@@ -13,6 +13,7 @@ use crate::actions;
 use crate::app::State;
 use crate::columns::{self, Place};
 use crate::commands::asked;
+use crate::files::Shelf;
 use crate::tree::Tool;
 
 /// The key of the field.
@@ -36,8 +37,19 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .pt(BAR_H + SP_5)
         .gap(SP_4)
         .child(row().w_full().child(field.key(NEW_TAB)))
-        .children(pages)
-        .child(list);
+        .child(match pages {
+            // In a low window all of it scrolls under the field. What is found has its own room.
+            Some(pages) => col()
+                .key(crate::tabs::part(s, "tab-new-all"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(SP_4)
+                .scroll(ScrollSpec::default())
+                .child(pages)
+                .child(list.no_shrink()),
+            None => list,
+        });
     let inside = col()
         .w_full()
         .grow(1.0)
@@ -62,15 +74,15 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 fn pages_of(s: &State, k: &Kit, of: &str) -> El {
     let named = crate::project::name(s, of);
     let named = s.i18n.ta("tab-pages", &[("name", named.into())]);
-    let one = |tool: &Tool| {
-        let (tool, of) = (*tool, of.to_string());
+    let one = |(tool, name): (Tool, String)| {
+        let of = of.to_string();
         let look = ListRow {
-            title: tool_name(s, tool),
+            title: name,
             icon: icons::named(tool_icon(tool)),
             ..ListRow::default()
         };
         let key = format!("tab-page-{}", tool.slug());
-        let e = list_row(k, "tab-pages", &key, look).w(HOME_CARD_W);
+        let e = list_row(k, "tab-pages", &key, look).w(TAB_PAGE_W);
         e.on_press(move |s: &mut State, tx: &mut Tx| {
             columns::open_place(s, tx, Place::Tool(tool, of.clone()));
         })
@@ -81,12 +93,15 @@ fn pages_of(s: &State, k: &Kit, of: &str) -> El {
             icon: a.icon(),
             ..ListRow::default()
         };
-        let e = list_row(k, "tab-pages", "tab-page-views", look).w(HOME_CARD_W);
+        let e = list_row(k, "tab-pages", "tab-page-views", look).w(TAB_PAGE_W);
         e.on_press(move |s: &mut State, tx: &mut Tx| {
             columns::in_new(s, tx, |s, tx| a.press(s, tx));
         })
     });
-    let all = Tool::CODE.iter().chain(Tool::DOCS).map(one);
+    let code = Tool::CODE.iter().map(|tool| (*tool, tool_name(s, *tool)));
+    // One way to all that is written of it: the page has the others.
+    let docs = (Tool::Shelf(Shelf::Decisions), s.i18n.t("projects-docs"));
+    let all = code.chain([docs]).map(one);
     let all = all.chain(views).collect();
     let name = moe_kit::talk::part_name(k, named);
     col().w_full().gap(SP_2).child(name).child(grid(all))

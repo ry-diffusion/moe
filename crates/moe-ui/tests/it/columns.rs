@@ -426,8 +426,8 @@ fn a_phone_shows_one_of_the_tabs() {
     };
     let (before, now) = (names(&before), names(&now));
     let more: Vec<_> = now.iter().filter(|e| !before.contains(e)).collect();
-    assert_eq!(more, ["tabs"]);
-    assert_eq!(now.len(), before.len() + 1);
+    assert_eq!(more, ["tabs-menu-trigger", "tabs", "label"]);
+    assert_eq!(now.len(), before.len() + 3);
 }
 
 /// What is on the screen of the phone, with its places.

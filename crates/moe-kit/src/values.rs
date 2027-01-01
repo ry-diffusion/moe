@@ -523,6 +523,8 @@ pub const EMPTY_SHAPE: f32 = z(80.0);
 
 /// The start of the app: its column, the card of a project and the greeting ("headline medium", emphasized).
 pub const HOME_W: f32 = z(760.0);
+/// A page of the project in a new tab: two beside each other on a phone.
+pub const TAB_PAGE_W: f32 = z(148.0);
 pub const HOME_CARD_W: f32 = z(168.0);
 pub const HOME_CARD_H: f32 = z(120.0);
 pub const TXT_HELLO: f32 = z(28.0);

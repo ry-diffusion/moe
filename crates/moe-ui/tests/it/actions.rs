@@ -413,7 +413,7 @@ fn leads(host: &TestHost, rt: &mut Runtime<State>) {
 
 /// The key of a menu that each row has, on the row the action is about.
 fn row_menu(rt: &Runtime<State>, menu: &str) -> Option<String> {
-    if menu == "card-more" {
+    if ["card-more", "card-at"].contains(&menu) {
         return Some(format!("{menu}-{}", rt.state.board.at?));
     }
     let row = rt.state.at_row.as_deref()?;
@@ -518,12 +518,6 @@ fn are_where_they_say(half: usize) {
         }
         let last = in_sight(&mut rt, last).unwrap_or_else(|| panic!("{} is not on any item", a.id));
         let last = last.as_str();
-        // A menu with more than what fits under its button scrolls, as a list does.
-        if let Some(e) = get(&rt, last).filter(|e| e.visible[3] <= 1.0) {
-            let [x, y, w, _] = e.rect;
-            rt.wheel(x + w / 2.0, y.min(800.0) - 60.0, 120.0);
-            run(&mut rt, 0.4);
-        }
         let place = get(&rt, last).unwrap_or_else(|| {
             let (open, at) = (&rt.state.surface, rt.state.board.at);
             panic!("{} is not at {:?}: {open:?} of {at:?}", a.id, a.path)

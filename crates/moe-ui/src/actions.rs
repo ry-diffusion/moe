@@ -1515,7 +1515,7 @@ pub static ACTIONS: &[Action] = &[
         "card-public",
         Group::Board,
         "",
-        &["card-more", "card-public"],
+        &["card-at", "open-card-public"],
         &[CARD, CARD_ISSUE],
         |s, tx| {
             board::write_one(s, tx.clock(), |c| Command::SetCardPublic {
@@ -1530,7 +1530,7 @@ pub static ACTIONS: &[Action] = &[
         "card-design",
         Group::Board,
         "",
-        &["card-more", "card-design"],
+        &["card-at", "open-card-design"],
         &[CARD, CARD_OPEN],
         |s, tx| board::design(s, tx.clock()),
     )
