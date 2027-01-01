@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use moe_core::Img;
 use moe_core::notice::Progress;
@@ -29,6 +29,7 @@ use crate::cards::{self, Cards};
 use crate::columns::{Aside, Columns, Of};
 use crate::complete::Names;
 use crate::composer::Boxes;
+use crate::glance::{self, Glance, Glances};
 use crate::load::{Load, LoadError};
 use crate::panes::{self, Panes};
 use crate::settings;
@@ -592,10 +593,6 @@ pub struct Model {
     /// Of the open Hub: where the person had stopped, and how far the Host was told it was read.
     pub hub_line: Option<usize>,
     pub(crate) hub_marked: usize,
-    /// How many sessions of the projects wait for the person.
-    pub waiting: usize,
-    /// How many sessions of the list shown are at work.
-    pub at_work: usize,
     /// What the person opened or closed in this window, by the key of the row.
     folds: HashMap<String, bool>,
     /// The sessions that stopped working and were not opened since.
@@ -726,8 +723,8 @@ pub struct Model {
     pub narrow: bool,
     /// It was made to be of one already: the person may have asked for all of them since.
     narrowed: bool,
-    /// What goes on in each project ([`tree::activity`]).
-    pub activity: HashMap<String, (usize, bool)>,
+    /// What goes on in each project.
+    pub(crate) glances: Glances,
     /// The Host is on this computer, the only place where the order of the sidebar can be changed.
     pub local: bool,
     pub page: usize,
@@ -765,8 +762,6 @@ impl Default for Model {
             rows_rev: 0,
             hub_line: None,
             hub_marked: 0,
-            waiting: 0,
-            at_work: 0,
             folds: HashMap::new(),
             finished: HashSet::new(),
             digests: HashMap::new(),
@@ -842,7 +837,7 @@ impl Default for Model {
             focus: None,
             narrow: false,
             narrowed: false,
-            activity: HashMap::new(),
+            glances: Glances::new(),
             local: false,
             page: PAGE,
             connection: 0,
@@ -1264,6 +1259,7 @@ impl Model {
             finished: &self.finished,
             // The list of one project is of the machine in use; of the others all is seen.
             focus: self.focused().filter(|_| !self.aside),
+            waits: self.focused().map_or(0, |p| self.glance(p).waits.len()),
             live: &self.live_views,
             saved: self.saved_views(),
         }
@@ -1336,16 +1332,31 @@ impl Model {
             return;
         }
         self.start_narrow();
-        let look = self.look();
-        let rows = tree::build(&look);
-        let waiting = tree::waiting(&look);
-        let at_work = tree::at_work(&look);
-        let activity = tree::activity(&look);
-        (self.waiting, self.at_work, self.activity) = (waiting, at_work, activity);
+        let talks = self.listed().iter();
+        let talks = talks.filter_map(|s| glance::Talk::listed(s, self.grouped()));
+        let issues = self.board_cards().into_iter().flat_map(|c| c.values());
+        let issues = issues.filter_map(glance::Issue::listed);
+        self.glances = glance::by_project(
+            &talks.collect::<Vec<_>>(),
+            &issues.collect::<Vec<_>>(),
+        );
+        let rows = tree::build(&self.look());
         if *self.rows != rows {
             self.rows = Arc::new(rows);
             self.rows_rev += 1;
         }
+    }
+
+    /// What goes on in this project now.
+    pub(crate) fn glance(&self, project: &str) -> &Glance {
+        static QUIET: LazyLock<Glance> = LazyLock::new(Glance::default);
+        self.glances.get(&Some(project.into())).unwrap_or(&QUIET)
+    }
+
+    /// What goes on in each project, without the conversations that are of none.
+    pub(crate) fn in_projects(&self) -> impl Iterator<Item = &Glance> {
+        let all = self.glances.iter();
+        all.filter(|(of, _)| of.is_some()).map(|(_, g)| g)
     }
 
     /// The cards as the person sees them: with what is on its way to the Host.

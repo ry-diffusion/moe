@@ -261,7 +261,7 @@ impl Desk {
             Act::QuitApp => face.quit(),
             Act::QuitAll => {
                 let (snap, i) = (host.snapshot(), self.i());
-                let busy = tray::snapshot(&*snap, &snap.cards_sorted, i.lang).running();
+                let busy = tray::busy(&*snap);
                 let desk = self.clone();
                 let ends = move || on_a_thread("moe-desk-ends", move || desk.end_all());
                 if busy == 0 {

@@ -5,7 +5,8 @@ use std::path::Path;
 
 use moe_core::Item;
 use moe_i18n::{I18n, Lang};
-use moe_proto::SessionsRead;
+use moe_proto::{Lane, SessionRead, SessionsRead};
+use moe_ui::glance::{self, Asks, Glances, Issue, Talk, Wait};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionRow {
@@ -13,9 +14,9 @@ pub struct SessionRow {
     pub title: String,
     pub project: String,
     pub worker: bool,
-    /// A turn is running, the agent is connecting or awake (background tasks).
+    /// It is at work, as the lists of the window count it: one that waits for the person is not.
     pub active: bool,
-    /// An unanswered question or permission.
+    /// An unanswered question or permission, which no card says too.
     pub waiting: bool,
 }
 
@@ -130,18 +131,30 @@ pub fn orphan_holders(loaded: &[String], socks: Vec<String>) -> Vec<String> {
 /// The state of these sessions and cards now.
 pub fn snapshot(all: &dyn SessionsRead, cards: &[moe_db::Card], lang: Lang) -> Snapshot {
     let name = |p: &str| Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned());
-    let mut sessions = vec![];
-    for s in all.all().filter(|s| !s.archived()) {
-        let active = s.working();
-        let waiting = s.transcript().items.iter().rev().take(moe_host::hub_chat::ASK_TAIL).any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
-        if !(active || waiting) {
-            continue;
+    let now = going_on(all, cards);
+    let (mut sessions, mut needs_you) = (vec![], vec![]);
+    let mut row = |key: &str, waiting: bool| {
+        if let Some(s) = all.by_key(key) {
+            let project = project_of(s, cards);
+            sessions.push(SessionRow { id: s.id(), title: s.title().to_string(), project: name(&project), worker: s.role() == "worker", active: !waiting, waiting });
         }
-        let card = s.card_id().and_then(|id| cards.iter().find(|c| c.id == id));
-        let project = card.map_or_else(|| s.cwd().to_string_lossy().into_owned(), |c| c.project.clone());
-        sessions.push(SessionRow { id: s.id(), title: s.title().to_string(), project: name(&project), worker: s.role() == "worker", active, waiting });
+    };
+    for g in now.values() {
+        for id in &g.works {
+            row(id, false);
+        }
+        for w in &g.waits {
+            match w {
+                Wait::Talk(id) => row(id, true),
+                Wait::Issue(id, by) => needs_you.extend(cards.iter().find(|c| c.id == *id).map(|c| {
+                    let by = by.as_deref().or(c.session_key.as_deref());
+                    card_row(c, by.and_then(|k| all.by_key(k)).map(moe_proto::SessionRead::id))
+                })),
+            }
+        }
     }
-    let needs_you = needs_you(all, cards);
+    sessions.sort_unstable_by_key(|s| s.id);
+    needs_you.sort_unstable_by_key(|c| c.id);
     // As the board: cards in WIP over each such project's limit.
     let mut by_project: Vec<(&str, usize)> = vec![];
     for c in cards.iter().filter(|c| c.in_wip()) {
@@ -155,13 +168,55 @@ pub fn snapshot(all: &dyn SessionsRead, cards: &[moe_db::Card], lang: Lang) -> S
     Snapshot { lang, sessions, needs_you, wip_limit, wip, gates: moe_host::orchestra::gates_running(), holders: 0 }
 }
 
+/// How many agents end when everything is quit: the hidden ones and the ones that wait for the person too.
+pub(crate) fn busy(all: &dyn SessionsRead) -> usize {
+    all.all().filter(|s| !s.archived() && s.working()).count()
+}
+
+fn card_row(c: &moe_db::Card, session: Option<u64>) -> CardRow {
+    CardRow { id: c.id, code: c.code(), title: c.title.clone(), session }
+}
+
+fn project_of(s: &dyn SessionRead, cards: &[moe_db::Card]) -> String {
+    let card = s.card_id().and_then(|id| cards.iter().find(|c| c.id == id));
+    card.map_or_else(|| s.cwd().to_string_lossy().into_owned(), |c| c.project.clone())
+}
+
+/// What goes on in each project, counted as the window counts it.
+fn going_on(all: &dyn SessionsRead, cards: &[moe_db::Card]) -> Glances {
+    let listed = all.all().filter(|s| !s.archived() && !moe_core::is_side(s.role()));
+    let talks = listed.map(|s| {
+        let last = |n: usize| s.transcript().items.iter().rev().take(n);
+        let works = s.working();
+        let asked = last(moe_host::hub_chat::ASK_TAIL).any(|i| matches!(i, Item::Permission(p) if p.answer.is_none()));
+        let plan = || last(PLANS).find_map(|i| if let Item::Artifact { plan: Some(p), .. } = i { Some(p.answer.is_none()) } else { None });
+        let waiting = asked || !works && plan() == Some(true);
+        Talk { id: s.key().to_string(), project: Some(project_of(s, cards)), card: s.card_id(), works, asleep: s.sleep_cut(), asks: Asks::of(waiting, works) }
+    });
+    let issues = cards.iter().filter_map(|c| {
+        Some(Issue {
+            id: c.id,
+            project: c.project.clone(),
+            lane: Lane::from_code(&c.lane)?,
+            urgent: c.urgent,
+            open_draft: c.draft && c.answer.is_none(),
+            draft: c.draft,
+            part_of: c.part_of,
+            part_pos: c.part_pos,
+            worker: c.session_key.clone(),
+        })
+    });
+    glance::by_project(&talks.collect::<Vec<_>>(), &issues.collect::<Vec<_>>())
+}
+
 /// How far back in a conversation the plan it shows is looked for.
 const PLANS: usize = 400;
 
-/// The cards that wait for the person, each with the loaded session of its worker. And the drafts that a conversation shows and nobody answered,
-/// each with that conversation: one that is still being written waits for nobody yet.
+/// What the system tells the person of: the cards that wait for them, each with the loaded session of its worker, and the drafts that a
+/// conversation shows and nobody answered, each with that conversation. A draft no conversation shows may still be being written, so it is
+/// counted where the person looks, and nothing calls them to it.
 pub(crate) fn needs_you(all: &dyn SessionsRead, cards: &[moe_db::Card]) -> Vec<CardRow> {
-    let row = |c: &moe_db::Card, session| CardRow { id: c.id, code: c.code(), title: c.title.clone(), session };
+    let row = card_row;
     let held = |c: &moe_db::Card| c.session_key.as_deref().and_then(|k| all.by_key(k)).map(moe_proto::SessionRead::id);
     let shows = |id: i64| {
         let asks = |i: &Item| matches!(i, Item::Artifact { plan: Some(p), .. } if p.issue == Some(id) && p.answer.is_none());

@@ -47,8 +47,8 @@ fn body(key: &'static str, top: f32, inside: El) -> El {
 fn all(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
     let all = s.machines();
-    let works = all.iter().flat_map(|(_, m)| m.activity.values());
-    let works = works.filter(|(_, works)| *works);
+    let works = all.iter().flat_map(|(_, m)| m.in_projects());
+    let works = works.filter(|g| !g.works.is_empty());
     let said = if all.iter().any(|(_, m)| m.grouped().is_some()) {
         i.ta("projects-now", &[("n", works.count().into())])
     } else {

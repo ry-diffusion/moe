@@ -35,6 +35,7 @@ impl Seen {
             folds: &self.folds,
             finished: &self.finished,
             focus: self.focus.as_deref(),
+            waits: 0,
             live: &self.live,
             saved: &self.saved,
         })
@@ -236,6 +237,7 @@ fn without_the_projects_the_sessions_are_under_their_folders() {
         folds: &s.folds,
         finished: &s.finished,
         focus: None,
+        waits: 0,
         live: &[],
         saved: &[],
     });

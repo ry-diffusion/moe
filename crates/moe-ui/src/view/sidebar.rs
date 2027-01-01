@@ -229,7 +229,8 @@ pub(super) fn rail(s: &State, k: &Kit, alone: bool) -> Option<El> {
             if starts && !(first && s.many()) {
                 tiles.push(rule());
             }
-            let (waits, works) = m.activity.get(&path).copied().unwrap_or_default();
+            let now_in = m.glance(&path);
+            let (waits, works) = (now_in.waits.len(), !now_in.works.is_empty());
             let name = crate::tree::project_name(&path, projects);
             let name = crate::connection::at(s, n, name);
             let tile = Tile {
@@ -388,8 +389,12 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .size(GLYPH_MD, GLYPH_MD)
         .help(i.t("ui-filter"));
     let works: usize = match is_of_all(s) {
-        true => s.machines().iter().map(|(_, m)| m.at_work).sum(),
-        false => s.model.at_work,
+        true => {
+            let all = s.machines().into_iter();
+            let all = all.flat_map(|(_, m)| m.in_projects());
+            all.map(|g| g.works.len()).sum()
+        }
+        false => of.map_or(0, |of| s.model.glance(of).works.len()),
     };
     let at_work = (works > 0).then(|| {
         let words = i.ta("sb-running", &[("n", works.into())]);

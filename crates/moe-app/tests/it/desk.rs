@@ -149,16 +149,24 @@ fn asked_of_the_system() {
     let new = moe_db::NewCard { project, title: "Loja nova".into(), spec: "O plano.".into(), ..Default::default() };
     let card = moe_host::store::with("draft", move |db| { let id = db.add_card(&new)?; db.draft_card(id, None) }).unwrap();
     let (draft, kept) = (card.id, card.clone());
-    host.test_call("the board has it", move |h| h.put_card_in_cache(&kept)).unwrap();
+    host.test_call("the board has it", move |h| { h.put_card_in_cache(&kept); h.board_dirty(); }).unwrap();
     let told = Asked::Post(format!("c:{draft}"), "Loja nova".into(), String::new());
     std::thread::sleep(Duration::from_secs(2));
-    assert!(!seen.all.lock().unwrap().contains(&told), "it is still being written");
+    {
+        // The menu counts it, as every list does, and nothing calls the person to it.
+        let all = seen.all.lock().unwrap();
+        assert!(!all.contains(&told), "it is still being written");
+        assert!(all.contains(&Asked::Tray("●".into(), 6)), "{all:?}");
+    }
     let plan = move |answer| moe_core::Item::Artifact { id: "a1".into(), version: 1, plan: Some(moe_core::artifact::Plan { cards: vec![draft], answer, issue: Some(draft) }) };
     host.test_call("shown", move |h| h.session_mut(id).unwrap().t.items.push(plan(None))).unwrap();
     seen.asked(&told);
     let yes = moe_core::artifact::PlanAnswer { go: true, at: 1, said: None, picks: vec![] };
     let counts = |n| seen.all.lock().unwrap().contains(&Asked::Badge(n)).then_some(());
     host.test_call("answered", move |h| *h.session_mut(id).unwrap().t.items.last_mut().unwrap() = plan(Some(yes))).unwrap();
+    // The issue keeps the answer too.
+    moe_host::store::with("answer", move |db| db.answer_draft(draft, true, "{}")).unwrap();
+    host.test_call("the board has the answer", |h| h.board_dirty()).unwrap();
     // The turn that ended before is still to be read.
     until("it waits no more", || counts(1));
 

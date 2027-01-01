@@ -351,14 +351,15 @@ fn cards_in(s: &State, k: &Kit, key: &str, n: usize, m: &Model) -> Vec<El> {
     let layout = of.layout.clone().unwrap_or_default();
     let sections = layout.sections(&of.projects);
     let paths: Vec<String> = sections.into_iter().flat_map(|s| s.projects).collect();
-    let count = |path: &str, is: &dyn Fn(Lane) -> bool| {
+    let open = |path: &str| {
         let all = m.cards.shown().into_iter().flat_map(|c| c.values());
-        all.filter(|c| c.project == path && is(c.lane)).count()
+        all.filter(|c| c.project == path && c.lane != Lane::Done)
+            .count()
     };
     let one = |path: &String| {
-        let (waits, works) = m.activity.get(path).copied().unwrap_or_default();
-        let open = count(path, &|l| l != Lane::Done);
-        let calls = waits + count(path, &|l| l == Lane::NeedsYou);
+        let now = m.glance(path);
+        let (calls, works) = (now.waits.len(), !now.works.is_empty());
+        let open = open(path);
         let look = look::Project {
             name: crate::tree::project_name(path, Some(of)),
             folder: folder(path),

@@ -4,7 +4,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use moe_proto::{Diary, DiaryEntry, Lane};
+use moe_proto::{Diary, DiaryEntry, Lane, ProjectsReply, SessionInfo};
+
+use crate::cards::Card;
+use crate::tree::{archived, hidden, in_chats, project_of, running};
 
 /// What an agent is stopped at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,6 +44,24 @@ pub struct Talk {
     pub asks: Asks,
 }
 
+impl Talk {
+    /// `None`: no list shows it.
+    pub(crate) fn listed(s: &SessionInfo, projects: Option<&ProjectsReply>) -> Option<Self> {
+        if hidden(s) || archived(s) {
+            return None;
+        }
+        let place = s.place.as_ref();
+        Some(Talk {
+            id: s.session_id.clone(),
+            project: (!in_chats(s)).then(|| project_of(s, projects)),
+            card: place.and_then(|p| p.card),
+            works: running(s),
+            asleep: place.is_some_and(|p| p.asleep_until.is_some()),
+            asks: Asks::of(place.is_some_and(|p| p.waiting), running(s)),
+        })
+    }
+}
+
 /// What is known of an issue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Issue {
@@ -57,6 +78,21 @@ pub struct Issue {
 }
 
 impl Issue {
+    /// `None`: it ended, and no plan has it.
+    pub(crate) fn listed(c: &Card) -> Option<Self> {
+        (c.lane != Lane::Done || c.part_of.is_some()).then(|| Issue {
+            id: c.id,
+            project: c.project.clone(),
+            lane: c.lane,
+            urgent: c.urgent,
+            open_draft: c.draft && c.answer.is_none(),
+            draft: c.draft,
+            part_of: c.part_of,
+            part_pos: c.part_pos,
+            worker: c.worker.clone(),
+        })
+    }
+
     /// A draft is asked about as a whole, and one that was put aside waits for nobody.
     fn waits(&self) -> bool {
         let whole = self.open_draft && self.part_of.is_none() && self.lane == Lane::Inbox;
@@ -109,8 +145,11 @@ impl Glance {
     }
 }
 
+/// What goes on in each project, and under `None` in the conversations of none.
+pub type Glances = HashMap<Option<String>, Glance>;
+
 /// Of each project with something going on. The conversations of no project are under `None`.
-pub fn by_project(talks: &[Talk], issues: &[Issue]) -> HashMap<Option<String>, Glance> {
+pub fn by_project(talks: &[Talk], issues: &[Issue]) -> Glances {
     let mut all: BTreeMap<Option<&str>, (Vec<&Talk>, Vec<&Issue>)> = BTreeMap::new();
     for t in talks {
         all.entry(t.project.as_deref()).or_default().0.push(t);
@@ -295,7 +334,10 @@ mod tests {
             &[issue(7, Lane::NeedsYou), by_worker],
         );
         let of = |id, by: &str| Wait::Issue(id, Some(by.into()));
-        assert_eq!(all.waits, [Wait::Talk("s3".into()), of(8, "s2"), of(7, "s1")]);
+        assert_eq!(
+            all.waits,
+            [Wait::Talk("s3".into()), of(8, "s2"), of(7, "s1")]
+        );
 
         // A plan that is shown is the draft, and only one of them. A question is never taken for a plan.
         let all = a(

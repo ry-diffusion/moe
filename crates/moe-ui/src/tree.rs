@@ -294,6 +294,8 @@ pub struct Look<'a> {
     pub finished: &'a HashSet<String>,
     /// The project the list is narrowed to; `None` is all of them.
     pub focus: Option<&'a str>,
+    /// How many things of that one wait for the person.
+    pub waits: usize,
     /// The pages that are open, of every project, and the Views saved in the one the list is narrowed to.
     pub live: &'a [ViewInfo],
     pub saved: &'a [SavedView],
@@ -387,36 +389,6 @@ fn keeps(filter: Filter, s: &SessionInfo, mark: Mark) -> bool {
         Filter::Idle => !running(s) && mark != Mark::Waiting,
         Filter::Archived => false,
     }
-}
-
-/// How many sessions of the projects wait for the person, whatever the filter.
-pub fn waiting(look: &Look) -> usize {
-    let here = |s: &&SessionInfo| !hidden(s) && !archived(s) && !in_chats(s);
-    let waits = |s: &&SessionInfo| mark(s, look.cards, look.finished) == Mark::Waiting;
-    look.sessions.iter().filter(here).filter(waits).count()
-}
-
-/// How many sessions of the projects are at work, whatever the filter.
-pub fn at_work(look: &Look) -> usize {
-    let here = |s: &&SessionInfo| !hidden(s) && !archived(s) && !in_chats(s);
-    let all = look.sessions.iter().filter(here).filter(|s| running(s));
-    all.filter(|s| look.focus.is_none_or(|p| project_of(s, look.projects) == p))
-        .count()
-}
-
-/// Of each project with something going on: how many of its sessions wait for the person, and whether one is at work.
-pub fn activity(look: &Look) -> HashMap<String, (usize, bool)> {
-    let mut all: HashMap<String, (usize, bool)> = HashMap::new();
-    let here = |s: &&SessionInfo| !hidden(s) && !archived(s) && !in_chats(s);
-    for s in look.sessions.iter().filter(here) {
-        let mark = mark(s, look.cards, look.finished);
-        if matches!(mark, Mark::Waiting | Mark::Working) {
-            let of = all.entry(project_of(s, look.projects)).or_default();
-            of.0 += usize::from(mark == Mark::Waiting);
-            of.1 |= mark == Mark::Working;
-        }
-    }
-    all
 }
 
 /// The pages that are open for the conversations of this project, and the ones that are of none.
@@ -671,7 +643,7 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
         out.push(Row::Tool {
             tool: Tool::Inbox,
             project: path.into(),
-            waits: waiting.len() + cards(),
+            waits: look.waits,
         });
     }
     // The ones that ask are right under it, a press from their question.

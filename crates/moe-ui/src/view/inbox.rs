@@ -5,13 +5,14 @@ use moe_kit::board::{chip, part};
 use moe_kit::containers::empty;
 use moe_kit::controls::Tone;
 use moe_kit::{SP_2, SP_4, SP_5, TALK_W, bar_h, icons};
-use moe_proto::{Lane, SessionInfo};
+use moe_proto::SessionInfo;
 use rune::{El, ScrollSpec, Tx, col, text};
 use rune_kit::Kit;
 
 use super::conversation::{bar_of, framed};
 use crate::app::{State, Surface};
 use crate::cards::Card;
+use crate::glance::{Glance, Wait};
 use crate::model::{Event, Model};
 use crate::project;
 use crate::tree::{Mark, archived, hidden, in_chats, mark, project_of};
@@ -33,23 +34,32 @@ pub(super) fn waits<'a>(m: &'a Model, of: Option<&str>) -> Waits<'a> {
         let there = |of| !in_chats(i) && project_of(i, m.grouped()) == of;
         !hidden(i) && !archived(i) && of.is_none_or(there)
     };
+    let now: Vec<&Glance> = match of {
+        Some(of) => vec![m.glance(of)],
+        None => m.glances.values().collect(),
+    };
+    let waits = || now.iter().flat_map(|g| &g.waits);
+    let asks =
+        |i: &SessionInfo| waits().any(|w| matches!(w, Wait::Talk(id) if *id == i.session_id));
+    let works = |i: &SessionInfo| now.iter().any(|g| g.works.contains(&i.session_id));
     for i in m.listed().iter().filter(here) {
-        match mark(i, m.cards.shown(), &m.finished) {
-            Mark::Waiting => all.asks.push(i),
-            Mark::Finished => all.ended.push(i),
-            Mark::Working => all.works.push(i),
-            Mark::Quiet if i.place.as_ref().is_some_and(|p| p.failed) => all.failed.push(i),
-            Mark::Quiet => {}
+        if asks(i) {
+            all.asks.push(i);
+        } else if works(i) {
+            all.works.push(i);
+        } else {
+            match mark(i, m.cards.shown(), &m.finished) {
+                Mark::Finished => all.ended.push(i),
+                Mark::Quiet if i.place.as_ref().is_some_and(|p| p.failed) => all.failed.push(i),
+                _ => {}
+            }
         }
     }
-    let cards = m.cards.shown().into_iter().flat_map(|c| c.values());
-    all.cards = cards
-        .filter(|c| {
-            // A draft is asked about as a whole, and until it is answered.
-            let asks = c.draft && c.answer.is_none() && c.part_of.is_none();
-            of.is_none_or(|of| c.project == of) && (asks || c.lane == Lane::NeedsYou)
-        })
-        .collect();
+    let cards = waits().filter_map(|w| match w {
+        Wait::Issue(id, _) => m.card_of(*id),
+        Wait::Talk(_) => None,
+    });
+    all.cards = cards.collect();
     all.cards
         .sort_unstable_by_key(|c| (!c.urgent, std::cmp::Reverse(c.id)));
     all
