@@ -1077,6 +1077,12 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "queue-switch + autopilot-switch + council-switch + Ligue o Autopilot também + set-in-limit- + board-team",
         ),
+        ("card-talk-empty", "3", "card-talk-empty + card-marks"),
+        ("card-talk-thinking", "3", "comment-thinking + card-impact"),
+        ("card-talk-answered", "3", "Conselho de UX + Fica embaixo, então."),
+        ("card-talk-failed", "3", "comment-retry-2 + card-impact-retry"),
+        ("card-talk-many", "3", "card-talk-older"),
+        ("card-talk-offline", "3", "card-talk-offline"),
         ("sheet-queue-remote", "3", "only-here + gate-switch"),
         ("sheet-no-answer", "11", "Lendo as configurações do projeto"),
         (
