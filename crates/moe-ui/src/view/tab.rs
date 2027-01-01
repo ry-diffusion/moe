@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 
+use moe_core::tiles::Pane;
 use moe_kit::nav::Room;
 use moe_kit::{Width, chat_kit};
 use rune::{El, Tx, el};
 use rune_kit::Kit;
 
 use super::conversation::{self, Float};
-use super::{board, card, code, columns, files, fresh, views};
+use super::{board, card, code, columns, files, fresh, panel, views};
 use crate::app::State;
 use crate::files::Shelf;
 use crate::tabs;
@@ -120,6 +121,29 @@ pub(super) fn beside(s: &State, k: &Kit, key: &str, room: (f32, f32), float: Flo
     drawn.map_or_else(el, |(_, page)| page.clone())
 }
 
+/// A pane beside the conversation of a tab that is not the active one, as it was drawn before this frame (MOE-1580).
+pub(super) fn pane_beside(s: &State, k: &Kit, key: &str, pane: Pane) -> El {
+    let of = (key.to_string(), pane);
+    let drawn = s.tabs.panes.get(&of);
+    let other = drawn.is_none_or(|(look, _)| *look != pane_look(k));
+    if (other || s.tabs.pages.get() == Drawn::Old)
+        && let Some(wake) = &s.waker
+    {
+        wake();
+    }
+    s.tabs.rests.borrow_mut().push((of.0, pane, k.clone()));
+    drawn.map_or_else(el, |(_, pane)| pane.clone())
+}
+
+fn pane_look(k: &Kit) -> Look {
+    Look {
+        dark: k.dark,
+        words: k.ty.ui.size,
+        room: (k.ext::<Room>().0, 0.0),
+        ends: (0.0, 0.0),
+    }
+}
+
 fn look_of(k: &Kit, room: (f32, f32), float: Float) -> Look {
     Look {
         dark: k.dark,
@@ -131,6 +155,7 @@ fn look_of(k: &Kit, room: (f32, f32), float: Float) -> Look {
 
 /// The screen is being drawn, with the pages as they are.
 pub(super) fn screen(s: &State) {
+    s.tabs.rests.borrow_mut().clear();
     s.tabs.pages.set(match s.tabs.pages.get() {
         Drawn::ForNext => Drawn::Same,
         _ => Drawn::Old,
@@ -141,8 +166,13 @@ pub(super) fn screen(s: &State) {
 /// again only when something `changed`, there or in the window: a frame that only moves something draws none. Whether one was drawn.
 pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx, changed: bool) -> bool {
     let keys = tabs::pages_beside(s);
+    let panes = std::mem::take(&mut *s.tabs.rests.borrow_mut());
+    let there = |of: &(String, Pane)| panes.iter().any(|p| (&p.0, p.1) == (&of.0, of.1));
+    s.tabs.panes.retain(|of, _| there(of));
     if keys.is_empty() {
         s.tabs.drawn.clear();
+    }
+    if keys.is_empty() && panes.is_empty() {
         return false;
     }
     // The first frame says how large they are, and the next one has them.
@@ -183,6 +213,25 @@ pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx, changed: bool) -> bool 
             s.tabs.draws += 1;
             new = true;
         }
+    }
+    for (key, pane, kit) in panes {
+        let look = pane_look(&kit);
+        let drawn = s.as_tab(&key, |s| {
+            let came = crate::tasks::follow(s);
+            let is = s.tabs.panes.get(&(key.clone(), pane));
+            if !(came || changed || old) && is.is_some_and(|is| is.0 == look) {
+                return None;
+            }
+            let mut layer = Vec::new();
+            Some(panel::body(s, &kit, &mut layer, &key, pane))
+        });
+        if let Some(page) = drawn.flatten() {
+            s.tabs.panes.insert((key.clone(), pane), (look, page));
+            s.tabs.draws += 1;
+            new = true;
+        }
+        // The next screen may be this one: a frame that only moves something draws none.
+        s.tabs.rests.borrow_mut().push((key, pane, kit));
     }
     if new {
         // With a change in this same frame the screen may be drawn with more than these knew: they are drawn once more after it.

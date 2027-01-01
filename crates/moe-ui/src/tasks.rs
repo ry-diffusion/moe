@@ -33,6 +33,19 @@ pub struct Form {
     pub(crate) all_subs: bool,
 }
 
+impl Form {
+    /// What is open in it is of the tab it is in. The files that are being changed are of their projects.
+    pub(crate) fn trade(&mut self, other: &mut Self) {
+        use std::mem::swap;
+        swap(&mut self.open, &mut other.open);
+        swap(&mut self.done_closed, &mut other.done_closed);
+        swap(&mut self.picked, &mut other.picked);
+        swap(&mut self.args, &mut other.args);
+        swap(&mut self.sub, &mut other.sub);
+        swap(&mut self.all_subs, &mut other.all_subs);
+    }
+}
+
 /// The runs of the conversation: the ones that go on, or the ones that ended.
 pub(crate) fn runs(s: &State, ended: bool) -> Vec<&TaskItem> {
     let all = s.model.tasks.shown().into_iter().flat_map(|t| &t.mine);
