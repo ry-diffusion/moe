@@ -626,8 +626,13 @@ pub(crate) fn moves(s: &mut State, scenario: Scenario) {
 
 /// The page of an issue with something said on it: `none`, `thinking`, `answered`, `failed`, `many`, or `offline`.
 pub(crate) fn comments(s: &mut State, state: &str) {
-    let host = TestHost::new(Scenario::Board);
-    if state != "none" {
+    // Nothing was said on a draft that nobody talked about: the log of the others has comments from before there were comments.
+    let none = state == "none";
+    let host = TestHost::new(match none {
+        true => Scenario::Drafts,
+        false => Scenario::Board,
+    });
+    if !none {
         let state = if state == "offline" {
             "answered"
         } else {
@@ -637,7 +642,10 @@ pub(crate) fn comments(s: &mut State, state: &str) {
     }
     host.with(|h| h.falls_on_talk = state == "offline");
     scene_on(s, &host, true);
-    s.once_listed = Some(|s, now| board::issue(s, now, TALKED));
+    s.once_listed = Some(match none {
+        true => |s, now| board::issue(s, now, 81),
+        false => |s, now| board::issue(s, now, TALKED),
+    });
 }
 
 /// The issue whose talk the images show.

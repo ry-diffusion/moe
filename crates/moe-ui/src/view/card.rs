@@ -1010,7 +1010,9 @@ fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     }
     lines.extend(blocks.map(|b| b.1));
     lines.extend(council.map(|d| super::sheets::decided(s, k, d)));
-    lines.extend(comments::state(s, k, id));
+    // What was said before there were comments is in the log, and is not "nobody said anything".
+    let said = all.iter().any(is_said);
+    lines.extend(comments::state(s, k, id, said));
     let talk = s
         .model
         .card

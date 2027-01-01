@@ -5,7 +5,7 @@ use moe_core::member::{MEMBERS, handle};
 use moe_kit::board as look;
 use moe_kit::button::small;
 use moe_kit::controls::Tone;
-use moe_kit::feedback::loading;
+use moe_kit::feedback::loading_line;
 use moe_kit::talk::said;
 use moe_kit::{SP_1, SP_2, SP_5};
 use moe_proto::{CardComment, CardTalk};
@@ -61,9 +61,7 @@ fn body(s: &State, k: &Kit, card: i64, c: &CardComment) -> El {
             .key(key)
             .busy(true)
             .w_full()
-            .gap(SP_1)
-            .child(quiet(k, "comment-thinking", i.t("comment-thinking")))
-            .child(loading(k)),
+            .child(loading_line(k, i.t("comment-thinking")).key("comment-thinking")),
         "failed" => {
             let id = c.id;
             let why = (!c.text.is_empty()).then(|| quiet(k, "comment-why", c.text.clone()));
@@ -177,13 +175,13 @@ pub(super) fn exchanges(s: &State, k: &Kit, card: i64) -> (Option<El>, Vec<(i64,
 }
 
 /// What is said while there is nothing said yet, or while it is not here to be read.
-pub(super) fn state(s: &State, k: &Kit, card: i64) -> Option<El> {
+pub(super) fn state(s: &State, k: &Kit, card: i64, said: bool) -> Option<El> {
     let i = &s.i18n;
     if s.model.cut_off() {
         return Some(quiet(k, "card-talk-offline", i.t("comment-offline")));
     }
     let empty = talk(s, card)?.comments.is_empty();
-    empty.then(|| quiet(k, "card-talk-empty", i.t("comment-none")))
+    (empty && !said).then(|| quiet(k, "card-talk-empty", i.t("comment-none")))
 }
 
 /// The names that fit what is being typed after an "@": a press writes the whole one.

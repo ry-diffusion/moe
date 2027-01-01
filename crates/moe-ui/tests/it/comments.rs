@@ -43,8 +43,12 @@ fn talk(comments: Vec<CardComment>) -> CardTalk {
     }
 }
 
-/// The page of the issue, as tall as all that is on it.
 fn on_issue(host: &TestHost) -> Runtime<State> {
+    on_page(host, CARD)
+}
+
+/// The page of the issue, as tall as all that is on it.
+fn on_page(host: &TestHost, card: i64) -> Runtime<State> {
     let state = window(vec![host.named("Exemplo")]);
     let mut rt = app(state).headless_runtime((1200.0, 3000.0), Env::new(false, 1.0));
     run(&mut rt, 0.1);
@@ -53,7 +57,7 @@ fn on_issue(host: &TestHost) -> Runtime<State> {
         find("board-open").expect("it is there").press(s, tx);
     });
     run(&mut rt, 1.0);
-    rt.click(&format!("card-at-{CARD}"));
+    rt.click(&format!("card-at-{card}"));
     run(&mut rt, 1.0);
     rt
 }
@@ -78,9 +82,13 @@ fn press(rt: &mut Runtime<State>, key: &str) {
 
 #[test]
 fn an_issue_nobody_said_anything_on_says_so() {
-    let rt = on_issue(&TestHost::new(Scenario::Board));
+    // A draft: its log has nothing anybody said.
+    let rt = on_page(&TestHost::new(Scenario::Drafts), 81);
     assert!(there(&rt, "card-talk-empty"));
     assert!(there(&rt, "card-marks") && !there(&rt, "card-impact"));
+    // What was said before there were comments is in the log, and is not "nobody said anything".
+    let rt = on_issue(&TestHost::new(Scenario::Board));
+    assert!(says(&rt, "Fica com a cor que já existe.") && !there(&rt, "card-talk-empty"));
 }
 
 #[test]
