@@ -278,6 +278,14 @@ fn ready_for(id: &str) -> Runtime<State> {
     }
     match id {
         "column-hidden" => side_by_side(&mut rt, &["s1", "s2"]),
+        "tab-back" => {
+            side_by_side(&mut rt, &["s1", "s2"]);
+            rt.key(KeyEvent {
+                key: Key::Command('w'),
+                mods: Mods::CMD,
+            });
+            run(&mut rt, 0.5);
+        }
         _ if id.starts_with("column-") => {
             side_by_side(&mut rt, &["s1"]);
             if id.ends_with("right") {
@@ -447,7 +455,9 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         "panel-place",
         "panel-close",
     ];
-    if !of_items.iter().any(|p| key.starts_with(p)) {
+    // The one the action is about, when that is said.
+    let known = |e: &ElementInfo| e.key.as_deref() == Some(key);
+    if !of_items.iter().any(|p| key.starts_with(p)) || rt.elements().iter().any(known) {
         return Some(key.into());
     }
     let start = format!("{key}-");
