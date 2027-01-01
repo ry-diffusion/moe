@@ -318,6 +318,8 @@ sum-more = { $n ->
    *[other] and { $n } more steps
     }
 sum-failed = { $n } failed
+sum-interrupted = { $n } interrupted
+sum-unanswered = { $n } with no answer
 perm-default = Manual
 perm-acceptEdits = Accept edits
 perm-plan = Plan
@@ -358,6 +360,7 @@ step-more-lines = { $n ->
 step-began = Began
 step-lost = No answer
 step-lost-hint = It stopped answering before its end. Nobody knows how it ended.
+step-interrupted = Interrupted
 step-waits = Waits for you
 step-go-failed = Go to the step that failed
 step-turn = Turn: { $time }

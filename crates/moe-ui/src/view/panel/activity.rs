@@ -227,6 +227,7 @@ fn agent(s: &State, k: &Kit, t: &IndexedTool, live: bool) -> El {
     let (tool, at) = (&t.tool, t.index);
     let is = match tool.status {
         _ if live => Going::Running,
+        _ if tool.cut => Going::Stopped,
         ToolStatus::Failed => Going::Failed,
         _ => Going::Done,
     };

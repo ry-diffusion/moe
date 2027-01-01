@@ -253,7 +253,8 @@ pub fn moved(text: &str) -> Option<Moved> {
 /// The card of a call to one of Moe's own tools (None: it is drawn as any other tool).
 pub fn card_of(t: &crate::Tool, look: &Lookup) -> Option<MoeCard> {
     use crate::ToolStatus as S;
-    if t.server.as_deref() != Some("moe") {
+    // A cut call has no card: a card says that it was done or that it failed.
+    if t.server.as_deref() != Some("moe") || t.cut {
         return None;
     }
     let state = match t.status {

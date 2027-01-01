@@ -75,7 +75,7 @@ fn a_recorded_turn_folds_into_items() {
     assert_eq!(t.last_agent_text(), Some("Looking at it."));
 }
 
-/// A tool still running when the turn ends is closed: Done normally, Failed when the turn was cancelled.
+/// A tool still running when the turn ends is cut: its status is Done normally, Failed when the turn was cancelled.
 /// A tool re-announced under the same id replaces its row; an update for an unknown id is ignored.
 #[test]
 fn tools_are_closed_by_the_turn_end_and_deduplicated_by_id() {
@@ -86,10 +86,10 @@ fn tools_are_closed_by_the_turn_end_and_deduplicated_by_id() {
     assert_eq!(t.items.len(), 1);
     assert!(matches!(&t.items[0], Item::Tool(x) if x.title == "one again"));
     t.end_turn(&json!({"stopReason": "cancelled"}), 1);
-    assert!(matches!(&t.items[0], Item::Tool(x) if x.status == ToolStatus::Failed), "cancelled: running tools fail");
+    assert!(matches!(&t.items[0], Item::Tool(x) if x.status == ToolStatus::Failed && x.cut), "cancelled: running tools are cut");
     t.apply(&up(json!({"sessionUpdate": "tool_call", "toolCallId": "b", "title": "two", "status": "in_progress"})));
     t.end_turn(&json!({"stopReason": "end_turn"}), 1);
-    assert!(matches!(&t.items[2], Item::Tool(x) if x.status == ToolStatus::Done));
+    assert!(matches!(&t.items[2], Item::Tool(x) if x.status == ToolStatus::Done && x.cut));
     // Without `totalTokens`, input + output are summed.
     t.end_turn(&json!({"stopReason": "end_turn", "usage": {"inputTokens": 10, "outputTokens": 5}}), 0);
     assert_eq!(t.usage.tokens, 15);

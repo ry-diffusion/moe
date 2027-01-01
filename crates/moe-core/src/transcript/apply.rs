@@ -107,6 +107,7 @@ impl Transcript {
                     input: None,
                     activity: None,
                     subagent_steps: vec![],
+                    cut: false,
                 };
                 fill_tool(&mut tool, u);
                 // Some adapters re-send tool_call for an id they already announced.
@@ -130,6 +131,8 @@ impl Transcript {
                 }
                 if let Some(s) = u["status"].as_str() {
                     t.status = ToolStatus::parse(s);
+                    // It came after all, late.
+                    t.cut = false;
                 }
                 if let Some(c) = command_of(&u["rawInput"]) {
                     t.command = Some(c);
@@ -253,7 +256,7 @@ impl Transcript {
         self.usage.tokens += tokens;
         self.usage.turns += 1;
         self.usage.agent_secs += secs;
-        // Running tools of a finished turn never got their last update. The turn starts after the
+        // Running tools of a finished turn never got their last update: they are `cut`, neither a success nor a failure. The turn starts after the
         // previous turn end, not at the last user message: a steer adds one mid-turn.
         let from = self.items.iter().rposition(|i| matches!(i, Item::TurnEnd { .. })).map_or(0, |i| i + 1);
         for i in self.items.iter_mut_from(from) {
@@ -261,6 +264,7 @@ impl Transcript {
                 && matches!(t.status, ToolStatus::Pending | ToolStatus::Running)
             {
                 t.status = if stop == "cancelled" { ToolStatus::Failed } else { ToolStatus::Done };
+                t.cut = true;
             }
         }
         self.items.push(Item::TurnEnd { secs, stop: stop.clone() });
