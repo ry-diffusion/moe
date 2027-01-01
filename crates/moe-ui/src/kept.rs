@@ -4,15 +4,18 @@
 use std::collections::{BTreeMap, HashMap};
 
 use moe_core::say::TranscriptView;
+use moe_core::tiles::Pane;
 use serde_json::{Map, Value, json};
 
 use rune::Tx;
 
 use crate::app::State;
-use crate::board::Only;
+use crate::board::{self, Only};
 use crate::columns::{Column, Columns};
 use crate::files::{Files, Shelf};
 use crate::model::Event;
+use crate::panel;
+use crate::tabs;
 
 /// What was on the screen in a project.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +25,12 @@ pub enum Page {
     Inbox,
     /// The shelf, the folder of it that is open and its file.
     Shelf(Shelf, String, Option<String>),
+    /// An issue, which is over the issues of its project.
+    Issue(i64),
+    /// The page of a pane, about this conversation.
+    Pane(Pane, String),
+    /// The Views, or the results with the one that is open.
+    Views(bool, Option<i64>),
 }
 
 impl Page {
@@ -33,6 +42,9 @@ impl Page {
             Page::Shelf(shelf, folder, file) => {
                 json!({"on": "shelf", "shelf": shelf.slug(), "folder": folder, "file": file})
             }
+            Page::Issue(id) => json!({"on": "issue", "issue": id}),
+            Page::Pane(pane, id) => json!({"on": "pane", "pane": panel::slug(*pane), "id": id}),
+            Page::Views(all, id) => json!({"on": "views", "results": all, "view": id}),
         }
     }
 
@@ -51,8 +63,80 @@ impl Page {
                 let folder = folder.unwrap_or_else(|| shelf.folder().into());
                 Page::Shelf(shelf, folder, said("file"))
             }
+            "issue" => Page::Issue(v["issue"].as_i64()?),
+            "pane" => Page::Pane(panel::page_of(v["pane"].as_str()?)?, said("id")?),
+            "views" => Page::Views(v["results"] == true, v["view"].as_i64()),
             _ => return None,
         })
+    }
+}
+
+/// What a tab that is no conversation shows: the project, the page, and the conversation that is under it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Kept {
+    of: String,
+    page: Page,
+    under: Option<String>,
+}
+
+/// What is kept of the tab with this key. `None`: it is a conversation, which has only its name.
+fn page_in(s: &State, c: &Column) -> Option<Kept> {
+    if let Some(left) = s.pages_left.get(&c.key) {
+        return Some(left.clone());
+    }
+    if !tabs::shows_page(s, &c.key) {
+        return None;
+    }
+    let here = s.tab_of(c.no);
+    let of = here.of?.to_string();
+    let page = if let Some(id) = here.card {
+        Page::Issue(id)
+    } else if let Some(shelf) = here.files.shelf {
+        Page::Shelf(shelf, here.files.folder.clone(), here.files.path.clone())
+    } else if here.views.0 {
+        Page::Views(here.views.1, here.views.2)
+    } else if here.issues {
+        Page::Board
+    } else {
+        Page::Pane(here.pane?, here.open?.to_string())
+    };
+    let under = here.open.map(String::from);
+    Some(Kept { of, page, under })
+}
+
+/// Opens in the active tab what was kept of it.
+pub(crate) fn bring(s: &mut State, now: f64, left: Kept) {
+    let under = left.under.filter(|id| s.model.session(id).is_some());
+    if let Some(id) = under.filter(|id| s.model.open.as_ref() != Some(id)) {
+        s.send(now, Event::About(id));
+    }
+    if s.model.lists(&left.of) {
+        s.model.focus = Some(left.of.clone());
+    }
+    match left.page {
+        Page::Talk(_) | Page::Inbox => {}
+        Page::Board => board::open(s, now, left.of),
+        Page::Issue(id) => {
+            board::open(s, now, left.of);
+            s.board.goes_to(id);
+        }
+        Page::Shelf(shelf, folder, file) => shelf_at(s, now, shelf, folder, file),
+        Page::Pane(pane, _) => panel::show(s, pane),
+        Page::Views(results, _) => {
+            crate::views::open(s, now, None, None);
+            s.views.results = results;
+        }
+    }
+}
+
+fn shelf_at(s: &mut State, now: f64, shelf: Shelf, folder: String, file: Option<String>) {
+    crate::files::open(s, now, shelf);
+    s.files = Files {
+        folder,
+        ..std::mem::take(&mut s.files)
+    };
+    if let Some(file) = file {
+        crate::files::read(s, now, file);
     }
 }
 
@@ -88,17 +172,32 @@ pub(crate) fn note(s: &mut State) {
 fn split(s: &State) -> Value {
     // Until the list comes they are still to be put back.
     let all = s.split_left.as_ref().unwrap_or(&s.model.columns);
-    let each = |c: &Column| json!({"id": c.key, "share": c.share});
+    let each = |c: &Column| match page_in(s, c) {
+        None => json!({"id": c.key, "share": c.share}),
+        Some(left) => json!({
+            "tab": left.page.write(), "of": left.of, "under": left.under, "share": c.share,
+        }),
+    };
     json!({"at": all.at, "all": all.all.iter().map(each).collect::<Vec<_>>()})
 }
 
-fn read_split(v: &Value) -> Option<Columns> {
-    let one = |c: &Value| {
+/// What the tabs that are no conversation show is by the key each has until it is opened.
+fn read_split(v: &Value, pages: &mut HashMap<String, Kept>) -> Option<Columns> {
+    let one = |(n, c): (usize, &Value)| {
         let share: f32 = serde_json::from_value(c["share"].clone()).ok()?;
-        let key = c["id"].as_str()?.to_string();
-        (share.is_normal() && share > 0.0).then(|| Column::new(key, share))
+        let column = match Page::read(&c["tab"]) {
+            Some(page) => {
+                let of = c["of"].as_str()?.to_string();
+                let under = c["under"].as_str().map(String::from);
+                let column = Column::page(n, share);
+                pages.insert(column.key.clone(), Kept { of, page, under });
+                column
+            }
+            None => Column::new(c["id"].as_str()?.to_string(), share),
+        };
+        (share.is_normal() && share > 0.0).then_some(column)
     };
-    let all: Option<Vec<_>> = v["all"].as_array()?.iter().map(one).collect();
+    let all: Option<Vec<_>> = v["all"].as_array()?.iter().enumerate().map(one).collect();
     let at = usize::try_from(v["at"].as_u64()?).ok()?;
     let all = all.filter(|all| at < all.len() && all.len() > 1)?;
     Some(Columns::kept(all, at))
@@ -182,7 +281,11 @@ pub fn read(s: &mut State, kept: &str) {
     s.side_in_hub = v["side_hub"].as_bool().unwrap_or_default();
     s.views.relayed = v["relayed"].as_bool().unwrap_or_default();
     s.views.size = serde_json::from_value(v["view_size"].clone()).unwrap_or_default();
-    s.split_left = read_split(&v["split"]);
+    let mut left = HashMap::new();
+    s.split_left = read_split(&v["split"], &mut left);
+    if s.split_left.is_some() {
+        s.pages_left = left;
+    }
     if v["scripts"] == true {
         s.model.view = TranscriptView::Scripts;
     }
@@ -205,15 +308,8 @@ pub(crate) fn go(s: &mut State, tx: &Tx, project: &str) {
         }
         Some(Page::Board) => crate::board::open(s, now, project.into()),
         Some(Page::Inbox) => s.inbox = true,
-        Some(Page::Shelf(shelf, folder, file)) => {
-            crate::files::open(s, now, shelf);
-            s.files = Files {
-                folder,
-                ..std::mem::take(&mut s.files)
-            };
-            if let Some(file) = file {
-                crate::files::read(s, now, file);
-            }
-        }
+        Some(Page::Shelf(shelf, folder, file)) => shelf_at(s, now, shelf, folder, file),
+        // These are kept of a tab only.
+        Some(Page::Issue(_) | Page::Pane(..) | Page::Views(..)) => {}
     }
 }

@@ -706,6 +706,8 @@ pub struct Model {
     pub(crate) askers: HashMap<Attempt, u32>,
     /// What is in hand now is of a tab that is not the active one ([`Model::as_open`]): the lists stay as they are.
     pub(crate) parked: bool,
+    /// A page of the window is over the conversation of the active tab.
+    pub(crate) paged: bool,
     /// The session that was started from here and is not in the list yet: it is shown there when it comes.
     started: Option<String>,
     /// What a folder was opened in last: `None` is the file manager. shortcut: only until the window closes; the settings screen keeps it.
@@ -827,6 +829,7 @@ impl Default for Model {
             asides: HashMap::new(),
             askers: HashMap::new(),
             parked: false,
+            paged: false,
             started: None,
             folder_app: None,
             back: Vec::new(),

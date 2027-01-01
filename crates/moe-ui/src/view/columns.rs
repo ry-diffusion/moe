@@ -172,7 +172,8 @@ fn column(s: &State, k: &Kit, key: &str, page: El) -> El {
         },
     )
     .on_focus_within_change(move |s: &mut State, there, tx: &mut Tx| {
-        if there {
+        // What had the keyboard may have gone with a page, and the next part of another tab has it then: nobody went there.
+        if there && tx.focus_visible() {
             columns::enter(s, tx.clock(), &entered);
         }
     })

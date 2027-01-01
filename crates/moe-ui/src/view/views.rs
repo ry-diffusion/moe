@@ -27,6 +27,7 @@ use crate::beside::{Answer, Ask};
 use crate::browser::{EngineHas, OWN, may_open};
 use crate::project;
 use crate::settings::{Page, form};
+use crate::tabs::InTab;
 use crate::talk::Picture;
 use crate::tree::{ViewId, live_in};
 use crate::views as act;
@@ -685,21 +686,23 @@ fn screen(s: &State, k: &Kit, view: &ViewInfo) -> El {
             // Until the first picture of now comes, the last one there was.
             let now = s.views.shown.as_ref().filter(|p| p.view == no);
             let last = now.map(|p| &p.image).or(s.views.thumbs.get(&no));
+            let rests = s.model.parked && s.views.rests(no);
             let said = match &view.trouble {
                 _ if view.blocked => i.t("view-no-engine"),
                 Some(why) => i.ta("view-trouble", &[("why", why.as_str().into())]),
+                None if rests => i.t("view-rests"),
                 None => i.t("view-waiting"),
             };
-            let comes = view.trouble.is_none() && !view.blocked;
+            let comes = view.trouble.is_none() && !view.blocked && !rests;
             let over = if comes { look::waits } else { look::hint };
-            let says = last.is_none() || view.trouble.is_some();
+            let says = last.is_none() || view.trouble.is_some() || rests;
             look::live(last).children(says.then(|| over(k, said)))
         }
     };
     match view.blocked.then(|| needs(s, k)).flatten() {
         Some(needs) => needs,
         None => {
-            let page = touched(picture.label(name(s, view)));
+            let page = touched(k, picture.label(name(s, view)));
             let page = el().w_full().h_full().child(page);
             look::framed_page(page.children(others(s, k, no)))
         }
@@ -707,20 +710,24 @@ fn screen(s: &State, k: &Kit, view: &ViewInfo) -> El {
 }
 
 /// What a finger or a pointer does over the picture, told in the page's own points.
-fn touched(picture: El) -> El {
+fn touched(k: &Kit, picture: El) -> El {
     fn say(s: &mut State, input: Input) {
         s.views.input(input);
     }
+    let tab = k.ext::<InTab>().0;
     picture
         .key(SCREEN)
         .focusable(true)
-        .on_layout_tx(|s: &mut State, [_, _, width, height], tx| {
+        .on_layout_tx(move |s: &mut State, [_, _, width, height], tx| {
             let scale = tx.scale();
-            s.views.room = Some(Size {
+            let room = Size {
                 width: width as u32,
                 height: height as u32,
                 scale,
-            });
+            };
+            if !tab.is_some_and(|no| s.tabs.view_has(no, room)) {
+                s.views.room = Some(room);
+            }
         })
         .on_key(|s: &mut State, e, _| {
             let input = match &e.key {

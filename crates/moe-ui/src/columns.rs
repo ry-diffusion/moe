@@ -182,6 +182,14 @@ pub(crate) struct Aside {
     pub(crate) panes: Panes,
 }
 
+impl Aside {
+    /// The project of its page.
+    pub(crate) fn project(&self) -> Option<&str> {
+        let focus = self.focus.as_ref().and_then(Option::as_deref);
+        self.board.as_deref().or(focus)
+    }
+}
+
 impl Default for Aside {
     fn default() -> Self {
         Self {
@@ -597,6 +605,15 @@ impl Model {
         }
     }
 
+    /// A page is over the conversation of the active tab, or is not any more. While it is the tab is of the page, and the conversation may have
+    /// another.
+    pub(crate) fn is_under(&mut self, paged: bool) {
+        self.paged = paged;
+        if paged && self.tab_key().is_some_and(|key| !is_page(key)) {
+            self.name_tab(None);
+        }
+    }
+
     /// Before this conversation is open: the Hub goes over the tabs, and any other goes in the active one.
     pub(crate) fn make_way(&mut self, hub: bool) {
         if !hub {
@@ -702,7 +719,7 @@ impl Model {
     fn add(&mut self, key: Option<String>, at: usize) -> String {
         if self.columns.all.is_empty() {
             let no = self.columns.now;
-            let key = self.open.clone();
+            let key = self.open.clone().filter(|_| !self.paged);
             let key = key.unwrap_or_else(|| format!("{PAGE}{no}"));
             let share = EVEN;
             self.columns.all.push(Column { no, key, share });
@@ -862,7 +879,10 @@ impl Model {
         all.truncate(MOST);
         let of = |key: &String| all.iter().position(|c| c.key == *key);
         // What is open was opened otherwise, and it is what the person sees.
+        // Unless the active one was a page: this is what was under it.
+        let paged = active.as_ref().filter(|key| is_page(key)).and_then(of);
         let at = self.open.as_ref().or(active.as_ref()).and_then(of);
+        let at = at.or(paged);
         let Some(at) = at.filter(|_| all.len() > 1 && self.columns.all.is_empty()) else {
             return Effects::none();
         };
@@ -894,19 +914,17 @@ impl Model {
             self.close_column(&key);
         }
         for a in self.asides.values_mut() {
+            a.open.take_if(|k| ids.contains(k));
             a.back.retain(|k| !ids.contains(k));
             a.forward.retain(|k| !ids.contains(k));
         }
     }
 
-    /// The tabs that are about one of these sessions: its conversation, or the page of one of its panes.
+    /// The tabs of the conversations of these sessions. A page that is about one stays, and says what it can.
     fn tabs_of(&self, is: impl Fn(&str) -> bool) -> Vec<String> {
-        let all = self.columns.all.iter().map(|c| c.key.as_str());
-        let of = |key: &&str| {
-            let session = self.of(key).key;
-            !is_page(session) && is(session)
-        };
-        all.filter(of).map(String::from).collect()
+        let all = self.columns.all.iter().filter(|c| !c.is_page());
+        let all = all.filter(|c| is(&c.key));
+        all.map(|c| c.key.clone()).collect()
     }
 
     /// The ones that the list does not have any more.
@@ -1035,7 +1053,13 @@ pub(crate) fn open_place(s: &mut State, tx: &mut Tx, place: Place) {
         // What waits for the person is over the whole window.
         Place::Tool(Tool::Inbox, of) => return go_to(s, tx, Tool::Inbox, &of),
         Place::Tool(Tool::Pane(pane), of) => {
-            match crate::project::orchestrator(s, &of).map(|i| i.session_id.clone()) {
+            // Of a project with no orchestrator it is about the conversation that is open.
+            let open = || {
+                let open = s.model.open.clone()?;
+                (crate::tabs::project_of_talk(s, &open).as_ref() == Some(&of)).then_some(open)
+            };
+            let talk = crate::project::orchestrator(s, &of).map(|i| i.session_id.clone());
+            match talk.or_else(open) {
                 Some(id) => Place::Pane(pane, id),
                 None => return go_to(s, tx, Tool::Pane(pane), &of),
             }
@@ -1043,6 +1067,7 @@ pub(crate) fn open_place(s: &mut State, tx: &mut Tx, place: Place) {
         other => other,
     };
     uncover(s, now);
+    s.model.is_under(crate::tabs::is_page(s));
     let alone = s.phone.get() || has_nothing(s);
     if !alone && !s.model.may_add() {
         return refuse(s, now);
@@ -1109,6 +1134,7 @@ fn uncover(s: &mut State, now: f64) {
 fn open_at(s: &mut State, tx: &mut Tx, id: String, at: usize) {
     let now = tx.clock();
     uncover(s, now);
+    s.model.is_under(crate::tabs::is_page(s));
     if has_nothing(s) {
         s.send(now, Event::Open(id));
     } else if s.model.may_add() || s.model.columns.has(&id) {

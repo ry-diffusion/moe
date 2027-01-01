@@ -114,15 +114,17 @@ pub struct Views {
 pub(crate) struct At {
     pub(crate) page: bool,
     pub(crate) open: Option<u16>,
-    results: bool,
-    saved: Option<SavedView>,
+    pub(crate) results: bool,
+    pub(crate) saved: Option<SavedView>,
     step: Option<usize>,
     fresh: bool,
     under: Option<Under>,
     opens: Option<(RequestId, Vec<u16>)>,
     trouble: Option<String>,
-    address: TextEdit,
+    pub(crate) address: TextEdit,
     refused: bool,
+    /// The room its page has.
+    pub(crate) room: Option<Size>,
 }
 
 /// What was on screen, to go back to.
@@ -227,11 +229,12 @@ impl Views {
         swap(&mut self.trouble, &mut at.trouble);
         swap(&mut self.address, &mut at.address);
         swap(&mut self.refused, &mut at.refused);
+        swap(&mut self.room, &mut at.room);
     }
 
-    /// The view the Host sends now.
-    pub(crate) fn sent(&self) -> Option<u16> {
-        self.of
+    /// Another view than this one comes live now: one does at a time, and this has its last picture.
+    pub(crate) fn rests(&self, view: u16) -> bool {
+        self.of.is_some_and(|of| of != view)
     }
 
     /// Another machine is in use: the page of it is not sent any more.
@@ -319,6 +322,8 @@ impl Views {
         decoder: Option<&ImageCache>,
         waker: Option<Waker>,
         wanted: Option<u16>,
+        // The one its page has.
+        room: Option<Size>,
     ) -> bool {
         let up = matches!(client.link(), None | Some(Link::Connected { .. }));
         if !up {
@@ -366,7 +371,7 @@ impl Views {
                     }
                 }
             }
-            if let Some(room) = self.room.filter(|r| Some(*r) != self.said) {
+            if let Some(room) = room.filter(|r| Some(*r) != self.said) {
                 let drawn_here = self.surface.is_some();
                 let said = if drawn_here {
                     Viewer::Surface(room)
@@ -903,14 +908,17 @@ pub(crate) fn composed(s: &mut State, ime: &Ime) -> bool {
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     let came = pictures(s, now) | brings(s);
     let whole = s.views.open.filter(|no| s.views.page && *no < OWN);
-    let wanted = whole.or_else(|| beside(s));
+    let here = whole.or_else(|| beside(s)).map(|no| (no, s.views.room));
+    // The Host sends one at a time: the one of the active tab, or else the first that is on the screen.
+    let wanted = here.or_else(|| s.tabs.view_beside(&tabs::pages_beside(s), &s.model.columns.all));
+    let (wanted, room) = wanted.unzip();
     // The engine's surface is of this computer's pages only.
     let waker = s.waker.clone().filter(|_| s.model.local);
     let Some(client) = s.client.0.as_mut() else {
         return came;
     };
     let decoder = s.decoder.as_ref();
-    came | s.views.follow(client.as_mut(), decoder, waker, wanted)
+    came | s.views.follow(client.as_mut(), decoder, waker, wanted, room.flatten())
 }
 
 /// Sends a command about the views, or an act on the one that is open.

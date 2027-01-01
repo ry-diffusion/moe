@@ -38,7 +38,7 @@ fn one_view_is_looked_at_and_told_its_room_and_a_packet_is_taken_whole() {
         height: 800,
         scale: moe_kit::AGENT_PAGE_SCALE,
     });
-    views.follow(&mut client, None, None, Some(3));
+    views.follow(&mut client, None, None, Some(3), views.room);
     let open = Command::OpenStream {
         port: 3,
         kind: Some("view".into()),
@@ -58,7 +58,7 @@ fn one_view_is_looked_at_and_told_its_room_and_a_packet_is_taken_whole() {
         ts: 0,
         event,
     });
-    views.follow(&mut client, None, None, Some(3));
+    views.follow(&mut client, None, None, Some(3), views.room);
     let said: Vec<u8> = client.out.iter().flat_map(|f| f.data.clone()).collect();
     assert!(said.starts_with(b"{\"Room\""), "the room is said first");
 
@@ -69,14 +69,14 @@ fn one_view_is_looked_at_and_told_its_room_and_a_packet_is_taken_whole() {
         seq: 0,
         data: bytes,
     });
-    views.follow(&mut client, None, None, Some(3));
+    views.follow(&mut client, None, None, Some(3), views.room);
     assert!(views.next.is_none(), "one byte short");
     client.frames.push_back(StreamFrame {
         stream: 9,
         seq: 1,
         data: vec![0xd9],
     });
-    views.follow(&mut client, None, None, Some(3));
+    views.follow(&mut client, None, None, Some(3), views.room);
     assert_eq!(
         views.next.as_ref().map(|(j, p)| (j.len(), *p)),
         Some((3, (200, 100)))
@@ -111,10 +111,10 @@ fn one_view_is_looked_at_and_told_its_room_and_a_packet_is_taken_whole() {
         data,
     });
     assert!(
-        views.follow(&mut client, None, None, Some(3)),
+        views.follow(&mut client, None, None, Some(3), views.room),
         "it is drawn"
     );
-    views.follow(&mut client, None, None, Some(3));
+    views.follow(&mut client, None, None, Some(3), views.room);
     assert_eq!(asked(&client), 1);
     assert_eq!((&views.others, views.others_in), (&who, (200, 100)));
     // Over the engine's surface that size is what the mouse is told in: here the page has room to its left and right.
@@ -125,6 +125,6 @@ fn one_view_is_looked_at_and_told_its_room_and_a_packet_is_taken_whole() {
     });
     views.surface = Some((3, NativeSurface::new()));
     assert_eq!(views.point(150.0, 50.0), (50.0, 50.0));
-    views.follow(&mut client, None, None, None);
+    views.follow(&mut client, None, None, None, views.room);
     assert!(views.others.is_empty() && client.sent.contains(&Command::CloseStream { stream: 9 }));
 }

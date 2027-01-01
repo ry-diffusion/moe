@@ -185,6 +185,16 @@ impl Form {
 }
 
 impl Form {
+    /// The page of this issue is over the list, and the keyboard would be on it.
+    pub(crate) fn goes_to(&mut self, id: i64) {
+        (self.page, self.at) = (Some(id), Some(id));
+    }
+
+    /// The issue whose page is open.
+    pub(crate) fn issue(&self) -> Option<i64> {
+        self.page
+    }
+
     pub(crate) fn has_page(&self) -> bool {
         self.page.is_some()
     }

@@ -257,6 +257,11 @@ fn leave(s: &mut State, tx: &mut Tx) {
         board::turn_settings(s, tx.clock(), None);
     } else if std::mem::take(&mut s.inbox) || s.model.create.shown {
         s.home = true;
+    } else if crate::tabs::has_tabs(s) {
+        // What was there before in this tab, or the conversation its page is about.
+        if !crate::panel::leave_page(s) {
+            s.send(tx.clock(), Event::LeavePane);
+        }
     } else {
         // From a project to all of them, or into the project of what was on screen.
         s.within = if s.list { None } else { project(s) };

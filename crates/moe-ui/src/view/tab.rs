@@ -104,17 +104,18 @@ fn look_of(k: &Kit, room: (f32, f32)) -> Look {
     Look { dark: k.dark, room }
 }
 
-/// Before each frame: the pages of the tabs that are on the screen beside the active one.
-pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx) {
+/// Before each frame: the pages of the tabs that are on the screen beside the active one. Whether one was not there, or is of another size.
+pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let keys = tabs::pages_beside(s);
     if keys.is_empty() {
         s.tabs.drawn.clear();
-        return;
+        return false;
     }
     // The first frame says how large they are, and the next one has them.
     let Some(last) = s.tabs.last.take() else {
-        return;
+        return false;
     };
+    let mut new = false;
     let rooms = columns::rooms(s, last.window);
     for key in keys {
         let place = rooms.iter().position(|(of, _)| *of == key);
@@ -139,10 +140,12 @@ pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx) {
         });
         if let Some((no, page)) = drawn {
             let look = look_of(&last.kit, room);
-            s.tabs.drawn.insert(no, (look, page.unwrap_or_else(el)));
+            let was = s.tabs.drawn.insert(no, (look, page.unwrap_or_else(el)));
+            new |= was.is_none_or(|was| was.0 != look);
         }
     }
     s.tabs.last.replace(Some(last));
+    new
 }
 
 /// The ground of what is under the bar of a conversation.

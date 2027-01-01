@@ -377,6 +377,8 @@ pub struct State {
     pub(crate) on_close: bool,
     /// The columns it left, until the list is there.
     pub(crate) split_left: Option<Columns>,
+    /// What the ones of them that are no conversation showed, by the key each has until then.
+    pub(crate) pages_left: HashMap<String, crate::kept::Kept>,
     /// Where the open conversation is being read, this run and the last.
     pub reading: Reading,
     /// While the store is slow: the slowest of it, each with its worst time in ms and how often it ran. The owner of the store tells it.
@@ -584,6 +586,7 @@ impl State {
             back_until: None,
             on_close: false,
             split_left: None,
+            pages_left: HashMap::new(),
             reading: Reading::default(),
             slowest: None,
             watch: None,
@@ -927,7 +930,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
         };
     }
-    changed |= tabs::settle(s, now);
+    changed |= tabs::settle(s, now, tx);
     s.model.columns.keep_in_sight(s.columns_fit.get());
     changed |= board::follow(s, now);
     changed |= panel::follow(s, now, tx);
@@ -958,7 +961,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         meet(s, tx);
     }
     changed |= swipe::lands(s, now, tx);
-    crate::view::tab::draw(s, now, tx);
+    changed |= crate::view::tab::draw(s, now, tx);
     s.tell();
     crate::menu_bar::follow(s);
     swipe::follow(s, tx);

@@ -62,6 +62,12 @@ pub(crate) fn leave_page(s: &mut State) -> bool {
     was
 }
 
+/// The one with this slug, when it is a page.
+pub(crate) fn page_of(slug: &str) -> Option<Pane> {
+    let all = MENU.iter().map(|m| m.0).filter(|p| is_page(*p));
+    all.into_iter().find(|p| self::slug(*p) == slug)
+}
+
 fn entry(pane: Pane) -> Option<&'static (Pane, &'static str, &'static Icon)> {
     MENU.iter().find(|m| m.0 == pane)
 }

@@ -439,7 +439,8 @@ pub(crate) fn focus_box(s: &State, tx: &mut Tx) {
 /// The same at once, when the box is there already.
 pub(super) fn focus_now(s: &State, tx: &mut Tx) {
     if is_away(s) {
-        tx.blur();
+        // The press may be on a part that takes the keyboard, and only then is that known.
+        s.tabs.lets_go.set(true);
     } else if let Some(id) = &s.model.open {
         tx.focus(format!("{FIELD}-{id}"), false);
     }

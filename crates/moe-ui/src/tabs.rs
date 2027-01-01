@@ -6,10 +6,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use moe_core::tiles::Pane;
+use moe_engine::wire::Size;
 use rune::{El, ScrollPos, Tx};
 use rune_kit::{Kit, KitExt};
 
 use crate::app::State;
+use crate::browser::OWN;
 use crate::code::Code;
 use crate::columns::Column;
 use crate::files::Files;
@@ -31,13 +33,35 @@ pub(crate) struct Desk {
     pub(crate) page: Option<Pane>,
 }
 
+impl Desk {
+    /// A field that says it has the keyboard takes it back, and the keyboard goes to another tab.
+    fn lets_go(&mut self) {
+        let board = &mut self.board;
+        let sheets = &mut self.sheets;
+        let find = self.code.find.as_mut().map(|f| &mut f.words);
+        let all = [
+            &mut board.query,
+            &mut board.ask,
+            &mut board.decision,
+            &mut self.files.query,
+            &mut self.code.text,
+            &mut self.views.address,
+            &mut sheets.watch.url,
+            &mut sheets.rules.text,
+        ];
+        for field in all.into_iter().chain(find) {
+            field.focused = false;
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Tabs {
     /// The number of the one whose things are in [`State`].
     pub(crate) no: u32,
     desks: HashMap<u32, Box<Desk>>,
     /// Where each part of each was scrolled to, by the number of the tab and the name of the part.
-    scrolls: HashMap<(u32, String), f64>,
+    scrolls: HashMap<(u32, String), f32>,
     /// These were off the screen, and go back to where they were as soon as they are there again.
     returns: HashSet<(u32, String)>,
     /// The pages of the ones that are beside, as they are drawn before each frame.
@@ -50,6 +74,8 @@ pub(crate) struct Tabs {
     pub(crate) room: Cell<Option<(f32, f32)>>,
     /// That one is the first at the left.
     pub(crate) first: Cell<bool>,
+    /// The keyboard may still be in the tab that was left.
+    pub(crate) lets_go: Cell<bool>,
     /// The window has room for its list beside the page, however narrow a tab is.
     pub(crate) wide: Cell<bool>,
 }
@@ -82,6 +108,7 @@ pub(crate) fn follow(s: &mut State) {
         });
         let mut desk = new;
         trade(s, &mut desk);
+        desk.lets_go();
         s.tabs.no = now;
         s.tabs.desks.insert(was, desk);
         // What had the keyboard, or was open over the page, was of the one that was left.
@@ -121,6 +148,27 @@ impl Tabs {
         self.desks.get(&no).map(|d| &**d)
     }
 
+    /// The View that the first of these tabs shows, and the room it has there.
+    pub(crate) fn view_beside(
+        &self,
+        keys: &[String],
+        all: &[Column],
+    ) -> Option<(u16, Option<Size>)> {
+        let shown = all.iter().filter(|c| keys.contains(&c.key));
+        let mut views = shown.filter_map(|c| {
+            let views = &self.desk(c.no)?.views;
+            let open = views.open.filter(|no| views.page && *no < OWN)?;
+            Some((open, views.room))
+        });
+        views.next()
+    }
+
+    /// The page of a View has this room, in the tab with this number.
+    pub(crate) fn view_has(&mut self, no: u32, room: Size) -> bool {
+        let desk = self.desks.get_mut(&no).filter(|_| no != self.no);
+        desk.map(|d| d.views.room = Some(room)).is_some()
+    }
+
     /// What is heard of the views is of whichever tab asked.
     pub(crate) fn heard(&mut self, env: &moe_proto::Envelope) {
         for desk in self.desks.values_mut() {
@@ -148,12 +196,25 @@ pub(crate) struct Here<'a> {
     pub(crate) panes: &'a Panes,
     /// The conversation it is about.
     pub(crate) open: Option<&'a str>,
+    /// The project of its page.
+    pub(crate) of: Option<&'a str>,
+    /// The issue whose page is open.
+    pub(crate) card: Option<i64>,
+    /// The issues of the project are in it.
+    pub(crate) issues: bool,
+    pub(crate) pane: Option<Pane>,
+    /// The Views are in it, the results are, and the one of them that is open.
+    pub(crate) views: (bool, bool, Option<i64>),
 }
 
 impl State {
     /// What the tab that this is drawn in has in hand, the active one or another.
     pub(crate) fn tab(&self, k: &Kit) -> Here<'_> {
-        let no = k.ext::<InTab>().0.unwrap_or(self.tabs.no);
+        self.tab_of(k.ext::<InTab>().0.unwrap_or(self.tabs.no))
+    }
+
+    /// The same of the tab with this number.
+    pub(crate) fn tab_of(&self, no: u32) -> Here<'_> {
         let aside = || {
             let mut all = self.model.columns.all.iter();
             let key = &all.find(|c| c.no == no)?.key;
@@ -168,6 +229,14 @@ impl State {
                 sheets: &aside.sheets,
                 panes: &aside.panes,
                 open: aside.open.as_deref(),
+                of: aside.project(),
+                card: desk.board.issue(),
+                issues: aside.board.is_some(),
+                pane: desk.page,
+                views: {
+                    let v = &desk.views;
+                    (v.page, v.results, v.saved.as_ref().map(|v| v.id))
+                },
             },
             None => Here {
                 board: &self.board,
@@ -176,6 +245,14 @@ impl State {
                 sheets: &self.model.sheets,
                 panes: &self.model.panes,
                 open: self.model.open.as_deref(),
+                of: self.model.board.as_deref().or(self.model.focused()),
+                card: board::page(self),
+                issues: self.model.board.is_some(),
+                pane: panel::page(self),
+                views: {
+                    let v = &self.views;
+                    (v.page, v.results, v.saved.as_ref().map(|v| v.id))
+                },
             },
         }
     }
@@ -229,8 +306,8 @@ pub(crate) fn has_up(s: &State) -> bool {
     let page = is_page(s);
     let inside = board::page(s).is_some() || s.files.path.is_some();
     let inside = inside || s.views.page && s.views.inside();
-    let key = s.model.tab_key();
-    page && (inside || !s.model.back.is_empty() || key.is_some_and(|k| !crate::columns::is_page(k)))
+    let mut before = s.model.back.iter().filter(|id| !s.model.columns.has(id));
+    page && (inside || before.next().is_some() || s.model.open.is_some())
 }
 
 /// The project of what is in the tab, when it is of one.
@@ -317,15 +394,15 @@ pub(crate) fn scrolls(s: &State, name: &str, e: El) -> El {
     e.key(key.clone())
         .on_scroll_offset_state(move |s: &mut State, pos: ScrollPos, tx: &mut Tx| {
             let to = s.tabs.scrolls.get(&at).copied().unwrap_or_default();
-            let y = f64::from(pos.offset[1]);
+            let y = pos.offset[1];
             // It comes with its words, and until they are there is nowhere to go to.
             if s.tabs.returns.contains(&at) && to > 0.0 {
-                let most = f64::from(pos.max[1]);
+                let most = pos.max[1];
                 if most >= to || y > 0.0 {
                     s.tabs.returns.remove(&at);
                 }
                 if most > 0.0 && y <= 0.0 {
-                    tx.scroll_to_y(key.clone(), to as f32);
+                    tx.scroll_to_y(key.clone(), to);
                 }
                 return;
             }
@@ -336,8 +413,23 @@ pub(crate) fn scrolls(s: &State, name: &str, e: El) -> El {
 }
 
 /// Before each frame: a tab with nothing in it has what it had before, or closes; and the ones that left the screen remember where they were.
-pub(crate) fn settle(s: &mut State, now: f64) -> bool {
+pub(crate) fn settle(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     follow(s);
+    if s.tabs.lets_go.take() {
+        let here = s.model.tab_key().map(crate::view::column_key);
+        let at = tx.focused_path().unwrap_or_default();
+        let mut others = s.model.columns.all.iter();
+        let others = others.any(|c| {
+            let of = crate::view::column_key(&c.key);
+            here.as_ref() != Some(&of) && at.split('/').any(|part| part == of)
+        });
+        if others {
+            tx.blur();
+        }
+    }
+    if !panel::covers_all(s) {
+        s.model.is_under(is_page(s));
+    }
     let gone: Vec<u32> = {
         let seen = s.tabs.seen.borrow();
         let all = s.tabs.scrolls.keys().map(|at| at.0);
