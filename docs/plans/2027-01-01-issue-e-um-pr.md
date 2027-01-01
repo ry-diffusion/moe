@@ -1,5 +1,7 @@
 # A issue é um PR interno
 
+**O que mudou:** entraram as suas respostas. Não há mais nada para decidir.
+
 ## O que eu entendi
 A issue vira o lugar do trabalho inteiro: o que foi pedido, o código, os comentários e a revisão. Quem faz fica nela até o fim, os revisores comentam e podem recusar, e você acompanha numa coluna ao lado.
 
@@ -9,7 +11,7 @@ Sim, e metade já existe, escondida. Hoje um revisor lê o código e devolve com
 ## O que muda para você
 - **A issue abre numa coluna**, com Conversa, Código e Revisão. Uma linha no topo diz em que pé está: "Wren está arrumando 2 de 5 comentários".
 - **Os comentários ficam na linha do código**, e quem fez responde em cada um: arrumei, ou discordo e por quê.
-- **O conselho revisa.** `@Conselho/Engenharia`, `@Conselho/Risco` e `@Conselho/UX` olham cada um pelo seu lado, sem ver a opinião dos outros antes.
+- **O conselho revisa quando você quer.** O Orquestrador pergunta a você, na issue, se ela precisa do conselho, e diz qual membro ele chamaria e por quê. Com o seu sim, `@Conselho/Engenharia`, `@Conselho/Risco` ou `@Conselho/UX` olham cada um pelo seu lado, sem ver a opinião dos outros antes.
 - **Revisão adversarial:** um revisor tenta quebrar a mudança e tem que provar a falha. Sem prova, é só um comentário.
 - **Recusar** devolve a issue a rascunho, com o motivo, e você decide.
 
@@ -28,13 +30,9 @@ Sim, e metade já existe, escondida. Hoje um revisor lê o código e devolve com
 ## Fica de fora
 - Mandar isso para o GitHub como PR de verdade. Quem publica as issues lá continua igual.
 
-## Você decide
-- **Quando usar a revisão adversarial?**
-  - (x) Nas issues de impacto alto, ou quando alguém pedir
-  - ( ) Em todas
-- **Quem dá o sim final para o código entrar?**
-  - (x) Os revisores, como hoje. Você vê e pode parar
-  - ( ) Você, em cada issue
+## Você já decidiu
+- A revisão adversarial é só nas issues de impacto alto, ou quando alguém pedir.
+- Os revisores dão o sim final para o código entrar. O Orquestrador pergunta se precisa do conselho.
 
 ## Para os agentes
 - `moe-host/src/orchestra/{spawn,prompts,cards,gates}.rs` (`spawn_reviewer`, `reviewer_prompt`), `moe-db` (rodadas e comentários), `moe_core::council`; tela em `view/card.rs`, `view/panel/changes.rs` e `view/columns.rs` (do MOE-1572).
