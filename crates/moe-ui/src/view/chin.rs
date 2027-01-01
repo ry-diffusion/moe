@@ -152,13 +152,12 @@ fn toggle(surface: Surface) -> impl Fn(&mut State, &mut Tx) + 'static {
     }
 }
 
-/// One of the three menus, whose entries each send a command, or go to another computer.
+/// One of the three menus, whose entries each send a command.
 #[derive(Clone)]
 enum Act {
     Write(Command),
     /// The same, once the person said yes.
     Ask(Command),
-    Connect(usize),
     /// Shows the page where the machines are added.
     Machines,
     /// It is in use already.
@@ -191,8 +190,6 @@ fn menu(
                     form::doubt(s, command);
                     true
                 }
-                // Another Host, with its own conversations.
-                Act::Connect(to) => s.send(tx.clock(), Event::Connect(to)),
                 Act::Machines => {
                     form::open(s, tx.clock(), Some(Page::Devices));
                     true
@@ -392,7 +389,7 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, on: Of<'_>, short: bool) -> 
     let i = &s.i18n;
     let names = crate::connection::names(s);
     let own = names.get(s.model.connection).cloned().unwrap_or_default();
-    let mut all = owners(s, k, on, &names);
+    let mut all = vec![owner(s, k, on, &own)];
     let picked = on.task_machine().map(str::to_string);
     all.extend(task_places(s, k, on, &own, picked.as_deref()));
     let picked = picked.map(|to| crate::machines::called(s, &to));
@@ -437,31 +434,25 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, on: Of<'_>, short: bool) -> 
     menu(k, layer, s, on, of, (button, false), all)
 }
 
-/// Whose the conversation is. It stays where it began: another computer opens its own.
-fn owners(s: &State, k: &Kit, on: Of<'_>, names: &[String]) -> Vec<(Choice, Act)> {
+/// Whose the conversation is. It stays where it began.
+fn owner(s: &State, k: &Kit, on: Of<'_>, name: &str) -> (Choice, Act) {
     let i = &s.i18n;
     let agent = agent_name(on.info().map_or("", |of| &of.agent));
-    let each = names.iter().enumerate().map(|(n, name)| {
-        let now = n == s.model.connection;
-        let about = match &s.model.link {
-            _ if !now => i.t("session-there"),
-            None | Some(Link::Connected { .. }) => i.ta("session-here", &[("agent", agent.into())]),
-            Some(Link::Connecting | Link::Reconnecting { .. }) => i.t("machine-connecting"),
-            _ => i.t("machine-disconnected"),
-        };
-        let choice = Choice {
-            key: format!("machine-{n}"),
-            label: name.clone(),
-            about: Some(about),
-            lead: Some(lead(k, crate::connection::mark(s, n))),
-            head: (n == 0).then(|| i.t("session-owner")),
-            on: Some(now),
-            off: crate::connection::away(s, n).then(|| i.t("machine-disconnected")),
-            ..Choice::default()
-        };
-        (choice, if now { Act::Nothing } else { Act::Connect(n) })
-    });
-    each.collect()
+    let about = match &s.model.link {
+        None | Some(Link::Connected { .. }) => i.ta("session-here", &[("agent", agent.into())]),
+        Some(Link::Connecting | Link::Reconnecting { .. }) => i.t("machine-connecting"),
+        _ => i.t("machine-disconnected"),
+    };
+    let choice = Choice {
+        key: "machine-owner".into(),
+        label: name.into(),
+        about: Some(about),
+        lead: Some(lead(k, crate::connection::mark(s, s.in_use()))),
+        head: Some(i.t("session-owner")),
+        on: Some(true),
+        ..Choice::default()
+    };
+    (choice, Act::Nothing)
 }
 
 /// Where the builds and the tests of its project run: all of it, not only what this conversation asks for. With one computer there is nothing to pick.

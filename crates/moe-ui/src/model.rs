@@ -52,6 +52,8 @@ pub const SLOW_AFTER: f64 = 10.0;
 pub const OPEN_AGAIN_AFTER: f64 = 20.0;
 /// How often the steps a person does outside Moe are looked at again.
 pub const SETUP_AFTER: f64 = 2.0;
+/// How long a machine that is still connecting is waited for, to go back to a conversation of it.
+pub const COME_BACK_AFTER: f64 = 10.0;
 /// What is typed is looked for in the conversations once the typing stops for this long.
 pub const SEARCH_AFTER: f64 = 0.2;
 /// How long what was done offers to be undone.
@@ -1155,6 +1157,12 @@ impl Model {
         let focus = self.focus.as_ref()?;
         let listed = &self.grouped()?.projects;
         listed.contains(focus).then_some(focus.as_str())
+    }
+
+    /// Whether this folder is a project of its list.
+    pub(crate) fn lists(&self, path: &str) -> bool {
+        let all = self.grouped();
+        all.is_some_and(|p| p.projects.iter().any(|p| p == path))
     }
 
     /// A list of one project goes after what is on screen, which may be of another.
@@ -3817,6 +3825,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.aside = true;
             // The pointer is not on a notice of it any more, as far as anybody tells it.
             m.held = false;
+            // The page it made known is not one of the machine in use.
+            m.notices.retain(|n| !matches!(n.end, End::Served { .. }));
             Effects::one(Effect::Redraw)
         }
         Event::TakeUp => m.take_up(now),

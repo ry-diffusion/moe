@@ -8,7 +8,7 @@ use moe_proto::Peer;
 use moe_proto::client::Link;
 use rune::Tx;
 
-use crate::app::{Connection, InUse, Surface, State};
+use crate::app::{Connection, InUse, State, Surface};
 use crate::model::{Effect, Event, Model, step};
 use crate::{board, changes, code, create, files, group, inside, panel, project, settings, sheets};
 use crate::{tasks, term, views};
@@ -111,6 +111,27 @@ impl State {
         }
     }
 
+    /// Something is written on one that is held and was not sent.
+    pub(crate) fn held_write(&self) -> bool {
+        let typed = |t: &rune::TextEdit| !t.text.trim().is_empty();
+        let mut all = self.held.all.values();
+        all.any(|m| m.model.writes() || typed(&m.board.ask) || typed(&m.create.idea))
+    }
+
+    /// A machine that may still say what it has: its list did not come, and it is not known to be off.
+    pub(crate) fn one_is_coming(&self) -> bool {
+        let first = self.first();
+        let peers = first.goes_through
+            && first.peers.shown().is_none()
+            && first.peers.load.error().is_none();
+        let mut all = self.held.all.iter();
+        peers
+            || self.held.news
+            || all.any(|(n, m)| {
+                m.model.sessions.load.shown().is_none() && self.health(*n) != Health::Off
+            })
+    }
+
     /// Where a conversation runs: no two machines have one with the same key.
     pub(crate) fn machine_of(&self, session: &str) -> Option<usize> {
         let mut all = self.machines().into_iter();
@@ -118,10 +139,14 @@ impl State {
     }
 
     pub(crate) fn health(&self, n: usize) -> Health {
-        let link = self.machine(n).and_then(|m| m.link.as_ref());
+        let m = self.machine(n);
+        let link = m.and_then(|m| m.link.as_ref());
+        let listed = m.is_some_and(|m| m.sessions.load.shown().is_some());
         let away = || crate::connection::peer(self, n).is_some_and(|p| p.away);
         match link {
             Some(Link::Connected { .. }) => Health::On,
+            // Not every client tells of its link, and what came did come.
+            None if listed && !away() => Health::On,
             None | Some(Link::Connecting) if !away() => Health::Connecting,
             _ => Health::Off,
         }
@@ -149,7 +174,11 @@ impl State {
     }
 
     /// Does this to one that is held as if it were in use. What it asks of the screen waits for it to be.
-    fn as_in_use<T>(&mut self, n: usize, does: impl FnOnce(&mut Self, &mut Vec<Effect>) -> T) -> Option<T> {
+    fn as_in_use<T>(
+        &mut self,
+        n: usize,
+        does: impl FnOnce(&mut Self, &mut Vec<Effect>) -> T,
+    ) -> Option<T> {
         let mut m = self.held.all.remove(&n)?;
         self.trade(&mut m);
         let out = does(self, &mut m.later);
@@ -175,8 +204,19 @@ impl State {
     }
 
     /// The pages and what was not saved of each, with the id it has in the account. The first one has none.
-    pub(crate) fn left_of(&self) -> Vec<(Option<&str>, &Model, &BTreeMap<String, crate::kept::Page>, &code::AllUnsaved)> {
-        let held = self.held.all.iter().map(|(n, m)| (*n, &m.model, &m.pages, &m.unsaved));
+    pub(crate) fn left_of(
+        &self,
+    ) -> Vec<(
+        Option<&str>,
+        &Model,
+        &BTreeMap<String, crate::kept::Page>,
+        &code::AllUnsaved,
+    )> {
+        let held = self
+            .held
+            .all
+            .iter()
+            .map(|(n, m)| (*n, &m.model, &m.pages, &m.unsaved));
         let all = held.chain([(self.in_use(), &self.model, &self.pages, &self.unsaved)]);
         let id = |n: usize| crate::connection::peer(self, n).map(|p| p.id.as_str());
         // One with no id that is not the first has no name to be kept under.
@@ -187,7 +227,8 @@ impl State {
 
     /// [`State::send`] for one nobody looks at: nothing that is on the screen changes with it.
     fn quietly(&mut self, now: f64, event: Event, later: &mut Vec<Effect>) -> bool {
-        let of_screen = |e: &Effect| matches!(e, Effect::Plugin(_) | Effect::Stops(..) | Effect::Reach(_));
+        let of_screen =
+            |e: &Effect| matches!(e, Effect::Plugin(_) | Effect::Stops(..) | Effect::Reach(_));
         let effects = step(&mut self.model, now, event);
         let (waits, goes): (Vec<_>, Vec<_>) = effects.into_iter().partition(of_screen);
         later.extend(waits);
@@ -202,7 +243,11 @@ impl State {
         }
         self.held.forward.clear();
         let behind = self.model.back.len();
-        self.held.back.push(Crossing { from, to: n, behind });
+        self.held.back.push(Crossing {
+            from,
+            to: n,
+            behind,
+        });
         true
     }
 
@@ -296,8 +341,17 @@ impl State {
 
     /// Whether what came before, or comes after, is of another machine.
     pub(crate) fn crosses(&self, back: bool) -> bool {
-        let last = if back { &self.held.back } else { &self.held.forward }.last();
-        let Some(last) = last.filter(|c| self.held.all.contains_key(if back { &c.from } else { &c.to })) else {
+        let last = if back {
+            &self.held.back
+        } else {
+            &self.held.forward
+        }
+        .last();
+        let Some(last) = last.filter(|c| {
+            self.held
+                .all
+                .contains_key(if back { &c.from } else { &c.to })
+        }) else {
             return false;
         };
         match back {
@@ -312,7 +366,11 @@ impl State {
             return false;
         }
         let held = &mut self.held;
-        let (pops, takes) = if back { (&mut held.back, &mut held.forward) } else { (&mut held.forward, &mut held.back) };
+        let (pops, takes) = if back {
+            (&mut held.back, &mut held.forward)
+        } else {
+            (&mut held.forward, &mut held.back)
+        };
         let Some(last) = pops.pop() else { return false };
         takes.push(last);
         self.cross(now, if back { last.from } else { last.to })
@@ -356,7 +414,9 @@ fn hold(s: &mut State, now: f64, n: usize, on: bool) {
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     let mut changed = false;
     for n in s.held.all.keys().copied().collect::<Vec<_>>() {
-        changed |= s.as_in_use(n, |s, later| hears(s, now, later)).unwrap_or_default();
+        changed |= s
+            .as_in_use(n, |s, later| hears(s, now, later))
+            .unwrap_or_default();
     }
     if std::mem::take(&mut s.held.news) {
         changed |= reconcile(s, now);
@@ -415,8 +475,14 @@ fn reconcile(s: &mut State, now: f64) -> bool {
         s.connections[n].name.clone_from(&peer.name);
         changed = true;
         let here = n == s.in_use();
-        let client = if here { Some(&s.client) } else { s.held.all.get(&n).map(|m| &m.client) };
-        let refused = s.machine(n).is_some_and(|m| matches!(m.link, Some(Link::Refused(_))));
+        let client = if here {
+            Some(&s.client)
+        } else {
+            s.held.all.get(&n).map(|m| &m.client)
+        };
+        let refused = s
+            .machine(n)
+            .is_some_and(|m| matches!(m.link, Some(Link::Refused(_))));
         // A client that waits dials again by itself.
         let stuck = refused && was.is_some_and(|p| p.away) || client.is_some_and(|c| c.0.is_none());
         if !peer.away && stuck {

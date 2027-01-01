@@ -10,7 +10,7 @@ use crate::controls::tabs_width;
 use crate::icons;
 use crate::nav::{Width, above, bar_h, width};
 use crate::values::{
-    BAR_H, BAR_LEFT, GLYPH_MD, IC_CARET, IC_SM, QR_MODULE, QR_QUIET, RAD_SM, ROW_MAIN, SEGMENT_GAP,
+    BAR_H, BAR_LEFT, GLYPH_MD, IC_CARET, QR_MODULE, QR_QUIET, RAD_SM, ROW_MAIN, SEGMENT_GAP,
     SET_LINE_H, SET_NAV_W, SET_PAGE_W, SET_WORDS_MIN, SP_1, SP_2, SP_3, SP_4, SP_5, roles,
 };
 
@@ -205,31 +205,6 @@ pub fn segments<S: 'static>(
     };
     let all = all.build(k).key(key.to_string());
     // Wider than its line, it scrolls inside of it.
-    row().min_w(0.0).shrink().scroll_x().child(all)
-}
-
-/// The same, each with a mark before its name.
-pub fn marked_segments<S: 'static>(
-    k: &Kit,
-    key: &str,
-    name: &str,
-    (labels, keys): (&[String], &[String]),
-    marks: &[&'static Icon],
-    on: usize,
-    pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
-) -> El {
-    let all = SegmentedControl::new(labels, Some(on)).icon_size(IC_SM);
-    let all = keys
-        .iter()
-        .zip(marks)
-        .enumerate()
-        .fold(all, |all, (n, (key, mark))| {
-            all.segment_key(n, key.clone()).icon(n, mark)
-        });
-    let room = (IC_SM + SP_2) * marks.len() as f32;
-    let all = all.width(Some(tabs_width(k, labels) + room));
-    let all = all.label(name).no_focus_follows().as_tabs().on_pick(pick);
-    let all = all.build(k).key(key.to_string());
     row().min_w(0.0).shrink().scroll_x().child(all)
 }
 

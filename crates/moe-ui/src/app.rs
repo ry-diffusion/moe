@@ -20,7 +20,6 @@ use moe_kit::{
 use moe_proto::Event as Wire;
 use moe_proto::client::Client;
 use moe_proto::{Command, Lane};
-use rune::machine::Effects;
 use rune::{
     App, AppSpec, GpuBudget, Image, ImageCache, ImageLimits, SurfaceFit, TextEdit, Tx, WakeKey,
     Waker,
@@ -93,8 +92,6 @@ pub enum Surface {
     Filter,
     /// The menu of the actions that have no button.
     More,
-    /// The computers this window opens, beside the person's name.
-    Computers,
     /// How large the page of a View is.
     ViewSize,
     /// The menu of the open conversation.
@@ -371,6 +368,8 @@ pub struct State {
     pub contract_open: bool,
     /// What the last run left on the screen.
     pub back_to: Option<Place>,
+    /// Until when a machine that is late is waited for to go there.
+    pub(crate) back_until: Option<f64>,
     /// The press that is going down is on the X of a column that is not the active one.
     pub(crate) on_close: bool,
     /// The columns it left, until the list is there.
@@ -578,6 +577,7 @@ impl State {
             left: Default::default(),
             contract_open: false,
             back_to: None,
+            back_until: None,
             on_close: false,
             split_left: None,
             reading: Reading::default(),
@@ -979,9 +979,11 @@ pub fn app(state: State) -> App<State> {
         families: icons::FAMILIES,
         scenes: &[
             ("ready", |s| fixture::scene(s, Scenario::Ready, false)),
-            ("computers", |s| {
+            ("computers", fixture::computers),
+            ("computers-fell", fixture::computer_fell),
+            ("computers-settings", |s| {
                 fixture::computers(s);
-                s.surface = Some(Surface::Computers);
+                s.once_listed = Some(|s, now| settings::form::open(s, now, Some(Page::General)));
             }),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
             ("view", |s| fixture::scene(s, Scenario::Views, true)),

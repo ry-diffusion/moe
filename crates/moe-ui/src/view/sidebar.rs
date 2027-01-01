@@ -1,6 +1,8 @@
 //! The sidebar: what can be done with the list, the tree of projects and sessions, and what stays when it is hidden.
 
 use std::borrow::Cow;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 use moe_core::code;
 use moe_core::grade::GRADES;
@@ -14,7 +16,7 @@ use moe_kit::tree::{
     project_mark, tree_note, tree_row, working_dot,
 };
 use moe_kit::{
-    BAR_GAP, BAR_H, BAR_LEFT, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_MD, IC_MD, LIGHTS_H, LINE,
+    BAR_GAP, BAR_H, BAR_LEFT, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_MD, IC_MD, IC_SM, LIGHTS_H, LINE,
     PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width, above,
     bar_h, code_pill, icons, roles, width,
 };
@@ -32,8 +34,9 @@ use crate::actions;
 use crate::app::{State, Surface};
 use crate::commands::{account, action_button, action_menu};
 use crate::files::Shelf;
+use crate::held::Health;
 use crate::load::{Load, LoadError};
-use crate::model::{Event, Patience, Read};
+use crate::model::{Event, Model, Patience, Read};
 use crate::project;
 use crate::session;
 use crate::tree::{Filter, Mark, Part, Row, Times, Tool, ViewId, drop_on, folder, unix_now};
@@ -147,9 +150,6 @@ pub(super) fn rail(s: &State, k: &Kit, alone: bool) -> Option<El> {
         return None;
     }
     let i = &s.i18n;
-    let projects = s.model.grouped();
-    let layout = projects.and_then(|p| p.layout.clone()).unwrap_or_default();
-    let listed = projects.map(|p| p.projects.as_slice()).unwrap_or_default();
     let in_hub = crate::hub::is_open(s);
     let now = (!in_hub).then(|| s.model.focused());
     let home = Tile {
@@ -187,30 +187,69 @@ pub(super) fn rail(s: &State, k: &Kit, alone: bool) -> Option<El> {
             .fill(k.c.border_muted)
             .a11y_hidden()
     };
-    for section in layout.sections(listed) {
-        if section.projects.is_empty() {
-            continue;
+    for (n, m) in s.machines() {
+        let here = n == s.in_use();
+        if s.many() && m.grouped().is_some_and(|p| !p.projects.is_empty()) {
+            // Where the projects of each begin. Its name is in each of them.
+            let mark = icon(crate::connection::mark(s, n), IC_SM).color(k.c.text_faint);
+            tiles.push(rule());
+            tiles.push(row().key(format!("rail-of-{n}")).child(mark.a11y_hidden()));
         }
-        tiles.push(rule());
-        for path in section.projects {
-            let (waits, works) = s.model.activity.get(&path).copied().unwrap_or_default();
-            let name = project::name(s, &path);
+        if let Some((id, mark)) = crate::hub::of(m).filter(|_| !here) {
+            let name = crate::connection::at(s, n, i.t("hub-name"));
+            let hub = Tile {
+                name: match mark.waits {
+                    0 => name,
+                    n => i.ta("ui-tab-waiting", &[("name", name.into()), ("n", n.into())]),
+                },
+                glyph: Glyph::Icon(&icons::CHAT_CIRCLE),
+                on: false,
+                waits: (mark.waits + mark.new > 0).then_some(mark.waits > 0),
+            };
+            let id = id.to_string();
+            tiles.push(group_tile(k, &key_in(s, n, "rail-hub"), hub, |b| {
+                b.on_press(move |s: &mut State, tx: &mut Tx| {
+                    (s.home, s.list, s.surface) = (false, false, None);
+                    s.open_at(tx.clock(), n, id.clone());
+                })
+            }));
+        }
+        let projects = m.grouped();
+        let layout = projects.and_then(|p| p.layout.clone()).unwrap_or_default();
+        let listed = projects.map(|p| p.projects.as_slice()).unwrap_or_default();
+        let sections = layout.sections(listed).into_iter();
+        let sections = sections.filter(|s| !s.projects.is_empty()).enumerate();
+        let paths = sections.flat_map(|(i, s)| {
+            let all = s.projects.into_iter().enumerate();
+            all.map(move |(at, path)| (at == 0, i == 0, path))
+        });
+        for (starts, first, path) in paths {
+            // The mark of the machine has one over it already.
+            if starts && !(first && s.many()) {
+                tiles.push(rule());
+            }
+            let (waits, works) = m.activity.get(&path).copied().unwrap_or_default();
+            let name = crate::tree::project_name(&path, projects);
+            let name = crate::connection::at(s, n, name);
             let tile = Tile {
                 name: match waits {
                     0 => name,
                     n => i.ta("ui-tab-waiting", &[("name", name.into()), ("n", n.into())]),
                 },
-                glyph: Glyph::Project(folder(&path), logo_of(s, &path)),
-                on: now == Some(Some(path.as_str())),
+                glyph: Glyph::Project(folder(&path), logo_in(s, m, &path)),
+                on: here && now == Some(Some(path.as_str())),
                 waits: (waits > 0 || works).then_some(waits > 0),
             };
-            let (key, of) = (format!("rail-{path}"), crate::tree::project_key(&path));
+            let key = key_in(s, n, &format!("rail-{path}"));
+            let of = crate::tree::project_key(&path);
             let to = path.clone();
             tiles.push(group_tile(k, &key, tile, |b| {
                 b.on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.take_up(tx.clock(), n);
                     crate::kept::go(s, tx, &to);
                 })
-                .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                .on_secondary_press(move |s: &mut State, at, tx: &mut Tx| {
+                    s.take_up(tx.clock(), n);
                     project::ask(s, &of, Some((at.x, at.y)));
                 })
             }));
@@ -298,7 +337,7 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let of = s.model.focused();
     let mut words = match of {
         None => i.t("projects"),
-        Some(path) => project::name(s, path),
+        Some(path) => crate::connection::at(s, s.in_use(), project::name(s, path)),
     };
     let mark = of.map(|p| project_mark(k, folder(p), logo_of(s, p), PROJECT_ICON));
     let only = match s.model.filter {
@@ -339,8 +378,12 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let filter = quiet_icon(k, FILTER, filter)
         .size(GLYPH_MD, GLYPH_MD)
         .help(i.t("ui-filter"));
-    let at_work = (s.model.at_work > 0).then(|| {
-        let words = i.ta("sb-running", &[("n", s.model.at_work.into())]);
+    let works: usize = match is_of_all(s) {
+        true => s.machines().iter().map(|(_, m)| m.at_work).sum(),
+        false => s.model.at_work,
+    };
+    let at_work = (works > 0).then(|| {
+        let words = i.ta("sb-running", &[("n", works.into())]);
         let words = text(words).font(k.ty.small).color(k.c.text_faint).nowrap();
         row()
             .gap(SP_1)
@@ -381,6 +424,35 @@ fn list(s: &State, k: &Kit) -> El {
         };
         area.child(waiting_over(s, k, words.0, words.1, read))
     };
+    // Each machine says by its name what is with it, and one that did not answer does not hide the others.
+    let some = s
+        .machines()
+        .iter()
+        .any(|(_, m)| m.sessions.load.shown().is_some());
+    if is_of_all(s) && some {
+        let slow = sessions.load.waiting_for().is_some() && sessions.patience == Patience::Slow;
+        let area = if slow {
+            wait(area, Read::Sessions)
+        } else {
+            area
+        };
+        let failed = |load: &Option<LoadError>, key, words, read| {
+            let error = load.as_ref().filter(|e| **e != LoadError::Offline)?;
+            Some(failure(s, k, key, words, error, read))
+        };
+        let of = (
+            sessions.load.error().cloned(),
+            projects.load.error().cloned(),
+        );
+        let (list, groups) = (
+            ("sessions-failed", "ui-failed-sessions"),
+            ("projects-failed", "ui-failed-projects"),
+        );
+        return area
+            .children(failed(&of.0, list.0, list.1, Read::Sessions))
+            .children(failed(&of.1, groups.0, groups.1, Read::Projects))
+            .child(all_rows(s, k));
+    }
     if sessions.load.shown().is_none() {
         return match &sessions.load {
             Load::Failed {
@@ -435,6 +507,240 @@ fn list(s: &State, k: &Kit) -> El {
     .child(rows(s, k))
 }
 
+/// A line of the list of all the machines: the name of one, or a row of it.
+#[derive(Clone, Copy)]
+enum Line {
+    Machine(usize),
+    Row(usize, usize),
+}
+
+/// The key of a row of this machine. Two of them may have the same folder, so the ones that are held say whose the row is.
+pub(crate) fn key_in(s: &State, n: usize, key: &str) -> String {
+    if n == s.in_use() {
+        key.into()
+    } else {
+        format!("m{n}-{key}")
+    }
+}
+
+/// What is on every machine, each under its name. The order does not change with the one in use.
+fn all_rows(s: &State, k: &Kit) -> El {
+    let (mut lines, mut version) = (Vec::new(), DefaultHasher::new());
+    for (n, m) in s.machines() {
+        lines.push(Line::Machine(n));
+        lines.extend((0..m.rows.len()).map(|at| Line::Row(n, at)));
+        (n, m.rows_rev, m.rows.len(), machine_says(s, n)).hash(&mut version);
+    }
+    let here = (
+        s.in_use(),
+        crate::panel::page(s).map(crate::panel::slug),
+        crate::panel::covered(s),
+    );
+    here.hash(&mut version);
+    let open = s.model.open.as_deref().map(crate::tree::session_key);
+    let (kit, lines) = (k.clone(), Rc::new(lines));
+    let (count, keys) = (lines.len(), lines.clone());
+    let of = |s: &State, n: usize, at: usize| s.machine(n).and_then(|m| m.rows.get(at).cloned());
+    let key = move |s: &State, i: usize| match keys[i] {
+        Line::Machine(n) => format!("machine-{n}"),
+        Line::Row(n, at) => of(s, n, at).map_or_else(String::new, |r| key_in(s, n, &r.key())),
+    };
+    let list = col()
+        .w_full()
+        .gap(ROW_GAP)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            count,
+            ROW_LIST,
+            move |s: &State, i| Cow::Owned(key(s, i)),
+            move |s: &State, i| match lines[i] {
+                Line::Machine(n) => machine_line(s, &kit, n),
+                Line::Row(n, at) => match of(s, n, at) {
+                    Some(row) if n == s.in_use() => tree_line(s, &kit, &row),
+                    Some(row) => far_line(s, &kit, n, &row),
+                    None => el(),
+                },
+            },
+        )
+        .virtual_rows_version(version.finish())
+        .virtual_selected_row(open.as_deref());
+    tree(s, list)
+}
+
+/// What is said beside the name of a machine: that it is not there, or that it is on its way.
+fn machine_says(s: &State, n: usize) -> Option<&'static str> {
+    let m = s.machine(n)?;
+    match s.health(n) {
+        Health::Off => Some("machine-disconnected"),
+        Health::Connecting => Some("machine-connecting"),
+        Health::On if m.sessions.load.shown().is_some() => None,
+        Health::On if m.sessions.load.error().is_some() => Some("machine-list-failed"),
+        Health::On => Some("machine-connecting"),
+    }
+}
+
+/// The name of a machine, over what is on it. A press puts it in use, and the way out of its trouble is there then.
+fn machine_line(s: &State, k: &Kit, n: usize) -> El {
+    let name = crate::connection::names(s).get(n).cloned();
+    let name = name.unwrap_or_default();
+    let says = machine_says(s, n).map(|id| s.i18n.t(id));
+    let mark = crate::connection::mark(s, n);
+    let off = s.health(n) == Health::Off;
+    let ink = if off { k.c.text_faint } else { k.c.text_muted };
+    let key = format!("machine-{n}");
+    let said = says
+        .iter()
+        .fold(name.clone(), |all, w| format!("{all}, {w}"));
+    let words = text(name).font(k.ty.ui_medium).color(ink).truncate();
+    let says = says.map(|w| text(w).font(k.ty.small).color(k.c.text_faint).nowrap());
+    let line = row()
+        .key(key)
+        .role("treeitem")
+        .label(said)
+        .w_full()
+        .h(ROW_MAIN)
+        .px(SP_2)
+        .gap(SP_2)
+        .items_center()
+        .focusable(true)
+        .child(icon(mark, IC_MD).color(ink).a11y_hidden())
+        .child(words.grow(1.0).shrink().min_w(0.0))
+        .children(says)
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.take_up(tx.clock(), n);
+        });
+    col().w_full().pt(SP_2).child(line)
+}
+
+/// A row of a machine that is not in use: the same look, without what only the one in use can do. A press puts its machine in use.
+fn far_line(s: &State, k: &Kit, n: usize, line: &Row) -> El {
+    let Some(m) = s.machine(n) else { return el() };
+    let said = match line {
+        Row::Session { times, .. } | Row::Project { times, .. } => clock(*times, unix_now()),
+        _ => Default::default(),
+    };
+    let logo = match line {
+        Row::Project { path, .. } => logo_in(s, m, path),
+        _ => None,
+    };
+    let key = key_in(s, n, &line.key());
+    let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code());
+    memo(
+        format!("memo-{key}"),
+        (line, said.clone(), logo.is_some(), theme),
+        || {
+            built();
+            let drawn = draw(
+                s,
+                k,
+                line,
+                Some(n),
+                (false, false),
+                false,
+                None,
+                &said,
+                logo,
+            );
+            match line {
+                Row::Section { .. } | Row::Part { .. } => col().w_full().pt(SP_2).child(drawn),
+                _ => drawn,
+            }
+        },
+    )
+}
+
+/// What a row of a machine that is not in use does.
+fn wired_far(e: El, line: &Row, n: usize) -> El {
+    let key = line.key();
+    let (folds, asked) = (key.clone(), key.clone());
+    let e = e
+        // What the menu moves and closes is of the one in use.
+        .on_focus_change(|s: &mut State, there, _: &mut Tx| {
+            if there {
+                s.at_row = None;
+            }
+        })
+        .on_key(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.mods.cmd || ev.mods.alt || ev.mods.shift || ev.mods.ctrl {
+                return false;
+            }
+            let row = s
+                .machine(n)
+                .and_then(|m| m.rows.iter().find(|r| r.key() == folds));
+            let turns = matches!(
+                (&ev.key, row.and_then(Row::folded)),
+                (Key::Left, Some(false)) | (Key::Right, Some(true))
+            );
+            if turns {
+                s.send_to(tx.clock(), n, Event::Fold(folds.clone()));
+            }
+            turns
+        });
+    let to_row = move |tx: &mut Tx, key: &str| tx.focus(key.to_string(), false);
+    match line {
+        Row::Session { id, .. } => {
+            let (id, of) = (id.clone(), id.clone());
+            e.on_secondary_press(move |s: &mut State, at, tx: &mut Tx| {
+                s.take_up(tx.clock(), n);
+                s.at_row = Some(asked.clone());
+                crate::session::ask(s, &of, (at.x, at.y));
+            })
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.open_at(tx.clock(), n, id.clone());
+                s.anchor = Some(id.clone());
+                to_row(tx, &key);
+            })
+        }
+        Row::Project { path, .. } => {
+            let path = path.clone();
+            e.on_secondary_press(move |s: &mut State, at, tx: &mut Tx| {
+                s.take_up(tx.clock(), n);
+                project::ask(s, &asked, Some((at.x, at.y)));
+            })
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                if s.machine(n).is_some_and(|m| m.lists(&path)) {
+                    s.take_up(tx.clock(), n);
+                    crate::settings::form::close(s);
+                    project::open(s, tx.clock(), &path);
+                    to_row(tx, &key);
+                } else {
+                    s.send_to(tx.clock(), n, Event::Fold(key.clone()));
+                }
+            })
+        }
+        Row::View { id, .. } => {
+            let id = *id;
+            e.on_press(move |s: &mut State, tx: &mut Tx| {
+                s.take_up(tx.clock(), n);
+                views::show(s, tx.clock(), id);
+            })
+        }
+        _ => e.on_press(move |s: &mut State, tx: &mut Tx| {
+            s.send_to(tx.clock(), n, Event::Fold(key.clone()));
+        }),
+    }
+}
+
+fn tree(s: &State, list: El) -> El {
+    col()
+        .key(TREE)
+        .role("tree")
+        .label(s.i18n.t("ui-sessions"))
+        .focus_group()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(SP_2)
+        .pb(SP_3)
+        .scroll(ScrollSpec::default())
+        .child(list)
+}
+
+/// The list is of every machine: there are others, and it is not of one project.
+fn is_of_all(s: &State) -> bool {
+    s.many() && s.model.focused().is_none()
+}
+
 fn rows(s: &State, k: &Kit) -> El {
     let rows = s.model.rows.clone();
     if rows.is_empty() {
@@ -468,18 +774,7 @@ fn rows(s: &State, k: &Kit) -> El {
             crate::panel::covered(s),
         ))
         .virtual_selected_row(open.as_deref());
-    col()
-        .key(TREE)
-        .role("tree")
-        .label(s.i18n.t("ui-sessions"))
-        .focus_group()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(SP_2)
-        .pb(SP_3)
-        .scroll(ScrollSpec::default())
-        .child(list)
+    tree(s, list)
 }
 
 /// One row. It is built again only when something in it changes: `memo` compares what it is made of.
@@ -544,7 +839,8 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
     let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code(), alone);
     memo(format!("memo-{key}"), (look, theme), || {
         built();
-        let drawn = draw(s, k, line, (open_here, picked), saving, drop, &said, logo);
+        let here = (open_here, picked);
+        let drawn = draw(s, k, line, None, here, saving, drop, &said, logo);
         match line {
             Row::Section { .. } | Row::Part { .. } => col().w_full().pt(SP_2).child(drawn),
             _ => drawn,
@@ -653,7 +949,12 @@ fn clock(times: Times, now: i64) -> Said {
 
 /// The logo of a project, once it was read and decoded.
 pub(super) fn logo_of<'a>(s: &'a State, path: &str) -> Option<&'a rune::Image> {
-    let sha = s.model.grouped()?.icons.get(path)?;
+    logo_in(s, &s.model, path)
+}
+
+/// The same of a project of this machine.
+pub(super) fn logo_in<'a>(s: &'a State, m: &Model, path: &str) -> Option<&'a rune::Image> {
+    let sha = m.grouped()?.icons.get(path)?;
     let image = s.images.get(&crate::talk::Picture::Content(sha.clone()))?;
     image.is_ready().then_some(image)
 }
@@ -668,10 +969,16 @@ fn sign_of(mark: Mark) -> Option<Sign> {
     }
 }
 
+/// `far`: the machine it is of, when that is not the one in use.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a row is drawn from, each of them once"
+)]
 fn draw(
     s: &State,
     k: &Kit,
     line: &Row,
+    far: Option<usize>,
     (selected, picked): (bool, bool),
     saving: bool,
     drop: Option<Drop>,
@@ -756,7 +1063,7 @@ fn draw(
                 })
             });
             said.extend(in_words(*mark));
-            end.extend(more_button(s, k, line));
+            end.extend(far.is_none().then(|| more_button(s, k, line)).flatten());
             TreeRow {
                 sign: shut(folded, mark),
                 note: (*folded && *count > 0).then(|| count.to_string()),
@@ -776,28 +1083,32 @@ fn draw(
         } => {
             said.extend(in_words(*mark));
             said.extend(code.clone());
-            let branch = branch_of(s, path);
+            let branch = branch_of(s, path).filter(|_| far.is_none());
             said.extend(branch.map(String::from));
             // Close to the buttons.
             let branch = branch.map(|b| on_hover(branch_button(s, k, path, b)).mr(-SP_2));
-            let ways = [
-                board_in(s, k, path).map(on_hover),
-                new_in(s, k, path).map(on_hover),
-            ];
-            let ways = row().items_center().children(ways.into_iter().flatten());
-            let more = more_button(s, k, line);
+            let ways = far.is_none().then(|| {
+                [
+                    board_in(s, k, path).map(on_hover),
+                    new_in(s, k, path).map(on_hover),
+                ]
+            });
+            let ways = ways.into_iter().flatten().flatten();
+            let ways = row().items_center().children(ways);
+            let more = far.is_none().then(|| more_button(s, k, line)).flatten();
+            let over = far.is_none() && s.over.as_ref() == Some(path);
             // At work, its dot says so; at rest, the time does (`moe-ui`, `sidebar.rs`, `project_row`).
             let ago = ago.clone().filter(|_| *own != Mark::Working).map(|words| {
                 let ago = text(words).font(k.ty.small).color(k.c.text_faint).nowrap();
                 // Under the pointer the buttons come in at the end and the time stays before them. Reached by the keyboard only, the
                 // buttons are over the time, which gives way.
-                if s.over.as_ref() == Some(path) {
+                if over || far.is_some() {
                     ago
                 } else {
                     off_hover(ago)
                 }
             });
-            if s.over.as_ref() == Some(path) {
+            if over {
                 let actions = row().items_center().child(ways).children(more);
                 end.extend(ago.into_iter().chain(branch).chain([actions]));
             } else {
@@ -812,11 +1123,13 @@ fn draw(
             } else {
                 "proj-collapse"
             });
-            let caret = caret_button(k, &format!("fold-{path}"), *folded, folds);
+            let n = far.unwrap_or(s.in_use());
+            let caret = key_in(s, n, &format!("fold-{path}"));
+            let caret = caret_button(k, &caret, *folded, folds);
             let caret = caret.focus_group_item(false);
             fold = (!alone).then(|| {
                 caret.on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.send(tx.clock(), Event::Fold(of.clone()));
+                    s.send_to(tx.clock(), n, Event::Fold(of.clone()));
                 })
             });
             let (of, title) = if *alone {
@@ -931,6 +1244,7 @@ fn draw(
             } else {
                 "set-connect-sessions-none"
             };
+            let key = far.map_or(key.clone(), |n| key_in(s, n, &key));
             return tree_note(k, i.t(words)).key(key);
         }
     };
@@ -947,7 +1261,13 @@ fn draw(
         said: said.join(", "),
         ..look
     };
-    wired(tree_row(k, TREE, &key, &look, fold, logo, end), line, key)
+    match far {
+        None => wired(tree_row(k, TREE, &key, &look, fold, logo, end), line, key),
+        Some(n) => {
+            let key = key_in(s, n, &key);
+            wired_far(tree_row(k, TREE, &key, &look, fold, logo, end), line, n)
+        }
+    }
 }
 
 /// What is carried while a row is dragged: its key.

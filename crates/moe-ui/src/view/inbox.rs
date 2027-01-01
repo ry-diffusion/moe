@@ -12,7 +12,7 @@ use rune_kit::Kit;
 use super::conversation::{bar_of, framed};
 use crate::app::{State, Surface};
 use crate::cards::Card;
-use crate::model::Event;
+use crate::model::{Event, Model};
 use crate::project;
 use crate::tree::{Mark, archived, hidden, in_chats, mark, project_of};
 
@@ -27,8 +27,7 @@ pub(super) struct Waits<'a> {
 }
 
 /// `None` is every project, with the conversations that are of none.
-pub(super) fn waits<'a>(s: &'a State, of: Option<&str>) -> Waits<'a> {
-    let m = &s.model;
+pub(super) fn waits<'a>(m: &'a Model, of: Option<&str>) -> Waits<'a> {
     let mut all = Waits::default();
     let here = |i: &&SessionInfo| {
         let there = |of| !in_chats(i) && project_of(i, m.grouped()) == of;
@@ -65,7 +64,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
         words(i.t("inbox"), k.c.text_base),
     ];
     let bar = bar_of(s, k, layer, said, Vec::new());
-    let all = waits(s, Some(of));
+    let all = waits(&s.model, Some(of));
     let talk = |info: &SessionInfo, tone, why: String| {
         let id = info.session_id.clone();
         let last = info.last_message.as_deref().unwrap_or_default();

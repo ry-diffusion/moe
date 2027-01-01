@@ -157,6 +157,7 @@ const GITHUB_HERE: Need = Need {
 const BEFORE: Need = Need {
     met: |s| {
         !s.model.back.is_empty()
+            || s.crosses(true)
             || s.inbox
             || s.home
             || s.views.page
@@ -168,7 +169,7 @@ const BEFORE: Need = Need {
     shown: false,
 };
 const AFTER: Need = Need {
-    met: |s| !s.model.forward.is_empty(),
+    met: |s| !s.model.forward.is_empty() || s.crosses(false),
     why: "act-no-forward",
     shown: false,
 };
@@ -200,11 +201,6 @@ const DONE: Need = Need {
 const AWAY: Need = Need {
     met: |s| !s.at_end,
     why: "act-at-end",
-    shown: false,
-};
-const OTHERS: Need = Need {
-    met: |s| s.connections.len() > 1,
-    why: "act-no-other-connection",
     shown: false,
 };
 const REFUSED: Need = Need {
@@ -2272,7 +2268,10 @@ pub static ACTIONS: &[Action] = &[
             }
             let inbox = std::mem::take(&mut s.inbox) | std::mem::take(&mut s.home);
             if !board::leave(s) && !inbox && !crate::files::leave(s) && !panel::leave_page(s) {
-                s.send(tx.clock(), Event::Back);
+                // What came before may be on another machine.
+                if !s.cross_back(tx.clock(), true) {
+                    s.send(tx.clock(), Event::Back);
+                }
             }
         },
     ),
@@ -2291,21 +2290,9 @@ pub static ACTIONS: &[Action] = &[
         &["forward"],
         &[AFTER],
         |s, tx| {
-            s.send(tx.clock(), Event::Forward);
-        },
-    ),
-    act(
-        "connection-pick",
-        Group::Connection,
-        "",
-        &["computers"],
-        &[OTHERS],
-        |s, _| {
-            // They are at the foot of the list.
-            if crate::hub::no_list(s) {
-                crate::hub::turn_list(s);
+            if !s.cross_back(tx.clock(), false) {
+                s.send(tx.clock(), Event::Forward);
             }
-            s.toggle(Surface::Computers);
         },
     ),
     act(

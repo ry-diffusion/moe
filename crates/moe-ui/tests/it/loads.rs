@@ -265,15 +265,16 @@ fn a_refused_connection_says_so_and_connects_again_when_asked() {
 }
 
 #[test]
-fn a_click_on_another_connection_goes_to_it() {
+fn a_click_on_the_name_of_another_machine_puts_it_in_use() {
     let (a, b) = (
         TestHost::new(Scenario::Ready),
         TestHost::new(Scenario::Ready),
     );
-    let mut rt = open(window(vec![a.named("Um"), b.named("Dois")]));
-    rt.click("computers");
-    run(&mut rt, 0.3);
-    rt.click("connection-1");
+    let state = window(vec![a.named("Um"), b.named("Dois")]);
+    let mut rt = app(state).headless_runtime((1200.0, 4000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    assert_eq!(rt.state.model.connection, 0);
+    rt.click("machine-1");
     run(&mut rt, 0.0);
     assert_eq!((rt.state.model.connection, b.connected()), (1, 1));
 }
@@ -342,25 +343,28 @@ fn live_events_change_the_list_and_the_conversation() {
 }
 
 #[test]
-fn another_connection_shows_its_own_sessions_and_nothing_of_the_old_one() {
+fn each_machine_has_its_own_sessions_and_a_late_answer_is_of_the_one_it_was_asked_of() {
     let (a, b) = (
         TestHost::new(Scenario::ConversationNoAnswer),
         TestHost::new(Scenario::NoAnswer),
     );
     let mut w = Bare::new(window(vec![a.named("Um"), b.named("Dois")]));
     w.send(Do::Open("s0".into()));
-    assert_eq!((a.connected(), b.connected()), (1, 0));
+    assert_eq!((a.connected(), b.connected()), (1, 1));
     w.send(Do::Connect(1));
     let empty = |w: &Bare| {
         let waits = matches!(w.model.sessions.load, Load::Loading { .. });
         waits && w.model.open.is_none() && w.model.listed().is_empty()
     };
     assert!(empty(&w));
-    // The old Host answers late: nobody listens to it any more.
+    // The one that is not in use answers late: it is for the conversation that is open there.
     a.release(false);
     w.turn();
     assert!(empty(&w));
     b.release(false);
     w.turn();
     assert!(w.rows().contains(&"session-s0".to_string()));
+    w.send(Do::Connect(0));
+    assert_eq!(shown(&w), Some(("s0".into(), ITEMS)));
+    assert_eq!((a.connected(), b.connected()), (1, 1));
 }

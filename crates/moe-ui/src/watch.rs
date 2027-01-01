@@ -4,7 +4,7 @@
 use moe_core::last_view::ScrollMark;
 
 use crate::app::State;
-use crate::model::{Event, Model};
+use crate::model::{COME_BACK_AFTER, Event, Model};
 use crate::tree;
 
 /// What is on the screen.
@@ -38,7 +38,7 @@ pub struct Seen {
 pub type Watch = Box<dyn Fn(&Seen)>;
 
 impl Model {
-    fn writes(&self) -> bool {
+    pub(crate) fn writes(&self) -> bool {
         let forms = self.boxes.forms.values();
         self.boxes.drafts.values().any(|d| !d.is_empty())
             || forms.into_iter().any(|f| !f.other.text.trim().is_empty())
@@ -51,7 +51,10 @@ impl State {
         let words = [&self.board.ask, &self.create.idea];
         let change = crate::changes::draft(self).map(|d| &d.message);
         let typed = words.into_iter().chain(change);
+        // A board and a project are told by their path, which another machine may have too: only the ones of the first are gone back to.
+        let first = self.in_use() == 0;
         let place = match (&m.board, &m.open) {
+            (Some(_), _) if !first => Place::New,
             (Some(project), _) => Place::Board(project.clone()),
             (_, Some(key)) => Place::Session(key.clone()),
             _ => Place::New,
@@ -67,13 +70,15 @@ impl State {
             _ => None,
         };
         Seen {
-            focus: m.focus.clone(),
+            focus: m.focus.clone().filter(|_| first),
             unsaved: self.unsaved_kept.clone(),
-            pages: (!m.rows.is_empty()).then(|| crate::kept::write(self)),
+            pages: (!self.first().rows.is_empty()).then(|| crate::kept::write(self)),
             scroll: scroll.filter(|_| !m.rows.is_empty()),
-            writing: m.writes() || typed.into_iter().any(|t| !t.text.trim().is_empty()),
+            writing: self.held_write()
+                || m.writes()
+                || typed.into_iter().any(|t| !t.text.trim().is_empty()),
             busy: self.surface.is_some() || self.renaming.is_some() || self.finding.is_some(),
-            place: (!m.rows.is_empty()).then_some(place),
+            place: (!m.rows.is_empty() && self.back_to.is_none()).then_some(place),
         }
     }
 
@@ -101,7 +106,11 @@ impl State {
     /// Goes to this place, if it is still there. Whatever was open over the window closes, or it would cover it.
     pub fn go(&mut self, now: f64, place: Place) -> bool {
         let there = match &place {
-            Place::Session(key) => self.model.session(key).is_some_and(|s| !tree::archived(s)),
+            Place::Session(key) => {
+                let all = self.machines();
+                let mut found = all.iter().filter_map(|(_, m)| m.session(key));
+                found.any(|s| !tree::archived(s))
+            }
             Place::Board(_) => true,
             Place::New => false,
         };
@@ -110,8 +119,14 @@ impl State {
         }
         self.surface = None;
         match place {
-            Place::Session(key) => self.send(now, Event::Open(key)),
-            Place::Board(project) => self.send(now, Event::Board(project)),
+            Place::Session(key) => {
+                let n = self.machine_of(&key).unwrap_or(self.in_use());
+                self.open_at(now, n, key)
+            }
+            Place::Board(project) => {
+                self.take_up(now, 0);
+                self.send(now, Event::Board(project))
+            }
             Place::New => false,
         }
     }
@@ -126,6 +141,14 @@ impl State {
             tracing::info!(rows = self.model.rows.len(), "the list is on screen");
         }
         let nowhere = |m: &Model| m.open.is_none() && m.board.is_none();
+        if let Some(Place::Session(key)) = &self.back_to {
+            // It may be on a machine that did not answer yet. The person is not kept from going anywhere meanwhile.
+            let until = *self.back_until.get_or_insert(now + COME_BACK_AFTER);
+            let waits = self.machine_of(key).is_none() && self.one_is_coming();
+            if waits && now < until && nowhere(&self.model) {
+                return false;
+            }
+        }
         let place = self.back_to.take().filter(|_| nowhere(&self.model));
         let went = place.is_some_and(|place| self.go(now, place));
         let Some(split) = self.split_left.take() else {

@@ -18,7 +18,7 @@ use crate::app::State;
 use crate::commands::{dialogs, row_menu};
 use crate::files::Shelf;
 use crate::load::LoadError;
-use crate::model::{Event, Patience, Read};
+use crate::model::{Event, Model, Patience, Read};
 use crate::panes::Ask;
 use crate::term;
 use crate::tree::{Mark, card_of, mark, project_name, project_of};
@@ -61,7 +61,7 @@ mod welcome;
 pub(crate) use talk::ask::meet;
 
 pub(crate) use conversation::{rows_key, talk_key};
-pub(crate) use sidebar::arrows;
+pub(crate) use sidebar::{arrows, key_in};
 pub(crate) use talk::{is_group, typed};
 
 /// What is wrong with the connection, under the bar of a page with no list to say it. On a phone it is over every page.
@@ -314,7 +314,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 /// The state of a session, in words.
 pub(crate) fn state_of(s: &State, info: &SessionInfo) -> String {
-    mark_name(s, mark(info, s.model.cards.shown(), &s.model.finished))
+    state_in(s, &s.model, info)
+}
+
+/// The same of a conversation of this machine.
+pub(crate) fn state_in(s: &State, m: &Model, info: &SessionInfo) -> String {
+    mark_name(s, mark(info, m.cards.shown(), &m.finished))
 }
 
 fn mark_name(s: &State, mark: Mark) -> String {
@@ -405,12 +410,25 @@ pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<Stri
 
 /// What became of the commands that were sent: in the corner, over everything.
 fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let mut all: Vec<Toast> = Vec::new();
+    for (n, m) in s.machines() {
+        all.extend(told_by(s, k, n, m));
+    }
+    // Who owns this window tells of its own computer only.
+    for n in s.first().in_the_corner() {
+        let body = project::of_host(s, k, n, "said", None);
+        all.push(Toast::custom(
+            format!("said-toast-{}-{}", n.owner, n.id),
+            body,
+        ));
+    }
+    notices(k, layer, all);
+}
+
+/// What became of the commands that were sent to this machine.
+fn told_by(s: &State, k: &Kit, of: usize, m: &Model) -> Vec<Toast> {
     let i = &s.i18n;
-    let slow = s
-        .model
-        .pending
-        .iter()
-        .filter(|p| p.patience == Patience::Slow);
+    let slow = m.pending.iter().filter(|p| p.patience == Patience::Slow);
     let mut all: Vec<Toast> = slow
         .map(|p| {
             let doing = i.t(&format!("{}-doing", p.what));
@@ -419,10 +437,11 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 detail: Some(doing),
                 tone: Tone::Accent,
             };
-            Toast::custom(format!("slow-{}", p.id), notice_body(k, said, None))
+            let key = key_in(s, of, &format!("slow-{}", p.id));
+            Toast::custom(key, notice_body(k, said, None))
         })
         .collect();
-    for n in &s.model.notices {
+    for n in &m.notices {
         let id = n.id;
         let (title, detail) = said(s, n);
         let tone = match &n.end {
@@ -433,9 +452,10 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
         };
         let back = matches!(n.end, End::Done { undo: Some(_) });
         let undo = back.then(|| {
-            notice_action(k, &format!("undo-{id}"), i.t("write-undo"), tone).on_press(
+            let key = key_in(s, of, &format!("undo-{id}"));
+            notice_action(k, &key, i.t("write-undo"), tone).on_press(
                 move |s: &mut State, tx: &mut Tx| {
-                    s.send(tx.clock(), Event::Undo(id));
+                    s.send_to(tx.clock(), of, Event::Undo(id));
                 },
             )
         });
@@ -461,34 +481,26 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 },
             )
         });
-        let close = notice_close(k, &format!("dismiss-{id}"), i.t("act-close")).on_press(
-            move |s: &mut State| {
-                s.send(0.0, Event::Dismiss(id));
-            },
-        );
+        let key = key_in(s, of, &format!("dismiss-{id}"));
+        let close = notice_close(k, &key, i.t("act-close")).on_press(move |s: &mut State| {
+            s.send_to(0.0, of, Event::Dismiss(id));
+        });
         let said = Notice {
             title,
             detail,
             tone,
         };
         let body = notice_body(k, said, undo.into_iter().chain(opens).chain([close]));
-        let toast = Toast::custom(format!("notice-{id}"), body)
-            .on_hover_change(|s: &mut State, over, tx: &mut Tx| {
-                s.send(tx.clock(), Event::Hold(over));
+        let toast = Toast::custom(key_in(s, of, &format!("notice-{id}")), body)
+            .on_hover_change(move |s: &mut State, over, tx: &mut Tx| {
+                s.send_to(tx.clock(), of, Event::Hold(over));
             })
-            .on_focus_within_change(|s: &mut State, there, tx: &mut Tx| {
-                s.send(tx.clock(), Event::Hold(there));
+            .on_focus_within_change(move |s: &mut State, there, tx: &mut Tx| {
+                s.send_to(tx.clock(), of, Event::Hold(there));
             });
         all.push(toast);
     }
-    for n in s.model.in_the_corner() {
-        let body = project::of_host(s, k, n, "said", None);
-        all.push(Toast::custom(
-            format!("said-toast-{}-{}", n.owner, n.id),
-            body,
-        ));
-    }
-    notices(k, layer, all);
+    all
 }
 
 /// Why the Host refused, in our words where the reason is one a person can do something about; otherwise as it came.

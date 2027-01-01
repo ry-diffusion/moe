@@ -250,7 +250,7 @@ fn which(s: &State, k: &Kit, by: Option<&str>, all: &Machines) -> Option<El> {
 fn computer(s: &State, k: &Kit, of: Option<&RemoteAccess>, m: &MachineInfo) -> El {
     let linked = of.and_then(|of| of.through.as_ref());
     let linked = linked.is_some_and(|t| t.linked && t.machine == m.name);
-    let peers = s.model.peers.shown().into_iter().flatten().zip(1..);
+    let peers = s.first().peers.shown().into_iter().flatten().zip(1..);
     let name = crate::machines::called(s, &m.name);
     let same = peers.filter(|(p, _)| p.name == name).last();
     let i = connection::mark_by_name(s, &name);
@@ -262,7 +262,8 @@ fn computer(s: &State, k: &Kit, of: Option<&RemoteAccess>, m: &MachineInfo) -> E
     };
     let says = s.i18n.ta(id, &[("address", m.address.as_str().into())]);
     // Phones enter by this one, and its own page has them.
-    let at = s.model.peers.shown().into_iter().flatten().zip(1..);
+    let at = s.connections.iter().enumerate();
+    let at = at.filter_map(|(n, c)| Some((c.peer.as_ref()?, n)));
     let at = at.filter(|(p, _)| p.id == HUB && !p.away).last();
     let opens = at.filter(|_| linked && s.model.local).map(|(_, n)| {
         let words = s.i18n.t("mesh-open");
@@ -280,7 +281,7 @@ fn computer(s: &State, k: &Kit, of: Option<&RemoteAccess>, m: &MachineInfo) -> E
 
 /// A device that enters this Moe. Another computer of the mesh is one too, and says whether it is there.
 fn device(s: &State, k: &Kit, d: &DeviceInfo) -> El {
-    let peers = s.model.peers.shown().into_iter().flatten();
+    let peers = s.first().peers.shown().into_iter().flatten();
     let peer: Option<&Peer> = peers.rev().find(|p| p.id == d.device_id);
     let name = peer.map_or_else(|| remote::called(d), |p| p.name.clone());
     let i = match peer {
