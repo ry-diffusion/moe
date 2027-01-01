@@ -31,6 +31,7 @@ pub mod design;
 mod diary;
 pub mod files;
 pub mod fixture;
+pub mod glance;
 pub mod group;
 mod held;
 mod hub;
