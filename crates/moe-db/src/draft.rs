@@ -66,9 +66,50 @@ impl Db {
         self.card(id)
     }
 
-    /// The cards that are a part of this one, the oldest first.
+    /// The parts of a draft as the person wants them: these, in this order. One left out is a draft of its own, put off with `answer`; one that was
+    /// left out may come back. The cards that changed.
+    pub fn order_parts(&mut self, id: i64, parts: &[i64], answer: &str) -> Result<Vec<i64>> {
+        let whole = self.card(id)?;
+        let no = |card: &Card, why: &str| Err(DbError::Draft(format!("card {} {why}", card.code())));
+        if !whole.draft {
+            return no(&whole, "is no draft: its steps were approved as they are");
+        }
+        let held = self.parts_of(id)?;
+        let mut codes = Vec::new();
+        for (n, part) in parts.iter().enumerate() {
+            let card = self.card(*part)?;
+            let comes_back = card.draft && card.part_of.is_none() && card.project == whole.project && *part != id && self.parts_of(*part)?.is_empty();
+            if parts[..n].contains(part) || !(held.contains(part) || comes_back) {
+                return no(&card, "is not a step of it");
+            }
+            codes.push(card.code());
+        }
+        let out: Vec<i64> = held.iter().copied().filter(|p| !parts.contains(p)).collect();
+        for card in out.iter().map(|p| self.card(*p)) {
+            let card = card?;
+            if !card.draft {
+                return no(&card, "was approved already: it does not leave the issue");
+            }
+        }
+        let tx = self.conn.transaction()?;
+        for (at, part) in (1_i64..).zip(parts) {
+            let back = !held.contains(part);
+            tx.execute("UPDATE cards SET part_of = ?2, part_pos = ?3, answer = CASE WHEN ?4 THEN NULL ELSE answer END, updated_at = ?5 WHERE id = ?1", params![part, id, at, back, now()])?;
+        }
+        for part in &out {
+            tx.execute("UPDATE cards SET part_of = NULL, part_pos = NULL, answer = ?2, updated_at = ?3 WHERE id = ?1", params![part, answer, now()])?;
+        }
+        tx.commit()?;
+        for part in &out {
+            self.log(*part, "draft", &format!("taken out of {} by the user", whole.code()))?;
+        }
+        self.log(id, "draft", &format!("the user put the steps in this order: {}", codes.join(", ")))?;
+        Ok(parts.iter().copied().chain(out).collect())
+    }
+
+    /// The cards that are a part of this one: in the order the person gave them, and then the oldest first.
     pub fn parts_of(&self, id: i64) -> Result<Vec<i64>> {
-        let mut all = self.conn.prepare_cached("SELECT id FROM cards WHERE part_of = ?1 ORDER BY id")?;
+        let mut all = self.conn.prepare_cached("SELECT id FROM cards WHERE part_of = ?1 ORDER BY part_pos IS NULL, part_pos, id")?;
         Ok(all.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -174,6 +215,35 @@ mod tests {
         let done = card(&db, "done");
         db.move_card(done, "done", None, None).unwrap();
         assert!(db.make_part(done, draft).is_err() && db.make_part(card(&db, "late"), done).is_err());
+    }
+
+    #[test]
+    fn the_person_orders_the_steps_of_a_draft_and_takes_one_out() {
+        let mut db = Db::memory().unwrap();
+        let (whole, a, b, c, other) = (card(&db, "whole"), card(&db, "a"), card(&db, "b"), card(&db, "c"), card(&db, "other"));
+        db.draft_card(whole, None).unwrap();
+        for part in [a, b, c] {
+            db.draft_card(part, Some(whole)).unwrap();
+        }
+        assert_eq!(db.order_parts(whole, &[c, a], r#"{"go":false}"#).unwrap(), [c, a, b]);
+        assert_eq!(db.parts_of(whole).unwrap(), [c, a]);
+        let out = db.card(b).unwrap();
+        assert_eq!((out.draft, out.part_of, out.part_pos, out.answer.as_deref()), (true, None, None, Some(r#"{"go":false}"#)), "a draft of its own, for later");
+        // One that is added later goes last, and what was taken out may come back, with no answer.
+        db.draft_card(card(&db, "late"), Some(whole)).unwrap();
+        let late = *db.parts_of(whole).unwrap().last().unwrap();
+        db.order_parts(whole, &[b, c, a, late], "{}").unwrap();
+        assert_eq!((db.parts_of(whole).unwrap(), db.card(b).unwrap().answer), (vec![b, c, a, late], None));
+        // What is no draft, is twice in the list or is of another issue changes nothing.
+        for wrong in [vec![b, other], vec![b, b], vec![whole]] {
+            assert!(db.order_parts(whole, &wrong, "{}").is_err(), "{wrong:?}");
+        }
+        assert_eq!(db.parts_of(whole).unwrap(), [b, c, a, late]);
+        // A yes is to what is in it, in that order.
+        db.order_parts(whole, &[c, b, a], "{}").unwrap();
+        assert_eq!(db.answer_draft(whole, true, "{}").unwrap(), [whole, c, b, a]);
+        assert!(db.card(late).unwrap().draft, "what was taken out is not approved with it");
+        assert!(db.order_parts(whole, &[a, b, c], "{}").is_err(), "approved as it is");
     }
 
     #[test]

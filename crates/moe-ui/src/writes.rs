@@ -186,6 +186,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::MarkDesignSeen { .. } => "write-card-design-seen",
         Command::CreateBundle { .. } => "write-bundle-new",
         Command::EditBundle { .. } => "write-bundle-edit",
+        Command::EditParts { .. } => "write-card-steps",
         Command::TermOpen { .. } => "write-term-open",
         Command::OpenTaskTerminal { .. } => "write-term-task",
         Command::TermInput { .. } => "write-term-input",
@@ -570,6 +571,7 @@ pub fn card_of(cmd: &Command) -> Option<i64> {
         | Command::DecideCard { card, .. }
         | Command::AcknowledgeConsequences { card, .. }
         | Command::AnswerDraft { card, .. }
+        | Command::EditParts { card, .. }
         | Command::StartCard { card }
         | Command::QueueCard { card, .. }
         | Command::StopCard { card, .. }
@@ -580,6 +582,11 @@ pub fn card_of(cmd: &Command) -> Option<i64> {
         Command::EditBundle { bundle, .. } => Some(*bundle),
         _ => None,
     }
+}
+
+/// Where a part is among the others of its issue: in the order the person gave them, and then by its number.
+pub(crate) fn part_place(c: &Card) -> (bool, Option<i64>, i64) {
+    (c.part_pos.is_none(), c.part_pos, c.id)
 }
 
 /// Does to the cards what the Host will do, as [`apply`] does to the lists.
@@ -602,6 +609,17 @@ pub fn apply_card(cmd: &Command, cards: &mut HashMap<i64, Card>) {
     }
     if let Command::QueueCard { card, position } = cmd {
         return put_in_line(cards, *card, *position);
+    }
+    if let Command::EditParts { card, parts } = cmd {
+        for c in cards.values_mut().filter(|c| c.part_of == Some(*card)) {
+            (c.part_of, c.part_pos) = (None, None);
+        }
+        for (at, id) in (1..).zip(parts) {
+            if let Some(c) = cards.get_mut(id) {
+                (c.part_of, c.part_pos) = (Some(*card), Some(at));
+            }
+        }
+        return;
     }
     let Some(c) = card_of(cmd).and_then(|id| cards.get_mut(&id)) else {
         return;
@@ -735,6 +753,13 @@ pub fn undo_card(
             card: id,
             position: Some(c.queue_place?),
         }),
+        Command::EditParts { .. } => {
+            let parts = cards.values().filter(|c| c.part_of == Some(id));
+            let mut all: Vec<_> = parts.map(part_place).collect();
+            all.sort_unstable();
+            let parts = all.into_iter().map(|(_, _, id)| id).collect();
+            Some(Command::EditParts { card: id, parts })
+        }
         Command::SetCardPublic { .. } => Some(Command::SetCardPublic {
             card: id,
             public: c.public_spec,

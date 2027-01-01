@@ -155,6 +155,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         _ if id == "conversation-contract" => Scenario::Helpers,
         _ if id.starts_with("hub-") => Scenario::Hub,
         _ if id == "card-limit" => Scenario::MachinesFull,
+        _ if id.starts_with("card-step-") => Scenario::Drafts,
         Some("run" | "watch") => Scenario::Cards,
         Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
         Some("board" | "card" | "code") => Scenario::Board,
@@ -328,6 +329,8 @@ fn ready_for(id: &str) -> Runtime<State> {
                 "card-start" | "card-limit" | "card-next" | "card-last" | "card-public"
                 | "card-design" | "card-pick" | "card-bundle" => 41,
                 "card-take-out" => 51,
+                "card-step-up" => 83,
+                "card-step-down" | "card-step-out" => 82,
                 "card-join" => moe_ui::fixture::board::BUNDLE,
                 "card-accept" => 14,
                 "card-integrate" => 16,

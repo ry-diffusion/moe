@@ -123,6 +123,7 @@ pub fn is_shell_command(cmd: &Command) -> bool {
             | Command::DecideCard { .. }
             | Command::AcknowledgeConsequences { .. }
             | Command::AnswerDraft { .. }
+            | Command::EditParts { .. }
             | Command::SetAutopilot { .. }
             | Command::SetGate { .. }
             | Command::SetFsd { .. }

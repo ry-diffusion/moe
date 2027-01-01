@@ -108,6 +108,7 @@ pub(super) fn report() -> Report {
         mitigations: vec!["Avisar na página inicial por uma semana.".into()],
         irreversible: false,
         sensitive: None,
+        line: Some("Quem compra vai procurar o botão onde ele estava.".into()),
     }
 }
 

@@ -355,6 +355,18 @@ card_need!(CARD_JOINS, "act-card-no-join", |_, c| board::joins(c));
 card_need!(CARD_TAKES, "act-card-no-bundle", |_, c| c.bundle
     && c.lane == Lane::Inbox);
 card_need!(CARD_MEMBER, "act-card-no-member", board::is_inside);
+card_need!(CARD_STEP, "act-card-no-step", |s, c| board::steps(s, c)
+    .is_some());
+const STEP_UP: Need = Need {
+    met: |s| step(s).is_some_and(|(_, at)| at > 0),
+    why: "act-card-step-first",
+    shown: true,
+};
+const STEP_DOWN: Need = Need {
+    met: |s| step(s).is_some_and(|(of, at)| at + 1 < of),
+    why: "act-card-step-last",
+    shown: true,
+};
 card_need!(CARD_FRAMED, "why-no-design", |_, c| !c.frames.is_empty());
 const CARDS_PICKED: Need = Need {
     met: |s| !board::picked(s).is_empty(),
@@ -546,6 +558,12 @@ const WATCH: Need = Need {
     shown: false,
 };
 
+/// How many steps the plan of the card has, and the place of this one.
+fn step(s: &State) -> Option<(usize, usize)> {
+    let (_, all, at) = board::steps(s, board::card(s)?)?;
+    Some((all.len(), at))
+}
+
 /// Whether this setting of the board is on.
 fn is(s: &State, on: fn(&BoardSettings) -> bool) -> bool {
     s.model.board_settings().is_some_and(|b| on(&b))
@@ -687,7 +705,9 @@ impl Action {
             "card-design-seen" => &icons::EYE,
             "card-bundle" => &icons::PACKAGE,
             "card-join" => &icons::GIT_MERGE,
-            "card-take-out" | "panel-popup" => &icons::ARROW_SQUARE_OUT,
+            "card-take-out" | "card-step-out" | "panel-popup" => &icons::ARROW_SQUARE_OUT,
+            "card-step-up" => &icons::CARET_UP,
+            "card-step-down" => &icons::CARET_DOWN,
             "card-accept" => &icons::CHECK,
             "conversation-summary" => &icons::FILE_TEXT,
             "conversation-github" => &icons::GITHUB_LOGO,
@@ -1551,6 +1571,33 @@ pub static ACTIONS: &[Action] = &[
         &["card-more", "card-take-out"],
         &[CARD, CARD_MEMBER],
         |s, tx| board::take_out(s, tx.clock()),
+    )
+    .part(2),
+    act(
+        "card-step-up",
+        Group::Board,
+        "",
+        &["card-more", "card-step-up"],
+        &[CARD, CARD_STEP, STEP_UP],
+        |s, tx| board::move_step(s, tx.clock(), Some(false)),
+    )
+    .part(2),
+    act(
+        "card-step-down",
+        Group::Board,
+        "",
+        &["card-more", "card-step-down"],
+        &[CARD, CARD_STEP, STEP_DOWN],
+        |s, tx| board::move_step(s, tx.clock(), Some(true)),
+    )
+    .part(2),
+    act(
+        "card-step-out",
+        Group::Board,
+        "",
+        &["card-more", "card-step-out"],
+        &[CARD, CARD_STEP],
+        |s, tx| board::move_step(s, tx.clock(), None),
     )
     .part(2),
     act(

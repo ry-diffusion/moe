@@ -62,7 +62,8 @@ fn drafts(inbox: &mut LaneOf, cards: &HashMap<i64, Card>) -> Option<LaneOf> {
         let whole = cards[id].part_of.filter(is);
         let first = whole.unwrap_or(*id);
         let waits = cards[&first].answer.is_none();
-        (!waits, std::cmp::Reverse(first), whole.is_some(), *id)
+        let of = std::cmp::Reverse(first);
+        (!waits, of, whole.is_some(), writes::part_place(&cards[id]))
     });
     (inbox.count, inbox.cards) = (rest.len(), rest);
     let count = all.len();
@@ -136,6 +137,8 @@ pub struct Form {
     page: Option<i64>,
     /// What the project is set to is in the place of its cards: this part of it.
     pub settings: Option<Section>,
+    /// The report of what a change may cause is open on the page of its issue.
+    pub(crate) report: bool,
     /// The cards are in columns, not in a list.
     pub columns: bool,
     /// The parts of the list that are not as they start: only what is done starts folded.
@@ -444,6 +447,47 @@ pub(crate) fn cards(s: &State) -> Vec<Card> {
     })
 }
 
+/// The parts of this issue, in the order the person gave them, and then by their numbers.
+pub(crate) fn parts(s: &State, whole: i64) -> Vec<&Card> {
+    let all = s.model.board_cards().into_iter().flat_map(|c| c.values());
+    let mut of: Vec<&Card> = all.filter(|c| c.part_of == Some(whole)).collect();
+    of.sort_unstable_by_key(|c| writes::part_place(c));
+    of
+}
+
+/// The steps of the draft this one is a step of, in their order, and its place among them.
+pub(crate) fn steps(s: &State, c: &Card) -> Option<(i64, Vec<i64>, usize)> {
+    let whole = s.model.card_of(c.part_of?)?;
+    let all: Vec<i64> = parts(s, whole.id).iter().map(|c| c.id).collect();
+    let at = all.iter().position(|id| *id == c.id)?;
+    (c.draft && whole.draft).then_some((whole.id, all, at))
+}
+
+/// Puts the step an action is about after or before the one beside it, or with no `down` takes it out of its plan.
+pub(crate) fn move_step(s: &mut State, now: f64, down: Option<bool>) {
+    let Some((card, mut parts, at)) = card(s).and_then(|c| steps(s, c)) else {
+        return;
+    };
+    match down {
+        None => drop(parts.remove(at)),
+        Some(true) if at + 1 < parts.len() => parts.swap(at, at + 1),
+        Some(false) if at > 0 => parts.swap(at, at - 1),
+        Some(_) => return,
+    }
+    write(s, now, Command::EditParts { card, parts });
+}
+
+/// The order the person gave the steps of this issue, as the agent reads it with their yes. Nothing when they changed none.
+pub(crate) fn steps_said(s: &State, whole: i64) -> String {
+    let all = parts(s, whole);
+    if all.iter().all(|c| c.part_pos.is_none()) {
+        return String::new();
+    }
+    let codes: Vec<&str> = all.iter().map(|c| c.code.as_str()).collect();
+    let args = [("steps", codes.join(", ").into())];
+    format!("\n\n{}", s.i18n.ta("art-plan-steps", &args))
+}
+
 /// The members of this bundle, by their numbers.
 pub(crate) fn members(s: &State, pack: i64) -> Vec<&Card> {
     let all = s.model.board_cards().into_iter().flat_map(|c| c.values());
@@ -468,7 +512,7 @@ fn asks(open: Surface) -> bool {
 pub(crate) fn card(s: &State) -> Option<&Card> {
     let id = match s.surface {
         Some(Surface::Card(id)) => Some(id),
-        Some(open) if asks(open) => s.board.at,
+        Some(open) if asks(open) || open == Surface::CardMenu => s.board.at,
         _ => page(s).or(s.board.at.filter(|_| s.model.board.is_some())),
     };
     s.model.card_of(id?)
@@ -587,7 +631,9 @@ pub(crate) fn show(s: &mut State, open: Surface) {
 /// Closes a question or a form: the card it was asked from is open again.
 pub(crate) fn shut(s: &mut State) {
     let back = s.surface.is_some_and(asks) && s.board.back;
-    s.surface = s.board.at.filter(|_| back).map(Surface::Card);
+    // One about a step of a plan leaves the plan where it is.
+    let here = |id: &i64| back && s.board.page.is_none_or(|p| p == *id);
+    s.surface = s.board.at.filter(here).map(Surface::Card);
 }
 
 /// Opens the menu of a card: at this point, or under its button.

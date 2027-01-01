@@ -108,7 +108,10 @@ pub fn cards_view(cards: &[Card], sessions: &[impl std::ops::Deref<Target = crat
             if let Some(of) = c.part_of {
                 v["part_of"] = json!(of);
             }
-            let parts: Vec<i64> = cards.iter().filter(|p| p.part_of == Some(c.id)).map(|p| p.id).collect();
+            let mut parts: Vec<&Card> = cards.iter().filter(|p| p.part_of == Some(c.id)).collect();
+            // As the person put them: `Db::parts_of`.
+            parts.sort_by_key(|p| (p.part_pos.is_none(), p.part_pos, p.id));
+            let parts: Vec<i64> = parts.into_iter().map(|p| p.id).collect();
             if !parts.is_empty() {
                 v["parts"] = json!(parts);
             }

@@ -207,7 +207,11 @@ pub(crate) fn settle(s: &mut State, now: f64, key: &str, go: bool) {
     let session_id = key.to_string();
     let words = note(s, key, &id).map(|n| n.text.trim().to_string());
     let words = words.unwrap_or_default();
-    let (message, picks) = answer_said(&s.i18n, go, &title, &words, &content, &picks);
+    let (mut message, picks) = answer_said(&s.i18n, go, &title, &words, &content, &picks);
+    let issue = plan_in(s, key, index).and_then(|p| p.issue);
+    if let Some(issue) = issue.filter(|_| go) {
+        message.push_str(&crate::board::steps_said(s, issue));
+    }
     s.inside.answering.insert(session_id.clone(), id);
     let command = Command::AnswerPlan {
         session_id,

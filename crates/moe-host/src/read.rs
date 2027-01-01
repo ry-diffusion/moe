@@ -37,6 +37,7 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         draft: c.draft,
         answer: c.answer.as_deref().and_then(|a| serde_json::from_str(a).ok()),
         part_of: c.part_of,
+        part_pos: c.part_pos,
         project: c.project.clone(),
         created_at: c.created_at,
         external_id: c.external_id.clone(),

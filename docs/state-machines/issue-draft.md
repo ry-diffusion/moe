@@ -9,6 +9,9 @@ MOE-1588. `moe-db/src/draft.rs` holds the states (`cards.draft`, `cards.answer`,
 | Draft | the person says not now | Draft | the text they read is the one it has | the answer is kept with its hour |
 | Draft | the person says yes | Approved | the text they read is the one it has | its parts are approved with it, and what their reports say is accepted |
 | Draft | the person says yes to the issue it is a part of | Approved | | |
+| Draft | the person puts its steps in another order | Draft | every one is a step of it, or a draft that was taken out of it | the parts are in that order, for the person and for the agents (`EditParts`, MOE-1611) |
+| Draft | the person takes a step out of it | Draft | the step is a draft | the step is a draft of its own, put off: a yes to the issue is no yes to it |
+| Approved | the person changes its steps | Approved | | refused: they were approved as they are |
 | Draft | the person answers a text from before | Draft | the text is another now | refused: they read the new one first |
 | Draft | they answer on the page of the issue | as the answer says | a conversation of the project has this text open as a plan | that conversation takes the answer: its plan says it, and its agent reads it |
 | Draft | they answer on the page of the issue | as the answer says | no conversation has it open | the issue keeps the answer; the orchestrator is told, and started for a yes when the project has none |

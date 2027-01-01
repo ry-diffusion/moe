@@ -161,6 +161,62 @@ fn a_draft_has_one_box_and_offers_only_what_it_takes() {
     assert!(says(&rt, "Você aprovou às "));
 }
 
+/// MOE-1611: the steps of a plan are put in order and taken out by their own menu, and the yes tells the agent the order.
+#[test]
+fn the_steps_of_a_plan_change_places_and_leave_it() {
+    let (host, mut rt) = on_issue(81);
+    let steps = |rt: &Runtime<State>| -> Vec<i64> {
+        let all = rt.elements().into_iter();
+        let all =
+            all.filter_map(|e| Some((e.key?.strip_prefix("issue-part-")?.parse().ok()?, e.rect)));
+        let mut all: Vec<(i64, [f32; 4])> = all.collect();
+        all.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+        all.into_iter().map(|(id, _)| id).collect()
+    };
+    let pick = |rt: &mut Runtime<State>, id: i64, act: &str| {
+        rt.click(&format!("card-more-{id}"));
+        run(rt, 0.5);
+        rt.click(act);
+        run(rt, 0.8);
+    };
+    assert_eq!(steps(&rt), [82, 83, 84]);
+    assert!(!there(&rt, "card-more-84"), "what is done stays");
+    pick(&mut rt, 83, "card-step-up");
+    assert_eq!(steps(&rt), [83, 82, 84]);
+    pick(&mut rt, 82, "card-step-out");
+    assert_eq!(steps(&rt), [83, 84]);
+    let order = |parts: &[i64]| Command::EditParts {
+        card: 81,
+        parts: parts.into(),
+    };
+    assert_eq!(host.wrote(), [order(&[83, 82, 84]), order(&[83, 84])]);
+    assert!(
+        rt.state.model.card_of(82).unwrap().draft,
+        "a draft of its own"
+    );
+
+    rt.click("issue-start");
+    run(&mut rt, 0.8);
+    let (_, _, said, _) = answers(&host).remove(0);
+    let order = "Os passos, nesta ordem: EXA-83, EXA-84. O que não está aqui eu tirei do plano.";
+    assert!(said.ends_with(order), "{said}");
+    assert!(!there(&rt, "card-more-83"), "approved as it is");
+}
+
+/// MOE-1611: what a change may cause is understood without its report, on the page and in the list.
+#[test]
+fn what_a_change_may_cause_is_said_in_words() {
+    let (_, mut rt) = on_issue(14);
+    let words = "Quem compra vai procurar o botão onde ele estava. Voltar atrás dá trabalho.";
+    assert!(says(&rt, words) && !says(&rt, "Atrito (0–5)"));
+    rt.click("card-report");
+    run(&mut rt, 0.5);
+    assert!(says(&rt, "Atrito (0–5)"));
+    rt.click("card-close");
+    run(&mut rt, 0.8);
+    assert!(says(&rt, "Muda o que você usa"));
+}
+
 #[test]
 fn asking_for_a_change_says_it_with_the_code_and_answers_nothing() {
     let (host, mut rt) = on_issue(81);
