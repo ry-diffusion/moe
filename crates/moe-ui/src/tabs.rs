@@ -13,11 +13,12 @@ use rune_kit::{Kit, KitExt};
 use crate::app::State;
 use crate::browser::OWN;
 use crate::code::Code;
-use crate::columns::Column;
+use crate::columns::{Column, Place};
 use crate::files::Files;
 use crate::model::Event;
 use crate::panes::Panes;
 use crate::sheets::Sheets;
+use crate::tree::{Tool, ViewId};
 use crate::view::tab::{Drawn, Last, Look};
 use crate::{board, panel, sheets, views};
 
@@ -31,6 +32,8 @@ pub(crate) struct Desk {
     sheets: sheets::Form,
     /// The page of a pane that is in it.
     pub(crate) page: Option<Pane>,
+    /// It has nothing in it, and asks what to open.
+    pub(crate) asks: bool,
 }
 
 /// The fields that are of a tab.
@@ -100,6 +103,7 @@ fn trade(s: &mut State, desk: &mut Desk) {
     swap(&mut s.files, &mut desk.files);
     swap(&mut s.code, &mut desk.code);
     swap(&mut s.sheets, &mut desk.sheets);
+    swap(&mut s.asks, &mut desk.asks);
     s.views.trade(&mut desk.views);
     s.panels.trade(&mut desk.page);
 }
@@ -228,6 +232,11 @@ pub(crate) struct Here<'a> {
 }
 
 impl State {
+    /// What the tab with this number has in hand while it is not the active one.
+    fn desk_of(&self, no: u32) -> Option<&Desk> {
+        self.tabs.desk(no).filter(|_| no != self.tabs.no)
+    }
+
     /// What the tab that this is drawn in has in hand, the active one or another.
     pub(crate) fn tab(&self, k: &Kit) -> Here<'_> {
         self.tab_of(k.ext::<InTab>().0.unwrap_or(self.tabs.no))
@@ -296,6 +305,10 @@ impl State {
 
 /// The active tab shows a page, and not its conversation.
 pub(crate) fn is_page(s: &State) -> bool {
+    s.asks || has_page(s)
+}
+
+fn has_page(s: &State) -> bool {
     s.model.board.is_some()
         || s.files.shelf.is_some()
         || s.views.page
@@ -311,7 +324,8 @@ pub(crate) fn shows_page(s: &State, key: &str) -> bool {
     let desk = s.model.columns.all.iter().find(|c| c.key == key);
     let desk = desk.and_then(|c| s.tabs.desk(c.no));
     let desk = desk.is_some_and(|d| {
-        d.files.shelf.is_some() || d.views.page || d.page.is_some() || d.board.has_page()
+        let files = d.files.shelf.is_some();
+        d.asks || files || d.views.page || d.page.is_some() || d.board.has_page()
     });
     aside.board.is_some() || desk || crate::columns::is_page(key)
 }
@@ -328,6 +342,38 @@ pub(crate) fn has_up(s: &State) -> bool {
     let inside = inside || s.views.page && s.views.inside();
     let mut before = s.model.back.iter().filter(|id| !s.model.columns.has(id));
     page && (inside || before.next().is_some() || s.model.open.is_some())
+}
+
+/// What is in the tab with this key, to open it again. `None`: nothing is.
+pub(crate) fn place(s: &State, key: &str) -> Option<Place> {
+    let no = s.model.columns.all.iter().find(|c| c.key == key)?.no;
+    let here = s.tab_of(no);
+    let views = match s.desk_of(no) {
+        Some(desk) => (desk.views.page, desk.views.open),
+        None => (s.views.page, s.views.open),
+    };
+    let talk = here.open.map(String::from);
+    let of = here.of.map(String::from);
+    if let Some(id) = here.card {
+        return Some(Place::Issue(id, s.model.card_of(id)?.project.clone()));
+    }
+    if let Some(shelf) = here.files.shelf {
+        return Some(match here.files.path.clone() {
+            Some(path) => Place::File(shelf, path, of?),
+            None => Place::Tool(Tool::Shelf(shelf), of?),
+        });
+    }
+    if views.0 {
+        let saved = here.views.2.map(ViewId::Saved);
+        return Some(Place::View(saved.or(views.1.map(ViewId::Live)), of?));
+    }
+    if here.issues {
+        return Some(Place::Tool(Tool::Board, of?));
+    }
+    match here.pane {
+        Some(pane) => Some(Place::Pane(pane, talk?)),
+        None => talk.map(Place::Talk),
+    }
 }
 
 /// The project of what is in the tab, when it is of one.
@@ -354,6 +400,9 @@ pub(crate) fn name(s: &State, key: &str) -> String {
     let views = desk.map_or(s.views.page, |d| d.views.page);
     let pane = desk.map_or(panel::page(s), |d| d.page);
     let board = aside.map_or(s.model.board.is_some(), |a| a.board.is_some());
+    if desk.map_or(s.asks, |d| d.asks) {
+        return s.i18n.t("tab-new");
+    }
     if let Some(shelf) = shelf {
         return s.i18n.t(&format!("shelf-{}", shelf.slug()));
     }
@@ -437,6 +486,8 @@ pub(crate) fn scrolls(s: &State, name: &str, e: El) -> El {
 /// Before each frame: a tab with nothing in it has what it had before, or closes; and the ones that left the screen remember where they were.
 pub(crate) fn settle(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     follow(s);
+    // What was opened in the one that asked has its place.
+    s.asks &= !has_page(s) && s.model.open.is_none() && !s.model.columns.all.is_empty();
     if s.tabs.lets_go.take() {
         let here = s.model.tab_key().map(crate::view::column_key);
         let at = tx.focused_path().unwrap_or_default();

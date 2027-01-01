@@ -35,6 +35,7 @@ mod conversation;
 mod create;
 mod diary;
 mod files;
+mod fresh;
 pub mod github;
 mod group;
 mod home;
@@ -63,6 +64,7 @@ pub(crate) use talk::ask::meet;
 
 pub(crate) use columns::key_of as column_key;
 pub(crate) use conversation::{rows_key, talk_key};
+pub(crate) use fresh::NEW_TAB;
 pub(crate) use sidebar::{arrows, go_to, key_in};
 pub(crate) use talk::{is_group, typed};
 

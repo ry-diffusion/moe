@@ -707,6 +707,8 @@ impl Action {
             "card-design-seen" => &icons::EYE,
             "card-bundle" => &icons::PACKAGE,
             "card-join" => &icons::GIT_MERGE,
+            "tab-new" => &icons::PLUS,
+            "tab-back" => &icons::ARROW_COUNTER_CLOCKWISE,
             "card-take-out" | "card-step-out" | "panel-popup" => &icons::ARROW_SQUARE_OUT,
             "card-step-up" => &icons::CARET_UP,
             "card-step-down" => &icons::CARET_DOWN,
@@ -835,6 +837,11 @@ const ANOTHER: Need = Need {
 const COLUMN_ROOM: Need = Need {
     met: |s| s.model.open.is_none() || s.model.may_add(),
     why: "act-columns-full",
+    shown: true,
+};
+const CLOSED_TAB: Need = Need {
+    met: |s| !s.closed.is_empty(),
+    why: "act-tab-none-closed",
     shown: true,
 };
 const COLUMNS: Need = Need {
@@ -2391,6 +2398,22 @@ pub static ACTIONS: &[Action] = &[
             s.peek = None;
             crate::hub::turn_list(s);
         },
+    ),
+    act(
+        "tab-new",
+        Group::Window,
+        "mod+t",
+        &["new", "tab-new"],
+        &[WIDE, COLUMN_ROOM],
+        columns::ask_new,
+    ),
+    act(
+        "tab-back",
+        Group::Window,
+        "mod+shift+t",
+        &["columns-menu", "tab-back"],
+        &[WIDE, CLOSED_TAB, COLUMN_ROOM],
+        columns::open_closed,
     ),
     act(
         "column-left",

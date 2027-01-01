@@ -335,6 +335,7 @@ const MANY: &[Part] = &[
     Part::theirs("artifact-pick-"),
     Part::theirs("issue-pick-"),
     Part::theirs("issue-part-"),
+    Part::new("tab-page-"),
     // The name of the program that serves there.
     Part::theirs("web-port-"),
     // The names of these are of the plugin.

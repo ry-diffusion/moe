@@ -244,7 +244,7 @@ fn closing(s: &State, k: &Kit, key: &str) -> El {
     let closes = key.to_string();
     let close = IconButton::new(&icons::X).label(name.clone()).on_press(
         move |s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::CloseColumn(closes.clone()));
+            columns::shut(s, tx.clock(), closes.clone());
             super::composer::focus_now(s, tx);
         },
     );

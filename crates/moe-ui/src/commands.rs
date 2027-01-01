@@ -401,6 +401,9 @@ const SYMBOLS: usize = 12;
 fn lines(s: &State) -> Vec<Line> {
     let i = &s.i18n;
     let words = s.query.text.trim();
+    if in_tab(s) && words.is_empty() {
+        return to_open(s);
+    }
     let mut out = Vec::new();
     let mut add = |name: &str, found: Vec<Command>| {
         if !found.is_empty() {
@@ -421,14 +424,7 @@ fn lines(s: &State) -> Vec<Line> {
             let of = m.grouped();
             let all = of.map(|p| p.projects.as_slice()).unwrap_or_default();
             let found = all.iter().filter_map(|path| {
-                let name = project_name(path, of);
-                has(&name).then(|| Command {
-                    key: key_in(s, n, &format!("{PROJECT}{path}")),
-                    title: name,
-                    detail: crate::connection::at(s, n, path.clone()),
-                    keys: Vec::new(),
-                    off: false,
-                })
+                has(&project_name(path, of)).then(|| project_line(s, n, m, path))
             });
             projects.extend(found);
         }
@@ -453,6 +449,44 @@ fn lines(s: &State) -> Vec<Line> {
     add("ui-symbols", symbols(s));
     add("ui-in-talks", in_talks(s, &named));
     out
+}
+
+/// It is a tab that asks what to open, and not the search over the window.
+fn in_tab(s: &State) -> bool {
+    s.asks && s.surface != Some(Surface::Search)
+}
+
+/// Before anything is typed in a new tab: where the person was, the projects, and the way to one more.
+fn to_open(s: &State) -> Vec<Line> {
+    let named = |name: &str| Line::Header(s.i18n.t(name));
+    let talks = sessions(s, "").into_iter();
+    let talks: Vec<_> = talks.map(|(n, i)| session_line(s, n, i, None)).collect();
+    let mut out = Vec::new();
+    if !talks.is_empty() {
+        out.push(named("tab-recent"));
+        out.extend(talks.into_iter().map(Line::Command));
+    }
+    out.push(named("ui-projects"));
+    let here = s.model.focused();
+    for (n, m) in from_here(s) {
+        let of = m.grouped();
+        let all = of.map(|p| p.projects.as_slice()).unwrap_or_default();
+        let others = all.iter().filter(|p| n != s.in_use() || here != Some(p));
+        out.extend(others.map(|path| Line::Command(project_line(s, n, m, path))));
+    }
+    let add = actions::find("project-add").map(|a| Line::Command(action_line(s, a)));
+    out.extend(add);
+    out
+}
+
+fn project_line(s: &State, n: usize, m: &Model, path: &str) -> Command {
+    Command {
+        key: key_in(s, n, &format!("{PROJECT}{path}")),
+        title: project_name(path, m.grouped()),
+        detail: crate::connection::at(s, n, path.to_string()),
+        keys: Vec::new(),
+        off: false,
+    }
 }
 
 /// The machines, the one in use first.
@@ -628,11 +662,25 @@ fn free(line: &Line) -> Option<&str> {
 }
 
 fn palette(s: &State, k: &Kit, label: &str) -> El {
+    let (line, list) = asked(s, k, label, "act-search-placeholder");
+    col()
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .padding(SP_3)
+        .gap(SP_2)
+        .child(row().key("query").w_full().child(line))
+        .child(list)
+}
+
+/// The field of what is looked for, and what there is with those words.
+pub(crate) fn asked(s: &State, k: &Kit, label: &str, hint: &str) -> (El, El) {
     let (lines, at) = found(s);
     let lit = at.and_then(|at| free(&lines[at]));
     let line = TextInput::new(&s.query)
         .label(label)
-        .placeholder(s.i18n.t("act-search-placeholder"))
+        .placeholder(s.i18n.t(hint))
         .width(None)
         .autofocus()
         .active_descendant(lit.map(|key| format!("commands-option-{key}")))
@@ -648,17 +696,30 @@ fn palette(s: &State, k: &Kit, label: &str) -> El {
         lines,
         at,
         |s: &mut State, key| s.pointed = Some(key.to_string()),
-        |s: &mut State, key, tx| choose(s, key, tx),
+        |s: &mut State, key, tx| picks(s, key, tx),
     );
-    col()
-        .w_full()
-        .grow(1.0)
-        .shrink()
-        .min_h(0.0)
-        .padding(SP_3)
-        .gap(SP_2)
-        .child(row().key("query").w_full().child(line))
-        .child(list)
+    (line, list)
+}
+
+/// Does what this line says. In a tab that asks it opens there, and the tab goes when what was asked for is in another.
+fn picks(s: &mut State, key: &str, tx: &mut Tx) {
+    if !in_tab(s) {
+        return choose(s, key, tx);
+    }
+    let id = key.strip_prefix(SESSION);
+    let away = id.and_then(|id| s.machine_of(id));
+    if of_far(key).is_some() || away.is_some_and(|n| n != s.in_use()) {
+        // The tabs of the other machine have the window next, and this one asked for nothing of them.
+        crate::columns::close(s, tx);
+        return choose(s, key, tx);
+    }
+    let Some(path) = key.strip_prefix(PROJECT).map(String::from) else {
+        return crate::columns::in_new(s, tx, |s, tx| choose(s, key, tx));
+    };
+    crate::columns::in_new(s, tx, |s, tx| {
+        s.model.focus = Some(path.clone());
+        crate::project::open(s, tx.clock(), &path);
+    });
 }
 
 /// Other words were typed.
@@ -735,7 +796,7 @@ pub(crate) fn typed(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let is = is.unwrap_or_default();
     if ev.key == Key::Enter {
         let key = keys[is].to_string();
-        choose(s, &key, tx);
+        picks(s, &key, tx);
         return true;
     }
     let step = if up { keys.len() - 1 } else { 1 };

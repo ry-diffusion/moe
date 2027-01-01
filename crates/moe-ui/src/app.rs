@@ -256,6 +256,10 @@ pub struct State {
     pub(crate) menu_at: (f32, f32),
     /// What the menu that asks where to open is about, where it is, and the part it is of.
     pub(crate) place: Option<(crate::columns::Place, (f32, f32), String)>,
+    /// The active tab has nothing in it and asks what to open.
+    pub(crate) asks: bool,
+    /// What was in the tabs that were closed, and where each was, the last one at the end.
+    pub(crate) closed: Vec<(crate::columns::Place, usize)>,
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
     pub board: board::Form,
@@ -521,6 +525,8 @@ impl State {
             stops: None,
             menu_at: (0.0, 0.0),
             place: None,
+            asks: false,
+            closed: Vec::new(),
             asked: Asked::default(),
             board: board::Form::default(),
             panels: panel::Panels::default(),
