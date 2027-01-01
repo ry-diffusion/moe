@@ -37,6 +37,10 @@ pub fn listen(sock: &Path, host: HostHandle, hub: moe_host::hub::Hub, app: Optio
             let _ = reply.send(design_tool(&host, remote.as_ref(), &req));
             return;
         }
+        if crate::design::agent::TOOLS.contains(&req.tool.as_str()) {
+            let _ = reply.send(draw_tool(&host, remote.as_ref(), &req));
+            return;
+        }
         // The browser's tools go to the views when there is an engine (ADR 0197); else to what a window has.
         if req.tool.starts_with("browser_") && views.ready() {
             let _ = reply.send(views_tool(&host, &views, &req));
@@ -93,6 +97,26 @@ fn design_tool(h: &HostHandle, remote: Option<&Weak<Remote>>, req: &moe_mcp::Req
     let path = req.args["path"].as_str().ok_or("path is required")?;
     let remote = remote.and_then(Weak::upgrade).ok_or("designs do not open in this Moe: its device store did not open")?;
     crate::design::open_for_agent(&remote, &at, path, &save)
+}
+
+/// The tools an agent draws with (ADR 0230). Who it is and where it works is what the Host says, never the call.
+fn draw_tool(h: &HostHandle, remote: Option<&Weak<Remote>>, req: &moe_mcp::Request) -> Result<String, String> {
+    tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
+    let prep = h
+        .call("mcp_prepare", {
+            let (tool, args, from, token) = (req.tool.clone(), req.args.clone(), req.from.clone(), req.token.clone());
+            move |host| host.mcp_prepare(&tool, &args, from.as_deref(), token.as_deref())
+        })
+        .ok_or("moe is closing")?;
+    prep.refused?;
+    let sid = prep.auth.session.ok_or("an agent draws from inside a Moe session")?;
+    let by = h.call("mcp_who_draws", move |host| {
+        let s = host.session(sid)?;
+        let name = moe_core::persona::parts(s.display_title()).0.chars().take(40).collect();
+        Some(crate::design::agent::Caller { key: s.key.clone(), name, project: host.project_of(sid)?, cwd: s.cwd.clone(), contract: s.held() })
+    });
+    let remote = remote.and_then(Weak::upgrade).ok_or("designs do not open in this Moe: its device store did not open")?;
+    crate::design::agent::tool(&remote, &by.flatten().ok_or("no such session")?, &req.tool, &req.args)
 }
 
 fn views_tool(h: &HostHandle, views: &Views, req: &moe_mcp::Request) -> Result<String, String> {

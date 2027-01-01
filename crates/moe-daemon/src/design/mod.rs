@@ -7,6 +7,8 @@
 //!
 //! The server keeps its own copy of a file and never writes the project's: saving is [`Designs::save`], a command of its own.
 
+pub mod agent;
+mod commands;
 pub mod install;
 
 use std::collections::HashMap;
@@ -30,6 +32,7 @@ use crate::net::{self, Config, Role};
 use crate::policy::Scope;
 use crate::remote::Remote;
 use crate::secret::sha256_hex;
+use crate::views::Opened;
 use crate::web::{self, Head, Response};
 use install::{SERVER, VERSION, WEB_FILES};
 
@@ -53,18 +56,73 @@ const MOST_ENTRIES: usize = 20_000;
 const DEEPEST: usize = 6;
 const SKIPPED: [&str; 4] = ["node_modules", "target", "deps", "_build"];
 
-/// Goes into the file by the page's own channel (`?control`, `window.figcraft`), and puts away the empty document the page starts with. Asked by
-/// [`crate::views::Views::saved`], it leaves the file as it is now where the engine's scripts, which do not see the page's, can read it.
-const IN: &str = r##"
-const link = decodeURIComponent(location.hash.slice("#to=".length));
+/// Moe's own typeface, which the page has no other way to draw (ADR 0230): in no folder of the release, and never downloaded.
+const LETTERS: [(&str, &[u8]); 4] = [
+    ("moe/Regular.ttf", include_bytes!("../../../../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf")),
+    ("moe/Medium.ttf", include_bytes!("../../../../assets/fonts/AtkinsonHyperlegibleNext-Medium.ttf")),
+    ("moe/SemiBold.ttf", include_bytes!("../../../../assets/fonts/AtkinsonHyperlegibleNext-SemiBold.ttf")),
+    ("moe/Bold.ttf", include_bytes!("../../../../assets/fonts/AtkinsonHyperlegibleNext-Bold.ttf")),
+];
+
+/// Gives the page Moe's typeface. Before it goes into a file: after that, each would be a step of undo and would fit everybody's text again.
+const LETTERS_IN: &str = r#"
 const again = () => new Promise((r) => setTimeout(r, 50));
 while (!window.figcraft) await again();
+for (const weight of ["Regular", "Medium", "SemiBold", "Bold"]) {
+  try {
+    const letters = await (await fetch(`/view/design/moe/${weight}.ttf`)).blob();
+    const data = await new Promise((done, failed) => {
+      const reader = new FileReader();
+      reader.onload = () => done(reader.result);
+      reader.onerror = () => failed(reader.error);
+      reader.readAsDataURL(letters);
+    });
+    await figcraft.execute("text.loadFont", { data });
+  } catch (e) {
+    console.warn("Moe's typeface was not loaded", e);
+  }
+}
+"#;
+
+/// After [`LETTERS_IN`]. Goes into the file by the page's own channel (`?control`, `window.figcraft`), and puts away the empty document the page
+/// starts with. Asked by [`crate::views::Views::saved`], it leaves the file as it is now where the engine's scripts, which do not see the
+/// page's, can read it. Asked by an agent's call (`moe-ask`, ADR 0230), it gives the channel one request and leaves the answer there.
+const IN: &str = r##"
+const [link, as] = location.hash.slice("#to=".length).split("&as=").map(decodeURIComponent);
 const inside = (async () => {
+  if (as) await figcraft.execute("pref.userName", { name: as });
   await figcraft.execute("collab.join", { link });
   // Until the file is here, what would be saved is an empty document.
   while ((await figcraft.execute("collab.peers", {})).status !== "live") await again();
   await figcraft.execute("file.close", { index: 0, force: true });
 })();
+// What was drawn is the server's when it says so, and not before.
+const settled = async () => {
+  for (let n = 0; n < 400; n++) {
+    const { status, reason, upload } = await figcraft.execute("collab.peers", {});
+    if (status !== "live") throw new Error(`the live session of the design is ${status}${reason ? `: ${reason}` : ""}`);
+    if (upload?.stage === "saved") return true;
+    await again();
+  }
+  throw new Error("the server did not take the last changes yet");
+};
+document.addEventListener("moe-ask", async () => {
+  const said = document.documentElement.dataset;
+  const asked = said.moeAsked;
+  const { method, params } = JSON.parse(asked);
+  let answer;
+  try {
+    await inside;
+    const own = { commands: () => figcraft.commands(), settled };
+    answer = [true, (await (own[method] ?? (() => figcraft.request(method, params)))()) ?? null];
+  } catch (e) {
+    answer = [false, String(e?.message ?? e)];
+  }
+  // It is read in pieces, which would cut a letter in two.
+  const plain = JSON.stringify(answer).replace(/[\u0080-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  if (said.moeAsked === asked) said.moeSaid = plain;
+});
+document.documentElement.dataset.moeReady = "";
 document.addEventListener("moe-save", async () => {
   const said = document.documentElement.dataset;
   try {
@@ -78,6 +136,11 @@ document.addEventListener("moe-save", async () => {
 
 /// The way back to Moe, over the page.
 const BACK: &str = "<a href=\"/\" style=\"position:fixed;left:max(8px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));z-index:9;padding:12px 16px;border-radius:24px;background:#222;color:#fff;font:14px system-ui,sans-serif;text-decoration:none\">&#8592; Moe</a>\n</body>";
+
+/// The script of a page that the engine opens.
+fn joins() -> String {
+    format!("{LETTERS_IN}{IN}")
+}
 
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -341,7 +404,7 @@ impl Designs {
         DesignFiles { files, download: if unsupported { 0 } else { self.download() }, unsupported }
     }
 
-    fn open(self: &Arc<Self>, actor: &Actor, scope: Scope, project: &Path, rel: &str, asked: bool, local: Option<String>) -> Result<DesignOpened, ProtoError> {
+    fn open(self: &Arc<Self>, actor: &Actor, scope: Scope, project: &Path, rel: &str, asked: bool, local: Option<String>) -> Result<(DesignOpened, String), ProtoError> {
         if !self.installed() {
             return Err(missing());
         }
@@ -365,15 +428,16 @@ impl Designs {
         }
         let target = format!("project:{} file:{rel}", project.display());
         let socket = format!("{SOCKET_PATH}{ticket}/?file={file}&token={token}");
-        tickets.insert(ticket, Ticket { actor: actor.clone(), scope, edit, target, file, link, until: Instant::now() + TICKET_LIFE });
-        // `edit: false` asked is a phone, which gets the canvas alone.
-        let page = if asked { PAGE_PATH.to_owned() } else { format!("{PAGE_PATH}embed") };
-        Ok(DesignOpened { page, socket, local, edit, view: None })
+        tickets.insert(ticket, Ticket { actor: actor.clone(), scope, edit, target, file: file.clone(), link, until: Instant::now() + TICKET_LIFE });
+        // `edit: false` asked is a phone, which gets the canvas alone. `?control`: for Moe's own script in the page, and no page of another
+        // origin reaches it.
+        let page = format!("{PAGE_PATH}{}?control", if asked { "" } else { "embed" });
+        Ok((DesignOpened { page, socket, local, edit, view: None }, file))
     }
 
-    /// The address of a design for this computer's own engine. It is good once.
-    fn address(self: &Arc<Self>, remote: &Arc<Remote>, project: &Path, rel: &str) -> Result<String, ProtoError> {
-        let opened = self.open(&Actor::Local, Scope::Control, project, rel, true, None)?;
+    /// The address of a design for this computer's own engine, good once, and the server's copy it is of. `name`: who the others in the file see.
+    fn address(self: &Arc<Self>, remote: &Arc<Remote>, project: &Path, rel: &str, name: Option<&str>) -> Result<Opened, ProtoError> {
+        let (opened, copy) = self.open(&Actor::Local, Scope::Control, project, rel, true, None)?;
         let mut door = hold(&self.door);
         if door.is_none() {
             let cfg = Config { role: Role::Design, ..crate::remote::config(remote) };
@@ -381,21 +445,27 @@ impl Designs {
         }
         let addr = door.as_ref().map(net::Server::addr).ok_or_else(|| failed("no door"))?;
         // `#join=` asks before it goes in, which is right for a link that anybody may send. This one is Moe's own: see `IN`.
-        Ok(opened.address(&format!("http://{addr}")).replacen("#join=", "?control#to=", 1))
+        let mut url = opened.address(&format!("http://{addr}")).replacen("#join=", "#to=", 1);
+        if let Some(name) = name {
+            url.push_str("&as=");
+            name.bytes().for_each(|b| url.push_str(&format!("%{b:02X}")));
+        }
+        Ok(Opened { url, copy })
     }
 
     /// Writes the server's copy over the project's file, or beside it with `copy`. Over it only while the file is the one last read or
     /// written here. Returns the file written, from the project's folder.
-    /// `edited` has the file as the editor has it now.
-    pub(crate) fn save(self: &Arc<Self>, project: &Path, rel: &str, copy: bool, edited: impl FnOnce() -> Result<Vec<u8>, ProtoError>) -> Result<String, ProtoError> {
+    /// `edited` has the file as the editor has it now, and the server's copy it is of.
+    pub(crate) fn save(self: &Arc<Self>, project: &Path, rel: &str, copy: bool, edited: impl FnOnce() -> Result<(Vec<u8>, String), ProtoError>) -> Result<String, ProtoError> {
         let path = inside(project, rel)?;
         // Before the work is held: a page that slept takes it to open.
-        let bytes = edited()?;
+        let (bytes, of) = edited()?;
         let _work = hold(&self.work);
         let Some(mut known) = self.known(&path) else { return Err(ProtoError::because(ErrorCode::NotFound, Reason::NothingToChange, "this design was not opened here")) };
         let changed = || ProtoError::because(ErrorCode::Busy, Reason::DesignChanged, "the file changed on the disk since the editor opened it; nothing was written");
         if !copy {
-            if sha256_hex(&read_bounded(&path)?) != known.sha {
+            // A page in an older copy has not seen what another one read since.
+            if of != known.id || sha256_hex(&read_bounded(&path)?) != known.sha {
                 return Err(changed());
             }
             if app_is_newer(&hold(&self.app).clone()) {
@@ -449,7 +519,8 @@ impl Designs {
         r.headers.push(("Content-Type", (*content_type).into()));
         r.body.clone_from(body);
         if name == "index.html" {
-            let more = if back { BACK.to_owned() } else { format!("<script type=\"module\">{IN}</script></body>") };
+            let script = |text: &str| format!("<script type=\"module\">{text}</script>");
+            let more = if back { script(LETTERS_IN) + BACK } else { script(&joins()) + "</body>" };
             r.body = String::from_utf8_lossy(body).replacen("</body>", &more, 1).into_bytes();
         }
         r
@@ -490,7 +561,7 @@ pub(crate) fn answer(remote: &Arc<Remote>, by: &Actor, cmd: &Command) -> Result<
         Command::OpenDesignFile { project: p, path, edit, .. } => {
             // A window on this computer has no address of its own to go by.
             let local = matches!(by, Actor::Local).then(|| remote.addr().map(|a: SocketAddr| a.to_string())).flatten();
-            designs.open(by, scope, &project(p)?, path, *edit, local).map(Into::into)
+            designs.open(by, scope, &project(p)?, path, *edit, local).map(|(opened, _)| opened.into())
         }
         Command::SaveDesignFile { project: p, path, copy } => {
             let views = remote.views().ok_or_else(missing)?;
@@ -515,13 +586,14 @@ fn as_view(remote: &Arc<Remote>, name: &str, project: PathBuf, path: &str) -> Re
     let (rel, weak) = (path.to_owned(), Arc::downgrade(remote));
     let door = move || {
         let remote = weak.upgrade().ok_or("Moe is closing")?;
-        remote.designs().address(&remote, &project, &rel).map_err(|e| e.message)
+        remote.designs().address(&remote, &project, &rel, None).map_err(|e| e.message)
     };
     let views = remote.views().ok_or_else(|| failed("no views"))?;
     views.design(name, path, Box::new(door)).map_err(|why| refuse(ErrorCode::Busy, &why))
 }
 
-/// `design_open` of an agent whose work is at `at`: the same View the person opens from the list of designs. The agent does not drive it.
+/// `design_open` of an agent whose work is at `at`: the same View the person opens from the list of designs. The agent draws in a page of
+/// its own ([`agent`]).
 /// `save`: what the person reads on the button that writes the file.
 pub fn open_for_agent(remote: &Arc<Remote>, at: &Path, path: &str, save: &str) -> Result<String, String> {
     let roots = (remote.roots())();
@@ -761,14 +833,15 @@ impl Pages {
             };
             files.insert(name.to_owned(), (content_type, fs::read(dir.join(name))?));
         }
+        files.extend(LETTERS.map(|(name, letters)| (name.to_owned(), ("font/ttf", letters.to_vec()))));
         let index = files.get("index.html").ok_or_else(|| io::Error::other("no page"))?;
         let html = String::from_utf8(index.1.clone()).map_err(io::Error::other)?;
         // The one inline script of the pinned page is named by its hash, and so is ours; nothing else inline runs.
         let script = html.split_once("<script type=\"module\">").and_then(|(_, t)| t.split_once("</script>")).map_or("", |(s, _)| s);
         let hash = |script: &str| base64::engine::general_purpose::STANDARD.encode(Sha256::digest(script.as_bytes()));
-        let (hash, ours) = (hash(script), hash(IN));
+        let (hash, letters, ours) = (hash(script), hash(LETTERS_IN), hash(&joins()));
         let csp = format!(
-            "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-{hash}' 'sha256-{ours}'; style-src 'unsafe-inline'; \
+            "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-{hash}' 'sha256-{letters}' 'sha256-{ours}'; style-src 'unsafe-inline'; \
              connect-src 'self' data: blob:; img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; object-src 'none'"
         );
         Ok(Self { files, csp })

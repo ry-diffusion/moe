@@ -24,7 +24,7 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
         BOT | BOT_BOARD if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_bundle" | "board_move" | "board_link_design" | "start_session" | "spawn_task" | "restart_app" | "stop_session" | "dismiss_task") => Err(format!("a bot cannot call {tool}; ask the orchestrator with send_message")),
         // ADR 0190: nor do they drive a page of this computer.
         BOT | BOT_BOARD | UNTRUSTED if tool.starts_with("browser_") => Err(format!("a {role} cannot use the browser")),
-        BOT | BOT_BOARD | UNTRUSTED if tool == "design_open" => Err(format!("a {role} cannot open a design")),
+        BOT | BOT_BOARD | UNTRUSTED if tool.starts_with("design_") => Err(format!("a {role} cannot open or change a design")),
         // Card #824: a bot or an unproven caller runs no commands.
         BOT | BOT_BOARD | UNTRUSTED if tool == "view_save" => Err(format!("a {role} cannot record a View")),
         BOT | BOT_BOARD | UNTRUSTED if tool == "run_task" => Err(format!("a {role} cannot run tasks")),
@@ -556,7 +556,7 @@ mod tests {
     /// ADR 0190: the browser is for the agents of a project, never for a bot or a caller nobody proved.
     #[test]
     fn only_project_agents_use_the_browser() {
-        for tool in ["browser_open", "browser_snapshot", "browser_console", "browser_click", "browser_type", "browser_press", "browser_select", "browser_wait", "design_open"] {
+        for tool in ["browser_open", "browser_snapshot", "browser_console", "browser_click", "browser_type", "browser_press", "browser_select", "browser_wait", "design_open", "design_run", "design_picture", "design_save"] {
             for role in [BOT, BOT_BOARD, UNTRUSTED, "something-new"] {
                 assert!(tool_allowed(role, tool, None, None).is_err(), "{role} {tool}");
             }

@@ -27,12 +27,12 @@ const INDEX: &str = "<html><head><script type=\"module\">start()</script></head>
 const BEFORE: &[u8] = b"the person's design";
 const AFTER: &str = "the design as the editor has it";
 
-struct Rig {
-    remote: Arc<Remote>,
+pub(crate) struct Rig {
+    pub remote: Arc<Remote>,
     auth: Arc<Auth>,
-    tmp: TempPath,
+    pub tmp: TempPath,
     /// The devices: one that controls, one that reads.
-    control: (String, String),
+    pub control: (String, String),
     read: (String, String),
 }
 
@@ -57,7 +57,7 @@ fn echo(listener: TcpListener) {
 }
 
 impl Rig {
-    fn new(tag: &str) -> Self {
+    pub fn new(tag: &str) -> Self {
         let tmp = TempPath::dir(&format!("moe-design-{tag}"));
         let project = tmp.path().join("project");
         std::fs::create_dir_all(project.join("design")).unwrap();
@@ -112,26 +112,26 @@ esac
         self.remote.addr().unwrap()
     }
 
-    fn project(&self) -> String {
+    pub fn project(&self) -> String {
         self.tmp.path().join("project").display().to_string()
     }
 
-    fn file(&self) -> PathBuf {
+    pub fn file(&self) -> PathBuf {
         self.tmp.path().join("project/design/app.figcraft")
     }
 
-    fn calls(&self) -> String {
+    pub fn calls(&self) -> String {
         std::fs::read_to_string(self.tmp.path().join("calls")).unwrap_or_default()
     }
 
-    fn open(&self, token: &str, path: &str, edit: bool) -> Result<DesignOpened, ProtoError> {
+    pub fn open(&self, token: &str, path: &str, edit: bool) -> Result<DesignOpened, ProtoError> {
         match ask(self.addr(), token, Command::OpenDesignFile { project: self.project(), path: path.into(), edit, view: false })? {
             Reply::DesignOpened(o) => Ok(o),
             other => panic!("{other:?}"),
         }
     }
 
-    fn save(&self, token: &str, copy: bool) -> Result<String, ProtoError> {
+    pub fn save(&self, token: &str, copy: bool) -> Result<String, ProtoError> {
         match ask(self.addr(), token, Command::SaveDesignFile { project: self.project(), path: "design/app.figcraft".into(), copy })? {
             Reply::Message(m) => Ok(m.message),
             other => panic!("{other:?}"),
@@ -224,7 +224,7 @@ fn closes(ws: &mut WebSocket<TcpStream>, limit: Duration) -> bool {
     false
 }
 
-fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub(crate) fn until(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !done() {
         assert!(Instant::now() < end, "never: {what}");
@@ -236,7 +236,7 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 fn a_ticket_opens_the_socket_once_and_only_from_the_sandboxed_page() {
     let rig = Rig::new("ticket");
     let o = rig.open(&rig.control.1, "design/app.figcraft", true).unwrap();
-    assert!(o.edit && o.page == "/view/design/" && o.socket.starts_with("/view/s/") && o.local.is_none(), "{o:?}");
+    assert!(o.edit && o.page == "/view/design/?control" && o.socket.starts_with("/view/s/") && o.local.is_none(), "{o:?}");
     for origin in [None, Some("https://evil.example"), Some("http://127.0.0.1")] {
         assert_eq!(rig.socket(&o.socket, origin).err(), Some(403), "{origin:?}");
     }
@@ -283,7 +283,7 @@ fn a_device_that_only_reads_never_gets_a_way_to_edit() {
     for asked in [true, false] {
         let o = rig.open(&rig.read.1, "design/app.figcraft", asked).unwrap();
         assert!(!o.edit, "{asked}");
-        assert_eq!(o.page, if asked { "/view/design/" } else { "/view/design/embed" });
+        assert_eq!(o.page, if asked { "/view/design/?control" } else { "/view/design/embed?control" });
     }
     let access: Vec<String> = rig.calls().lines().filter_map(|l| l.strip_prefix("links create ")).map(|l| l.split(' ').nth(2).unwrap().to_owned()).collect();
     assert_eq!(access, ["view", "view"], "the server never made an edit link for it");
@@ -339,6 +339,10 @@ fn a_save_is_what_the_page_has_and_never_goes_over_a_file_that_changed() {
     // The changed file is taken in again when it is opened.
     rig.open(token, "design/app.figcraft", true).unwrap();
     assert_eq!(rig.calls().matches("files add").count(), 2);
+    // The View has not seen it: it is still in the copy from before (MOE-1585).
+    assert_eq!(rig.save(token, false).unwrap_err().reason, Some(Reason::DesignChanged));
+    views.close(views.list()[0].view);
+    as_view(&rig, token);
 
     let plist = "<key>CFBundleShortVersionString</key>\n<string>99.0.0</string>";
     std::fs::write(rig.tmp.path().join("Info.plist"), plist).unwrap();
@@ -418,7 +422,7 @@ impl moe_daemon::views::Source for Browser {
     }
 }
 
-fn as_view(rig: &Rig, token: &str) -> DesignOpened {
+pub(crate) fn as_view(rig: &Rig, token: &str) -> DesignOpened {
     let asked = Command::OpenDesignFile { project: rig.project(), path: "design/app.figcraft".into(), edit: true, view: true };
     match ask(rig.addr(), token, asked).unwrap() {
         Reply::DesignOpened(o) => o,
@@ -427,7 +431,7 @@ fn as_view(rig: &Rig, token: &str) -> DesignOpened {
 }
 
 /// The host and what comes after it, and the socket that the fragment names.
-fn parts_of(url: &str) -> (SocketAddr, String, String) {
+pub(crate) fn parts_of(url: &str) -> (SocketAddr, String, String) {
     let (page, join) = url.strip_prefix("http://").unwrap().split_once("?control#to=").unwrap();
     let (host, path) = page.split_once('/').unwrap();
     let socket = join.replace("%3A", ":").replace("%2F", "/").replace("%3F", "?").replace("%3D", "=").replace("%26", "&");
@@ -524,7 +528,7 @@ fn a_design_waits_for_the_browser_and_a_reader_still_gets_the_page() {
     until("whoever looks hears why", || views.list()[0].trouble.as_deref() == Some("no engine"));
     drop(look);
     let o = as_view(&rig, &rig.read.1);
-    assert!(o.view.is_none() && !o.edit && o.page == "/view/design/", "{o:?}");
+    assert!(o.view.is_none() && !o.edit && o.page == "/view/design/?control", "{o:?}");
 }
 
 /// The real editor in the real engine, by hand: MOE_ENGINE_PROGRAM, MOE_FIGCRAFT (a folder as `install` leaves it), MOE_DESIGN (a
@@ -569,7 +573,7 @@ fn a_real_design_is_drawn_in_a_view() {
     }
     shows("joined", 4);
     // What the page gives is the design: a file of FigCraft's, about as large as the one that was opened.
-    let (was, bytes) = (std::fs::metadata(rig.file()).unwrap().len(), views.saved(&rig.project(), "design/app.figcraft").unwrap().unwrap());
+    let (was, bytes) = (std::fs::metadata(rig.file()).unwrap().len(), views.saved(&rig.project(), "design/app.figcraft").unwrap().unwrap().0);
     println!("saved: {} bytes, of {was}", bytes.len());
     std::fs::write(out.join("saved.figcraft"), &bytes).unwrap();
     assert!(bytes.len() as u64 > was / 2);

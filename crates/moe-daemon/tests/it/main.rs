@@ -6,6 +6,7 @@ mod browser_543;
 mod devbox_605;
 #[cfg(unix)]
 mod design_1312;
+mod design_1585;
 #[cfg(unix)]
 mod devices_1224;
 #[cfg(unix)]
