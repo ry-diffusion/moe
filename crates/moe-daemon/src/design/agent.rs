@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::{EXTENSION, commands, failed, hex, inside, missing, read_bounded};
 use crate::remote::Remote;
 use crate::secret::sha256_hex;
-use crate::views::{Drawing, Views};
+use crate::views::{Drawing, Holder, Views};
 
 pub const TOOLS: [&str; 3] = ["design_run", "design_picture", "design_save"];
 
@@ -100,30 +100,39 @@ fn told(e: ProtoError) -> String {
     }
 }
 
-/// The caller's page of the design, in the file and live.
-fn page(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place) -> Result<Drawing, String> {
-    let designs = remote.designs();
-    if !designs.installed() {
+/// Whether there is what draws a page, before anything is done for one.
+fn can_draw(remote: &Remote, views: &Views) -> Result<(), String> {
+    if !remote.designs().installed() {
         return Err(told(missing()));
     }
     if !views.ready() {
         return Err("Moe's browser engine, which draws the page, is not on this computer or is turned off, so nothing was done. The person downloads it once or turns it on, in Moe's Views: ask them to".into());
     }
+    Ok(())
+}
+
+/// The caller's page of the design, in the file and live.
+fn page(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place) -> Result<Drawing, String> {
+    can_draw(remote, views)?;
+    let designs = remote.designs();
     let door = || {
         // Two in different copies of one file would not see each other, and the last to save would win.
         let older = designs.known(&at.path).filter(|k| read_bounded(&at.path).is_ok_and(|bytes| sha256_hex(&bytes) != k.sha));
-        if older.is_some_and(|k| views.has_copy(&k.id)) {
-            return Err(format!("{} changed on the disk, and somebody has it open in Moe as it was before: nothing was done. Ask the person to close its View (what they did not save is lost), then call again", at.rel));
+        match older.and_then(|k| views.holder(&by.key, &k.id)) {
+            Some(Holder::Person) => return Err(format!("{} changed on the disk, and the person has it open in Moe as it was before: none of your commands was done. Ask them to close its View (what they did not save is lost), then call again", at.rel)),
+            // What that one drew and did not save is its own to let go.
+            Some(Holder::Agent(name)) => return Err(format!("{} changed on the disk, and another agent, {name}, still draws in it as it was before: none of your commands was done. Ask {name} to call design_run with reload: true (what it did not save is lost), then call again. With no call from it, its page closes by itself in ten minutes", at.rel)),
+            None => {}
         }
         designs.address(remote, &at.folder, &at.rel, Some(&by.name)).map_err(told)
     };
-    let drawing = views.draw(&by.key, &at.path, &door)?;
+    let drawing = views.draw(&by.key, &by.name, &at.path, &door)?;
     let Err(why) = drawing.ask("settled", &Value::Null) else { return Ok(drawing) };
     // Its ticket was good once: a page that lost the file does not find the way back.
     tracing::info!(%why, design = at.rel, "an agent's page is opened again");
     drop(drawing);
     views.put_away(&by.key, &at.path);
-    let drawing = views.draw(&by.key, &at.path, &door)?;
+    let drawing = views.draw(&by.key, &by.name, &at.path, &door)?;
     drawing.ask("settled", &Value::Null)?;
     Ok(drawing)
 }
@@ -168,10 +177,8 @@ fn run(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &Valu
     if changes || create || reload {
         may_change(by, at)?;
     }
+    can_draw(remote, views)?;
     if create {
-        if !remote.designs().installed() {
-            return Err(told(missing()));
-        }
         let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&at.path).map_err(|e| format!("{} was not made: {e}", at.rel))?;
         file.write_all(BLANK).map_err(|e| e.to_string())?;
     } else {
@@ -180,7 +187,7 @@ fn run(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &Valu
     if reload {
         views.put_away(&by.key, &at.path);
     }
-    let page = page(remote, views, by, at)?;
+    let page = page(remote, views, by, at).map_err(|why| if create { format!("{why}\n{} was made, with nothing in it", at.rel) } else { why })?;
     let mut done: Vec<Value> = Vec::new();
     let mut failed = None;
     for (name, params) in asked {

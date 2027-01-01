@@ -22,6 +22,8 @@ const MOST: usize = 96 << 20;
 
 pub(super) struct Drawn {
     who: String,
+    /// What the others know it by.
+    name: String,
     path: PathBuf,
     /// The server's copy its page went into.
     copy: String,
@@ -40,6 +42,13 @@ pub(super) fn follow(drawn: &mut Vec<Drawn>, engine: &dyn Engine) {
         }
         stays
     });
+}
+
+/// Who has a copy of a design open.
+pub(crate) enum Holder {
+    Person,
+    /// By its name.
+    Agent(String),
 }
 
 /// A page an agent draws in, for one call: while this is held, it stays.
@@ -61,7 +70,7 @@ impl Views {
     }
 
     /// The same, opened at `door` when there is none.
-    pub(crate) fn draw(&self, who: &str, path: &Path, door: impl FnOnce() -> Result<Opened, String>) -> Result<Drawing, String> {
+    pub(crate) fn draw(&self, who: &str, name: &str, path: &Path, door: impl FnOnce() -> Result<Opened, String>) -> Result<Drawing, String> {
         if let Some(there) = self.drawing(who, path) {
             return Ok(there);
         }
@@ -78,7 +87,7 @@ impl Views {
         }
         let page = engine.open(&opened.url, SIZE, Slot::default());
         let one = Arc::new(Mutex::new(0));
-        state.drawn.push(Drawn { who: who.into(), path: path.into(), copy: opened.copy.clone(), page, used: Instant::now(), one: one.clone() });
+        state.drawn.push(Drawn { who: who.into(), name: name.into(), path: path.into(), copy: opened.copy.clone(), page, used: Instant::now(), one: one.clone() });
         Ok(Drawing { engine, page, copy: opened.copy, one })
     }
 
@@ -92,10 +101,13 @@ impl Views {
         }
     }
 
-    /// Whether a page, of the person or of an agent, is in this copy of a design now.
-    pub(crate) fn has_copy(&self, copy: &str) -> bool {
+    /// Who besides `who` is in this copy of a design now: the person before any agent, as only they can close a View.
+    pub(crate) fn holder(&self, who: &str, copy: &str) -> Option<Holder> {
         let state = lock(&self.state);
-        state.views.iter().any(|v| v.page.is_some() && v.design.is_some() && v.copy == copy) || state.drawn.iter().any(|d| d.copy == copy)
+        if state.views.iter().any(|v| v.page.is_some() && v.design.is_some() && v.copy == copy) {
+            return Some(Holder::Person);
+        }
+        state.drawn.iter().find(|d| d.who != who && d.copy == copy).map(|d| Holder::Agent(d.name.clone()))
     }
 }
 
@@ -183,7 +195,7 @@ mod tests {
     #[test]
     fn a_page_nobody_draws_in_goes_after_a_while_and_one_at_work_stays() {
         let long_ago = Instant::now().checked_sub(IDLE).expect("the computer is on for longer");
-        let of = |page, used| Drawn { who: "a".into(), path: "/p/a.figcraft".into(), copy: "f".into(), page, used, one: Arc::default() };
+        let of = |page, used| Drawn { who: "a".into(), name: "A".into(), path: "/p/a.figcraft".into(), copy: "f".into(), page, used, one: Arc::default() };
         let mut drawn = vec![of(1, Instant::now()), of(2, long_ago), of(3, Instant::now()), of(4, long_ago)];
         let at_work = drawn[3].one.clone();
         let engine = Closes::default();

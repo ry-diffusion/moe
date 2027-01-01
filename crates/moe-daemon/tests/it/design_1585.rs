@@ -370,7 +370,7 @@ fn a_file_that_changed_outside_refuses_the_save_from_any_page() {
     assert!(said.contains("changed on the disk") && said.contains("reload"), "{said}");
     assert_eq!(desk.on_disk(), "pulled");
     // Another is not let into a newer copy than the one somebody is in.
-    assert!(desk.draws(&b, "x").unwrap_err().contains("somebody has it open"));
+    assert!(desk.draws(&b, "x").unwrap_err().contains("another agent, Agente a,"));
     assert_eq!(desk.rig.calls().matches("files add").count(), 1);
     desk.call(&a, "design_run", json!({"path": FILE, "reload": true})).unwrap();
     assert_eq!(desk.rig.calls().matches("files add").count(), 2);
@@ -385,6 +385,30 @@ fn a_file_that_changed_outside_refuses_the_save_from_any_page() {
     assert_eq!(desk.rig.save(token, false).unwrap_err().reason, Some(Reason::DesignChanged));
     assert!(desk.call(&a, "design_save", json!({"path": FILE})).unwrap_err().contains("changed on the disk"));
     assert_eq!(desk.on_disk(), "pulled again");
+}
+
+#[test]
+fn who_keeps_an_older_copy_is_named_and_lets_go_by_itself() {
+    let desk = Desk::new("older");
+    let (a, b) = (desk.agent("a"), desk.agent("b"));
+    let reload = json!({"path": FILE, "reload": true});
+    desk.draws(&a, "do a").unwrap();
+    desk.draws(&b, "do b").unwrap();
+    std::fs::write(desk.rig.file(), "pulled").unwrap();
+    // There is no View to close: it is told who, and what to ask of them. What the other drew is still there.
+    let said = desk.call(&a, "design_run", reload.clone()).unwrap_err();
+    assert!(said.contains("another agent, Agente b,") && said.contains("reload: true") && !said.contains("View"), "{said}");
+    assert!(desk.layers(&b).contains("do b"));
+    // Its own page never stands in the way of an agent, and then both are in the new copy.
+    desk.call(&b, "design_run", reload.clone()).unwrap();
+    desk.call(&a, "design_run", reload.clone()).unwrap();
+    desk.draws(&a, "depois").unwrap();
+    assert!(desk.layers(&b).contains("depois") && !desk.layers(&b).contains("do b"));
+    // With the person there too, they are who is asked.
+    let (_look, _) = desk.person_looks();
+    std::fs::write(desk.rig.file(), "pulled again").unwrap();
+    let said = desk.call(&a, "design_run", reload).unwrap_err();
+    assert!(said.contains("the person has it open") && said.contains("close its View"), "{said}");
 }
 
 #[test]
@@ -421,12 +445,15 @@ fn what_is_missing_is_said_and_where_to_get_it() {
     let by = desk.agent("a");
     let said = desk.draws(&by, "x").unwrap_err();
     assert!(said.contains("browser engine") && said.contains("Moe's Views"), "{said}");
+    let new = Path::new(&desk.rig.project()).join("design/new.figcraft");
+    let said = desk.call(&by, "design_run", json!({"path": "design/new.figcraft", "create": true})).unwrap_err();
+    assert!(said.contains("browser engine") && said.contains("nothing was done") && !new.exists(), "{said}");
     std::fs::remove_dir_all(desk.rig.tmp.path().join("figcraft")).unwrap();
     for args in [json!({"path": FILE}), json!({"path": "design/new.figcraft", "create": true})] {
         let said = desk.call(&by, "design_run", args).unwrap_err();
         assert!(said.contains("not downloaded") && said.contains("list of design files"), "{said}");
     }
-    assert!(!Path::new(&desk.rig.project()).join("design/new.figcraft").exists());
+    assert!(!new.exists());
 }
 
 #[test]

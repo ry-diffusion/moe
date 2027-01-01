@@ -22,7 +22,7 @@ mod direct;
 mod draw;
 mod mirror;
 mod shares;
-pub(crate) use draw::Drawing;
+pub(crate) use draw::{Drawing, Holder};
 pub(crate) use shares::{serve as serve_guest, serve_site};
 
 /// More than these and the oldest that nobody holds or looks at goes.
