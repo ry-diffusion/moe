@@ -546,6 +546,15 @@ pub(crate) fn go_to(s: &mut State, id: i64) {
     (s.board.page, s.surface, s.board.at) = (Some(id), None, Some(id));
 }
 
+/// The page of this card in a new tab.
+pub(crate) fn open_in_tab(s: &mut State, tx: &mut Tx, id: i64) {
+    if let Some(of) = s.model.card_of(id).map(|c| c.project.clone()) {
+        s.surface = None;
+        let place = crate::columns::Place::Issue(id, of);
+        crate::columns::open_place(s, tx, place);
+    }
+}
+
 /// What was there before the card comes back. Whether there was a card.
 pub(crate) fn leave(s: &mut State) -> bool {
     let was = page(s).is_some();

@@ -26,7 +26,11 @@ fn there(rt: &Runtime<State>, key: &str) -> bool {
 
 /// The project has its orchestrator.
 fn orchestrated() -> TestHost {
-    let host = TestHost::new(Scenario::Ready);
+    leads(Scenario::Ready)
+}
+
+fn leads(scenario: Scenario) -> TestHost {
+    let host = TestHost::new(scenario);
     host.write(&Command::PromoteOrchestrator {
         session_id: "s1".into(),
         replace: false,
@@ -94,6 +98,118 @@ fn places(rt: &Runtime<State>) -> Vec<&'static str> {
         named.iter().find(|n| inside(n.0)).map_or("", |n| n.1)
     };
     drawn(rt).iter().map(|c| of(c)).collect()
+}
+
+/// MOE-1621: Cmd+T opens a tab that asks. What is picked opens in it, Escape leaves all as it was, and the last one closed comes back.
+#[test]
+fn a_new_tab_asks_what_to_open_and_a_closed_one_comes_back() {
+    let host = orchestrated();
+    let mut rt = three(&host);
+    let new = |rt: &mut Runtime<State>| key(rt, Key::Command('t'), Mods::CMD);
+    new(&mut rt);
+    assert_eq!(keys(&rt).len(), 4);
+    assert!(there(&rt, "tab-query") && there(&rt, "tab-page-board"));
+    whole(&rt, "it asks");
+    key(&mut rt, Key::Escape, Mods::NONE);
+    assert_eq!(
+        (keys(&rt).len(), rt.state.files.shelf),
+        (3, Some(Shelf::Source))
+    );
+
+    new(&mut rt);
+    types(&mut rt, "Testar a conex");
+    assert!(
+        !there(&rt, "tab-page-board"),
+        "what is found takes the room"
+    );
+    key(&mut rt, Key::Enter, Mods::NONE);
+    run(&mut rt, 0.5);
+    let found = open(&rt).to_string();
+    assert!(!found.is_empty() && keys(&rt).contains(&found.as_str()));
+    assert_eq!((keys(&rt).len(), there(&rt, "tab-query")), (4, false));
+
+    key(&mut rt, Key::Command('w'), Mods::CMD);
+    assert!(keys(&rt).len() == 3 && !keys(&rt).contains(&found.as_str()));
+    key(&mut rt, Key::Command('t'), Mods::CMD | Mods::SHIFT);
+    assert_eq!((keys(&rt).len(), open(&rt)), (4, found.as_str()));
+
+    // A conversation that is in a tab already is gone to, and the one that asked has nothing more to say.
+    key(&mut rt, Key::Command('w'), Mods::CMD);
+    let first = open_talk(&rt);
+    let title = rt
+        .state
+        .model
+        .session(&first)
+        .expect("it is there")
+        .title
+        .clone();
+    new(&mut rt);
+    types(&mut rt, &title);
+    key(&mut rt, Key::Enter, Mods::NONE);
+    run(&mut rt, 0.5);
+    assert_eq!((keys(&rt).len(), open(&rt)), (3, first.as_str()));
+}
+
+/// The menu of a row opens it in a new tab or in this one, and the page of an issue has a tab too.
+#[test]
+fn the_menu_of_a_row_asks_where_it_opens() {
+    let host = leads(Scenario::Board);
+    let mut rt = project(&host, WIDE);
+    let menu = |rt: &mut Runtime<State>, row: &str, pick: &str| {
+        let (x, y) = middle(rect(rt, row));
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        run(rt, 0.4);
+        press(rt, pick);
+        run(rt, 0.5);
+    };
+    menu(&mut rt, "go-board", "place-tab");
+    assert_eq!(places(&rt), ["talk", "issues"]);
+    menu(&mut rt, "go-source", "place-here");
+    assert_eq!(places(&rt), ["talk", "code"]);
+    press(&mut rt, "go-board");
+    run(&mut rt, 0.5);
+    press_with(&mut rt, "card-at-41", Mods::CMD);
+    run(&mut rt, 0.5);
+    assert_eq!(keys(&rt).len(), 3);
+    assert_eq!(moe_ui::board::page(&rt.state), Some(41));
+    assert!(places(&rt).contains(&"issues"), "the list is still beside");
+}
+
+/// MOE-1621: on a phone one tab shows at a time. A finger that stays on a line opens it in another, and a button has the list of them.
+#[test]
+fn a_phone_has_one_tab_at_a_time_and_a_button_with_all() {
+    let host = leads(Scenario::Board);
+    let mut rt = project(&host, WIDE);
+    let talk = open(&rt).to_string();
+    rt.set_viewport((390.0, 844.0), 1.0);
+    run(&mut rt, 0.5);
+    assert!(!there(&rt, "tabs"), "there is one");
+    let new = find("tab-new").expect("it is there");
+    rt.update(|s, tx| new.press(s, tx));
+    run(&mut rt, 0.5);
+    assert!(there(&rt, "tab-query") && there(&rt, "tabs"));
+    whole(&rt, "it asks");
+    press(&mut rt, "tab-page-board");
+    run(&mut rt, 0.5);
+    assert!(rt.state.model.board.is_some() && !there(&rt, "tab-query"));
+    press(&mut rt, "tabs");
+    run(&mut rt, 0.4);
+    whole(&rt, "the list of them");
+    press(&mut rt, "tab-go-0");
+    run(&mut rt, 0.5);
+    assert_eq!(
+        (open(&rt), rt.state.model.board.is_some()),
+        (talk.as_str(), false)
+    );
+    press(&mut rt, "tabs");
+    run(&mut rt, 0.4);
+    press(&mut rt, "tabs-column-close");
+    run(&mut rt, 0.5);
+    assert!(
+        rt.state.model.board.is_some() && !there(&rt, "tabs"),
+        "one is left"
+    );
 }
 
 /// Each frame of something that moves drew the pages beside again, whole: 20 times what a frame costs with one page (MOE-1573).

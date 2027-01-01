@@ -700,12 +700,15 @@ impl Action {
             | "session-beside"
             | "project-beside"
             | "card-beside"
+            | "card-tab"
             | "panel-terminal-beside"
             | "panel-changes-beside"
             | "panel-tasks-beside" => &icons::COLUMNS,
             "card-design-seen" => &icons::EYE,
             "card-bundle" => &icons::PACKAGE,
             "card-join" => &icons::GIT_MERGE,
+            "tab-new" => &icons::PLUS,
+            "tab-back" => &icons::ARROW_COUNTER_CLOCKWISE,
             "card-take-out" | "card-step-out" | "panel-popup" => &icons::ARROW_SQUARE_OUT,
             "card-step-up" => &icons::CARET_UP,
             "card-step-down" => &icons::CARET_DOWN,
@@ -831,9 +834,9 @@ const ANOTHER: Need = Need {
     why: "act-columns-this",
     shown: false,
 };
-const COLUMN_ROOM: Need = Need {
-    met: |s| s.model.open.is_none() || s.model.may_add(),
-    why: "act-columns-full",
+const CLOSED_TAB: Need = Need {
+    met: |s| !s.closed.is_empty(),
+    why: "act-tab-none-closed",
     shown: true,
 };
 const COLUMNS: Need = Need {
@@ -869,7 +872,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Session,
         "",
         &["talk-more", "session-beside"],
-        &[WIDE, ANOTHER, COLUMN_ROOM],
+        &[ANOTHER],
         |s, tx| {
             if let Some(id) = session::one(s) {
                 columns::beside(s, tx, id);
@@ -1159,7 +1162,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-beside"],
-        &[ON_PROJECT, WIDE, ORCHESTRATED, COLUMN_ROOM],
+        &[ON_PROJECT, ORCHESTRATED],
         |s, tx| {
             if let Some(id) = project_talk(s) {
                 columns::beside(s, tx, id);
@@ -1357,6 +1360,18 @@ pub static ACTIONS: &[Action] = &[
         |s, _| s.surface = board::card(s).map(|c| Surface::Card(c.id)),
     ),
     act(
+        "card-tab",
+        Group::Board,
+        "",
+        &["card-more", "card-tab"],
+        &[CARD],
+        |s, tx| {
+            if let Some(id) = board::card(s).map(|c| c.id) {
+                board::open_in_tab(s, tx, id);
+            }
+        },
+    ),
+    act(
         "card-session",
         Group::Board,
         "",
@@ -1374,7 +1389,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-more", "card-beside"],
-        &[CARD, WIDE, CARD_SESSION, COLUMN_ROOM],
+        &[CARD, CARD_SESSION],
         |s, tx| {
             if let Some(id) = board::session(s) {
                 s.surface = None;
@@ -1495,7 +1510,7 @@ pub static ACTIONS: &[Action] = &[
         "card-public",
         Group::Board,
         "",
-        &["card-more", "card-public"],
+        &["card-at", "open-card-public"],
         &[CARD, CARD_ISSUE],
         |s, tx| {
             board::write_one(s, tx.clock(), |c| Command::SetCardPublic {
@@ -1510,7 +1525,7 @@ pub static ACTIONS: &[Action] = &[
         "card-design",
         Group::Board,
         "",
-        &["card-more", "card-design"],
+        &["card-at", "open-card-design"],
         &[CARD, CARD_OPEN],
         |s, tx| board::design(s, tx.clock()),
     )
@@ -2378,6 +2393,22 @@ pub static ACTIONS: &[Action] = &[
             s.peek = None;
             crate::hub::turn_list(s);
         },
+    ),
+    act(
+        "tab-new",
+        Group::Window,
+        "mod+t",
+        &["new", "tab-new"],
+        &[],
+        columns::ask_new,
+    ),
+    act(
+        "tab-back",
+        Group::Window,
+        "mod+shift+t",
+        &["columns-menu", "tab-back"],
+        &[CLOSED_TAB],
+        columns::open_closed,
     ),
     act(
         "column-left",

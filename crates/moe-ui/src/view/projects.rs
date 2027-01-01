@@ -11,12 +11,14 @@ use rune::{Color, El, Icon, ScrollSpec, Tx, col, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::conversation::{bar_of, framed};
+use super::sidebar::opens;
 use crate::app::State;
 use crate::board;
+use crate::columns::Place;
 use crate::files::{self, Shelf};
 use crate::model::Event;
 use crate::project;
-use crate::tree::{Mark, archived, hidden, in_chats, mark, project_of, times_of};
+use crate::tree::{Mark, Tool, archived, hidden, in_chats, mark, project_of, times_of};
 
 /// The conversations of a project, before the search has the rest.
 const TALKS: usize = 40;
@@ -139,23 +141,33 @@ fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
     let to = || of.to_string();
     let (boss_of, issues_of, files_of, views_of) = (to(), to(), to(), to());
     let (kept_of, set_of) = (to(), to());
+    // A finger that stays asks where it opens, as in the list of a wide window.
+    let asks = |e: El, tool: Tool, part: &str| opens(e, Place::Tool(tool, to()), part.into());
     let mut all = vec![
         way("projects-boss", &icons::CHAT_CIRCLE, "projects-boss", words)
             .on_press(move |s: &mut State, tx: &mut Tx| project::open(s, tx.clock(), &boss_of)),
-        way(
+        asks(
+            way(
+                "projects-issues",
+                &icons::CHECK_CIRCLE,
+                "board-title",
+                issues,
+            ),
+            Tool::Board,
             "projects-issues",
-            &icons::CHECK_CIRCLE,
-            "board-title",
-            issues,
         )
         .on_press(move |s: &mut State, tx: &mut Tx| {
             board::open(s, tx.clock(), issues_of.clone());
         }),
-        way(
+        asks(
+            way(
+                "projects-docs",
+                &icons::FILE_TEXT,
+                "projects-docs",
+                i.t("projects-docs-about"),
+            ),
+            Tool::Shelf(Shelf::Decisions),
             "projects-docs",
-            &icons::FILE_TEXT,
-            "projects-docs",
-            i.t("projects-docs-about"),
         )
         .on_press(move |s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::Focus(Some(files_of.clone())));
@@ -248,8 +260,9 @@ fn talks(s: &State, k: &Kit, of: &str) -> Option<El> {
                 dot: dot(s, k, info),
                 ..ListRow::default()
             };
-            let row = list_row(k, "projects-talks", &format!("projects-talk-{id}"), row);
-            raised(k, row).on_press(move |s: &mut State, tx: &mut Tx| {
+            let key = format!("projects-talk-{id}");
+            let row = raised(k, list_row(k, "projects-talks", &key, row));
+            opens(row, Place::Talk(id.clone()), key).on_press(move |s: &mut State, tx: &mut Tx| {
                 s.send(tx.clock(), Event::Open(id.clone()));
             })
         })

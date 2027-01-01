@@ -401,6 +401,14 @@ fn side_by_side(p: &mut Person, one: &str, two: &str) {
     assert_eq!(open(&p.w), one);
     p.starts("column-close");
     assert!(keys(&p.w).is_empty() && open(&p.w) == two);
+    p.starts("tab-back");
+    assert_eq!((keys(&p.w).len(), open(&p.w)), (2, one.into()));
+    p.starts("tab-new");
+    assert_eq!((keys(&p.w).len(), p.w.model.open.clone()), (3, None));
+    p.starts("column-close");
+    p.starts("column-close");
+    assert!(keys(&p.w).is_empty());
+    p.w.send(Event::Open(two.into()));
     p.w.send(Event::Beside(one.into()));
     p.starts("column-only");
     assert!(keys(&p.w).is_empty() && open(&p.w) == one);
@@ -1544,6 +1552,12 @@ fn steps(p: &mut Person, moe: &Moe, dir: &Path) {
         store::flush();
         store::with("test: steps", move |db| db.parts_of(whole)).unwrap()
     };
+    // Its page has a tab of its own, and the board is in the other.
+    p.w.board.at = Some(b);
+    p.starts("card-tab");
+    assert_eq!(moe_ui::board::page(&p.w), Some(b));
+    p.starts("column-close");
+    assert_eq!(moe_ui::board::page(&p.w), None);
     p.w.board.at = Some(b);
     p.does("card-step-up");
     assert_eq!(held(), [b, a]);

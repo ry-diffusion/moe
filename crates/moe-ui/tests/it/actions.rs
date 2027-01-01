@@ -278,6 +278,14 @@ fn ready_for(id: &str) -> Runtime<State> {
     }
     match id {
         "column-hidden" => side_by_side(&mut rt, &["s1", "s2"]),
+        "tab-back" => {
+            side_by_side(&mut rt, &["s1", "s2"]);
+            rt.key(KeyEvent {
+                key: Key::Command('w'),
+                mods: Mods::CMD,
+            });
+            run(&mut rt, 0.5);
+        }
         _ if id.starts_with("column-") => {
             side_by_side(&mut rt, &["s1"]);
             if id.ends_with("right") {
@@ -413,7 +421,7 @@ fn leads(host: &TestHost, rt: &mut Runtime<State>) {
 
 /// The key of a menu that each row has, on the row the action is about.
 fn row_menu(rt: &Runtime<State>, menu: &str) -> Option<String> {
-    if menu == "card-more" {
+    if ["card-more", "card-at"].contains(&menu) {
         return Some(format!("{menu}-{}", rt.state.board.at?));
     }
     let row = rt.state.at_row.as_deref()?;
@@ -447,7 +455,9 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         "panel-place",
         "panel-close",
     ];
-    if !of_items.iter().any(|p| key.starts_with(p)) {
+    // The one the action is about, when that is said.
+    let known = |e: &ElementInfo| e.key.as_deref() == Some(key);
+    if !of_items.iter().any(|p| key.starts_with(p)) || rt.elements().iter().any(known) {
         return Some(key.into());
     }
     let start = format!("{key}-");
