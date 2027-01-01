@@ -249,6 +249,17 @@ impl Conversation {
             && matches!((old, new), (Some(Item::Tool(old)), Item::Tool(new)) if old.status.is_live() && !new.status.is_live() && new.command.is_some())
     }
 
+    /// The tab of the Terminal the step at `at` shows: of all that typed in one, the last does.
+    pub fn tab_at(&self, at: usize) -> Option<String> {
+        let of = |at: usize| match self.window().get(at)? {
+            Item::Tool(tool) => moe_core::steps::tab_of(tool),
+            _ => None,
+        };
+        let tab = of(at)?;
+        let later = (at + 1..self.end()).any(|at| of(at).as_ref() == Some(&tab));
+        (!later).then_some(tab)
+    }
+
     /// What ended at `index` keeps its room until then: what the person is reading does not fold under their eyes.
     pub fn rest(&mut self, index: usize, until: f64) {
         self.resting.retain(|(at, _)| *at != index);

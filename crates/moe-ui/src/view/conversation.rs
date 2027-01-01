@@ -449,7 +449,14 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         )
         // The keys are the Host's indices and new rows only go at the end; the revision moves when anything else happened to them.
         // An agent that a step started comes after the step, and is a line under it.
-        .virtual_rows_version((key, c.rev(), s.model.chat_style(), helpers))
+        // A step that typed in the Terminal is higher once its tab is here.
+        .virtual_rows_version((
+            key,
+            c.rev(),
+            s.model.chat_style(),
+            helpers,
+            s.model.beside.tabs(),
+        ))
         .virtual_rows_append_only()
         // What a row needs (its pictures) is asked for by the tick after this, so a frame is only wanted when there is something to ask.
         .on_visible_rows(|s: &mut State, seen| {

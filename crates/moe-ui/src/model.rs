@@ -1092,6 +1092,17 @@ impl Model {
             .is_some_and(|p| moe_kit::steps_apart(&p.chat_style))
     }
 
+    /// The tabs of the Terminal whose steps are on screen, in the style that shows them.
+    pub(crate) fn tabs_seen(&self) -> Vec<String> {
+        let open = self.conversation().filter(|_| self.steps_apart());
+        let Some(c) = open.and_then(|(_, f)| f.load.shown()) else {
+            return Vec::new();
+        };
+        let rows = c.rows().get(self.seen.clone()).unwrap_or_default();
+        let items = rows.iter().flat_map(|(from, to)| *from..*to);
+        items.filter_map(|at| c.tab_at(at)).collect()
+    }
+
     /// The conversations are cut in the rows of the style, whatever it was that changed: the settings, a page, a write that was refused.
     fn cut_by_style(&mut self) {
         let apart = self.steps_apart();

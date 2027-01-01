@@ -67,6 +67,8 @@ pub enum Scenario {
     InSightEnded,
     InSightFailed,
     InSightLost,
+    /// One whose agent typed in the Terminal, and wrote a long line.
+    InSightTyped,
     Cards,
     /// A script of the agent started three others: one works, one asks and one ended.
     Helpers,
@@ -159,6 +161,7 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::InSight | Scenario::InSightLost => kinds::in_sight(kinds::Ends::Runs),
         Scenario::InSightEnded => kinds::in_sight(kinds::Ends::Well),
         Scenario::InSightFailed => kinds::in_sight(kinds::Ends::Badly),
+        Scenario::InSightTyped => kinds::typed(),
         Scenario::Cards => kinds::cards(),
         Scenario::Helpers => kinds::helpers(),
         Scenario::Things | Scenario::OldThings => kinds::things(),

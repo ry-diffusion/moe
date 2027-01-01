@@ -350,10 +350,25 @@ fn with_lines(what: &str) -> String {
     lines.map_or_else(|| what.to_string(), |(path, lines)| format!("{path}:{lines}"))
 }
 
+/// A command an agent typed in a tab of the Terminal, where it goes on by itself.
+pub fn is_typed(t: &Tool) -> bool {
+    t.server.as_deref() == Some("moe") && t.name.as_deref() == Some("run_in_terminal")
+}
+
+/// The tab it was typed in, from the first line of what the agent was told.
+pub fn tab_of(t: &Tool) -> Option<String> {
+    let told = t.output.lines().next().filter(|_| is_typed(t))?;
+    let told: serde_json::Value = serde_json::from_str(told).ok()?;
+    told["tab_id"].as_str().map(str::to_string)
+}
+
 /// [`StepLabel`] for the style that shows each step: a command is the command, not what it is for, a place has its lines, and a file that was
 /// not there was written.
 pub fn step_line(i: &I18n, t: &Tool, base: &str) -> StepLabel {
     let is = step_label(i, t, base);
+    if let Some(command) = t.command.as_ref().filter(|_| is_typed(t) && !t.cut && t.status != ToolStatus::Failed) {
+        return StepLabel { verb: Some(i.t("verb-typed")), what: one_line(command) };
+    }
     if t.server.is_some() {
         return is;
     }
@@ -426,6 +441,18 @@ mod tests {
             assert!(summary.ends_with(tail) && !summary.contains("failed") && !summary.contains("falha"), "{summary}");
             assert_eq!(steps_summary_parts(&i, &two).last().unwrap().text, tail);
         }
+    }
+
+    #[test]
+    fn what_was_typed_in_a_terminal_says_the_command_and_has_its_tab() {
+        let i = I18n::new(moe_i18n::Lang::PtBr);
+        let told = "{\"cwd\":\"/x\",\"tab_id\":\"9\"}\nRead its output with read_terminal";
+        let typed = Tool { server: Some("moe".into()), name: Some("run_in_terminal".into()), command: Some("npm run dev".into()), ..a("other", "moe: run in terminal", told) };
+        let is = step_line(&i, &typed, "");
+        assert_eq!((is.verb.as_deref(), is.what.as_str()), (Some("No terminal"), "npm run dev"));
+        assert_eq!(tab_of(&typed).as_deref(), Some("9"));
+        assert_eq!(tab_of(&Tool { output: String::new(), ..typed.clone() }), None, "it is still being opened");
+        assert_eq!(tab_of(&Tool { name: Some("read_terminal".into()), ..typed }), None);
     }
 
     #[test]

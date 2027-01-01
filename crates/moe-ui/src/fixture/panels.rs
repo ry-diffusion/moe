@@ -62,7 +62,7 @@ impl Side {
             ),
         ];
         let empty = scenario == Scenario::PanelsEmpty;
-        Self {
+        let mut side = Self {
             tabs: Vec::new(),
             next: 1,
             files: if empty {
@@ -76,7 +76,17 @@ impl Side {
             empty,
             calls: "vitrine.item".into(),
             tasks: "[[task]]\nname = \"loja\"\ncmd = \"cargo run -p loja ${args}\"\n".into(),
+        };
+        if scenario == Scenario::InSightTyped {
+            let said = [
+                "~/proj-a> npm run dev",
+                "",
+                "  servidor pronto em 212 ms",
+                "  http://localhost:5173/",
+            ];
+            side.open("npm run dev", None, said.map(Into::into).into());
         }
+        side
     }
 
     pub(super) fn calls(&mut self, name: &str) {

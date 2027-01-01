@@ -8,7 +8,7 @@ use moe_core::Img;
 use moe_core::design::{cache_key, keyed_scale};
 use moe_proto::{
     Command, Design, DesignComments, DesignFiles, DesignImage, DesignLayers, DiskSizes, MachineUse,
-    MessageReply, PluginActed, PluginUi, PluginView, Reply, SideChat,
+    MessageReply, PluginActed, PluginUi, PluginView, Reply, SideChat, TermScreen,
 };
 use rune::machine::{Attempt, Effects};
 
@@ -49,6 +49,8 @@ pub enum Ask {
     Screen(String, String),
     /// The session that talks beside this one.
     Side(String),
+    /// What is on the screen of this tab of the Terminal, for the step that typed in it.
+    Tab(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +65,7 @@ pub enum Answer {
     Plugins(PluginUi),
     Screen(PluginView),
     Side(SideChat),
+    Tab(TermScreen),
 }
 
 impl Ask {
@@ -98,6 +101,11 @@ impl Ask {
             },
             Ask::Screen(plugin, id) => Command::GetPluginView { plugin, id },
             Ask::Side(session_id) => Command::GetSideChat { session_id },
+            Ask::Tab(tab) => Command::ReadTerm {
+                tab,
+                since: None,
+                wait_ms: None,
+            },
         }
     }
 
@@ -117,13 +125,14 @@ impl Ask {
             Ask::Plugins(_) => Answer::Plugins(decode(reply)?),
             Ask::Screen(..) => Answer::Screen(decode(reply)?),
             Ask::Side(_) => Answer::Side(decode(reply)?),
+            Ask::Tab(_) => Answer::Tab(decode(reply)?),
         })
     }
 
     /// How long after an answer it is asked again, while it is on screen.
     fn every(&self) -> Option<f64> {
         match self {
-            Ask::Use | Ask::Plugins(_) | Ask::Screen(..) => Some(USE_AFTER),
+            Ask::Use | Ask::Plugins(_) | Ask::Screen(..) | Ask::Tab(_) => Some(USE_AFTER),
             Ask::Design(..) => Some(DESIGN_AFTER),
             _ => None,
         }
@@ -271,6 +280,19 @@ impl Beside {
         }
     }
 
+    pub fn tab(&self, tab: &str) -> Option<&TermScreen> {
+        match self.answer(&Ask::Tab(tab.into()))? {
+            Answer::Tab(screen) => Some(screen),
+            _ => None,
+        }
+    }
+
+    /// How many tabs are here: a step is higher once its own is.
+    pub fn tabs(&self) -> usize {
+        let all = self.slots.values().filter_map(|s| s.fetch.shown());
+        all.filter(|a| matches!(a, Answer::Tab(_))).count()
+    }
+
     /// This picture is of a frame that is held here.
     pub fn has_picture(&self, picture: &Picture) -> bool {
         let mut all = self.slots.values();
@@ -328,7 +350,12 @@ impl Beside {
         }
         if came {
             // What asked for it while it was on its way still counts.
-            let none = matches!(slot.fetch.shown(), Some(Answer::Plugins(ui)) if is_bare(ui));
+            let none = match slot.fetch.shown() {
+                Some(Answer::Plugins(ui)) => is_bare(ui),
+                // Its shell ended: nothing more comes.
+                Some(Answer::Tab(screen)) => !screen.running,
+                _ => false,
+            };
             slot.at = slot.at.or(ask.every().filter(|_| !none).map(|e| now + e));
         }
         let changed = slow || !came || slot.fetch.shown() != before.as_ref();

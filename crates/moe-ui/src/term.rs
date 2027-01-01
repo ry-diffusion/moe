@@ -114,6 +114,19 @@ fn words(runs: &[TermRun]) -> Vec<char> {
     runs.iter().flat_map(|r| r.text.chars()).collect()
 }
 
+/// The last rows of a screen that have something, as text.
+pub(crate) fn last_rows(screen: &TermScreen, most: usize) -> Vec<String> {
+    let rows = screen.rows.as_deref().unwrap_or_default();
+    let said = |runs: &Vec<TermRun>| {
+        let all: String = words(runs).into_iter().collect();
+        all.trim_end().to_string()
+    };
+    let mut rows: Vec<String> = rows.iter().map(said).collect();
+    let end = rows.iter().rposition(|r| !r.is_empty());
+    rows.truncate(end.map_or(0, |end| end + 1));
+    rows.split_off(rows.len().saturating_sub(most))
+}
+
 /// What is selected, or all there is on screen. Blanks at the end of a line are not of the text.
 pub(crate) fn text(s: &State) -> Option<String> {
     let screen = s.model.panes.screen()?;
