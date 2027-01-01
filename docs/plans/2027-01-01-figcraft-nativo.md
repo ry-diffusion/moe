@@ -1,5 +1,7 @@
 # FigCraft dentro do Moe, com o visual de hoje
 
+Aprovado em 2027-01-01.
+
 ## O que eu entendi
 Você quer que os agentes desenhem no FigCraft que roda na web, dentro do Moe, sem programa à parte. E quer o visual atual do Moe lá, para desenhar as próximas telas a partir dele.
 
