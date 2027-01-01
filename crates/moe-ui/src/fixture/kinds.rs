@@ -32,6 +32,7 @@ pub fn tool(id: &str, kind: &str, title: &str, status: ToolStatus) -> Tool {
         input: None,
         activity: None,
         subagent_steps: vec![],
+        cut: false,
     }
 }
 

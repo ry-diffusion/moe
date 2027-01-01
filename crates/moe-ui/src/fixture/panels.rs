@@ -414,6 +414,7 @@ fn digest() -> SessionDigest {
         input: None,
         activity: None,
         subagent_steps: vec![step("Read", true), step("Edit", status == ToolStatus::Done)],
+        cut: false,
     };
     let server = |name: &str, status: &str| McpServer {
         name: name.into(),

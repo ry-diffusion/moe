@@ -7,7 +7,7 @@ use moe_core::persona::parts;
 use moe_core::say::TranscriptView;
 use moe_core::steps as said;
 use moe_core::tasks::card::{Body, Slots, Square, TaskCard, card_for, in_words, run_of};
-use moe_core::{Diff, Img, Tool, ToolStatus, code, one_line, say};
+use moe_core::{Diff, Img, Tool, code, one_line, say};
 use moe_i18n::I18n;
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::dialog::dialog;
@@ -222,7 +222,7 @@ pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> El {
 
 fn tool_line(t: Talk<'_>, at: usize, open: bool, tool: &Tool) -> El {
     let mut words = vec![label(t, tool)];
-    if tool.status == ToolStatus::Failed {
+    if tool.failed() {
         words.push(Word::Failed(t.i().t("status-failed")));
     }
     words.extend(said::step_activity(t.i(), tool).map(Word::Quiet));
@@ -324,6 +324,7 @@ pub(super) fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
         ));
         let steps = tool.subagent_steps.iter().map(|s| {
             let is = match (s.done, s.failed) {
+                (false, _) if tool.cut => Going::Stopped,
                 (false, _) => Going::Running,
                 (true, true) => Going::Failed,
                 (true, false) => Going::Done,

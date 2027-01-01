@@ -9,7 +9,8 @@ use crate::{Tool, ToolStatus, one_line};
 fn tool_text(i: &I18n, t: &Tool, base: &str) -> String {
     let title = if t.command.is_some() { crate::text::display_command(&t.title) } else { t.title.clone() };
     let title = one_line(&title.replace(base, ""));
-    if t.server.is_none() {
+    // Nobody saw it end: it is not said that it was used, nor that using it failed.
+    if t.server.is_none() || t.cut {
         return title;
     }
     let key = match t.status {
@@ -82,9 +83,19 @@ pub fn steps_summary(i: &I18n, tools: &[&Tool]) -> String {
     if failed > 0 {
         words.push(i.ta("sum-failed", &[("n", failed.into())]));
     }
+    words.extend(cut_tails(i, tools));
     let s = words.join(", ");
     let mut c = s.chars();
     c.next().map_or(s.clone(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The steps of a group the end of a turn cut, after what failed: "2 interrupted". A script is told by its steps, when it has any.
+fn cut_tails<'a>(i: &'a I18n, tools: &'a [&Tool]) -> impl Iterator<Item = String> + 'a {
+    let own = |t: &&&Tool| t.cut && !(t.is_script() && tools.iter().any(|s| s.of_script() && s.id.starts_with(t.id.as_str())));
+    [("step-interrupted", "sum-interrupted"), ("step-lost", "sum-unanswered")].into_iter().filter_map(move |(one, many)| {
+        let n = tools.iter().filter(own).filter(|t| cut_id(t) == one).count();
+        (n > 0).then(|| i.ta(many, &[("n", n.into())]))
+    })
 }
 
 /// One piece of a settled group's caption: quiet words and, when the piece is about a single file, that file's name (drawn in the text
@@ -145,6 +156,7 @@ pub fn steps_summary_parts(i: &I18n, tools: &[&Tool]) -> Vec<SumPart> {
     if failed > 0 {
         out.push(SumPart { text: i.ta("sum-failed", &[("n", failed.into())]), name: None });
     }
+    out.extend(cut_tails(i, tools).map(|text| SumPart { text, name: None }));
     if let Some(first) = out.first_mut() {
         let mut c = first.text.chars();
         first.text = c.next().map_or_default(|f| f.to_uppercase().chain(c).collect());
@@ -240,6 +252,11 @@ fn by_its_end(path: &str) -> String {
     if path.starts_with('/') && parts.len() > 4 { format!("…/{}", parts[parts.len() - 2..].join("/")) } else { path.to_string() }
 }
 
+/// What is said of a step the end of its turn cut: the person stopped the turn, or it ended with no answer from the step.
+fn cut_id(t: &Tool) -> &'static str {
+    if t.status == ToolStatus::Failed { "step-interrupted" } else { "step-lost" }
+}
+
 /// [`StepLabel`] of `t`; `base` is the session's folder, which is taken out of the paths.
 pub fn step_label(i: &I18n, t: &Tool, base: &str) -> StepLabel {
     let text = tool_text(i, t, base);
@@ -252,7 +269,8 @@ pub fn step_label(i: &I18n, t: &Tool, base: &str) -> StepLabel {
         "search" | "fetch" => text.split_once(' ').map_or(text.as_str(), |(_, r)| r).to_string(),
         _ => text,
     };
-    StepLabel { verb: verb_key(t).map(|v| i.t(&verb_id(v, t.status))), what }
+    let verb = if t.cut { Some(i.t(cut_id(t))) } else { verb_key(t).map(|v| i.t(&verb_id(v, t.status))) };
+    StepLabel { verb, what }
 }
 
 /// What a step says after its label: a running subagent's latest tool and how many it called ("Read · 4"), or how many it did.
@@ -287,7 +305,7 @@ fn lines_read(output: &str) -> usize {
 /// What came of a step that ended well, for the end of its line: "6 lines", "3 in 2 files". `None` when nothing is known: a count is only said
 /// when it was made.
 pub fn came_of(i: &I18n, t: &Tool) -> Option<String> {
-    if t.status != ToolStatus::Done || t.server.is_some() || t.is_script() {
+    if !t.succeeded() || t.server.is_some() || t.is_script() {
         return None;
     }
     let n = |key: &str, n: usize| i.ta(key, &[("n", n.into())]);
@@ -342,7 +360,7 @@ pub fn step_line(i: &I18n, t: &Tool, base: &str) -> StepLabel {
     let made = !t.diffs.is_empty() && t.diffs.iter().all(|d| d.old.is_none());
     match (t.kind.as_str(), &t.command) {
         ("execute", Some(c)) => StepLabel { what: one_line(&crate::text::display_command(c).replace(base, "")), ..is },
-        ("edit", _) if made => StepLabel { verb: Some(i.t(&verb_id("verb-wrote", t.status))), ..is },
+        ("edit", _) if made && !t.cut => StepLabel { verb: Some(i.t(&verb_id("verb-wrote", t.status))), ..is },
         ("read", _) => StepLabel { what: with_lines(&is.what), ..is },
         _ => is,
     }
@@ -378,6 +396,35 @@ mod tests {
         assert_eq!(of("read", ""), None);
         for status in [ToolStatus::Running, ToolStatus::Pending, ToolStatus::Failed] {
             assert_eq!(came_of(&i, &Tool { status, ..a("read", "Read a.rs", "a") }), None, "it did not end well");
+        }
+    }
+
+    #[test]
+    fn a_cut_step_says_that_it_was_interrupted_or_that_no_answer_came() {
+        let ran = Tool { command: Some("cargo test".into()), ..a("execute", "Roda os testes", "ok") };
+        let diff = crate::Diff { path: "a.rs".into(), old: None, new: "x".into(), at: None };
+        let wrote = Tool { diffs: vec![diff], ..a("edit", "Edit a.rs", "") };
+        let mcp = Tool { server: Some("moe".into()), ..a("other", "moe: board list", "") };
+        for (lang, status, said, tail) in [
+            (moe_i18n::Lang::PtBr, ToolStatus::Failed, "Interrompido", "2 interrompidos"),
+            (moe_i18n::Lang::PtBr, ToolStatus::Done, "Sem resposta", "2 sem resposta"),
+            (moe_i18n::Lang::En, ToolStatus::Failed, "Interrupted", "2 interrupted"),
+            (moe_i18n::Lang::En, ToolStatus::Done, "No answer", "2 with no answer"),
+        ] {
+            let i = I18n::new(lang);
+            let cut = |t: &Tool| Tool { status, cut: true, ..t.clone() };
+            for t in [&ran, &wrote, &mcp, &a("think", "Pensar", "")] {
+                let is = step_line(&i, &cut(t), "");
+                assert_eq!(is.verb.as_deref(), Some(said), "{}", t.title);
+                assert_eq!(step_label(&i, &cut(t), "").verb.as_deref(), Some(said), "{}", t.title);
+                assert_eq!(came_of(&i, &cut(t)), None);
+            }
+            assert_eq!(step_label(&i, &cut(&mcp), "").what, "moe: board list", "it is not said that it was used");
+            let two = [cut(&ran), cut(&ran)];
+            let two: Vec<&Tool> = two.iter().collect();
+            let summary = steps_summary(&i, &two);
+            assert!(summary.ends_with(tail) && !summary.contains("failed") && !summary.contains("falha"), "{summary}");
+            assert_eq!(steps_summary_parts(&i, &two).last().unwrap().text, tail);
         }
     }
 
