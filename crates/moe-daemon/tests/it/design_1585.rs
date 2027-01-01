@@ -65,7 +65,12 @@ impl Pages {
                 json!([true, {"undone": mine.is_some()}])
             }
             (_, "file.saveAs") => json!([true, {"data": base64::engine::general_purpose::STANDARD.encode(file(layers))}]),
-            (_, "select.none") => json!([true, null]),
+            (_, "select.none") | (_, "collab.cursor") => json!([true, null]),
+            (_, "node.get") => {
+                let id = &params["params"]["id"];
+                let at = id.as_u64().unwrap_or(0) * 100;
+                json!([true, {"id": id, "absoluteBounds": {"x": at, "y": 0, "width": 40, "height": 20}}])
+            }
             (_, other) => json!([false, format!("no command {other}")]),
         }
     }
@@ -212,7 +217,7 @@ fn an_agent_draws_reads_and_gets_a_picture_with_nobody_looking() {
     let png = PathBuf::from(told["path"].as_str().unwrap());
     assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG") && png.starts_with(std::env::temp_dir()));
     std::fs::remove_file(png).unwrap();
-    assert_eq!((desk.editor.opened(), desk.views.list().len()), (1, 0), "one page for all its calls, and it is no View");
+    assert_eq!((desk.editor.opened(), desk.views.list().len()), (1, 1), "one page for all its calls, and a View that waits for who looks");
     assert_eq!(desk.on_disk(), before, "drawing writes nothing in the project");
     let help = desk.call(&by, "design_run", json!({"path": FILE, "commands": [{"command": "help", "params": {"query": "s"}}]})).unwrap();
     assert!(help.contains("fill.set") && !help.contains("file.save"), "{help}");
@@ -385,6 +390,54 @@ fn a_file_that_changed_outside_refuses_the_save_from_any_page() {
     assert_eq!(desk.rig.save(token, false).unwrap_err().reason, Some(Reason::DesignChanged));
     assert!(desk.call(&a, "design_save", json!({"path": FILE})).unwrap_err().contains("changed on the disk"));
     assert_eq!(desk.on_disk(), "pulled again");
+}
+
+/// Each agent is somebody of its own in the file: its arrow is where it draws, and to read moves nothing.
+#[test]
+fn the_arrow_of_each_agent_goes_where_it_draws() {
+    let desk = Desk::new("arrows");
+    let (a, b) = (desk.agent("a"), desk.agent("b"));
+    let arrows = || {
+        let pages = desk.editor.pages();
+        let all = pages.asked.iter().filter(|q| q["params"]["command"] == "collab.cursor");
+        all.map(|q| q["params"]["params"]["x"].as_f64().unwrap()).collect::<Vec<_>>()
+    };
+    desk.draws(&a, "um").unwrap();
+    desk.draws(&b, "dois").unwrap();
+    assert_eq!(arrows(), [120.0, 220.0], "the middle of the layer of each");
+    desk.layers(&a);
+    assert_eq!(arrows().len(), 2);
+    // Many at once: the first and the last, not one by one.
+    let many: Vec<Value> = (0..20).map(|n| json!({"command": "node.create", "params": {"type": "frame", "name": n.to_string()}})).collect();
+    desk.call(&a, "design_run", json!({"path": FILE, "commands": many})).unwrap();
+    let all = arrows();
+    assert!(all.len() < 12 && all.last() == Some(&2220.0), "{all:?}");
+}
+
+/// Nobody asks the person to open it: the View is there as soon as an agent draws, says who does, and does not come back once closed.
+#[test]
+fn what_an_agent_draws_is_a_view_by_itself_once() {
+    let desk = Desk::new("shown");
+    let (a, b) = (desk.agent("a"), desk.agent("b"));
+    desk.layers(&a);
+    assert!(desk.views.list().is_empty(), "to read is not to draw");
+    desk.draws(&a, "um").unwrap();
+    let all = desk.views.list();
+    assert_eq!((all.len(), all[0].design.as_deref(), all[0].drawn.as_deref()), (1, Some(FILE), Some("a")));
+    desk.draws(&b, "dois").unwrap();
+    let all = desk.views.list();
+    assert_eq!((all.len(), all[0].drawn.as_deref()), (1, Some("b")), "one View of a file, whoever draws");
+    desk.views.close(all[0].view);
+    desk.draws(&a, "três").unwrap();
+    desk.draws(&b, "quatro").unwrap();
+    assert!(desk.views.list().is_empty(), "closed, it stays so");
+    // The copy of a card is not the project's file.
+    let copy = desk.rig.tmp.path().join("copy/design");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(desk.rig.file(), copy.join("loja.figcraft")).unwrap();
+    let c = Caller { cwd: copy.parent().unwrap().into(), ..desk.agent("c") };
+    desk.call(&c, "design_run", json!({"path": "design/loja.figcraft", "commands": [{"command": "node.create", "params": {"type": "frame", "name": "x"}}]})).unwrap();
+    assert!(desk.views.list().is_empty());
 }
 
 #[test]
@@ -673,6 +726,8 @@ fn real_agents_draw_beside_the_person() {
     assert_eq!(newest("drawn"), [true, true], "both see it with nothing opened again");
     run(&wren, json!([{"command": "node.create", "params": {"type": "rectangle", "name": "do Wren", "x": 950, "y": -700, "width": 300, "height": 300}}]));
     run(&juno, json!([{"command": "fill.set", "params": {"ids": [id], "color": "#7C4DFF"}}, {"command": "node.create", "params": {"type": "text", "text": "Olá 10:06", "parent": id, "props": {"fontFamily": "Atkinson Hyperlegible Next", "fontSize": 80}}}]));
+    // The arrow of each, with its name, is where it drew last.
+    newest("arrows");
     let layers = json!([{"command": "document.inspect", "params": {"depth": 2, "outline": true}}]);
     let seen = run(&wren, layers.clone());
     assert!(seen.contains("do Juno") && seen.contains("do Wren") && seen.contains("10:06"));

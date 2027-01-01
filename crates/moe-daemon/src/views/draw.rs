@@ -107,6 +107,20 @@ impl Views {
         Ok(Drawing { engine, page, moved: before.is_some_and(|b| b != opened.copy), copy: opened.copy, one })
     }
 
+    /// Whether the person was not shown yet that `who` draws in this design. It is said once.
+    pub(crate) fn is_news(&self, who: &str, path: &Path) -> bool {
+        lock(&self.state).shown.insert((who.into(), path.into()))
+    }
+
+    /// View `no` is the one of a design that `who` draws in.
+    pub(crate) fn drawn_by(&self, no: u16, who: &str) {
+        let mut state = lock(&self.state);
+        let Some(view) = state.views.iter_mut().find(|v| v.no == no && v.drawn.as_deref() != Some(who)) else { return };
+        view.drawn = Some(who.into());
+        drop(state);
+        self.changed();
+    }
+
     /// Ends the page `who` has of the design, and it knows that what it drew there and did not save is lost.
     pub(crate) fn let_go(&self, who: &str, path: &Path) {
         self.put_away(who, path);

@@ -38,6 +38,11 @@ fn tool(
 
 pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
     let form = &s.inside.design;
+    if form.large.is_none()
+        && let Some(live) = crate::views::drawn_in(s, key)
+    {
+        return crate::view::views::beside(s, k, key, live);
+    }
     let project = act::project(s).unwrap_or_default();
     let ask = Ask::Design(project, form.doc.clone());
     let read = Read::Beside(ask.clone());

@@ -595,7 +595,6 @@ fn one(s: &State, k: &Kit, layer: &mut Vec<El>, view: &ViewInfo) -> El {
                 Err(_) => s.views.refused = true,
             }
         });
-    let no = view.view;
     let (list, close) = (list_of_all(s, k), close(s, k));
     let back = ("view-back", &icons::CARET_LEFT, "web-back");
     let forward = ("view-forward", &icons::CARET_RIGHT, "web-forward");
@@ -634,6 +633,47 @@ fn one(s: &State, k: &Kit, layer: &mut Vec<El>, view: &ViewInfo) -> El {
         all.push(close);
         vec![look::bar("view-bar", all)]
     };
+    let types = width(k) == Width::Compact && !view.blocked;
+    let whole = col().w_full().h_full().min_h(0.0);
+    let refused = s.views.refused.then(|| look::hint(k, i.t("view-refused")));
+    let whole = whole.children(bars).children(refused);
+    let whole = whole.child(screen(s, k, view));
+    // A phone's keyboard comes up for a field, and for nothing else.
+    whole.children(types.then(|| keyboard(s, k)))
+}
+
+/// The design an agent draws in, live beside its conversation: what is drawn there is seen as it is, and the person may draw too.
+pub(super) fn beside(s: &State, k: &Kit, key: &str, view: &ViewInfo) -> El {
+    let i = &s.i18n;
+    let (project, file) = (view.project.as_deref(), view.design.as_deref());
+    let (project, file) = (project.unwrap_or_default(), file.unwrap_or_default());
+    // Its own agent is the one of the conversation beside it: only a helper is named.
+    let of = view.drawn.as_deref().filter(|of| *of != key);
+    let who = of.and_then(|of| s.model.session(of));
+    let who = who.map(|w| moe_core::persona::parts(&w.title).0.to_string());
+    let said = match who {
+        Some(who) => i.ta(
+            "design-drawn-by",
+            &[("file", file.into()), ("who", who.into())],
+        ),
+        None => file.to_string(),
+    };
+    let whole = ("design-whole", &icons::ARROWS_OUT, "design-whole");
+    let whole = tool(s, k, whole, false, |s, tx| {
+        if let Some(no) = act::beside(s) {
+            act::show(s, tx.clock(), ViewId::Live(no));
+        }
+    });
+    let all = [look::said(k, said)].into_iter();
+    let all = all.chain(design::saves(s, k, project, file)).chain([whole]);
+    let bar = look::bar("design-live", all.collect());
+    let page = col().w_full().h_full().min_h(0.0);
+    page.child(bar).child(screen(s, k, view))
+}
+
+/// What a view shows now, to look at and to touch, or what it needs to be seen.
+fn screen(s: &State, k: &Kit, view: &ViewInfo) -> El {
+    let (i, no) = (&s.i18n, view.view);
     let surface = s.views.surface.as_ref().filter(|(of, _)| *of == no);
     let picture = match surface {
         Some((_, surface)) => el()
@@ -655,21 +695,14 @@ fn one(s: &State, k: &Kit, layer: &mut Vec<El>, view: &ViewInfo) -> El {
             look::live(last).children(says.then(|| over(k, said)))
         }
     };
-    let needs = view.blocked.then(|| needs(s, k)).flatten();
-    let types = width(k) == Width::Compact && needs.is_none();
-    let page = match needs {
+    match view.blocked.then(|| needs(s, k)).flatten() {
         Some(needs) => needs,
         None => {
             let page = touched(picture.label(name(s, view)));
             let page = el().w_full().h_full().child(page);
             look::framed_page(page.children(others(s, k, no)))
         }
-    };
-    let whole = col().w_full().h_full().min_h(0.0);
-    let refused = s.views.refused.then(|| look::hint(k, i.t("view-refused")));
-    let whole = whole.children(bars).children(refused).child(page);
-    // A phone's keyboard comes up for a field, and for nothing else.
-    whole.children(types.then(|| keyboard(s, k)))
+    }
 }
 
 /// What a finger or a pointer does over the picture, told in the page's own points.

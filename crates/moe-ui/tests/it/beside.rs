@@ -941,6 +941,49 @@ fn a_page_a_program_makes_is_said_once_and_asks_for_the_browser_there() {
     }
 }
 
+/// The person opens nothing to see a helper draw: the design comes beside the conversation it works for, and stays closed once it was closed.
+#[test]
+fn a_design_a_helper_draws_in_comes_beside_the_conversation_once() {
+    let host = TestHost::new(Scenario::Helpers).at_rest();
+    let state = window(vec![host.named("a")]);
+    let mut rt = app(state).headless_runtime((1440.0, 860.0), Env::new(true, 1.0));
+    run(&mut rt, 0.5);
+    rt.click("session-s0");
+    run(&mut rt, 0.5);
+    let tells = |rt: &mut Runtime<State>, all: &[(u16, &str)]| {
+        let of = |(view, by): &(u16, &str)| ViewInfo {
+            view: *view,
+            project: Some("/exemplo/proj-a".into()),
+            design: Some(format!("design/{view}.figcraft")),
+            drawn: (!by.is_empty()).then(|| by.to_string()),
+            ..ViewInfo::default()
+        };
+        let views = all.iter().map(of).collect();
+        host.emit(HostEvent::ViewsChanged { views });
+        run(rt, 0.5);
+    };
+    let live = |rt: &Runtime<State>, file: &str| {
+        let all = rt.elements();
+        let bar = all.iter().any(|e| e.key.as_deref() == Some("design-live"));
+        let said = |t: &Option<String>| t.as_deref().is_some_and(|t| t.contains(file));
+        bar && all.iter().any(|e| said(&e.text))
+    };
+    // One the person opened, or that somebody else's agent draws in, is in the list and no more.
+    tells(&mut rt, &[(7, ""), (8, "s5")]);
+    assert!(!is_visible(&rt.state, Pane::Design));
+    tells(&mut rt, &[(7, "h1"), (8, "s5")]);
+    assert!(is_visible(&rt.state, Pane::Design));
+    assert!(live(&rt, "design/7.figcraft · desenho de Yara"));
+    rt.update(|s, _| close(s, Pane::Design));
+    run(&mut rt, 0.5);
+    tells(&mut rt, &[(7, "h1"), (8, "s5")]);
+    assert!(!is_visible(&rt.state, Pane::Design), "closed, it stays so");
+    // Another design is other news, and its own agent is a helper of nobody.
+    tells(&mut rt, &[(7, "h1"), (9, "s0")]);
+    assert!(is_visible(&rt.state, Pane::Design));
+    assert!(live(&rt, "design/9.figcraft"));
+}
+
 /// Card MOE-1413: the ratio and the resolution of a page, which the next ones are given too, and that stay.
 #[test]
 fn a_view_is_given_a_size_and_the_next_ones_are_too() {

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use moe_core::tiles::Pane;
 use moe_engine::wire::{Input, PICTURE_HEADER, PICTURE_MOST, Size, VIEW_KIND, Viewer, WHO, Who};
 use moe_proto::client::{Client, Link};
 use moe_proto::mux::{ClientMux, Out};
@@ -18,6 +19,7 @@ use crate::app::{State, Surface};
 use crate::browser::{self, EngineHas, OWN};
 use crate::files::Shelf;
 use crate::model::{Event as Act, Read};
+use crate::panel;
 use crate::talk::Picture as Shown;
 use crate::tree::{self, ViewId};
 
@@ -598,6 +600,47 @@ pub(crate) fn looked_at(s: &State) -> Option<&ViewInfo> {
     all.into_iter().find(|v| Some(v.view) == s.views.open)
 }
 
+/// The design that the agent of this conversation, or a helper of it, draws in: the last one.
+pub(crate) fn drawn_in<'a>(s: &'a State, key: &str) -> Option<&'a ViewInfo> {
+    let helps = |of: &str| {
+        let info = s.model.session(of);
+        info.is_some_and(|i| i.parent.as_deref() == Some(key))
+    };
+    let mut all = s.views.list.iter().rev();
+    all.find(|v| v.design.is_some() && v.drawn.as_deref().is_some_and(|of| of == key || helps(of)))
+}
+
+/// The same, while it is on screen beside the open conversation.
+pub(crate) fn beside(s: &State) -> Option<u16> {
+    let key = s.model.open.as_deref()?;
+    let there = panel::is_visible(s, Pane::Design) && s.inside.design.large.is_none();
+    drawn_in(s, key).filter(|_| there).map(|v| v.view)
+}
+
+/// A design comes beside the conversation by itself when its agent draws in it, once: one that was closed stays closed. It takes the place of no
+/// plan that waits, and with no room beside the conversation it does not cover it.
+fn brings(s: &mut State) -> bool {
+    let Some(key) = s.model.open.clone() else {
+        return false;
+    };
+    let Some(no) = drawn_in(s, &key).map(|v| v.view) else {
+        return false;
+    };
+    let of = (key.clone(), no);
+    if s.inside.designs.contains(&of)
+        || !s.beside_fits.borrow().contains(&key)
+        || s.term.focused
+        || panel::covered(s)
+        || panel::page(s).is_some()
+        || panel::is_visible(s, Pane::Artifact) && crate::artifacts::plan_waits(s, &key)
+    {
+        return false;
+    }
+    s.inside.designs.insert(of);
+    panel::show(s, Pane::Design);
+    true
+}
+
 /// The lists have the views of the Host and the ones of this window. Whether something in them moved.
 pub(crate) fn tells(s: &mut State, now: f64) -> bool {
     let all = || s.views.list.iter().cloned().chain(browser::listed(s));
@@ -777,7 +820,7 @@ pub(crate) fn leave(s: &mut State) -> bool {
 
 /// Words an input method finished, for the page that has the keyboard: accents and the like.
 pub(crate) fn composed(s: &mut State, ime: &Ime) -> bool {
-    let here = s.views.page && s.views.focused;
+    let here = (s.views.page || beside(s).is_some()) && s.views.focused;
     if let (Ime::Commit(words), true) = (ime, here) {
         s.views.input(Input::Text(words.to_string()));
     }
@@ -786,8 +829,9 @@ pub(crate) fn composed(s: &mut State, ime: &Ime) -> bool {
 
 /// Before each frame.
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
-    let came = pictures(s, now);
-    let wanted = s.views.open.filter(|no| s.views.page && *no < OWN);
+    let came = pictures(s, now) | brings(s);
+    let whole = s.views.open.filter(|no| s.views.page && *no < OWN);
+    let wanted = whole.or_else(|| beside(s));
     // The engine's surface is of this computer's pages only.
     let waker = s.waker.clone().filter(|_| s.model.local);
     let Some(client) = s.client.0.as_mut() else {
