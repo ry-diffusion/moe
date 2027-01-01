@@ -677,7 +677,21 @@ fn signs(s: &State, k: &Kit, c: &Card) -> Vec<El> {
         waits(s, k, c),
         c.queue_place.map(|n| queued(s, k, n)),
     ];
-    all.into_iter().flatten().take(2).collect()
+    let mut out: Vec<El> = all.into_iter().flatten().take(2).collect();
+    out.extend(effort_sign(s, k, c));
+    out
+}
+
+/// Its effort, or the model it asks for by name; one that is done says only what was written on it.
+fn effort_sign(s: &State, k: &Kit, c: &Card) -> Option<El> {
+    let written = c.model.as_deref().filter(|m| !m.is_empty());
+    if written.is_none() && c.lane == Lane::Done {
+        return None;
+    }
+    let effort = effort_of(written, &c.title, !c.frames.is_empty());
+    let said = effort.map(|e| s.i18n.t(&format!("grade-{e}")));
+    let said = said.or_else(|| written.map(model_label))?;
+    Some(look::chip(k, None, said, Tone::Neutral))
 }
 
 /// All that a card says of itself, where there is room for it: its page.
@@ -708,14 +722,6 @@ pub(super) fn chips(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     }
     out.extend(waits(s, k, c));
     out.extend(c.consequences.as_ref().map(|r| risk(s, k, r.badge())));
-    // Its effort, or the model it asks for by name; one that is done says only what was written on it.
-    let written = c.model.as_deref().filter(|m| !m.is_empty());
-    if written.is_some() || c.lane != Lane::Done {
-        let effort = effort_of(written, &c.title, !c.frames.is_empty());
-        let said = effort.map(|e| i.t(&format!("grade-{e}")));
-        let said = said.or_else(|| written.map(model_label));
-        out.extend(said.map(|said| say(said, Tone::Neutral)));
-    }
     if c.attempts > 1 {
         let n = i.ta("card-attempt", &[("n", c.attempts.into())]);
         out.push(say(n, Tone::Neutral));
