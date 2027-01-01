@@ -720,6 +720,43 @@ pub fn member(k: &Kit, m: Member) -> El {
     pressable(&m.key, k.overlay_state(base, State::Rest, false, true))
 }
 
+/// A part of an issue, on the page of the one it is of: its name in as many lines as it takes, and under it its code, how it stands and who does
+/// it. Add `on_press`.
+pub fn piece(k: &Kit, key: &str, code: String, title: String, stands: String, tone: Tone) -> El {
+    let ink = ink(k, tone);
+    let mark = match tone {
+        Tone::Success => icon(&icons::CHECK, IC_CARET).color(ink),
+        _ => el().size(DOT, DOT).radius(DOT / 2.0).border(LINE, ink),
+    };
+    let name = text(title.clone())
+        .font(k.ty.ui)
+        .color(k.c.text_base)
+        .wrap();
+    let under = text(format!("{code} · {stands}")).font(k.ty.small);
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(name.w_full())
+        .child(under.color(k.c.text_muted).wrap().w_full());
+    let base = row()
+        .w_full()
+        .min_h(ROW_MAIN)
+        .px(SP_2)
+        .py(SP_2)
+        .gap(SP_2)
+        .items_center()
+        .radius(RAD_SM)
+        .role("button")
+        .label(format!("{code} {title}, {stands}"))
+        .focusable(true)
+        .press_on_return()
+        .child(mark.a11y_hidden())
+        .child(words);
+    let base = k.focus_ring_state(base, 2.0, -2.0, false);
+    pressable(key, k.overlay_state(base, State::Rest, false, true))
+}
+
 /// What follows the pointer while a card is dragged.
 pub fn carried(k: &Kit, code: String, title: String) -> El {
     let code = text(code).font(k.ty.small).color(k.c.text_faint);

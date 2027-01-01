@@ -75,6 +75,12 @@ fn each_project_comes_back_to_the_page_it_was_left_on_and_so_does_the_next_run()
         key_of(&rt, "go-logbook").contains("logbook"),
         "the part is still open"
     );
+    // MOE-1589: the pages of plans and specifications are gone, and what was left on one is on the issues, where they are now.
+    for gone in ["plans", "specs"] {
+        let kept = format!(r#"{{"pages":{{"x":{{"on":"shelf","shelf":"{gone}"}}}}}}"#);
+        let rt = opened(|s| kept::read(s, &kept));
+        assert_eq!(rt.state.pages.get("x"), Some(&kept::Page::Board), "{gone}");
+    }
     // What another version wrote, or nobody, is as the first time.
     for broken in ["", "{", "[]", r#"{"pages":{"x":{"on":"moon"}},"only":99}"#] {
         let rt = opened(|s| kept::read(s, broken));

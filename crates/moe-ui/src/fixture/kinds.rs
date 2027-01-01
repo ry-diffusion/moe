@@ -387,13 +387,14 @@ pub(super) fn artifacts() -> Vec<Item> {
 
 /// One the person approved in the conversation, and one that waits for them.
 pub(super) fn plans() -> Vec<Item> {
+    // The last one is an issue in draft, and the one before it a plan from before the drafts.
     let plan = |id: &str, version, answer| Item::Artifact {
         id: id.into(),
         version,
         plan: Some(Plan {
             cards: vec![12, 13],
             answer,
-            issue: None,
+            issue: (id == "plano-pedidos").then_some(40),
         }),
     };
     let yes = PlanAnswer {
