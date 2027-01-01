@@ -157,8 +157,8 @@ fn go(s: &mut State, tx: &mut Tx, plugin: &str, (is_screen, what): &Does) {
 }
 
 /// What they want seen, over the box: each notice with its buttons, and the band the agent draws, one line until it is opened.
-pub(super) fn notices(s: &State, k: &Kit) -> Vec<El> {
-    let Some(ui) = plugins::ui(s) else {
+pub(super) fn notices(s: &State, k: &Kit, of: &str) -> Vec<El> {
+    let Some(ui) = s.model.beside.plugins(of) else {
         return Vec::new();
     };
     let bands = ui.bands.iter().enumerate();

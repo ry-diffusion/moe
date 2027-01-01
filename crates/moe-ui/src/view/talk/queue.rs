@@ -15,7 +15,7 @@ use crate::model::Event;
 use crate::talk::Picture;
 
 pub(super) fn waiting(t: Talk<'_>) -> Vec<El> {
-    let all = t.s.model.queue.shown().map_or(&[][..], Vec::as_slice);
+    let all = t.of().queue().shown().map_or(&[][..], Vec::as_slice);
     let leaving = t.s.model.leaving(t.key).map(|(id, said, images, files)| {
         let said = if t.is_group() {
             split_quote(said).1
@@ -93,7 +93,7 @@ fn message(t: Talk<'_>, m: &QueuedMessage) -> El {
     };
     // What the agent is reading already has nothing left to send. The other two are the same there.
     // Nothing is sent into a sleeping agent.
-    let asleep = t.s.model.about.as_ref().and_then(|a| a.asleep_until);
+    let asleep = t.of().about().as_ref().and_then(|a| a.asleep_until);
     // Nor into one that is not there yet: it gets the message as soon as it starts.
     let starts = (t.info).is_some_and(|i| i.status == SessionStatus::Connecting);
     let now = !m.steering && asleep.is_none() && !starts;

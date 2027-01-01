@@ -10,7 +10,7 @@ use moe_ui::bare::Bare;
 use moe_ui::code::Unsaved;
 use moe_ui::fixture::{Scenario, TestHost, state, window};
 use moe_ui::panel;
-use rune::{ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
+use rune::{ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
 const PLATFORMS: [KeyPlatform; 3] = [KeyPlatform::Mac, KeyPlatform::Windows, KeyPlatform::Linux];
@@ -276,6 +276,17 @@ fn ready_for(id: &str) -> Runtime<State> {
         }
     }
     match id {
+        "column-hidden" => side_by_side(&mut rt, &["s1", "s2"]),
+        _ if id.starts_with("column-") => {
+            side_by_side(&mut rt, &["s1"]);
+            if id.ends_with("right") {
+                rt.key(KeyEvent {
+                    key: Key::Left,
+                    mods: Mods::CMD | Mods::ALT,
+                });
+                run(&mut rt, 0.5);
+            }
+        }
         "conversation-latest" => {
             rt.wheel(700.0, 400.0, 2000.0);
             run(&mut rt, 1.0);
@@ -375,6 +386,20 @@ fn ready_for(id: &str) -> Runtime<State> {
     rt
 }
 
+/// Each beside the one before, and the last one active.
+fn side_by_side(rt: &mut Runtime<State>, all: &[&str]) {
+    rt.click("session-s0");
+    for id in all {
+        let [x, y, w, h] = get(rt, &format!("session-{id}")).unwrap().rect;
+        rt.physical_input(PhysicalInput::Modifiers(Mods::CMD));
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
+        run(rt, 0.5);
+    }
+}
+
 /// The first project has its orchestrator.
 fn leads(host: &TestHost, rt: &mut Runtime<State>) {
     let mut session = moe_ui::fixture::session(1);
@@ -461,9 +486,19 @@ fn are_where_they_say(half: usize) {
     for a in ACTIONS.iter().skip(half).step_by(2) {
         assert!((1..=2).contains(&a.path.len()), "{}: {:?}", a.id, a.path);
         let mut rt = ready_for(a.id);
-        assert_eq!(a.blocked(&rt.state), None, "{}", a.id);
+        if a.id != "session-beside" {
+            assert_eq!(a.blocked(&rt.state), None, "{}", a.id);
+        }
         let (last, before) = a.path.split_last().unwrap();
-        for key in before {
+        // The menu of the open conversation has nothing to open beside it: the one of the row of another has.
+        let of_row = a.id == "session-beside";
+        if of_row {
+            let [x, y, w, h] = get(&rt, "session-s1").unwrap().rect;
+            rt.secondary_down(x + w / 2.0, y + h / 2.0);
+            rt.secondary_up(x + w / 2.0, y + h / 2.0);
+            run(&mut rt, 0.5);
+        }
+        for key in before.iter().filter(|_| !of_row) {
             let of_row = row_menu(&rt, key);
             let key = of_row.as_deref().unwrap_or(key);
             let key = in_sight(&mut rt, key).unwrap_or_else(|| panic!("{}: no {key}", a.id));

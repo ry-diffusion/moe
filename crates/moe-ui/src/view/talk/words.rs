@@ -156,7 +156,7 @@ pub(super) fn picture(t: Talk<'_>, of: &Picture, name: &str, high: f32) -> El {
 
 fn drawn(s: &State, k: &Kit, of: &Picture, name: &str, room: Option<[u32; 2]>, high: f32) -> El {
     let image = s.images.get(of);
-    let refused = s.model.pictures.get(of);
+    let refused = s.model.picture(of);
     let refused = refused.is_some_and(|p| p.error().is_some());
     let broken = image.is_some_and(|i| i.error().is_some());
     let failed = refused || broken;
@@ -185,7 +185,7 @@ pub(in crate::view) fn opens_in(
 ) -> El {
     let shown = drawn(s, k, of, name, room, high);
     let broken = s.images.get(of).is_some_and(|i| i.error().is_some());
-    let load = s.model.pictures.get(of);
+    let load = s.model.picture(of);
     if broken || load.is_some_and(|p| p.error().is_some()) {
         return shown;
     }

@@ -193,7 +193,7 @@ fn plan(t: Talk<'_>, at: usize, steps: &[Step]) -> El {
             now.unwrap_or_else(|| i.t("plan")),
             count,
             (done, steps.len()),
-            t.s.model.running() && done < steps.len() && is_newest(t, at),
+            t.of().running() && done < steps.len() && is_newest(t, at),
         )
         .on_press(turn(mark))
     });

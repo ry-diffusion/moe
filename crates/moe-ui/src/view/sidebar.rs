@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use moe_core::code;
 use moe_kit::button::{quiet, quiet_icon};
+use moe_kit::columns::side;
 use moe_kit::controls::Tone;
 use moe_kit::feedback::loading;
 use moe_kit::motion::still;
@@ -946,6 +947,48 @@ fn draw(
 /// What is carried while a row is dragged: its key.
 struct Dragged(String);
 
+/// The conversation that a row of this key is of, when it may have a column.
+fn carried(s: &State, row: &str) -> Option<String> {
+    let of = s.model.rows.iter().find(|r| r.key() == row)?;
+    match of {
+        Row::Session { id, .. } => Some(id.clone()),
+        Row::Project { orchestrator, .. } => orchestrator.clone(),
+        _ => None,
+    }
+}
+
+/// Cmd or Ctrl and a press: beside what is open. On a phone there is no beside, and it is opened.
+fn aside(s: &mut State, tx: &mut Tx, id: &str) {
+    s.peek = None;
+    s.picked.clear();
+    if s.phone.get() {
+        s.send(tx.clock(), Event::Open(id.into()));
+    } else {
+        crate::columns::beside(s, tx, id.into());
+    }
+}
+
+/// A row carried over the edge of the column of `key` opens beside it, at that side.
+pub(super) fn takes_rows(e: El, key: &str) -> El {
+    let (over, onto) = (key.to_string(), key.to_string());
+    e.on_payload_hover(move |s: &mut State, h: &PayloadHover, _: &mut Tx| {
+        let at = h.point().filter(|_| !h.left()).and_then(|p| {
+            carried(s, &h.downcast_ref::<Dragged>()?.0)?;
+            side(p.x / p.w)
+        });
+        if at.is_some() || s.lands.as_ref().is_some_and(|l| l.0 == over) {
+            s.lands = at.map(|side| (over.clone(), side));
+        }
+    })
+    .on_payload_drop_as(move |s: &mut State, from: &Dragged, p, tx: &mut Tx| {
+        s.lands = None;
+        let id = carried(s, &from.0);
+        if let (Some(id), Some(right)) = (id, side(p.x / p.w)) {
+            crate::columns::put(s, tx, id, &onto, right);
+        }
+    })
+}
+
 /// What a row does.
 fn wired(e: El, line: &Row, key: String) -> El {
     if let Row::Tool { tool, project, .. } = line {
@@ -1001,6 +1044,9 @@ fn wired(e: El, line: &Row, key: String) -> El {
         })
         .on_payload_drop_as(move |s: &mut State, from: &Dragged, p, tx: &mut Tx| {
             s.drop = None;
+            if !s.model.local {
+                return;
+            }
             let (rows, all) = (&s.model.rows, s.model.listed());
             if let Some(cmd) = drop_on(rows, all, &from.0, &dropped, p.y + p.y > p.h) {
                 s.send(tx.clock(), Event::Write(cmd));
@@ -1009,15 +1055,16 @@ fn wired(e: El, line: &Row, key: String) -> El {
     // Only the computer that has the order can change it, and there a session of the board stays where its card is.
     let moves = matches!(
         line,
-        Row::Project { slot: Some(_), .. } | Row::Session { worker: false, .. }
+        Row::Project { slot: Some(_), .. } | Row::Session { .. }
     );
     let e = if moves {
         let from = key.clone();
         e.on_drag_payload(move |s: &State| {
-            let dragged = || rune::DragPayload::new(Dragged(from.clone()));
-            s.model.local.then(dragged)
+            // Where its order is not this window's to change it is still carried to a column.
+            let some = s.model.local || (!s.phone.get() && carried(s, &from).is_some());
+            some.then(|| rune::DragPayload::new(Dragged(from.clone())))
         })
-        .on_payload_drag_end(|s: &mut State, _, _: &mut Tx| s.drop = None)
+        .on_payload_drag_end(|s: &mut State, _, _: &mut Tx| (s.drop, s.lands) = (None, None))
     } else {
         e
     };
@@ -1031,8 +1078,15 @@ fn wired(e: El, line: &Row, key: String) -> El {
         }
     };
     if let Row::Project { path, .. } = line {
-        let (path, rested) = (path.clone(), path.clone());
+        let (path, rested, beside) = (path.clone(), path.clone(), path.clone());
         return e
+            .on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
+                let of = project::orchestrator(s, &beside).map(|i| i.session_id.clone());
+                match of {
+                    Some(id) => aside(s, tx, &id),
+                    None => project::open(s, tx.clock(), &beside),
+                }
+            })
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 // A folder that is in no list has no orchestrator to open.
                 if project::listed(s, &path) {
@@ -1058,7 +1112,12 @@ fn wired(e: El, line: &Row, key: String) -> El {
     };
     let (id, rested) = (id.clone(), id.clone());
     let (one, upto, asked, asked_key) = (id.clone(), id.clone(), id.clone(), key.clone());
-    e.on_press_with(Mods::CMD, move |s: &mut State| {
+    let beside = id.clone();
+    e.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
+        aside(s, tx, &beside);
+    })
+    // Several are picked one by one with both: with Cmd alone a row opens beside.
+    .on_press_with(Mods::CMD | Mods::SHIFT, move |s: &mut State| {
         session::pick(s, &one);
     })
     .on_press_with(Mods::SHIFT, move |s: &mut State| {
@@ -1092,6 +1151,9 @@ fn look_at_branch(s: &mut State, now: f64, path: &str) {
 }
 
 fn place(s: &State, from: &str, onto: &str, after: bool) -> Option<Drop> {
+    if !s.model.local {
+        return None;
+    }
     drop_on(&s.model.rows, s.model.listed(), from, onto, after)?;
     Some(match (onto.starts_with("section-"), after) {
         (true, _) => Drop::Into,

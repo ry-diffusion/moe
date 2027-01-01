@@ -39,6 +39,8 @@ pub struct Panels {
     fresh: Option<Pane>,
     /// It is in the place of the conversation and its panes.
     page: Option<Pane>,
+    /// The conversation that was open in the last frame.
+    was: Option<String>,
 }
 
 /// These are about the project as a whole, so each is a page and not a pane.
@@ -102,6 +104,14 @@ pub fn layout(s: &State) -> Option<&Layout> {
     s.panels.of.get(open)
 }
 
+/// The same of any conversation on screen.
+pub(crate) fn layout_of<'a>(s: &'a State, key: &str) -> Option<&'a Layout> {
+    if s.model.open.as_deref() == Some(key) {
+        return layout(s);
+    }
+    s.panels.of.get(key).filter(|_| !covered(s))
+}
+
 pub fn layout_mut(s: &mut State) -> Option<&mut Layout> {
     let open = s.model.open.clone().filter(|_| !covered(s))?;
     Some(s.panels.of.entry(open).or_default())
@@ -136,6 +146,20 @@ pub fn toggle(s: &mut State, pane: Pane) {
     } else {
         show(s, pane);
     }
+}
+
+/// Puts a page of the project in a column beside the conversation, or takes it from there.
+pub(crate) fn beside(s: &mut State, pane: Pane) {
+    if is_beside(s, pane) {
+        return close(s, pane);
+    }
+    s.panels.page = None;
+    place(s, pane, Placement::Tile);
+    s.panels.fresh = Some(pane);
+}
+
+pub(crate) fn is_beside(s: &State, pane: Pane) -> bool {
+    layout(s).is_some_and(|l| l.visible(pane))
 }
 
 pub fn close(s: &mut State, pane: Pane) {
@@ -274,7 +298,7 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(pane) = s.panels.fresh.take() {
         tx.scroll_into_view(format!("panel-tab-{}", slug(pane)));
         if pane == Pane::Terminal {
-            tx.focus_when_shown(term::SCREEN, false);
+            tx.focus_when_shown(term::screen_here(s), false);
         }
     }
     let there = |pane| is_visible(s, pane);
@@ -291,8 +315,17 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }),
     };
     let was = std::mem::replace(&mut s.model.panes.need, need);
+    for key in s.model.beside_open() {
+        let terminal = layout_of(s, &key).is_some_and(|l| l.visible(Pane::Terminal));
+        s.model.panes_in(&key).need = Need {
+            session: Some(key.clone()),
+            terminal,
+            ..Need::default()
+        };
+    }
     let mut changed = false;
-    if was.session != s.model.open {
+    if s.panels.was != s.model.open {
+        s.panels.was.clone_from(&s.model.open);
         // What is being written about the lines of another folder does not go to this one.
         (s.changes.editing, s.changes.missing) = (None, None);
         (s.tasks.open, s.tasks.picked) = (None, None);

@@ -67,7 +67,7 @@ pub(super) fn card(t: Talk<'_>, at: usize, id: &str, version: u32) -> El {
 pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) -> El {
     let known = Known::new(s, key);
     let place = format!("artifact-body-{key}");
-    let open = Talk::new(s, k, &known).zip(shown(s));
+    let open = Talk::new(s, k, &known, key).zip(shown(s));
     let Some((t, (at, a))) = open else {
         return beside::scrolls(&place, beside::hint(k, s.i18n.t("art-none")));
     };

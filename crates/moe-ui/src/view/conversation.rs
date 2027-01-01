@@ -20,6 +20,7 @@ use super::talk::{Known, before_the_first, find_bar, is_group, row_of};
 use super::{failure, waiting, waiting_over};
 use crate::actions;
 use crate::app::{State, Surface};
+use crate::columns;
 use crate::commands::{action_button, action_menu, menu_button};
 use crate::load::{Load, LoadError};
 use crate::model::{Conversation, Fetch, Patience, Read};
@@ -39,7 +40,7 @@ pub(super) struct Float {
 
 /// The window's bar over the conversation, as in `moe-ui` (`chrome.rs`): the project, the title and the menu beside it. It starts with what the
 /// sidebar's part of the bar has when that is hidden.
-fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+fn bar(s: &State, k: &Kit, layer: &mut Vec<El>, first: bool) -> El {
     let info = s.model.open.as_deref().and_then(|id| s.model.session(id));
     let words = |s: String, ink| text(s).font(k.ty.ui).color(ink).truncate();
     let of = s.model.grouped();
@@ -72,10 +73,11 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let wide = width(k) != Width::Compact && !tight(k);
     let wide = wide && !crate::hub::is_open(s);
     let folder = wide.then(|| super::session::folder(s, k, layer));
-    let ends = ends.chain(folder.flatten()).collect();
+    let ends = ends.chain(folder.flatten());
+    let ends = ends.chain(super::columns::tools(s, k, layer)).collect();
     let some = width(k) != Width::Compact;
     let plugins = some.then(|| super::plugins::tools(s, k, layer));
-    let bar = bar_with(s, k, layer, said, plugins.flatten(), ends);
+    let bar = bar_with(s, k, layer, said, plugins.flatten(), ends, first);
     edge(chat_kit(k, &s.model.chat_style()).c.bg_base, bar)
 }
 
@@ -83,7 +85,7 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, ends: Vec<El>) -> El {
     edge(
         k.c.bg_base,
-        bar_with(s, &over_page(k), layer, (said, None), None, ends),
+        bar_with(s, &over_page(k), layer, (said, None), None, ends, true),
     )
 }
 
@@ -116,6 +118,8 @@ fn bar_with(
     (mut said, menu): (Vec<El>, Option<El>),
     plugins: Option<El>,
     mut ends: Vec<El>,
+    // It is at the left of the page, where the buttons of a list that is hidden are.
+    first: bool,
 ) -> El {
     let narrow = width(k) != Width::Expanded;
     let up = narrow.then(|| super::phone::lead(s, k)).flatten();
@@ -155,7 +159,9 @@ fn bar_with(
         .pr(SP_2)
         .items_center()
         .window_drag()
-        .children((super::alone(s, k) && !narrow).then(|| super::sidebar::controls(s, k, layer)))
+        .children(
+            (first && super::alone(s, k) && !narrow).then(|| super::sidebar::controls(s, k, layer)),
+        )
         .children(up.map(|b| row().pl(SP_2).child(b)))
         .child(said)
         .children(float(super::progress::chip(s, k, layer), "bar-progress"))
@@ -220,6 +226,7 @@ fn members(s: &State, k: &Kit) -> Option<El> {
     })
 }
 
+/// The open conversation, in all of the page.
 pub(super) fn conversation(
     s: &State,
     k: &Kit,
@@ -233,12 +240,36 @@ pub(super) fn conversation(
         let wide = crate::panel::area(s, window).0 - super::group::column_w(s, window);
         return page(s, k, layer, key, (pane, wide));
     }
+    // The members of a group chat keep their column, and the panes share what is left.
+    let (w, h) = crate::panel::area(s, window);
+    let room = (w - super::group::column_w(s, window), h);
+    let key = s.model.open.as_deref().unwrap_or_default();
+    one(s, k, layer, key, float, room, true)
+}
+
+/// A conversation with its head, its box and its panes, in this room. They are the same whether its column is the active one or not, each with the
+/// key it has in the other: that is what lets one press in a column make it the active one and do what it was for. `first`: it is at the left.
+pub(super) fn one(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    float: Float,
+    room: (f32, f32),
+    first: bool,
+) -> El {
+    let active = s.model.open.as_deref().is_none_or(|open| open == key);
     // The bar has no ground: the words pass between its pieces, each of which floats over them.
-    let glass = floats(k, float.glass);
+    let glass = on_glass(&floats(k, float.glass));
+    let bar = if active {
+        bar(s, &glass, layer, first)
+    } else {
+        super::columns::head(s, &glass, layer, key, first)
+    };
     let head = col()
         .pin(Some(0.0), Some(0.0), Some(0.0), None)
-        .child(bar(s, &on_glass(&glass), layer))
-        .children(super::trouble_under(s, k));
+        .child(bar)
+        .children(active.then(|| super::trouble_under(s, k)).flatten());
     let area = col()
         .key("conversation")
         .grow(1.0)
@@ -246,7 +277,7 @@ pub(super) fn conversation(
         .min_w(0.0)
         .h_full()
         .min_h(0.0);
-    let Some((key, fetch)) = s.model.conversation() else {
+    let Some(fetch) = s.model.conversations.get(key) else {
         let none = nothing(k, "conversation-none", s.i18n.t("ui-pick"));
         return area.child(none).child(head);
     };
@@ -254,7 +285,8 @@ pub(super) fn conversation(
     let words = col().w_full().grow(1.0).shrink().min_h(0.0);
     // The style of the chat changes the conversation and its box; the bar and the panes keep the app's kit.
     let chat = chat_kit(k, &s.model.chat_style());
-    let words = words_of(s, &chat, float.high, key, fetch, words).children(find_bar(s, k));
+    let words = words_of(s, &chat, float.high, key, fetch, words)
+        .children(active.then(|| find_bar(s, k)).flatten());
     let talk = col()
         .key("talk-column")
         .w_full()
@@ -277,9 +309,6 @@ pub(super) fn conversation(
         true => talk,
         false => talk.fill(chat.c.bg_base),
     };
-    // The members of a group chat keep their column, and the panes share what is left.
-    let (w, h) = crate::panel::area(s, window);
-    let room = (w - super::group::column_w(s, window), h);
     let beside = super::panel::beside(s, k, layer, key, room, talk);
     area.child(row().w_full().grow(1.0).shrink().min_h(0.0).child(beside))
         .child(head)
@@ -326,7 +355,10 @@ fn page(
     let said = project.chain(name.map(|n| words(n, k.c.text_base)));
     let said = said.collect();
     let close = super::panel::page_close(s, k, pane);
-    let bar = bar_of(s, k, layer, said, vec![close]);
+    let id = format!("panel-{}-beside", crate::panel::slug(pane));
+    let beside = action_button(s, k, &id, &icons::COLUMNS);
+    let ends = beside.into_iter().chain([close]).collect();
+    let bar = bar_of(s, k, layer, said, ends);
     let inside = super::panel::page(s, k, layer, key, (pane, wide));
     framed(s, k, "project-page", bar, inside)
 }
@@ -337,7 +369,7 @@ fn over_talk(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, under: f32) -> 
     col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         .wheel_scrolls(talk_key(key))
-        .children(to_latest(s, k))
+        .children(to_latest(s, k, key))
         .child(over.children(super::composer::composer(s, k, layer, key, under)))
 }
 
@@ -407,7 +439,7 @@ pub(crate) fn rows_key(key: &str) -> String {
 }
 
 fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
-    let Some(c) = s.model.conversation().and_then(|(_, f)| f.load.shown()) else {
+    let Some(c) = s.model.of(key).shown() else {
         return el();
     };
     let (kit, known) = (k.clone(), Known::new(s, key));
@@ -419,8 +451,8 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         let words = if hub { "hub-empty" } else { "ui-empty" };
         let empty = || nothing(k, "conversation-empty", s.i18n.t(words));
         // An agent that starts says so in its place.
-        let empty = (!s.model.starts()).then(empty);
-        let waits = before_the_first(s, k, &known);
+        let empty = (!s.model.of(key).starts()).then(empty);
+        let waits = before_the_first(s, k, &known, key);
         let waits = waits.map(|e| row().w_full().justify_center().child(e.max_w(TALK_W)));
         let area = col().w_full().grow(1.0).min_h(0.0).pt(bar_h(k)).pb(end);
         return area.children(empty).children(waits);
@@ -434,18 +466,20 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
     let here = s.model.listed().iter();
     let helpers = here.filter(|h| crate::tree::helper(h) && h.parent.as_deref() == Some(key));
     let helpers = helpers.count();
+    let own = || key.to_string();
+    let (named, drawn, seen_in, near) = (own(), own(), own(), own());
     let rows = rows
         .key(rows_key(key))
         .growth(GrowthSpec::default())
         .virtual_rows(
             c.rows().len(),
             MESSAGE_H,
-            |s: &State, n| {
-                let c = s.model.conversation().and_then(|(_, f)| f.load.shown());
+            move |s: &State, n| {
+                let c = s.model.of(&named).shown();
                 let row = c.and_then(|c| c.rows().get(n));
                 Cow::Owned(row.map_or_else(String::new, |(from, _)| format!("item-{from}")))
             },
-            move |s: &State, n| row_of(s, &kit, &known, n),
+            move |s: &State, n| row_of(s, &kit, &known, &drawn, n),
         )
         // The keys are the Host's indices and new rows only go at the end; the revision moves when anything else happened to them.
         // An agent that a step started comes after the step, and is a line under it.
@@ -459,10 +493,7 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         ))
         .virtual_rows_append_only()
         // What a row needs (its pictures) is asked for by the tick after this, so a frame is only wanted when there is something to ask.
-        .on_visible_rows(|s: &mut State, seen| {
-            s.model.seen = seen;
-            s.model.wants()
-        });
+        .on_visible_rows(move |s: &mut State, seen| s.model.saw(&seen_in, seen));
     // Keyed by session: another conversation is another viewport, and opens at its end.
     let area = col()
         .key(talk_key(key))
@@ -479,7 +510,7 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
             move |s: &mut State, pos, tx: &mut Tx| {
                 // Nothing else that is drawn changes with it. The movement is asked for: a change that no press made lands at once, and
                 // `on_at_bottom` has no way to ask.
-                if ends(s, crate::reading::at_end(&pos)) {
+                if ends(s, &key, crate::reading::at_end(&pos)) {
                     tx.animated();
                 } else {
                     tx.live_only();
@@ -487,9 +518,8 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
                 crate::reading::scrolled(s, &key, pos, tx);
             }
         })
-        .on_near_top_if(NEAR_TOP, |s: &mut State, near| {
-            s.model.near_top = near;
-            s.model.wants()
+        .on_near_top_if(NEAR_TOP, move |s: &mut State, at| {
+            s.model.near_top(&near, at)
         })
         .children(older(s, k, key, c.has_older()))
         .child(rows)
@@ -516,25 +546,33 @@ fn older(s: &State, k: &Kit, key: &str, there_are: bool) -> Option<El> {
             moe_kit::feedback::loading_line(k, s.i18n.t("ui-older")).key("conversation-older"),
         );
     };
-    let base = s.model.conversation()?.1.load.shown()?.base;
+    let base = s.model.of(key).shown()?.base;
     let read = Read::Older(key.to_string(), base);
     let said = failure(s, k, "older-failed", "ui-older-failed", error, read);
     Some(row().w_full().justify_center().child(said.max_w(TALK_W)))
 }
 
 /// Whether the end of the conversation is in sight, when that is news.
-fn ends(s: &mut State, at: bool) -> bool {
-    s.model.at_end = at;
-    std::mem::replace(&mut s.at_end, at) != at
+fn ends(s: &mut State, key: &str, at: bool) -> bool {
+    let was = *s.model.of(key).at_end();
+    s.model.ends(key, at);
+    if s.model.open.as_deref() == Some(key) {
+        s.at_end = at;
+    }
+    was != at
 }
 
 /// The way back to the end, only while the end is out of sight. The surface it is on has the only outline.
-fn to_latest(s: &State, k: &Kit) -> Option<El> {
-    let a = actions::find("conversation-latest").filter(|a| a.blocked(s).is_none())?;
+fn to_latest(s: &State, k: &Kit, key: &str) -> Option<El> {
+    let a = actions::find("conversation-latest").filter(|_| !*s.model.of(key).at_end())?;
+    let key = key.to_string();
     let b = Button::new(a.name(&s.i18n))
         .icon(&icons::ARROW_DOWN)
         .variant(ButtonVariant::Ghost)
-        .on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx));
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            columns::enter(s, tx.clock(), &key);
+            a.press(s, tx);
+        });
     let go = floating(k, button(k, LATEST, b)).key("floating");
     let line = row().key("to-latest").w_full().justify_center().child(go);
     Some(motion::rises(k, line))

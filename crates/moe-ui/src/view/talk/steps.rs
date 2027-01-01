@@ -15,7 +15,7 @@ use moe_kit::diff::Sort;
 use moe_kit::talk::{self as look, Going, Place, Word};
 use moe_kit::{OUTPUT_H, SP_1, SP_2, SP_3, SP_5, SP_6, STEPS_H, WHOLE_W, chat_look, icons};
 use moe_proto::Item;
-use rune::{El, Tx, col, row, text};
+use rune::{El, Mods, Tx, col, row, text};
 use rune_kit::{ButtonVariant, IconButton, Kit};
 
 use super::words::{copy_words, named, pictures};
@@ -106,9 +106,7 @@ fn helpers(t: Talk<'_>, tools: &[(usize, &Tool)]) -> Vec<El> {
             Some(said) => line.help(said),
             None => line,
         };
-        let line = line.on_press(move |s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::Open(id.clone()));
-        });
+        let line = opens(line, id);
         Some(row().w_full().items_center().child(line).children(follow))
     };
     tools.iter().filter_map(one).collect()
@@ -206,7 +204,7 @@ pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> El {
     let mark = Mark::Item(at);
     let open = t.is_open(mark, None) != as_script(t, tool);
     let run = run_of(tool).and_then(|run| {
-        let tasks = t.s.model.tasks.shown();
+        let tasks = t.of().tasks().shown();
         card_for(t.i(), &run, tasks, || t.c.end_of(at, &run))
     });
     let head = if let Some(run) = run {
@@ -473,6 +471,7 @@ pub(super) fn moe_card(t: Talk<'_>, key: String, mark: Mark, open: bool, c: MoeC
         },
     );
     let line = match goes {
+        Some(Goes::Session(id)) => opens(line, id),
         Some(goes) => line.on_press(move |s: &mut State, tx: &mut Tx| goes.go(s, tx)),
         None => line,
     };
@@ -512,6 +511,24 @@ impl Goes {
             }
         }
     }
+}
+
+/// A line that stands for a conversation: a press goes to it, with Cmd or Ctrl it opens beside this one, and its menu has the same.
+fn opens(line: El, id: String) -> El {
+    let (beside, asked) = (id.clone(), id.clone());
+    line.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
+        if s.phone.get() {
+            s.send(tx.clock(), Event::Open(beside.clone()));
+        } else {
+            crate::columns::beside(s, tx, beside.clone());
+        }
+    })
+    .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+        crate::session::ask(s, &asked, (at.x, at.y));
+    })
+    .on_press(move |s: &mut State, tx: &mut Tx| {
+        s.send(tx.clock(), Event::Open(id.clone()));
+    })
 }
 
 /// A run of `run_task`: how it goes, why it waits or how it ended.

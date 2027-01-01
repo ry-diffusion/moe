@@ -59,6 +59,10 @@ const EVERY_WAY: &[&str] = &[
     "more-account",
     "long-names",
     "one-project",
+    "columns",
+    "columns-two",
+    "columns-terminal",
+    "columns-narrow",
     "tasks-full",
     "progress",
     "antigravity",
@@ -164,6 +168,7 @@ const EVERY_WAY: &[&str] = &[
 
 /// What a phone and a tablet upright have to show whole (MOE-1278).
 const PHONE: &[&str] = &[
+    "columns",
     "moe-style",
     "moe-style-ended",
     "moe-style-failed",
@@ -197,6 +202,9 @@ fn keeps_the_rules(scene: &str, secs: f64) {
     if PHONE.contains(&scene) {
         ways.extend([((390.0, 844.0), true), ((744.0, 1024.0), false)]);
     }
+    if scene.starts_with("columns") {
+        ways.extend([((2560.0, 1080.0), true), ((1280.0, 800.0), false)]);
+    }
     for (size, dark) in ways {
         let scenes = app(state(Scenario::Ready)).spec.scenes;
         let mut state = state(Scenario::Ready);
@@ -229,8 +237,8 @@ fn part_of(scene: &str) -> &'static str {
     } else if starts(&["settings", "machines"]) {
         "settings"
     } else if starts(&[
-        "panel", "terminal", "changes", "tasks", "activity", "design", "side", "manager", "plugin",
-        "artifact",
+        "columns", "panel", "terminal", "changes", "tasks", "activity", "design", "side",
+        "manager", "plugin", "artifact",
     ]) {
         "beside"
     } else if starts(&[
@@ -341,6 +349,14 @@ fn every_state_is_drawn(of: &str) {
         ("search-found", "3", "commands-option-session:s9"),
         ("search-none", "3", "Nada com essas palavras"),
         ("many", "3", "session-s0"),
+        ("columns", "3", "column-s0 + column-s2 + precisa de você"),
+        (
+            "columns-two",
+            "3",
+            "column-s0 + column-s2 + Executar este comando?",
+        ),
+        ("columns-terminal", "3", "column-s0 + term-tab-"),
+        ("columns-narrow", "3", "column-s9 + columns-hidden"),
         ("projects-failed", "3", "projects-failed"),
         ("hidden", "3", "sidebar-toggle"),
         ("summary", "3", "3 arquivos mudados"),
@@ -1078,6 +1094,7 @@ fn every_state_is_drawn(of: &str) {
             // The page of the machines is longer than a window, and what is under the edge is what it is about.
             let size = match scene.starts_with("machines-") && scene != "machines-move" {
                 true => "1200x2000".into(),
+                false if ["columns", "columns-terminal"].contains(&scene) => "2560x1080".into(),
                 false => format!("{}x{}", WINDOW.0, WINDOW.1),
             };
             run(&[

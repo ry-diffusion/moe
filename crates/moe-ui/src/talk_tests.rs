@@ -385,18 +385,21 @@ fn the_word_for_thinking_changes_only_while_nothing_else_moves() {
 fn an_agent_that_starts_says_so_and_nothing_already_said_is_live() {
     let mut m = open(0, vec![ask("a"), think("hm")]);
     run(&mut m, 1.0, status(SessionStatus::Connecting), 0);
-    assert!(m.starts() && !m.works_in_silence() && !m.running());
-    assert!(!m.is_thinking(1));
+    assert!(m.here().unwrap().starts() && !m.works_in_silence() && !m.running());
+    assert!(!m.here().unwrap().is_thinking(1));
     run(&mut m, 1.0, new(2, say("so")), 0);
-    assert!(m.starts(), "an answer from before does not say it");
+    assert!(
+        m.here().unwrap().starts(),
+        "an answer from before does not say it"
+    );
     run(&mut m, 2.0, status(SessionStatus::Running), 0);
-    assert!(!m.starts());
+    assert!(!m.here().unwrap().starts());
 
     let mut m = open(0, Vec::new());
     run(&mut m, 1.0, status(SessionStatus::Connecting), 0);
-    assert!(m.starts());
+    assert!(m.here().unwrap().starts());
     run(&mut m, 1.0, status(SessionStatus::Closed), 0);
-    assert!(!m.starts());
+    assert!(!m.here().unwrap().starts());
 }
 
 #[test]
@@ -594,7 +597,7 @@ fn the_time_of_a_turn_is_beside_what_says_that_the_agent_thinks_or_starts() {
     for items in [asked(), Vec::new()] {
         let mut m = long(items);
         run(&mut m, 1.0, status(SessionStatus::Connecting), 0);
-        assert!(m.starts() && m.turn_said().is_some());
+        assert!(m.here().unwrap().starts() && m.turn_said().is_some());
     }
     // What moves says it by itself: a step that runs alone, and an answer being written.
     for items in [one(ToolStatus::Running), vec![ask("a"), say("so")]] {

@@ -12,6 +12,7 @@ use rune::{FileDialogOptions, FileDialogResult, TextEdit, Tx};
 
 use crate::actions;
 use crate::app::{State, Surface};
+use crate::columns::Of;
 use crate::load::Load;
 use crate::model::{Event, Read};
 use crate::talk::{Conversation, Picture};
@@ -93,7 +94,7 @@ impl Default for Disk {
 pub(crate) fn do_to(s: &mut State, tx: &mut Tx, id: &str, thing: Thing) {
     s.on = Some(thing);
     s.from_keys = false;
-    if let Some(a) = actions::find(id) {
+    if let Some(a) = actions::find(id).filter(|a| a.blocked(s).is_none()) {
         a.press(s, tx);
     }
     s.on = None;
@@ -200,8 +201,8 @@ pub(crate) fn rewind(s: &mut State, tx: &mut Tx, files: bool) {
 }
 
 /// The Host still has this run, so the end of its log can be read. It never sends the path of the log.
-pub(crate) fn has_log(s: &State, run: &str) -> bool {
-    let mut mine = s.model.tasks.shown().into_iter().flat_map(|t| &t.mine);
+pub(crate) fn has_log(of: Of<'_>, run: &str) -> bool {
+    let mut mine = of.tasks().shown().into_iter().flat_map(|t| &t.mine);
     mine.any(|t| t.id == run && !t.moe)
 }
 
@@ -213,7 +214,7 @@ pub(crate) fn run(s: &State, live: bool) -> Option<Run> {
         let fits = if live {
             s.model.goes_on(&run.id)
         } else {
-            has_log(s, &run.id)
+            s.model.here().is_some_and(|c| has_log(c, &run.id))
         };
         fits.then_some(run)
     })

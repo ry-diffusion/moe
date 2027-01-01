@@ -18,9 +18,9 @@ use crate::view::composer::focus_box;
 pub(crate) const FORM: &str = "ask-form";
 const OTHER: &str = "ask-other";
 
-pub(crate) fn asked(s: &State, k: &Kit, known: &Known) -> Option<El> {
-    let (at, p) = s.model.asks()?;
-    let t = Talk::new(s, k, known)?;
+pub(crate) fn asked(s: &State, k: &Kit, known: &Known, key: &str) -> Option<El> {
+    let (at, p) = s.model.of(key).asks()?;
+    let t = Talk::new(s, k, known, key)?;
     Some(if p.questions.is_empty() {
         permission(t, at, p)
     } else {
@@ -103,7 +103,7 @@ fn permission(t: Talk<'_>, at: usize, p: &Permission) -> El {
         (ToolKind::Command, None) => title,
         (_, c) => c.clone().unwrap_or_default(),
     };
-    let off = t.s.model.answering();
+    let off = t.of().answering();
     let options = p.options.iter().enumerate().map(|(n, o)| {
         let main = o.kind == "allow_once";
         let key = format!("perm-option-{n}");
@@ -155,7 +155,7 @@ fn form(t: Talk<'_>, at: usize, p: &Permission) -> El {
     let (k, i) = (t.k, t.i());
     let (total, page) = (p.questions.len(), p.page.min(p.questions.len() - 1));
     let q = &p.questions[page];
-    let (last, off) = (p.is_last(), t.s.model.answering());
+    let (last, off) = (p.is_last(), t.of().answering());
     let ready = if last {
         p.unanswered().is_none()
     } else {
@@ -166,7 +166,7 @@ fn form(t: Talk<'_>, at: usize, p: &Permission) -> El {
     let mut rows = Vec::new();
     for (o, (name, about)) in named.enumerate() {
         let (on, other) = (p.is_picked(page, o), o == q.options.len());
-        let field = t.s.model.other().filter(|_| other && on).map(|edit| {
+        let field = t.of().other().filter(|_| other && on).map(|edit| {
             TextInput::new(edit)
                 .label(i.t("ask-other-row"))
                 .placeholder(i.t("ask-other-placeholder"))

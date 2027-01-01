@@ -314,7 +314,7 @@ fn a_right_click_has_the_same_menu_and_the_focus_goes_back_to_the_row() {
 fn several_are_selected_and_archived_together_and_come_back_together() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open(&host);
-    click_with(&mut rt, "session-s1", Mods::CMD);
+    click_with(&mut rt, "session-s1", Mods::CMD | Mods::SHIFT);
     assert_eq!(rt.state.picked, ["s0", "s1"], "the open one goes along");
     assert_eq!(rt.state.model.open.as_deref(), Some("s0"));
     assert_eq!(says(&rt, "2 selecionados"), 1);
@@ -348,7 +348,7 @@ fn deleting_asks_first_says_what_is_lost_and_cancel_deletes_nothing() {
     assert!(host.wrote().is_empty());
     click(&mut rt, "delete-no");
     assert!(host.wrote().is_empty() && get(&rt, "session-s0").is_some());
-    click_with(&mut rt, "session-s1", Mods::CMD);
+    click_with(&mut rt, "session-s1", Mods::CMD | Mods::SHIFT);
     click(&mut rt, "bulk-delete");
     assert_eq!(says(&rt, "Apagar 2 sessões?"), 1);
     click(&mut rt, "delete-yes");

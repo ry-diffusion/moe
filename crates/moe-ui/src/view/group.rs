@@ -31,6 +31,10 @@ pub(super) fn is_open_group(s: &State) -> bool {
 
 /// Whether the window has room for the column beside the conversation.
 pub(super) fn wide(s: &State, window: (f32, f32)) -> bool {
+    // The columns would move each time the active one is a group, or is not.
+    if !s.model.columns.all.is_empty() {
+        return false;
+    }
     let side = crate::panel::side_width(s, window.0);
     window.0 - side - MEMBERS_W >= MEMBERS_LEAVE
 }
