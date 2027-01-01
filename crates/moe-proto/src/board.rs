@@ -123,6 +123,29 @@ pub struct TeamPick {
     pub model: Option<String>,
 }
 
+/// What the next one of a role runs on (MOE-1587), said by the function that starts it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Next {
+    pub agent: String,
+    /// `None`: the engine's own model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// `lite`, `normal`, `hard` or `extreme`; `None`: a model by its name, or nothing chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<String>,
+    /// Who takes over near the end of the plan, while nobody chose the engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve: Option<String>,
+    /// The engine whose plan is nearly spent, when this is the spare one, and how much of it is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent: Option<String>,
+    #[serde(default)]
+    pub percent: u8,
+    /// The engine is not installed on the computer of the Host.
+    #[serde(default)]
+    pub missing: bool,
+}
+
 /// `GetBoardSettings`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardSettings {
@@ -141,6 +164,12 @@ pub struct BoardSettings {
     pub team: BTreeMap<String, TeamPick>,
     /// The same, by council role.
     pub council: BTreeMap<String, TeamPick>,
+    /// By role, of the team and of the council, what the next one runs on. The executors have none: each issue says its effort.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub next: BTreeMap<String, Next>,
+    /// The model an older Moe saved for the executors, not used any more, until the person has read so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_model: Option<String>,
 }
 
 /// Where a card is after `StartCard` or `QueueCard`.

@@ -423,7 +423,7 @@ fn f5_f6_f10_the_limits_and_the_team_are_set_and_checked() {
         r.refused(Command::SetGlobalWorkerLimit { limit: 65 }, ErrorCode::BadRequest, Reason::LimitInvalid);
         r.refused(Command::SetWorkerLimit { project: s("/nonexistent/1125"), limit: 3 }, ErrorCode::NotFound, Reason::ProjectNotFound);
 
-        let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetTeamPick { project: s(p), role: s(role), agent: agent.map(s), model: model.map(s) };
+        let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetTeamPick { project: s(p), role: s(role), agent: agent.map(s), model: model.map(s), grade: None };
         for (role, key) in [("orchestrator", "orch"), ("worker", "worker"), ("reviewer", "reviewer")] {
             r.ok(pick(role, Some("codex"), Some("some-model")));
             assert_eq!(settings(r, p).team[role], TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) });
@@ -511,7 +511,7 @@ fn i2_to_i5_the_switches_and_the_council_are_set_on_the_daemon_too() {
     assert_eq!(set(Command::SetFsd { project: p.clone(), on: true }).fsd, Some(true));
     assert_eq!(set(Command::SetGate { on: false }).gate, Some(false));
     assert_eq!(set(Command::SetGate { on: true }).gate, Some(true));
-    let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetCouncilPick { project: p.clone(), role: s(role), agent: agent.map(s), model: model.map(s) };
+    let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetCouncilPick { project: p.clone(), role: s(role), agent: agent.map(s), model: model.map(s), grade: None };
     assert_eq!(set(pick("risk", Some("codex"), None)).council["risk"], CouncilPick { agent: Some(s("codex")), model: None });
     let b = settings(&mut r, &p);
     assert!(b.fsd);

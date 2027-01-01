@@ -318,11 +318,17 @@ pub fn write_setting(cmd: &Command) -> Result<(Option<String>, SettingsValues), 
             orchestra::council::set_fsd(&project_of(project)?, *on);
             (Some(project.clone()), SettingsValues::fsd(*on))
         }
-        Command::SetCouncilPick { project, role, agent, model } => {
+        Command::SetCouncilPick { project, role, agent, model, grade } => {
             let path = project_of(project)?;
             check_council_pick(role, agent.as_deref(), model.as_deref()).map_err(bad)?;
+            let grade = check_grade(grade.as_deref()).map_err(bad)?;
             orchestra::set_project_pick(&path, &format!("council_{role}_agent"), agent.as_deref());
-            orchestra::set_project_pick(&path, &format!("council_{role}_model"), model.as_deref());
+            if let Some(grade) = grade {
+                orchestra::set_project_pick(&path, &format!("council_{role}_grade"), grade);
+            } else {
+                orchestra::set_project_pick(&path, &format!("council_{role}_model"), model.as_deref());
+                orchestra::set_project_pick(&path, &format!("council_{role}_grade"), None);
+            }
             (Some(project.clone()), SettingsValues::council_pick(role, agent.as_deref(), model.as_deref()))
         }
         other => return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a settings write command", other.kind()))),
@@ -331,6 +337,12 @@ pub fn write_setting(cmd: &Command) -> Result<(Option<String>, SettingsValues), 
 
 fn model_needs_agent(agent: Option<&str>, model: Option<&str>) -> Result<(), Refusal> {
     if agent.is_none() && model.is_some() { Err(Refusal::new(Reason::ModelNeedsEngine, "a model needs an agent")) } else { Ok(()) }
+}
+
+/// The `grade` of a pick: not given, given as none (empty), or a grade's name as it is written.
+pub fn check_grade(grade: Option<&str>) -> Result<Option<Option<&'static str>>, Refusal> {
+    let named = |g: &str| orchestra::picks::grade_named(g).ok_or_else(|| Refusal::new(Reason::RoleUnknown, format!("no grade {g:?} (lite, normal, hard or extreme)")));
+    grade.map(|g| if g.is_empty() { Ok(None) } else { named(g).map(Some) }).transpose()
 }
 
 /// The roles of a project's team as the protocol names them, with the prefix of their settings.

@@ -320,6 +320,9 @@ pub enum Command {
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// MOE-1587. Given, it is the grade of the role (empty: none) and the saved `model` is left as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grade: Option<String>,
     },
     /// Overturns a council decision: an atomic flag flip on the host's writer, answered only after it landed.
     /// Refused with `not_found` when there is no such decision and `conflict` when it was overturned already.
@@ -504,6 +507,9 @@ pub enum Command {
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// MOE-1587. Given, it is the grade of the role (empty: none) and the saved `model` is left as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grade: Option<String>,
     },
 
     // Integration and the project's rules (card #1125).

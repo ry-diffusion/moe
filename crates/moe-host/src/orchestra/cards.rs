@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 
-use moe_acp::AgentKind;
 use moe_db::Card;
 use serde_json::{Value, json};
 
@@ -197,14 +196,6 @@ pub fn session_unbriefed(s: &crate::session::Session) -> bool {
 /// Nothing but what Moe itself sent: the agent never answered, so the first turn never started.
 pub fn first_turn_never_started(items: &moe_core::Items) -> bool {
     items.iter().all(|i| matches!(i, moe_core::Item::User { .. }))
-}
-
-/// Engine and model for a card's reviewer: the project's `reviewer_*` picks, else the orchestrator's engine
-/// with Sonnet on Claude (reviews cost more than workers otherwise).
-pub fn reviewer_pick(agent_code: Option<&str>, model: Option<String>, orch: AgentKind) -> (AgentKind, Option<String>) {
-    let agent = agent_code.and_then(AgentKind::from_code).unwrap_or(orch);
-    let model = model.or_else(|| (agent == AgentKind::Claude).then(|| "sonnet".to_string()));
-    (agent, model)
 }
 
 /// The spawn refusal when every worker slot is busy. Only workers in building count (ADR 0092): a gate run holds a gate slot,
@@ -515,19 +506,6 @@ mod tests {
         // gates_done sends this output to needs_you before bump_heal_attempts, so no heal round is counted
         assert!(crate::orchestra::is_no_space(&format!("{}: 1.0 GB livres (gates: x)", crate::orchestra::NO_SPACE)));
         assert!(!crate::orchestra::is_no_space("error[E0308]: mismatched types"));
-    }
-
-    #[test]
-    fn reviewer_pick_defaults_and_overrides() {
-        use super::*;
-        // Claude orchestrator, nothing picked: same engine, Sonnet.
-        assert_eq!(reviewer_pick(None, None, AgentKind::Claude), (AgentKind::Claude, Some("sonnet".into())));
-        // Another engine has no cheap default: its own default model.
-        assert_eq!(reviewer_pick(None, None, AgentKind::Codex), (AgentKind::Codex, None));
-        assert_eq!(reviewer_pick(None, Some("opus".into()), AgentKind::Claude), (AgentKind::Claude, Some("opus".into())));
-        assert_eq!(reviewer_pick(Some("codex"), Some("gpt".into()), AgentKind::Claude), (AgentKind::Codex, Some("gpt".into())));
-        assert_eq!(reviewer_pick(Some("claude"), None, AgentKind::Codex), (AgentKind::Claude, Some("sonnet".into())));
-        assert_eq!(reviewer_pick(Some("nope"), None, AgentKind::Claude).0, AgentKind::Claude);
     }
 
     #[test]
@@ -1014,6 +992,7 @@ fn persona_step(before: &Card, card: &Card, note: Option<&str>) -> PersonaStep {
 #[cfg(test)]
 mod plan_tests {
     use super::*;
+    use moe_acp::AgentKind;
     use crate::session::Session;
     use moe_core::Level;
 

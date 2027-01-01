@@ -12,6 +12,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use moe_acp::AgentKind;
 use moe_core::council::{self as cn, Answer, Engine, Framing, Member, Opt, Question};
 use moe_db::Card;
 
@@ -204,16 +205,30 @@ pub fn round(roster: &[Member], q: &Question, f: &Framing, previous: &[(String, 
     votes
 }
 
-/// Who sits on this project's council: the default roster with the picks from the board (`council_<role>_agent` / `_model`).
-pub fn council_roster(project: &Path) -> Vec<Member> {
-    cn::roster_with(moe_acp::which("claude").is_some(), moe_acp::which("codex").is_some(), |role| {
-        let engine = match super::project_pick(project, &format!("council_{role}_agent"))?.as_str() {
-            "claude" => Engine::Claude,
-            "codex" => Engine::Codex,
-            _ => return None,
-        };
-        Some((engine, super::project_pick(project, &format!("council_{role}_model")).unwrap_or_default()))
-    })
+impl Host {
+    /// Who sits on this project's council: the default roster with the picks from the board (`council_<role>_agent`, `_grade` and `_model`).
+    pub fn council_roster(&self, project: &Path) -> Vec<Member> {
+        let (claude, codex) = (moe_acp::which("claude").is_some(), moe_acp::which("codex").is_some());
+        cn::roster_with(claude, codex, |role| {
+            let pick = |what: &str| super::project_pick(project, &format!("council_{role}_{what}"));
+            let chose = match pick("agent").as_deref() {
+                Some("claude") => Some((Engine::Claude, AgentKind::Claude)),
+                Some("codex") => Some((Engine::Codex, AgentKind::Codex)),
+                _ => None,
+            };
+            let Some(grade) = pick("grade").as_deref().and_then(super::picks::grade_named) else {
+                return Some((chose?.0, pick("model").unwrap_or_default()));
+            };
+            let runs = self.runs(chose.map(|c| c.1), grade, AgentKind::Claude);
+            // The council has no Antigravity: Claude does it.
+            let (engine, model) = match runs.agent {
+                AgentKind::Codex => (Engine::Codex, runs.model),
+                AgentKind::Claude => (Engine::Claude, runs.model),
+                AgentKind::Agy => (Engine::Claude, super::picks::profile_model(grade, AgentKind::Claude)),
+            };
+            Some((engine, model.unwrap_or_default()))
+        })
+    }
 }
 
 pub fn deliberate(roster: &[Member], q: &Question, preset: Option<Framing>) -> Result<Outcome, String> {
@@ -384,7 +399,7 @@ impl Host {
             return stays(&limit_note(until));
         }
         let adrs = super::list_adrs(project).into_iter().filter(|(_, _, status, _)| status == "accepted").map(|(n, title, _, _)| format!("ADR {n:04} {title}")).collect();
-        let roster = council_roster(project);
+        let roster = self.council_roster(project);
         let job = Job { subject, project: project.to_path_buf(), card, question, adrs };
         self.council.inflight += 1;
         // Persisted before it starts: a restart finds a pending council with no end and tells the user.

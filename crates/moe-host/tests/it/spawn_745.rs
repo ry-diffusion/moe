@@ -1,5 +1,5 @@
-//! Card #745 (ADR 0106): the model a spawned worker starts with: the argument, the card's model, Opus for a design card, and the refusal of a
-//! model named for another engine. Same setup as `spawn_533.rs`: in-memory store, temporary repo.
+//! Card #745 (ADR 0106), as amended by MOE-1587: what a spawned worker starts on: the argument, the effort of the issue, hard for a design
+//! card, else normal, and the refusal of a model named for another engine. Same setup as `spawn_533.rs`: in-memory store, temporary repo.
 
 use moe_host::actor::HostActor;
 use moe_host::host::Host;
@@ -57,16 +57,16 @@ fn with_model(card: &moe_db::Card, model: &str, agent: Option<&str>) -> moe_db::
 }
 
 #[test]
-fn a_design_card_starts_on_opus_and_a_plain_card_on_the_engine_default() {
+fn a_design_card_starts_as_hard_and_a_plain_card_as_normal() {
     let p = project("design");
     let design = inbox_card(&p, "Design: new sidebar");
     let (reply, model, _) = spawn(design.clone(), request(&p, design.id));
     assert!(reply.is_ok(), "{reply:?}");
-    assert_eq!(model.as_deref(), Some(moe_host::orchestra::model_pick::DESIGN_MODEL));
+    assert_eq!(model.as_deref(), Some("opus"));
     let plain = inbox_card(&p, "Fix the scroll");
     let (reply, model, _) = spawn(plain.clone(), request(&p, plain.id));
     assert!(reply.is_ok(), "{reply:?}");
-    assert_eq!(model, None);
+    assert_eq!(model.as_deref(), Some("sonnet"));
 }
 
 #[test]
