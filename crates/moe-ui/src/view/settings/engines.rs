@@ -138,7 +138,7 @@ fn grades(s: &State, k: &Kit, layer: &mut Vec<El>, p: &Preferences) -> El {
             } else {
                 "grade-spare-auto"
             };
-            let share = [("n", ((NEARLY * 100.) as u32).into())];
+            let share = [("n", NEARLY.into())];
             lines.push(choice(
                 s,
                 k,
