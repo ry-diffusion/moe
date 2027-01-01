@@ -328,6 +328,21 @@ mod snapshot_tests {
 
     /// Card #478: the board mirror gets what the host kept beside a card, and a card whose blocker closed (its own row
     /// unchanged) is announced to the followers again.
+    /// A Host that just started says who works on a card: nothing has to change on the board first.
+    #[test]
+    fn a_host_that_starts_knows_who_works_on_each_card() {
+        let mut db = moe_db::Db::memory().unwrap();
+        let id = db.add_card(&moe_db::NewCard { project: "/p".into(), title: "x".into(), ..Default::default() }).unwrap();
+        db.seed_personas("/p", &[("Lauro", "Calm.")]).unwrap();
+        let who = db.personas(Some("/p")).unwrap()[0].id;
+        assert!(db.claim_persona(who, id).unwrap());
+        let nowhere = std::path::Path::new("/nonexistent/moe-host-no-plugins");
+        let plugins = moe_plugins::Host::start(nowhere, nowhere, &std::collections::BTreeMap::new(), &std::collections::BTreeMap::new(), "en");
+        let h = crate::lifecycle::boot_host(&crate::settings::Settings::default(), moe_i18n::Lang::En, plugins, build_board_snapshot(&db).unwrap());
+        let view = h.card_view(&h.cards_by_id[&id].clone(), &crate::orchestra::Shown::Lean);
+        assert_eq!(view.persona.map(|p| p.name).as_deref(), Some("Lauro"));
+    }
+
     #[test]
     fn a_card_view_carries_its_meta_and_a_meta_change_is_announced() {
         let mut db = Db::memory().unwrap();
