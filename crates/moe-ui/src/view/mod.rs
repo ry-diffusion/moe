@@ -181,7 +181,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Columns are sheets of their own; any other page has the one of the window.
     let mut apart = false;
     let inside = if let Some(page) = page {
-        let page = settings::settings(s, &k, &mut layer, page);
+        let page = settings::settings(s, &k, &mut layer, page, cx.window_size().0);
         comes(page)
     } else if let Some((of, on)) = set {
         let page = sheets::project_settings(s, &k, &mut layer, of, on);

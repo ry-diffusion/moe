@@ -4,7 +4,7 @@ use moe_core::grade::{GRADES, NEARLY, spare_of};
 use moe_core::text::model_label;
 use moe_kit::controls::{Tone, tag};
 use moe_kit::settings::{command, ends, group, line};
-use moe_kit::{PROFILE_CELL_W, SP_1, SP_2, SP_3, Width, icons, width};
+use moe_kit::{PROFILE_CELL_W, PROFILE_TABLE_W, SP_1, SP_2, SP_3, Width, icons, width};
 use moe_proto::{AccountEdit, Accounts, Command, EngineAccounts, Preference, Preferences};
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::Kit;
@@ -18,7 +18,7 @@ use super::{
 /// The value of a choice that leaves it to Moe.
 const AUTO: &str = "";
 
-pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window_w: f32) -> Vec<El> {
     if let Err(until) = shown(s, k, &s.model.set.prefs, Ask::Preferences) {
         return until;
     }
@@ -33,7 +33,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         .or_else(|| stale(s, k, &s.model.set.accounts, Ask::Accounts));
     let groups = [
         roles(s, k, layer, &p),
-        grades(s, k, layer, &p, accounts),
+        grades(s, k, layer, &p, accounts, window_w),
         automatic(s, k, layer, &p),
         limit(s, k, layer, &p),
         signature(s, k, layer, &p, accounts),
@@ -99,10 +99,17 @@ fn cell(
 }
 
 /// What each profile is on each engine: one table, and a change here is a change wherever the profile is used.
-fn grades(s: &State, k: &Kit, layer: &mut Vec<El>, p: &Preferences, of: &Accounts) -> El {
+fn grades(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    p: &Preferences,
+    of: &Accounts,
+    window_w: f32,
+) -> El {
     let i = &s.i18n;
     let all = engines(s);
-    let narrow = width(k) != Width::Expanded;
+    let narrow = window_w < PROFILE_TABLE_W;
     let missing = |code: &str| {
         of.engines
             .iter()
@@ -213,10 +220,14 @@ fn automatic(s: &State, k: &Kit, layer: &mut Vec<El>, p: &Preferences) -> El {
         let spare = menu(s, k, layer, &key, &spare_title, &spare, spares, to(true));
         let between = i.ta("grade-spare-between", &[("n", NEARLY.into())]);
         let between = text(between).font(k.ty.small).color(k.c.text_muted).wrap();
-        let both = row()
+        // On a phone one under the other: a row that wraps would go out of its line.
+        let both = if width(k) == Width::Compact {
+            col().w_full().min_w(0.0)
+        } else {
+            row().flex_wrap().items_center()
+        };
+        let both = both
             .gap(SP_2)
-            .flex_wrap()
-            .items_center()
             .child(first)
             .child(between.shrink())
             .child(spare);

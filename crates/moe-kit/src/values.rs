@@ -490,6 +490,8 @@ pub const SET_TEXT_ROWS: [usize; 2] = [4, 16];
 pub const SET_MENU_W: f32 = z(200.0);
 /// A column of the table of the profiles: the model of one engine.
 pub const PROFILE_CELL_W: f32 = z(140.0);
+/// A narrower window has no room for that table: the engines of a profile go one under the other.
+pub const PROFILE_TABLE_W: f32 = z(960.0);
 /// Every line of a group is at least this tall, with a control or without.
 pub const SET_LINE_H: f32 = z(60.0);
 /// One module of a pairing code's QR, and the quiet band around it, in modules.
