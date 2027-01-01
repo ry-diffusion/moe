@@ -10,6 +10,10 @@
       "fsd": false,
       "gate": true,
       "global_worker_limit": 4,
+      "member_ask_off": true,
+      "member_skills": {
+        "ux": "gud-ux"
+      },
       "next": {
         "reviewer": {
           "agent": "codex",

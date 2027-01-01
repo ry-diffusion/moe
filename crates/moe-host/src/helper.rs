@@ -198,6 +198,7 @@ impl Host {
     pub(crate) fn name_of(&self, s: &crate::session::Session) -> Option<String> {
         match s.card_id {
             _ if s.role == HELPER => Some(parts(&s.title).0.to_string()),
+            _ if s.role == moe_core::MEMBER => Some(Host::member_name(s)),
             Some(card) if s.role == "worker" => self.personas_by_card.get(&card).map(|p| p.name.clone()),
             None if s.role == "chat" && s.parent.is_none() => persona::named(&s.title).map(str::to_string),
             _ => None,

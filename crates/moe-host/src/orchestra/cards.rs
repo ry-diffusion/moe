@@ -12,8 +12,10 @@ use super::{BOT, BOT_BOARD, UNTRUSTED, git};
 /// matter only for `board_move`. Coordinators and chats may do all; a caller that proved no session
 /// (role `untrusted`, or anything unknown, never "all") is held to the worker's limits.
 pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Option<&str>) -> Result<(), String> {
-    let role = if matches!(role, "coordinator" | "chat" | "side" | "worker" | "reviewer" | moe_core::HELPER | BOT | BOT_BOARD) { role } else { UNTRUSTED };
+    let role = if matches!(role, "coordinator" | "chat" | "side" | "worker" | "reviewer" | moe_core::HELPER | moe_core::MEMBER | BOT | BOT_BOARD) { role } else { UNTRUSTED };
     let r = match role {
+        // A member of the council (MOE-1590) reads and comments: its comment is its last message, so no tool of it writes anything.
+        moe_core::MEMBER if !matches!(tool, "board_list" | "symbols") => Err(format!("a member of the council only reads the issue and comments: it cannot call {tool}. Your last message is your comment")),
         // Card #669: a group chat is answered by the project's orchestrator and by nobody else (a chat session may do the rest, not this).
         _ if tool == "chat_reply" && role != "coordinator" => Err("only the project's orchestrator answers a group chat with chat_reply".into()),
         _ if tool == "hub_post" && role != "coordinator" => Err("only a project's orchestrator posts in the Hub".into()),
@@ -29,9 +31,10 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
         BOT | BOT_BOARD | UNTRUSTED if tool == "run_task" => Err(format!("a {role} cannot run tasks")),
         BOT | BOT_BOARD | UNTRUSTED if tool == "agent" => Err(format!("a {role} cannot start agents")),
         // It does one part for who started it, and answers to it alone.
-        moe_core::HELPER if matches!(tool, "agent" | "start_session" | "spawn_task" | "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_bundle" | "board_move" | "board_decide" | "board_link_design" | "board_design_reply" | "adr" | "restart_app") => {
+        moe_core::HELPER if matches!(tool, "agent" | "start_session" | "spawn_task" | "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_bundle" | "board_move" | "board_decide" | "board_comment" | "board_link_design" | "board_design_reply" | "adr" | "restart_app") => {
             Err(format!("an agent that another one started cannot call {tool}: say it in your answer"))
         }
+        BOT | BOT_BOARD | UNTRUSTED if tool == "board_comment" => Err(format!("a {role} cannot comment on an issue")),
         BOT if tool == "send_message" => Err("this bot has no board tools and cannot send messages".into()),
         "worker" | "reviewer" | UNTRUSTED if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_bundle" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
         "worker" | "reviewer" if tool == "board_move" && from_lane == Some("done") => Err("this card was already integrated and is done; nothing to do, end your turn".into()),

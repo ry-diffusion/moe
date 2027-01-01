@@ -33,6 +33,10 @@ Envelope {
                         model: None,
                     },
                 },
+                member_skills: {
+                    "ux": "gud-ux",
+                },
+                member_ask_off: true,
                 next: {
                     "reviewer": Next {
                         agent: "codex",

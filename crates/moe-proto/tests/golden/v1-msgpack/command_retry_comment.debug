@@ -1,0 +1,14 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: RetryComment {
+        card: 7,
+        comment: Some(
+            2,
+        ),
+    },
+}

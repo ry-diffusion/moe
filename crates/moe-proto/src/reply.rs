@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::{
-    Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, Diary, GithubPreview,
+    Adrs, BoardSettings, CardLog, CardStart, CardTalk, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, Diary, GithubPreview,
     GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, SavedSteps, SavedViews, SourceFile, Symbols, Watchers, Worktrees,
 };
 use crate::code_map::{CodeMap, SymbolUses};
@@ -50,6 +50,7 @@ pub enum Reply {
     Branches(BranchesReply),
     Notices(NoticesReply),
     CardLog(CardLog),
+    CardTalk(CardTalk),
     DesignFrames(DesignFrames),
     DesignFiles(DesignFiles),
     DesignOpened(DesignOpened),
@@ -157,6 +158,7 @@ impl Reply {
         "branches",
         "notices",
         "card_log",
+        "card_talk",
         "design_frames",
         "design_files",
         "design_opened",
@@ -260,6 +262,7 @@ impl Reply {
             Reply::Branches(_) => "branches",
             Reply::Notices(_) => "notices",
             Reply::CardLog(_) => "card_log",
+            Reply::CardTalk(_) => "card_talk",
             Reply::DesignFrames(_) => "design_frames",
             Reply::DesignFiles(_) => "design_files",
             Reply::DesignOpened(_) => "design_opened",
@@ -394,6 +397,7 @@ responses! {
     Branches(BranchesReply) = "branches",
     Notices(NoticesReply) = "notices",
     CardLog(CardLog) = "card_log",
+    CardTalk(CardTalk) = "card_talk",
     DesignFrames(DesignFrames) = "design_frames",
     DesignFiles(DesignFiles) = "design_files",
     DesignOpened(DesignOpened) = "design_opened",

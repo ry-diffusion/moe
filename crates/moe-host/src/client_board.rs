@@ -55,6 +55,10 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
     matches!(
         cmd,
         Command::GetCardLog { .. }
+            | Command::GetCardTalk { .. }
+            | Command::CommentCard { .. }
+            | Command::RetryComment { .. }
+            | Command::MarkCardMember { .. }
             | Command::EditCard { .. }
             | Command::CreateBundle { .. }
             | Command::EditBundle { .. }
@@ -134,7 +138,7 @@ impl Host {
             .detach();
     }
 
-    fn card(&self, id: i64) -> Result<Card, ProtoError> {
+    pub(crate) fn card(&self, id: i64) -> Result<Card, ProtoError> {
         self.cached_card(id).ok_or_else(no_card)
     }
 
@@ -170,6 +174,10 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             let events = store::read_async("card log", move |db| db.events(card)).await.ok_or_else(closing)?;
             Ok(CardLog { card, entries: events.into_iter().map(|e| CardLogEntry { at: e.at, kind: e.kind, text: e.text }).collect() }.into())
         }
+        Command::GetCardTalk { card } => on(h, move |h| h.card_talk(card)).await.map(Into::into),
+        Command::CommentCard { card, text, reply_to } => on(h, move |h| h.comment_card(card, &text, reply_to)).await,
+        Command::RetryComment { card, comment } => on(h, move |h| h.retry_comment(card, comment)).await,
+        Command::MarkCardMember { card, member, on: mark } => on(h, move |h| h.mark_card_member(card, &member, mark)).await,
         Command::EditCard { card, title, spec, urgent, depends_on, model, agent } => edit_card(h, card, CardEdit { title, spec, urgent, depends_on, model, agent }).await,
         Command::CreateBundle { project, title, spec, cards } => {
             let title = title.trim().to_string();
@@ -629,7 +637,9 @@ impl Host {
             gate: gate_enabled(),
             fsd: fsd_enabled(p, !self.headless && self.coordinator(p).is_some()),
             team: TEAM.iter().map(|(role, key)| ((*role).to_string(), pick(key))).collect(),
-            council: moe_core::council::ROLES.iter().map(|role| ((*role).to_string(), pick(&format!("council_{role}")))).collect(),
+            council: moe_core::member::MEMBERS.iter().map(|(role, _)| ((*role).to_string(), pick(&format!("council_{role}")))).collect(),
+            member_skills: moe_core::member::MEMBERS.iter().filter_map(|(m, _)| Some(((*m).to_string(), project_pick(p, &format!("council_{m}_skill"))?))).collect(),
+            member_ask_off: crate::comment::ask_off(p),
         }
     }
 

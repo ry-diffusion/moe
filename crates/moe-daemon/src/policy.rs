@@ -57,6 +57,8 @@ pub fn need(c: &Command) -> Need {
         | Command::ListDevices
         // Card #1125.
         | Command::GetCardLog { .. }
+        // Card MOE-1590.
+        | Command::GetCardTalk { .. }
         | Command::ListDesignFrames { .. }
         | Command::ListDesignFiles { .. }
         | Command::OpenDesignFile { .. }
@@ -112,6 +114,9 @@ pub fn need(c: &Command) -> Need {
         | Command::GetBlob { .. }
         | Command::MoveCard { .. }
         | Command::DecideCard { .. }
+        | Command::CommentCard { .. }
+        | Command::RetryComment { .. }
+        | Command::MarkCardMember { .. }
         | Command::AcknowledgeConsequences { .. }
         | Command::CouncilOverturn { .. }
         // Card #1125: work on the board of the projects the user already listed.
@@ -230,7 +235,7 @@ pub fn need(c: &Command) -> Need {
         // Card MOE-1105: the commands a project runs are its settings.
         Command::SetProjectTasks { .. } | Command::SetBlastRadius { .. } => Need::LocalOnly,
         // Settings writes (ADR 0049 section 7.12). `restart_app` and plugin management are not in the protocol at all.
-        Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => Need::LocalOnly,
+        Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } | Command::SetMemberSkill { .. } | Command::SetMemberAsk { .. } => Need::LocalOnly,
         // Card #1125: the same, for the queue, the limits and the team.
         Command::SetStartQueue { .. } | Command::SetWorkerLimit { .. } | Command::SetGlobalWorkerLimit { .. } | Command::SetMachineWorkerLimit { .. } | Command::SetTeamPick { .. } => Need::LocalOnly,
         // Card #1125: what lands on the base branch, and the commands its gates run, are decided at the host itself.
@@ -386,6 +391,10 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::AnswerDraft { card, .. }
         | Command::EditParts { card, .. }
         | Command::GetCardLog { card }
+        | Command::GetCardTalk { card }
+        | Command::CommentCard { card, .. }
+        | Command::RetryComment { card, .. }
+        | Command::MarkCardMember { card, .. }
         | Command::EditCard { card, .. }
         | Command::EditBundle { bundle: card, .. }
         | Command::LinkDesign { card, .. }
@@ -407,7 +416,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::CouncilOverturn { decision } => Some(format!("decision:{decision}")),
         Command::GetPluginView { plugin, .. } | Command::RunPluginAction { plugin, .. } => Some(format!("plugin:{plugin}")),
         Command::GetRuleFile { path } | Command::SetRuleFile { path, .. } => Some(format!("file:{path}")),
-        Command::StartChat { project: Some(project), .. } | Command::GetProjectSetup { project } => Some(format!("project:{project}")),
+        Command::StartChat { project: Some(project), .. } | Command::GetProjectSetup { project } | Command::SetMemberSkill { project, .. } | Command::SetMemberAsk { project, .. } => Some(format!("project:{project}")),
         Command::CreateProject { parent, name, .. } => Some(format!("project:{parent}/{name}")),
         Command::PairDevice { scope, .. } => Some(format!("scope:{scope}")),
         Command::SetRemoteAccess { on } => Some(format!("on:{on}")),
@@ -448,6 +457,7 @@ mod tests {
         let project = || "/work/demo".to_string();
         let read = [
             (Command::GetCardLog { card: 7 }, "card:7"),
+            (Command::GetCardTalk { card: 7 }, "card:7"),
             (Command::ListDesignFrames { project: project() }, "project:/work/demo"),
             (Command::ListWatchers { project: project() }, "project:/work/demo"),
             (Command::GetBoardSettings { project: project() }, "project:/work/demo"),

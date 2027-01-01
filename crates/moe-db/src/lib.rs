@@ -584,6 +584,11 @@ const MIGRATIONS: &[Migration] = &[
     },
     // 19 -> 20: `cards.part_pos` (card MOE-1611). Additive: the parts of every issue stay in the order of their numbers.
     |conn| add_column(conn, "cards", "part_pos", "INTEGER"),
+    // 20 -> 21: `card_comments` and `card_members` (card MOE-1590). Additive: no issue has a comment or a mark, and the log stays as it was.
+    |conn| {
+        conn.execute_batch(comment::SCHEMA)?;
+        Ok(())
+    },
 ];
 
 fn views_table(conn: &Connection) -> Result<()> {
@@ -777,6 +782,7 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
 }
 
 mod bundle;
+pub mod comment;
 mod draft;
 mod github;
 pub use draft::draft_refusal;
@@ -2958,6 +2964,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 21 {
+            conn.execute_batch("DROP TABLE card_comments; DROP TABLE card_members").unwrap();
+        }
         if v < 20 {
             conn.execute_batch("ALTER TABLE cards DROP COLUMN part_pos").unwrap();
         }
@@ -3021,7 +3030,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 20, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 21, "append a step, then update this and the rewind helper");
     }
 
     /// Card MOE-1308: the board asks this at each change; it read the log of every card to find a handful of lines.

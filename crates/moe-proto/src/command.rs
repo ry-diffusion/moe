@@ -934,6 +934,29 @@ pub enum Command {
     CreateProject { idea: String, parent: String, name: String },
     /// What is left for the person to do outside Moe, looked at now.
     GetProjectSetup { project: String },
+
+    // What is said on an issue (card MOE-1590).
+    /// The comments of a card, who of the council it is marked with and what is known of its impact.
+    GetCardTalk { card: i64 },
+    /// The person writes on an issue. "@Conselho/UX" in the words calls that member.
+    CommentCard {
+        card: i64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<i64>,
+    },
+    /// Tries again the answer of a member that could not, or, with no comment, the reading of the impact.
+    RetryComment {
+        card: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comment: Option<i64>,
+    },
+    /// Marks an issue with a member of the council (`ux`), or takes the mark out.
+    MarkCardMember { card: i64, member: String, on: bool },
+    /// The skill a member of a project's council has loaded; empty is the one it starts with.
+    SetMemberSkill { project: String, member: String, skill: String },
+    /// Whether the agents of a project may ask its council.
+    SetMemberAsk { project: String, on: bool },
 }
 
 impl Command {
@@ -968,6 +991,7 @@ impl Command {
         "get_remote_access", "set_remote_access", "pair_device", "stop_pairing", "revoke_all_devices", "list_device_history", "set_web_access", "list_connections", "edit_connections", "test_connection", "list_peers", "offer_through",
         "list_machines", "edit_machines", "set_machine_slots", "test_machine", "get_machine_setup", "list_plugins", "set_plugin_enabled", "open_plugins_folder", "create_plugin",
         "get_group", "reply_in_group", "start_chat", "plan_project", "create_project", "get_project_setup",
+        "get_card_talk", "comment_card", "retry_comment", "mark_card_member", "set_member_skill", "set_member_ask",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -1188,6 +1212,12 @@ impl Command {
             Command::PlanProject { .. } => "plan_project",
             Command::CreateProject { .. } => "create_project",
             Command::GetProjectSetup { .. } => "get_project_setup",
+            Command::GetCardTalk { .. } => "get_card_talk",
+            Command::CommentCard { .. } => "comment_card",
+            Command::RetryComment { .. } => "retry_comment",
+            Command::MarkCardMember { .. } => "mark_card_member",
+            Command::SetMemberSkill { .. } => "set_member_skill",
+            Command::SetMemberAsk { .. } => "set_member_ask",
         }
     }
 }

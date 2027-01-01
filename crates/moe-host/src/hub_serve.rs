@@ -128,6 +128,8 @@ pub fn is_shell_command(cmd: &Command) -> bool {
             | Command::SetGate { .. }
             | Command::SetFsd { .. }
             | Command::SetCouncilPick { .. }
+            | Command::SetMemberSkill { .. }
+            | Command::SetMemberAsk { .. }
             | Command::CouncilOverturn { .. }
     )
 }

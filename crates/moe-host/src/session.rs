@@ -502,7 +502,7 @@ impl Session {
 
     /// What it may change; `None` is as the person's own. A helper always has one: with nothing said it changes no file.
     pub fn held(&self) -> Option<Contract> {
-        self.contract.clone().or_else(|| (self.role == moe_core::HELPER).then(Contract::default))
+        self.contract.clone().or_else(|| matches!(self.role.as_str(), moe_core::HELPER | moe_core::MEMBER).then(Contract::default))
     }
 
     /// Reserves the next place in the send order for a prompt that is still being encoded.

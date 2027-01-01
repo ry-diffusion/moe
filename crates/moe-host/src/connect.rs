@@ -182,7 +182,9 @@ impl Host {
 
     /// The MCP servers every agent of session `sid` is offered: the plugins', and Moe's own (the session's token).
     fn mcp_servers(&self, sid: u64, token: Option<String>) -> Vec<Value> {
-        let mut v = self.plugins.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mcp_servers();
+        // A member of the council only reads: it has no server that could write, of anybody's (MOE-1590).
+        let member = self.session(sid).is_some_and(|s| s.role == moe_core::MEMBER);
+        let mut v = if member { vec![] } else { self.plugins.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mcp_servers() };
         match moe_acp::app_exe::current() {
             Ok(exe) => {
                 let key = self.session(sid).map_or_default(|s| s.key.clone());

@@ -1,0 +1,10 @@
+{
+  "data": {
+    "member": "ux",
+    "project": "/work/demo",
+    "skill": "gud-ux"
+  },
+  "id": "c-1",
+  "type": "set_member_skill",
+  "v": 1
+}

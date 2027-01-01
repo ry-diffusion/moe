@@ -29,6 +29,41 @@ pub struct CardLog {
     pub entries: Vec<CardLogEntry>,
 }
 
+/// Something said on an issue (card MOE-1590), apart from its log. This and what follows it are additive in v1.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardComment {
+    pub id: i64,
+    /// Unix seconds.
+    pub at: i64,
+    /// `person`, `orchestrator`, `agent`, `member` (of the council) or `impact`.
+    pub who: String,
+    /// The name of the agent, or the code of the member (`ux`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// The comment this one answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<i64>,
+    /// `said`, `thinking` or `failed`.
+    pub state: String,
+    /// The skill a member should have had and was not found.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lacks: String,
+}
+
+/// `GetCardTalk`: the comments oldest first, who of the council the issue is marked with, and the impact while there is no report.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardTalk {
+    pub card: i64,
+    pub comments: Vec<CardComment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// `thinking` or `failed`; absent when there is a report, or nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact: Option<String>,
+}
+
 /// A frame of an open design document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignFrame {
@@ -164,6 +199,13 @@ pub struct BoardSettings {
     pub team: BTreeMap<String, TeamPick>,
     /// The same, by council role.
     pub council: BTreeMap<String, TeamPick>,
+    /// The skill each member of the council has loaded, by member, when it is not the one it starts with (card MOE-1590). This and the next
+    /// are additive in v1.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub member_skills: BTreeMap<String, String>,
+    /// The agents of the project may not ask its council.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub member_ask_off: bool,
     /// By role, of the team and of the council, what the next one runs on. The executors have none: each issue says its effort.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub next: BTreeMap<String, Next>,

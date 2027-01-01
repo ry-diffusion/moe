@@ -231,7 +231,7 @@ impl Host {
             card: s.card_id,
             project: match s.card_id {
                 Some(id) => self.cards_by_id.get(&id).map(|c| c.project.clone()),
-                None if s.role == moe_core::HELPER => self.project_of(s.id).map(|p| p.display().to_string()),
+                None if matches!(s.role.as_str(), moe_core::HELPER | moe_core::MEMBER) => self.project_of(s.id).map(|p| p.display().to_string()),
                 None => None,
             },
             archived: s.archived,
@@ -249,7 +249,7 @@ impl Host {
             code: s.code_at().cloned(),
             doing: doing(s).map(str::to_string),
             now: s.says.clone().filter(|_| s.working()),
-            grade: matches!(s.role.as_str(), "worker" | moe_core::HELPER).then(|| crate::orchestra::picks::grade_behind(s.agent, s.model.as_deref())).flatten().map(str::to_string),
+            grade: matches!(s.role.as_str(), "worker" | moe_core::HELPER | moe_core::MEMBER).then(|| crate::orchestra::picks::grade_behind(s.agent, s.model.as_deref())).flatten().map(str::to_string),
             edited: s.edited().cloned(),
             contract: s.held(),
             agent_from: s.agent_from.clone(),
@@ -283,7 +283,7 @@ impl Host {
                 || p.doing.as_deref() != doing(s)
                 || p.now.as_ref() != s.says.as_ref().filter(|_| s.working())
                 || p.edited.as_ref() != s.edited()
-                || p.contract.as_ref() != s.contract.as_ref().or_else(|| (s.role == moe_core::HELPER).then_some(&NOTHING))
+                || p.contract.as_ref() != s.contract.as_ref().or_else(|| matches!(s.role.as_str(), moe_core::HELPER | moe_core::MEMBER).then_some(&NOTHING))
                 || p.agent_from != s.agent_from
         })
     }
