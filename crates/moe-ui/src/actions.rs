@@ -834,11 +834,6 @@ const ANOTHER: Need = Need {
     why: "act-columns-this",
     shown: false,
 };
-const COLUMN_ROOM: Need = Need {
-    met: |s| s.model.open.is_none() || s.model.may_add(),
-    why: "act-columns-full",
-    shown: true,
-};
 const CLOSED_TAB: Need = Need {
     met: |s| !s.closed.is_empty(),
     why: "act-tab-none-closed",
@@ -877,7 +872,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Session,
         "",
         &["talk-more", "session-beside"],
-        &[ANOTHER, COLUMN_ROOM],
+        &[ANOTHER],
         |s, tx| {
             if let Some(id) = session::one(s) {
                 columns::beside(s, tx, id);
@@ -1167,7 +1162,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-beside"],
-        &[ON_PROJECT, ORCHESTRATED, COLUMN_ROOM],
+        &[ON_PROJECT, ORCHESTRATED],
         |s, tx| {
             if let Some(id) = project_talk(s) {
                 columns::beside(s, tx, id);
@@ -1369,7 +1364,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-more", "card-tab"],
-        &[CARD, COLUMN_ROOM],
+        &[CARD],
         |s, tx| {
             if let Some(id) = board::card(s).map(|c| c.id) {
                 board::open_in_tab(s, tx, id);
@@ -1394,7 +1389,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-more", "card-beside"],
-        &[CARD, CARD_SESSION, COLUMN_ROOM],
+        &[CARD, CARD_SESSION],
         |s, tx| {
             if let Some(id) = board::session(s) {
                 s.surface = None;
@@ -2404,7 +2399,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Window,
         "mod+t",
         &["new", "tab-new"],
-        &[COLUMN_ROOM],
+        &[],
         columns::ask_new,
     ),
     act(
@@ -2412,7 +2407,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Window,
         "mod+shift+t",
         &["columns-menu", "tab-back"],
-        &[CLOSED_TAB, COLUMN_ROOM],
+        &[CLOSED_TAB],
         columns::open_closed,
     ),
     act(

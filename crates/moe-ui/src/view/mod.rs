@@ -62,7 +62,7 @@ mod welcome;
 mod who;
 pub(crate) use talk::ask::meet;
 
-pub(crate) use columns::key_of as column_key;
+pub(crate) use columns::{key_of as column_key, waits_in};
 pub(crate) use conversation::{rows_key, talk_key};
 pub(crate) use fresh::NEW_TAB;
 pub(crate) use sidebar::{arrows, go_to, key_in};
@@ -286,6 +286,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
     place_menu(s, &k, &mut layer);
+    columns::over(s, &k, &mut layer, cx.window_size());
     talk::whole(s, &k, &mut layer, cx.window_size());
     composer::map(s, &k, &mut layer, cx.window_size());
     talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);

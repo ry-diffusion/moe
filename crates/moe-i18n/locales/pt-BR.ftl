@@ -3884,3 +3884,6 @@ act-tab-back = Reabrir a aba fechada
 act-tab-back-help = Traz de volta a última aba que você fechou, no lugar dela.
 act-tab-none-closed = Nenhuma aba foi fechada desde que o Moe abriu.
 tab-many = { $n } abas abertas
+ask-tabs-full = Fechar "{ $name }" para abrir esta?
+ask-tabs-full-lost = Já há oito abas, o máximo. Essa é a mais antiga em que ninguém espera por você. O que está nela continua, e ⌘⇧T traz de volta.
+ask-tabs-full-yes = Fechar e abrir

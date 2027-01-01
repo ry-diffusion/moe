@@ -3875,3 +3875,6 @@ act-tab-back = Reopen the closed tab
 act-tab-back-help = Brings back the last tab you closed, in its place.
 act-tab-none-closed = No tab was closed since Moe opened.
 tab-many = { $n } open tabs
+ask-tabs-full = Close "{ $name }" to open this one?
+ask-tabs-full-lost = There are eight tabs, the most there can be. That one is the oldest where nobody waits for you. What is in it goes on, and ⌘⇧T brings it back.
+ask-tabs-full-yes = Close and open

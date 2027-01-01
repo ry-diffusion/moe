@@ -145,6 +145,8 @@ pub enum Surface {
     CardMenu,
     /// Where what was pressed opens: in a new tab, or in this one.
     Place,
+    /// There is no room for one more tab: whether the oldest closes for it.
+    TabsFull,
     CardEdit,
     /// The frames that can be linked to it.
     CardDesign,
@@ -258,6 +260,8 @@ pub struct State {
     pub(crate) place: Option<(crate::columns::Place, (f32, f32), String)>,
     /// The active tab has nothing in it and asks what to open.
     pub(crate) asks: bool,
+    /// What waits for the person to close one of too many tabs, with the key of that one. With no place it is a tab that asks.
+    pub(crate) full: Option<(String, Option<crate::columns::Place>)>,
     /// What was in the tabs that were closed, and where each was, the last one at the end.
     pub(crate) closed: Vec<(crate::columns::Place, usize)>,
     /// The project or the group that what is open is about, and what was typed there.
@@ -526,6 +530,7 @@ impl State {
             menu_at: (0.0, 0.0),
             place: None,
             asks: false,
+            full: None,
             closed: Vec::new(),
             asked: Asked::default(),
             board: board::Form::default(),

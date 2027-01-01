@@ -13,6 +13,7 @@ use rune::{El, PointerButton, PointerEvent, Tx, col, el, row, text};
 use rune_kit::{Button, IconButton, Kit};
 
 use super::conversation::{Float, one};
+use super::session::{Ask, question};
 use super::tab;
 use crate::actions;
 use crate::app::{State, Surface};
@@ -168,6 +169,28 @@ fn waiting(s: &State, k: &Kit, at: usize, key: &str) -> El {
     .on_press(move |s: &mut State, tx: &mut Tx| columns::go(s, tx, Some(at)))
 }
 
+/// Somebody waits for the person in this one.
+pub(crate) fn waits_in(s: &State, key: &str) -> bool {
+    mark_of(s, key) == Some(Mark::Waiting)
+}
+
+/// The question when there are as many tabs as there may be.
+pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let i = &s.i18n;
+    let oldest = s.full.as_ref().map(|f| tabs::name(s, &f.0));
+    let named = oldest.clone().unwrap_or_default();
+    let ask = Ask {
+        surface: Surface::TabsFull,
+        key: "tabs-full",
+        title: i.ta("ask-tabs-full", &[("name", named.into())]),
+        lost: i.t("ask-tabs-full-lost"),
+        yes: i.t("ask-tabs-full-yes"),
+        act: columns::make_room,
+        danger: false,
+    };
+    question(s, k, layer, window, ask, oldest.is_some(), String::new());
+}
+
 /// On a phone one shows at a time: a button says how many there are, and has their list.
 fn many(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let all = &s.model.columns.all;
@@ -225,14 +248,11 @@ fn many(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
 
 /// The way to one more tab, at the end of them.
 fn add(s: &State, k: &Kit) -> El {
-    let a = actions::find("tab-new");
-    let why = a.and_then(|a| a.blocked(s));
     let name = s.i18n.t("tab-new");
     let look = IconButton::new(&icons::PLUS)
         .label(name.clone())
-        .disabled(why.is_some())
         .on_press(columns::ask_new);
-    quiet_icon(k, "tab-add", look).help(why.unwrap_or(name))
+    quiet_icon(k, "tab-add", look).help(name)
 }
 
 /// This one is at the right of all of them, and its bar has the way to one more.

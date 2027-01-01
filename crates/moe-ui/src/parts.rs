@@ -13,6 +13,8 @@ const OTHERS: &[Part] = &[
     Part::new("place-tab"),
     Part::new("place-here"),
     Part::new("tab-add"),
+    Part::new("tabs-full-yes"),
+    Part::new("tabs-full-no"),
     Part::new("tabs"),
     Part::new("tabs-tab-new"),
     Part::new("tabs-column-close"),

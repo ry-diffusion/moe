@@ -84,17 +84,15 @@ pub(crate) fn place_menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some((place, at, part)) = &s.place else {
         return;
     };
-    let off = (!s.model.may_add()).then_some("act-columns-full");
-    let choice = |key: &str, icon, off: Option<String>| Choice {
+    let choice = |key: &str, icon| Choice {
         key: key.into(),
         lead: Some(lead(k, icon)),
         label: s.i18n.t(key),
-        off,
         ..Choice::default()
     };
     let all = vec![
-        choice("place-tab", &icons::COLUMNS, off.map(|id| s.i18n.t(id))),
-        choice("place-here", &icons::ARROW_SQUARE_OUT, None),
+        choice("place-tab", &icons::COLUMNS),
+        choice("place-here", &icons::ARROW_SQUARE_OUT),
     ];
     let (place, from) = (place.clone(), Anchor::Point(*at, part.clone()));
     let _ = pick_under(

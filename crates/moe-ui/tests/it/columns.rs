@@ -537,8 +537,9 @@ fn the_agent_a_step_started_opens_beside_by_its_menu_and_by_a_press_with_cmd() {
     assert_eq!((keys(&rt), open(&rt)), (vec!["s0", "h1", "h0"], "h1"));
 }
 
+/// Nothing closes by itself: with as many as there may be the person says whether the oldest one goes.
 #[test]
-fn a_ninth_is_refused_and_says_so() {
+fn a_ninth_asks_whether_the_oldest_closes_for_it() {
     let host = TestHost::new(Scenario::Columns);
     let mut rt = three(&host);
     for n in 4..=8 {
@@ -546,9 +547,25 @@ fn a_ninth_is_refused_and_says_so() {
         press_with(&mut rt, "session-s1", Mods::CMD);
         assert_eq!((keys(&rt).len(), open(&rt)), (n, "s1"));
     }
+    let all: Vec<String> = keys(&rt).into_iter().map(String::from).collect();
     press_with(&mut rt, "session-s8", Mods::CMD);
-    assert_eq!((keys(&rt).len(), open(&rt)), (8, "s1"));
-    assert!(says(&rt, "O máximo são oito abas"));
+    assert!(says(&rt, "Já há oito abas, o máximo."));
+    assert!(broken(&rt, part).is_empty());
+    press(&mut rt, "tabs-full-no");
+    run(&mut rt, 0.4);
+    assert_eq!(
+        (keys(&rt), open(&rt)),
+        (all.iter().map(|k| k.as_str()).collect(), "s1")
+    );
+    press_with(&mut rt, "session-s8", Mods::CMD);
+    press(&mut rt, "tabs-full-yes");
+    run(&mut rt, 0.4);
+    assert_eq!((keys(&rt).len(), open(&rt)), (8, "s8"));
+    let gone: Vec<_> = all
+        .iter()
+        .filter(|k| !keys(&rt).contains(&k.as_str()))
+        .collect();
+    assert_eq!(gone.len(), 1, "one went: {gone:?}");
 }
 
 #[test]

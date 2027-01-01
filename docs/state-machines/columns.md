@@ -40,7 +40,7 @@ A window has one tab, which is all of it and has no head of its own, or from two
 
 ## What does not fit
 
-- A ninth tab is refused and a notice says so; nothing closes by itself to make room.
+- With eight tabs a ninth is asked about: the oldest one where nobody waits for the person closes for it, if they say so. With somebody waiting in all of them a notice says that one has to be closed. Nothing closes by itself.
 - On a phone one tab shows at a time, and a button of its bar says how many there are and has their list (MOE-1621). Nothing opens beside another by itself there.
 - A place of another machine does not open beside one of this: it is opened as a press does.
 - The last tab is not closed: the key does nothing.

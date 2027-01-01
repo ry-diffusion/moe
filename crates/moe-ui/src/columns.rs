@@ -1141,7 +1141,7 @@ fn open_place_at(s: &mut State, tx: &mut Tx, place: Place, at: usize) {
     s.model.is_under(crate::tabs::is_page(s));
     let alone = has_nothing(s);
     if !alone && !s.model.may_add() {
-        return refuse(s, now);
+        return full(s, now, Some(place));
     }
     let about = match &place {
         Place::Pane(_, id) => Some(id.clone()),
@@ -1162,9 +1162,31 @@ fn has_nothing(s: &State) -> bool {
     s.model.open.is_none() && s.model.columns.all.is_empty() && !crate::tabs::is_page(s)
 }
 
-fn refuse(s: &mut State, now: f64) {
-    let why = s.i18n.t("act-columns-full");
-    s.send(now, Event::Failed("write-column", why));
+/// There is no room for one more: asks whether the oldest one that waits for nobody closes for it. Nothing closes by itself.
+fn full(s: &mut State, now: f64, place: Option<Place>) {
+    let all = s.model.columns.all.iter();
+    let idle = all.filter(|c| c.no != s.model.columns.now);
+    let idle = idle.filter(|c| !crate::view::waits_in(s, &c.key));
+    let Some(key) = idle.min_by_key(|c| c.no).map(|c| c.key.clone()) else {
+        let why = s.i18n.t("act-columns-full");
+        s.send(now, Event::Failed("write-column", why));
+        return;
+    };
+    s.full = Some((key, place));
+    s.surface = Some(Surface::TabsFull);
+}
+
+/// The person closes that one for it.
+pub(crate) fn make_room(s: &mut State, tx: &mut Tx) {
+    s.surface = None;
+    let Some((key, place)) = s.full.take() else {
+        return;
+    };
+    shut(s, tx.clock(), key);
+    match place {
+        Some(place) => open_place(s, tx, place),
+        None => ask_new(s, tx),
+    }
 }
 
 /// Opens this conversation in a tab beside the active one, and gives it the keyboard.
@@ -1201,7 +1223,7 @@ fn open_at(s: &mut State, tx: &mut Tx, id: String, at: usize) {
     } else if s.model.may_add() || s.model.columns.has(&id) {
         s.send(now, Event::PutAt(id, at));
     } else {
-        return refuse(s, now);
+        return full(s, now, Some(Place::Talk(id)));
     }
     crate::view::composer::focus_box(s, tx);
 }
@@ -1233,7 +1255,7 @@ pub(crate) fn ask_new(s: &mut State, tx: &mut Tx) {
     let alone = has_nothing(s);
     if !alone && !s.asks {
         if !s.model.may_add() {
-            return refuse(s, now);
+            return full(s, now, None);
         }
         s.send(now, Event::PageAt(s.model.columns.at + 1, None));
         s.asks = true;
