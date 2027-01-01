@@ -43,6 +43,7 @@ Envelope {
                 person: None,
                 icons: {},
                 account: None,
+                repositories: {},
             },
         ),
     },
