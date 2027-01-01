@@ -145,6 +145,29 @@ fn of_hundreds_of_cards_only_the_ones_in_sight_are_drawn() {
     assert!((1..30).contains(&drawn.count()));
 }
 
+/// What the worker of one wrote has several lines, and the row was as high as all of them (2026-12-31).
+#[test]
+fn a_row_is_as_high_whatever_was_written_about_its_card() {
+    let host = TestHost::new(Scenario::Board);
+    let mut rt: Runtime<State> =
+        app(window(vec![host.named("a")])).headless_runtime((1400.0, 1000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    rt.click("board-in-/exemplo/proj-a");
+    run(&mut rt, 1.0);
+    let high = |id: i64| {
+        let key = format!("card-at-{id}");
+        let all = rt.elements().into_iter();
+        let mut all = all.filter(|e| e.key.as_deref() == Some(&key));
+        all.next().unwrap_or_else(|| panic!("no {key}")).rect[3]
+    };
+    assert_eq!(high(12), high(40));
+    let said = rt.elements().into_iter().filter_map(|e| e.text);
+    assert!(
+        said.into_iter()
+            .any(|t| t == "Falta medir na janela menor.…")
+    );
+}
+
 const HOUR: f64 = 3_600.0;
 
 fn at(w: &mut Bare, id: i64, action: &str) {

@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use moe_core::bundle::{MemberState, done_count, member_state};
 use moe_core::consequences::Badge;
 use moe_core::grade::GRADES;
+use moe_core::one_line;
 use moe_core::text::{clean_status_line, model_label};
 use moe_kit::board::{self as look, Lane as LaneLook};
 use moe_kit::button::{button, quiet, quiet_icon};
@@ -836,7 +837,8 @@ fn look_of(s: &State, k: &Kit, lane: Lane, c: &Card, in_line: bool) -> look::Car
             p.patience != Patience::Quiet && crate::writes::card_of(&p.command) == Some(c.id)
         });
     // The limit it waits for matters more than the note, and it is words: a chip would cut it.
-    let note = held(s, c).or_else(|| Some(c.note.clone()).filter(|n| !n.is_empty()));
+    // A note of several lines made a row as high as all of them.
+    let note = held(s, c).or_else(|| Some(one_line(&c.note)).filter(|n| !n.is_empty()));
     let who = who(s, c);
     let mut said = format!("{} {}, {}", c.code, c.title, lane_name(s, lane));
     if let Some(w) = &who {

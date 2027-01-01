@@ -19,6 +19,7 @@ use crate::values::*;
 
 mod chart;
 pub mod group;
+pub mod step;
 
 pub use chart::{Plot, chart};
 
@@ -542,7 +543,15 @@ const DIFF_LINES: usize = 100;
 /// when that is known.
 pub fn diff(k: &Kit, path: String, named: bool, lines: &[(Sort, Option<u32>, &str)]) -> El {
     let more = lines.len().saturating_sub(DIFF_LINES);
-    let lines = &lines[..lines.len() - more];
+    let rest = text(format!("… +{more}"))
+        .font(k.ty.mono)
+        .color(k.c.text_faint);
+    let rest = (more > 0).then(|| rest.px(SP_3).py(SP_1));
+    diff_lines(k, path, named, &lines[..lines.len() - more]).children(rest)
+}
+
+/// The same with every line it is given.
+pub fn diff_lines(k: &Kit, path: String, named: bool, lines: &[(Sort, Option<u32>, &str)]) -> El {
     let inked = Inked::new(k, &path, lines.iter().map(|l| l.2));
     let widest = lines.iter().filter_map(|l| l.1).max().unwrap_or(0);
     let wide = widest.to_string().len();
@@ -572,13 +581,11 @@ pub fn diff(k: &Kit, path: String, named: bool, lines: &[(Sort, Option<u32>, &st
             .child(words)
     };
     let drawn = lines.iter().enumerate().map(one).collect::<Vec<_>>();
-    let rest = (more > 0).then(|| quiet(format!("… +{more}")).px(SP_3).py(SP_1));
     col()
         .w_full()
         .border_sides([LINE, 0.0, 0.0, 0.0], k.c.border_muted)
         .children(named.then(|| quiet(path).truncate().px(SP_3).py(SP_2)))
         .children(drawn)
-        .children(rest)
 }
 
 /// One call of a subagent.
@@ -651,6 +658,10 @@ pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
         said
     };
     let look = chat_look(k);
+    if look.named {
+        // Under the name, as the agent's: who said it is over it, and a ground would say it twice.
+        return col().max_w_full().gap(SP_1).child(said).children(more);
+    }
     col()
         .max_w(BUBBLE_W)
         .px(look.bubble_px)
@@ -1593,6 +1604,16 @@ pub fn suggestion(k: &Kit, i: &'static Icon, said: String, ink: Color, send: Opt
 /// or the keyboard; `label` always.
 pub fn queued(k: &Kit, key: String, bubble: El, acts: Vec<El>, label: String) -> El {
     let label = text(label).font(k.ty.small).color(k.c.text_muted).pl(SP_1);
+    if chat_look(k).named {
+        // In the column of what was said, with its buttons in sight: under a finger nothing is ever under a pointer.
+        let line = row().w_full().gap(SP_1).items_center().flex_wrap();
+        return col()
+            .key(key)
+            .w_full()
+            .gap(SP_1)
+            .child(bubble.items_start().opacity(QUEUED_INK))
+            .child(line.child(label).children(acts));
+    }
     let line = row()
         .gap(SP_1)
         .items_center()

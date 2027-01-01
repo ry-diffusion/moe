@@ -159,7 +159,7 @@ pub fn all(long: bool) -> Vec<CardView> {
                 page: "Telas".into(),
                 revision: 1,
             }],
-            note: "Falta medir na janela menor.".into(),
+            note: "Falta medir na janela menor.\n\nFeito: a rolagem.\nNão visto: o iPad.".into(),
             ..card(12, Lane::Building, "Medir a rolagem da lista")
         },
         CardView {

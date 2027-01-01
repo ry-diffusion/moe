@@ -1,0 +1,21 @@
+# A step in the style that shows each one
+
+Card MOE-1556. In the code: `moe_kit::talk::step::How`, `how` in `crates/moe-ui/src/view/talk/boxes.rs`, and the rest after an end in `moe_ui::talk::Conversation` (`is_end`, `rest`, `tick`).
+
+Only the style "moe" draws these. The words are the ones of Brazilian Portuguese. No state is told by its colour alone: each has its icon and its words.
+
+| State | Event | Goes to | Condition | What else happens |
+|---|---|---|---|---|
+| none | the agent begins a step | runs | | "Executando"; a command has room for 5 lines at once, whatever came |
+| runs | more output comes | runs | | the last 5 lines; the box keeps its height |
+| runs | the agent asks the person for a permission | waits for the person | it is the last step that runs before the question | "Espera você"; nothing moves |
+| waits for the person | the person answers | runs | | |
+| runs, waits for the person | it ends well | rests | it is a command, and this window saw it end | "Executou" and how many lines; the box keeps its height |
+| runs, waits for the person | it ends well | done | it is no command | what came of it |
+| rests | 8 seconds pass | done | | a long output folds to its last 3 lines |
+| runs, waits for the person | it fails | failed | | "Falha ao executar" and its last 9 lines; it is told again at the end of the conversation until the person's next message |
+| runs, waits for the person | the agent is not at work any more, or the computer does not answer | lost | nobody told how it ended | "Começou" and "Sem resposta", and nothing moves: it says neither that it runs nor that it ended |
+| lost | the computer answers again and the agent is at work | runs | | |
+| lost | the end comes late | done, failed | | |
+
+A step that was already over when the conversation was read begins in done or failed: it has nothing to rest from.
