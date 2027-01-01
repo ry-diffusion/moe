@@ -249,6 +249,13 @@ const OTHERS: &[Part] = &[
 const MANY: &[Part] = &[
     // The start of the app: a conversation, a card or a project, and what can be begun there.
     Part::theirs("home-talk-"),
+    // The line between two conversations side by side, and in each of them the menus of its own box.
+    Part::new("columns-"),
+    Part::new("column-close-"),
+    Part::theirs("composer-machine-"),
+    Part::theirs("composer-model-"),
+    Part::new("composer-mode-"),
+    Part::theirs("composer-tasks-"),
     Part::theirs("home-card-"),
     Part::theirs("old-chat-"),
     // A post of the Hub: its buttons, its card and the conversation that asks.

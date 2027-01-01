@@ -8,6 +8,7 @@ mod side;
 
 use moe_core::tiles::{Layout, Node, Pane};
 use moe_kit::button::{quiet_icon, small};
+use moe_kit::containers::empty;
 use moe_kit::feedback::loading;
 use moe_kit::{BAR_H, bar_h, icons, panel as look};
 use rune::{El, Key, KeyEvent, Tx, col, el};
@@ -27,6 +28,13 @@ mod terminal;
 
 /// What the pane shows. `key` is the session's.
 fn body(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
+    // What these read and what the person has in hand there is of the active column only. In another they keep their place, and say how they
+    // come back; a shell goes on, and so does what was made there, where a plan may wait for the person.
+    if !s.model.of(key).is_active() && !matches!(pane, Pane::Terminal | Pane::Artifact) {
+        let icon = panel::about_pane(pane).map_or(&icons::COLUMNS, |a| a.1);
+        let said = s.i18n.t("column-pane-rests");
+        return empty(k, "pane-rests", icon, said, None);
+    }
     match pane {
         Pane::Terminal => terminal::body(s, k, key),
         Pane::Changes => changes::body(s, k, key),
@@ -101,7 +109,7 @@ pub(super) fn beside(
     room: (f32, f32),
     talk: El,
 ) -> El {
-    let Some(l) = panel::layout(s) else {
+    let Some(l) = panel::layout_of(s, key) else {
         return talk;
     };
     let Node::Stack { id, children, .. } = &l.root else {
@@ -280,7 +288,7 @@ pub(super) fn floating(
     key: &str,
     room: (f32, f32),
 ) -> Vec<El> {
-    let popups = panel::layout(s).map(|l| l.popups.clone());
+    let popups = panel::layout_of(s, key).map(|l| l.popups.clone());
     let one = |p: moe_core::tiles::Popup| {
         let (pane, (x, y, w, h)) = (p.pane, p.frame.clamped(room));
         let head = look::head(title(s, k, pane), ends(s, k, layer, pane));

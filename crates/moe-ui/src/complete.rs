@@ -4,6 +4,7 @@
 use moe_core::{Cmd, mention, slash, suggest};
 use rune::machine::{Attempt, Effects};
 
+use crate::columns::Of;
 use crate::load::LoadError;
 use crate::model::{Effect, Fetch, Model, Patience, Read};
 use crate::view::is_group;
@@ -157,10 +158,7 @@ impl Model {
 
     /// What the agent thinks comes next, or an example in a conversation with nothing in it: shown in the empty box.
     pub fn suggested<'a>(&'a self, example: &'a str) -> Option<&'a str> {
-        let said = self.about.as_ref()?.suggestion.as_deref();
-        let read = self.conversation().and_then(|(_, f)| f.load.shown());
-        let fresh = read.is_some_and(|c| c.end() == 0);
-        suggest::choose(said, fresh, example)
+        self.here()?.suggested(example)
     }
 
     /// Asks for the names when others were typed and nothing is on its way.
@@ -187,6 +185,15 @@ impl Model {
             }
         }
         self.ask(now, Read::Names(session, query))
+    }
+}
+
+impl<'a> Of<'a> {
+    /// What its agent thinks comes next, or an example in a conversation with nothing in it: shown in the empty box.
+    pub fn suggested(self, example: &'a str) -> Option<&'a str> {
+        let said = self.about().as_ref()?.suggestion.as_deref();
+        let fresh = self.shown().is_some_and(|c| c.end() == 0);
+        suggest::choose(said, fresh, example)
     }
 }
 

@@ -45,7 +45,11 @@ pub(super) fn waits<'a>(s: &'a State, of: Option<&str>) -> Waits<'a> {
     }
     let cards = m.cards.shown().into_iter().flat_map(|c| c.values());
     all.cards = cards
-        .filter(|c| of.is_none_or(|of| c.project == of) && c.lane == Lane::NeedsYou)
+        .filter(|c| {
+            // A draft is asked about as a whole, and until it is answered.
+            let asks = c.draft && c.answer.is_none() && c.part_of.is_none();
+            of.is_none_or(|of| c.project == of) && (asks || c.lane == Lane::NeedsYou)
+        })
         .collect();
     all.cards
         .sort_unstable_by_key(|c| (!c.urgent, std::cmp::Reverse(c.id)));

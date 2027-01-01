@@ -22,6 +22,9 @@ pub struct Plan {
     pub cards: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<PlanAnswer>,
+    /// The issue in draft it shows (MOE-1588). `None`: a plan from before the drafts, which is a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

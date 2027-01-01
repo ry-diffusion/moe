@@ -77,8 +77,6 @@ impl Tool {
     /// What is written of it, by what it is.
     pub const DOCS: &[Tool] = &[
         Tool::Shelf(Shelf::Decisions),
-        Tool::Shelf(Shelf::Specs),
-        Tool::Shelf(Shelf::Plans),
         Tool::Shelf(Shelf::Logbook),
         Tool::Shelf(Shelf::Machines),
     ];

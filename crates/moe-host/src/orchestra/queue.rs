@@ -100,6 +100,9 @@ impl Host {
         if card.lane != "inbox" {
             return Err(format!("card {id_code} is in {}: only inbox cards queue", card.lane, id_code = crate::store::code_of(id)));
         }
+        if let Some(e) = moe_db::draft_refusal(&card, "building") {
+            return Err(e);
+        }
         let key = project_key(project);
         let mine: Vec<Card> = self.cards_sorted.iter().filter(|c| c.project == key).cloned().collect();
         let order = moe_db::queue_placed(moe_db::queue_order(&mine), id, place);

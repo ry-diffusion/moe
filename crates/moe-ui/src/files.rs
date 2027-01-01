@@ -11,8 +11,6 @@ use crate::model::{Event, Read};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Shelf {
     Decisions,
-    Specs,
-    Plans,
     Logbook,
     Machines,
     Source,
@@ -24,19 +22,11 @@ pub enum Shelf {
 }
 
 impl Shelf {
-    pub const DOCS: &[Shelf] = &[
-        Shelf::Decisions,
-        Shelf::Specs,
-        Shelf::Plans,
-        Shelf::Logbook,
-        Shelf::Machines,
-    ];
+    pub const DOCS: &[Shelf] = &[Shelf::Decisions, Shelf::Logbook, Shelf::Machines];
 
     pub fn slug(self) -> &'static str {
         match self {
             Shelf::Decisions => "decisions",
-            Shelf::Specs => "specs",
-            Shelf::Plans => "plans",
             Shelf::Logbook => "logbook",
             Shelf::Machines => "state-machines",
             Shelf::Source => "source",
@@ -58,8 +48,6 @@ impl Shelf {
     pub fn folder(self) -> &'static str {
         match self {
             Shelf::Decisions => "docs/adr/",
-            Shelf::Specs => "docs/specs/",
-            Shelf::Plans => "docs/plans/",
             Shelf::Logbook => "docs/logbook/",
             Shelf::Machines => "docs/state-machines/",
             Shelf::Source | Shelf::Symbols | Shelf::Servers => "",

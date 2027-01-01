@@ -8,6 +8,7 @@ use rune::Tx;
 
 use crate::app::State;
 use crate::board::Only;
+use crate::columns::{Column, Columns};
 use crate::files::{Files, Shelf};
 use crate::model::Event;
 
@@ -79,6 +80,26 @@ pub(crate) fn note(s: &mut State) {
     }
 }
 
+/// The conversations side by side, under a name of their own: what cannot be read of it, or is thrown away, is nobody else's.
+fn split(s: &State) -> Value {
+    // Until the list comes they are still to be put back.
+    let all = s.split_left.as_ref().unwrap_or(&s.model.columns);
+    let each = |c: &Column| json!({"id": c.key, "share": c.share});
+    json!({"at": all.at, "all": all.all.iter().map(each).collect::<Vec<_>>()})
+}
+
+fn read_split(v: &Value) -> Option<Columns> {
+    let one = |c: &Value| {
+        let share: f32 = serde_json::from_value(c["share"].clone()).ok()?;
+        let key = c["id"].as_str()?.to_string();
+        (share.is_normal() && share > 0.0).then_some(Column { key, share })
+    };
+    let all: Option<Vec<_>> = v["all"].as_array()?.iter().map(one).collect();
+    let at = usize::try_from(v["at"].as_u64()?).ok()?;
+    let all = all.filter(|all| at < all.len() && all.len() > 1)?;
+    Some(Columns::kept(all, at))
+}
+
 pub(crate) fn write(s: &State) -> String {
     let pages: Map<String, Value> = s
         .pages
@@ -99,6 +120,7 @@ pub(crate) fn write(s: &State) -> String {
         "side": !s.sidebar_hidden, "side_hub": s.side_in_hub,
         "relayed": s.views.relayed, "view_size": s.views.size,
         "scripts": s.model.view == TranscriptView::Scripts,
+        "split": split(s),
     })
     .to_string()
 }
@@ -131,6 +153,7 @@ pub fn read(s: &mut State, kept: &str) {
     s.side_in_hub = v["side_hub"].as_bool().unwrap_or_default();
     s.views.relayed = v["relayed"].as_bool().unwrap_or_default();
     s.views.size = serde_json::from_value(v["view_size"].clone()).unwrap_or_default();
+    s.split_left = read_split(&v["split"]);
     if v["scripts"] == true {
         s.model.view = TranscriptView::Scripts;
     }

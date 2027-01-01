@@ -634,6 +634,9 @@ mod tests {
             issue: None,
             person: None,
             public_spec: false,
+            draft: false,
+            answer: None,
+            part_of: None,
         }
     }
 

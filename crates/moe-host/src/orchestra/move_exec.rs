@@ -32,6 +32,7 @@ impl Host {
         let id = card.id;
         let project = PathBuf::from(&card.project);
         self.run_persona_step(plan.persona, card, note);
+        self.whole_done(card);
         // A card that leaves validating loses its gate: running ones are killed, queued ones never start (card #629).
         if before.lane == "validating" && card.lane != "validating" {
             if let Ok(mut s) = gates_in_flight().lock() {

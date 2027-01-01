@@ -16,7 +16,7 @@ fn git(d: &Path, args: &[&str]) {
 }
 
 /// A repo on `main`, a project of Moe with a worker limit of 1 and the queue on.
-fn project(tag: &str, queue: bool) -> PathBuf {
+pub(crate) fn project(tag: &str, queue: bool) -> PathBuf {
     let d = std::env::temp_dir().join(format!("moe-737-queue-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -32,7 +32,7 @@ fn project(tag: &str, queue: bool) -> PathBuf {
 }
 
 /// An inbox card with its consequences report on file (the gate does not depend on the claude CLI).
-fn inbox_card(project: &Path, title: &str) -> i64 {
+pub(crate) fn inbox_card(project: &Path, title: &str) -> i64 {
     new_card(project, title, false)
 }
 
@@ -44,13 +44,13 @@ fn new_card(project: &Path, title: &str, urgent: bool) -> i64 {
     id
 }
 
-fn card(id: i64) -> moe_db::Card {
+pub(crate) fn card(id: i64) -> moe_db::Card {
     moe_host::store::flush();
     moe_host::store::with("test: card", move |db| db.card(id)).unwrap()
 }
 
 /// Reloads the Host's cards cache from the database (what the board refresh does).
-fn load(h: &HostHandle, p: &Path) {
+pub(crate) fn load(h: &HostHandle, p: &Path) {
     moe_host::store::flush();
     let key = project_key(p);
     let cards: Vec<moe_db::Card> = moe_host::store::with("test: cards", move |db| db.cards(Some(&key))).unwrap();
@@ -62,7 +62,7 @@ fn load(h: &HostHandle, p: &Path) {
 }
 
 /// A card in `building` held by a real worker session of the Host, as a spawn leaves it. Returns the card and the session's key.
-fn building(host: &mut Host, p: &Path, title: &str, urgent: bool) -> (i64, String) {
+pub(crate) fn building(host: &mut Host, p: &Path, title: &str, urgent: bool) -> (i64, String) {
     let id = new_card(p, title, urgent);
     let sid = host.insert_session(moe_acp::AgentKind::Claude, p.to_path_buf(), None, Some(format!("moe/card-{id}")), moe_core::Level::Off, "default");
     let key = host.session(sid).unwrap().key.clone();
@@ -79,16 +79,16 @@ fn building(host: &mut Host, p: &Path, title: &str, urgent: bool) -> (i64, Strin
     (id, key)
 }
 
-fn request(p: &Path, card: i64, queue: Option<QueueMode>) -> SpawnRequest {
+pub(crate) fn request(p: &Path, card: i64, queue: Option<QueueMode>) -> SpawnRequest {
     SpawnRequest { project: p.to_path_buf(), card, brief: "make it so".into(), agent: None, model: None, from: None, free: None, queue, contract: None }
 }
 
-fn spawn(h: &HostHandle, req: SpawnRequest) -> Result<serde_json::Value, String> {
+pub(crate) fn spawn(h: &HostHandle, req: SpawnRequest) -> Result<serde_json::Value, String> {
     let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
     futures::executor::block_on(rx).expect("the Host answers").map(|r| serde_json::from_str(&r).expect("a JSON reply"))
 }
 
-fn queue(h: &HostHandle, p: &Path) -> Vec<i64> {
+pub(crate) fn queue(h: &HostHandle, p: &Path) -> Vec<i64> {
     let p = p.to_path_buf();
     h.test_read("queue", move |host| host.queue_ready(&p)).unwrap()
 }

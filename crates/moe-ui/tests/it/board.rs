@@ -37,6 +37,25 @@ fn card(id: i64) -> CardView {
     all.find(|c| c.id == id).unwrap()
 }
 
+/// MOE-1589: what waits for the person's yes is apart from what is in line: unanswered first, each issue with its parts under it.
+#[test]
+fn a_draft_is_apart_from_the_line_and_its_parts_are_under_it() {
+    let cards: std::collections::HashMap<i64, _> = moe_ui::fixture::board::drafts()
+        .into_iter()
+        .chain(moe_ui::fixture::board::all(false))
+        .map(|c| (c.id, c))
+        .collect();
+    let all = moe_ui::board::lanes(&cards[&81].project, &cards);
+    assert!(all[0].draft && all[0].code() == "draft");
+    assert_eq!(
+        (all[0].cards.clone(), all[0].count),
+        (vec![81, 82, 83, 80], 4)
+    );
+    let line = &all[1];
+    assert!(line.lane == Lane::Inbox && !line.draft && line.cards.iter().all(|id| *id < 80));
+    assert_eq!(line.count, line.cards.len());
+}
+
 #[test]
 fn the_board_takes_the_place_of_the_conversation_and_back_returns_to_it() {
     let host = TestHost::new(Scenario::Board);
@@ -53,6 +72,10 @@ fn the_board_takes_the_place_of_the_conversation_and_back_returns_to_it() {
 #[test]
 fn each_lane_has_the_cards_of_this_project_only_in_the_order_they_go() {
     let (_, w) = on_board(Scenario::Board);
+    assert!(
+        w.model.lanes.iter().all(|l| !l.draft),
+        "none waits for a yes"
+    );
     let lanes: Vec<_> = w.model.lanes.iter().map(|l| l.lane).collect();
     assert_eq!(lanes, Lane::ALL);
     assert_eq!(lane(&w, Lane::Inbox), [40, 41, 42], "as the line goes");

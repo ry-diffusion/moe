@@ -368,8 +368,25 @@ pub(super) fn hue(lane: Lane) -> Option<Hue> {
     })
 }
 
+/// A draft has the colour of what calls until it is answered, and of nothing once it was put off.
+fn hue_of(lane: Lane, c: &Card) -> Option<Hue> {
+    match (c.draft, &c.answer) {
+        (true, None) => hue(Lane::NeedsYou),
+        (true, Some(_)) => None,
+        _ => hue(lane),
+    }
+}
+
 pub(super) fn lane_name(s: &State, lane: Lane) -> String {
     s.i18n.t(&format!("lane-{}", lane.code()))
+}
+
+/// The state of this card, in words.
+pub(super) fn state_name(s: &State, c: &Card) -> String {
+    match c.draft {
+        true => s.i18n.t("lane-draft"),
+        false => lane_name(s, c.lane),
+    }
 }
 
 fn lanes(s: &State, k: &Kit) -> El {
@@ -385,17 +402,18 @@ fn lanes(s: &State, k: &Kit) -> El {
 }
 
 fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
-    let (lane, code) = (of.lane, of.lane.code());
+    let (lane, code) = (of.lane, of.code());
     let folds = lane == Lane::Paused;
     let folded = folds && board::is_folded(s, lane);
     let some = of.count > 0;
-    let quiet = matches!(lane, Lane::Inbox | Lane::Paused | Lane::Done);
+    let quiet = matches!(lane, Lane::Inbox | Lane::Paused | Lane::Done) && !of.draft;
+    let asks = if of.draft { Lane::NeedsYou } else { lane };
     let l = LaneLook {
-        name: lane_name(s, lane),
+        name: s.i18n.t(&format!("lane-{code}")),
         count: of.count,
-        tone: tone(lane),
-        hue: hue(lane),
-        calls: some && lane == Lane::NeedsYou,
+        tone: tone(asks),
+        hue: hue(asks),
+        calls: some && asks == Lane::NeedsYou,
         lit: some && !quiet,
         ended: lane == Lane::Done,
         folded: folds.then_some(folded),
@@ -416,6 +434,10 @@ fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
     let body = (!folded).then(|| list(s, k, of));
     let to = move |s: &State, id| board::over_lane(s, id, lane);
     let whole = look::lane(k, &format!("lane-{code}"), &l, head, body);
+    // A card is made a draft by who writes it, and never by being put there.
+    if of.draft {
+        return whole;
+    }
     takes(whole, move |s, id| to(s, id).is_some(), to)
 }
 
@@ -461,22 +483,24 @@ fn issues(s: &State, k: &Kit) -> El {
 }
 
 fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {
-    let (lane, code) = (of.lane, of.lane.code());
+    let (lane, code) = (of.lane, of.code());
     let ids = board::found(s, of);
     let looks = board::narrows(s);
     let count = if looks { ids.len() } else { of.count };
     // What is looked for is shown wherever it is.
-    let folded = board::is_folded(s, lane) && !looks;
+    let folded = board::is_folded(s, lane) && !looks && !of.draft;
     let some = count > 0;
+    let asks = if of.draft { Lane::NeedsYou } else { lane };
+    let name = s.i18n.t(&format!("lane-{code}"));
     let l = LaneLook {
-        name: lane_name(s, lane),
+        name: name.clone(),
         count,
-        tone: tone(lane),
-        hue: hue(lane),
-        calls: some && lane == Lane::NeedsYou,
-        lit: some && !matches!(lane, Lane::Inbox | Lane::Paused | Lane::Done),
+        tone: tone(asks),
+        hue: hue(asks),
+        calls: some && asks == Lane::NeedsYou,
+        lit: some && !matches!(asks, Lane::Inbox | Lane::Paused | Lane::Done),
         ended: lane == Lane::Done,
-        folded: Some(folded),
+        folded: (!of.draft).then_some(folded),
         over: s.board.over == Some(Over::Lane(lane)),
         flat: true,
     };
@@ -487,7 +511,10 @@ fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {
         None => own.as_str(),
     };
     let head = look::lane_head(k, key, &l);
-    let head = head.on_press(move |s: &mut State| board::fold(s, lane));
+    let head = match of.draft {
+        true => head,
+        false => head.on_press(move |s: &mut State| board::fold(s, lane)),
+    };
     let older = lane_older(of.count) * usize::from(lane == Lane::Done && !looks);
     let body = (!folded && !ids.is_empty()).then(|| {
         let (kit, keys) = (k.clone(), ids.clone());
@@ -497,7 +524,7 @@ fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {
             // What comes after it takes its place at once, so it is not read through that.
             .transition(moe_kit::motion::fade())
             .role("list")
-            .label(lane_name(s, lane))
+            .label(name)
             .focus_group()
             .w_full()
             .growth(GrowthSpec::default())
@@ -519,6 +546,9 @@ fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {
     });
     let to = move |s: &State, id| board::over_lane(s, id, lane);
     let whole = col().key(format!("lane-{code}")).w_full().child(head);
+    if of.draft {
+        return whole.children(body);
+    }
     takes(whole.children(body), move |s, id| to(s, id).is_some(), to)
 }
 
@@ -529,7 +559,7 @@ fn issue(s: &State, k: &Kit, (lane, first, last): (Lane, bool, bool), c: &Card) 
     let line = look::issue(
         k,
         &key_of(id),
-        (hue(lane), lane == Lane::Done),
+        (hue_of(lane, c), lane == Lane::Done),
         (first, last && members.is_empty()),
         look,
     );
@@ -544,11 +574,11 @@ fn issue(s: &State, k: &Kit, (lane, first, last): (Lane, bool, bool), c: &Card) 
 }
 
 fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
-    let code = of.lane.code();
+    let code = of.code();
     let area = col()
         .key(format!("lane-list-{code}"))
         .role("list")
-        .label(lane_name(s, of.lane))
+        .label(s.i18n.t(&format!("lane-{code}")))
         .focus_group()
         .w_full()
         .grow(1.0)
@@ -632,7 +662,14 @@ fn risk(s: &State, k: &Kit, badge: Badge) -> El {
 /// What a line or a card says at a glance: only what the person acts on or decides by, and two at most.
 fn signs(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     let badge = c.consequences.as_ref().map(|r| r.badge());
+    let whole = c.part_of.filter(|_| c.draft).map(|of| {
+        let said = s.i18n.ta("card-part-of", &[("of", code_of(s, of).into())]);
+        look::chip(k, None, said, Tone::Neutral)
+    });
+    let later = (c.draft && c.answer.is_some())
+        .then(|| look::chip(k, None, s.i18n.t("art-plan-later"), Tone::Neutral));
     let all = [
+        whole.or(later),
         c.urgent.then(|| urgent(s, k)),
         badge
             .filter(|b| !matches!(b, Badge::Low))

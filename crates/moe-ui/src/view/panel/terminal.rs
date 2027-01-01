@@ -14,7 +14,7 @@ use crate::app::{State, Surface};
 use crate::commands::action_button;
 use crate::model::Read;
 use crate::panes::Ask;
-use crate::term::{self, SCREEN};
+use crate::term;
 use crate::view::session::{Ask as Question, question};
 
 /// Before a shell that still lives is closed.
@@ -41,7 +41,7 @@ pub(super) fn ask(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
 
 pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
     let i = &s.i18n;
-    let panes = &s.model.panes;
+    let panes = s.model.of(key).panes();
     let read = Read::Panel(Ask::Tabs(key.to_string()));
     let words = ("term-failed", "term-wait");
     let all = col().w_full().h_full().min_h(0.0);
@@ -95,14 +95,15 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
     let trouble = trouble.or_else(|| lacks(s, k, &panes.screen, words, ask));
     all.child(look::strip(strip, ends))
         .children(trouble)
-        .child(screen(s, k, on.running))
+        .child(screen(s, k, key, on.running))
 }
 
 /// The rows of the shell, which has the keyboard while it is focused.
-fn screen(s: &State, k: &Kit, running: bool) -> El {
-    let i = &s.i18n;
+fn screen(s: &State, k: &Kit, key: &str, running: bool) -> El {
+    let (i, name) = (&s.i18n, term::screen_of(s, key));
+    let (taken, of) = (name.clone(), key.to_string());
     let cell = s.term.cell;
-    let shown = s.model.panes.screen().filter(|_| cell > 0.0);
+    let shown = s.model.of(key).panes().screen().filter(|_| cell > 0.0);
     let grid = shown.map(|t| {
         let wide = t.rows.iter().flatten().map(|r| {
             let cells = r.iter().map(|r| r.text.chars().count()).sum::<usize>();
@@ -116,7 +117,7 @@ fn screen(s: &State, k: &Kit, running: bool) -> El {
             .key("term-rows")
             .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
                 if d.phase == Phase::Down {
-                    tx.focus(SCREEN, false);
+                    tx.focus(taken.as_str(), false);
                 }
                 term::pick(s, d.phase == Phase::Down, look::cell_at((d.x, d.y), cell));
                 if d.phase == Phase::Up {
@@ -131,10 +132,12 @@ fn screen(s: &State, k: &Kit, running: bool) -> El {
         term::fit(s);
     });
     let inside = grid.into_iter().chain(ended).chain([ruler]).collect();
-    let frame = look::frame(k, SCREEN, i.t("term-screen"), inside)
-        .on_layout(|s: &mut State, rect| {
-            s.term.room = rect;
-            term::fit(s);
+    let frame = look::frame(k, &name, i.t("term-screen"), inside)
+        .on_layout(move |s: &mut State, rect| {
+            if s.model.open.as_ref() == Some(&of) {
+                s.term.room = rect;
+            }
+            term::fit_in(s, &of, rect);
         })
         .on_focus_change(|s: &mut State, there, _: &mut Tx| s.term.focused = there)
         .on_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| term::typed(s, ev, tx));

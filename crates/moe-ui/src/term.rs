@@ -18,6 +18,19 @@ use crate::panes::open_tab;
 /// The part that has the keyboard.
 pub(crate) const SCREEN: &str = "term-screen";
 
+/// The one of this conversation. With columns two of them may be on screen, and the keyboard goes to one.
+pub(crate) fn screen_of(s: &State, key: &str) -> String {
+    if s.model.columns.has(key) {
+        format!("{SCREEN}-{key}")
+    } else {
+        SCREEN.into()
+    }
+}
+
+pub(crate) fn screen_here(s: &State) -> String {
+    screen_of(s, s.model.open.as_deref().unwrap_or_default())
+}
+
 /// A column and a row.
 type Cell = (u16, u16);
 
@@ -91,9 +104,16 @@ impl Term {
 
 /// The shell is told how many columns and rows there is room for.
 pub(crate) fn fit(s: &mut State) {
-    let Term { cell, room, .. } = s.term;
+    if let Some(key) = s.model.open.clone() {
+        fit_in(s, &key, s.term.room);
+    }
+}
+
+/// The same for the screen of this conversation, which has this room.
+pub(crate) fn fit_in(s: &mut State, key: &str, room: [f32; 4]) {
+    let cell = s.term.cell;
     if cell > 0.0 && room[2] > 0.0 {
-        s.model.panes.fits(kit_room(room, cell));
+        s.model.panes_in(key).fits(kit_room(room, cell));
     }
 }
 
@@ -276,7 +296,7 @@ pub(crate) fn new(s: &mut State, tx: &mut Tx) {
     if let Some(open) = s.model.open.clone() {
         panel::show(s, Pane::Terminal);
         s.send(tx.clock(), Event::Write(open_tab(&open)));
-        tx.focus_when_shown(SCREEN, false);
+        tx.focus_when_shown(screen_here(s), false);
     }
 }
 
@@ -306,7 +326,7 @@ pub(crate) fn close_running(s: &mut State, tx: &mut Tx) {
 pub(crate) fn go(s: &mut State, tx: &mut Tx, tab: String) {
     if let Some(open) = s.model.open.clone() {
         s.model.panes.pick(open, tab);
-        tx.focus_when_shown(SCREEN, false);
+        tx.focus_when_shown(screen_here(s), false);
     }
 }
 

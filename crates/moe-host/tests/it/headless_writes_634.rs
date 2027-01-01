@@ -341,6 +341,45 @@ fn a_plan_is_answered_once_and_its_yes_accepts_the_cards() {
     assert_eq!(code(r.ask(answer(1, false))), ErrorCode::Conflict, "a yes is final");
 }
 
+/// MOE-1588: the plan is the issue in draft. The yes to it is the yes to its parts, what was read is what runs, and the last part closes it.
+#[test]
+fn the_yes_to_a_draft_frees_its_parts_and_a_text_that_changed_is_read_again() {
+    let mut r = rig("moe-1588-draft");
+    let (whole, a, b) = (add_card("Loja nova", "inbox"), add_card("a", "inbox"), add_card("b", "inbox"));
+    for (id, of) in [(whole, None), (a, Some(whole)), (b, Some(whole))] {
+        let card = moe_host::store::with("test: draft", move |db| db.draft_card(id, of)).unwrap();
+        let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
+        moe_host::store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).unwrap();
+    }
+    let write = |text: &'static str| {
+        let card = moe_host::store::with("test: write", move |db| db.rewrite_draft(whole, None, text)).unwrap();
+        let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
+        moe_host::store::with("test: report", move |db| db.set_consequences(whole, "spec", &rev, &json)).unwrap();
+    };
+    write("Duas partes.");
+    let told = publish(&r, serde_json::json!({"plan": true, "card": whole})).unwrap();
+    assert!(told.contains("Loja nova v1") && told.contains("end your turn now"), "{told}");
+    let answer = |index, go| Command::AnswerPlan { session_id: "chat-634".into(), index, go, message: "Pode começar.".into(), picks: vec!["Azul".into()] };
+    // It was written again and not shown yet: a yes to the text before is a yes to nothing.
+    write("Duas partes, e a cor.");
+    assert_eq!(code(r.ask(answer(0, true))), ErrorCode::Conflict);
+    publish(&r, serde_json::json!({"id": "a1", "plan": true, "card": whole})).unwrap();
+    let is = |id: i64| moe_host::store::with("test: card", move |db| db.card(id)).unwrap();
+    assert!(matches!(r.ask(answer(1, false)), Ok(Reply::Ack)));
+    assert!(is(whole).draft && is(a).draft && is(whole).answer.is_some_and(|a| a.contains("\"go\":false")));
+    assert!(matches!(r.ask(answer(1, true)), Ok(Reply::Ack)));
+    assert_eq!([whole, a, b].map(|id| is(id).draft), [false; 3]);
+    let kept: moe_core::artifact::PlanAnswer = serde_json::from_str(&is(whole).answer.unwrap()).unwrap();
+    assert_eq!((kept.go, kept.picks), (true, vec!["Azul".to_string()]));
+    for (part, whole_is) in [(a, "inbox"), (b, "done")] {
+        assert!(r.ask(Command::MoveCard { card: part, lane: Lane::Done, note: None, depends_on: None, project: None }).is_ok());
+        moe_host::store::flush();
+        assert_eq!(lane_in_db(whole), whole_is);
+    }
+    // What was approved and is over is not written again.
+    assert!(publish(&r, serde_json::json!({"plan": true, "card": whole})).unwrap_err().contains("is no draft"));
+}
+
 /// An agent says what the person answered only when the person wrote something, and those words stay with the answer.
 #[test]
 fn an_agent_cannot_answer_its_own_plan() {
@@ -349,7 +388,7 @@ fn an_agent_cannot_answer_its_own_plan() {
     assert!(publish(&r, serde_json::json!({"approved": true})).is_err(), "there is no plan");
     for path in [None, Some("../plan.md"), Some("docs/plans/nobody.md"), Some("agent.sh")] {
         let e = publish(&r, serde_json::json!({"plan": true, "path": path})).unwrap_err();
-        assert!(e.contains("docs/plans/<YYYY-MM-DD>-<name>.md"), "{path:?}: {e}");
+        assert!(e.contains("a plan is an issue in draft"), "{path:?}: {e}");
     }
     let path = write_plan(&r, "v1");
     publish(&r, serde_json::json!({"plan": true, "path": path, "cards": [card]})).unwrap();

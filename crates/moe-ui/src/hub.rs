@@ -33,7 +33,7 @@ pub(crate) fn is_open(s: &State) -> bool {
 
 /// Whether the list has no place beside the page in a wide window: the person hid it, or the Hub is there.
 pub(crate) fn no_list(s: &State) -> bool {
-    if is_open(s) {
+    if is_open(s) && s.model.columns.all.is_empty() {
         !s.side_in_hub
     } else {
         s.sidebar_hidden
@@ -42,7 +42,7 @@ pub(crate) fn no_list(s: &State) -> bool {
 
 /// Shows the list or hides it. What is done in the Hub is of the Hub only, and out of it the list is as it was left.
 pub(crate) fn turn_list(s: &mut State) {
-    if is_open(s) {
+    if is_open(s) && s.model.columns.all.is_empty() {
         s.side_in_hub = !s.side_in_hub;
     } else {
         s.sidebar_hidden = !s.sidebar_hidden;

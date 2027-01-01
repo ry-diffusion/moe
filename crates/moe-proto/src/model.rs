@@ -244,6 +244,15 @@ pub struct CardView {
     pub depends_on: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consequences: Option<Consequences>,
+    /// Nothing of it starts before the person's yes (card MOE-1588). This and the two after it are additive in v1.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub draft: bool,
+    /// What the person answered to it as a draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<moe_core::artifact::PlanAnswer>,
+    /// The issue it is a part of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_of: Option<i64>,
     /// The project the card belongs to (its path). Additive in v1: empty when unknown.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project: String,

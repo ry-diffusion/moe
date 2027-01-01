@@ -85,7 +85,7 @@ fn where_the_tasks_run_is_read_with_the_conversation_and_changes_at_once() {
     let mut w = on(&host);
     let project = w.model.project_here().expect("a project of the list");
     assert!(w.model.places[&project].load.shown().is_some());
-    assert_eq!(w.model.task_machine(), None);
+    assert_eq!(w.model.here().unwrap().task_machine(), None);
     let to = |machine: Option<&str>| {
         Event::Write(Command::SetTaskPlace {
             project: project.clone(),
@@ -94,14 +94,14 @@ fn where_the_tasks_run_is_read_with_the_conversation_and_changes_at_once() {
     };
     host.set(Scenario::HoldsWrites);
     w.send(to(Some("oficina")));
-    assert_eq!(w.model.task_machine(), Some("oficina"));
+    assert_eq!(w.model.here().unwrap().task_machine(), Some("oficina"));
     host.set(Scenario::Ready);
     host.release(false);
     w.turn();
-    assert_eq!(w.model.task_machine(), Some("oficina"));
+    assert_eq!(w.model.here().unwrap().task_machine(), Some("oficina"));
     w.send(to(None));
     w.turn();
-    assert_eq!(w.model.task_machine(), None);
+    assert_eq!(w.model.here().unwrap().task_machine(), None);
 }
 
 #[test]

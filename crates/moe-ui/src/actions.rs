@@ -18,6 +18,7 @@ use crate::attach;
 use crate::board::{self, Section};
 use crate::cards::Card;
 use crate::changes;
+use crate::columns;
 use crate::machines;
 use crate::model::{Event, Read};
 use crate::panel;
@@ -333,6 +334,7 @@ macro_rules! card_need {
         };
     };
 }
+card_need!(CARD_APPROVED, "why-card-draft", |_, c| !c.draft);
 card_need!(CARD_STARTS, "act-card-no-start", board::starts);
 card_need!(CARD_HELD, "act-card-not-held", |s, c| machines::holds(s, c)
     .is_some());
@@ -672,7 +674,20 @@ impl Action {
             "project-remove" => &icons::X,
             "card-decide" => &icons::BOOKMARK_SIMPLE,
             "card-public" | "views" => &icons::GLOBE_SIMPLE,
-            "card-compare" | "panel-tile" => &icons::COLUMNS,
+            "column-left" => &icons::CARET_LEFT,
+            "column-right" => &icons::CARET_RIGHT,
+            "column-move-left" | "column-move-right" => &icons::ARROWS_LEFT_RIGHT,
+            "column-hidden" => &icons::EYE,
+            "column-only" => &icons::ARROWS_OUT,
+            "column-even"
+            | "card-compare"
+            | "panel-tile"
+            | "session-beside"
+            | "project-beside"
+            | "card-beside"
+            | "panel-terminal-beside"
+            | "panel-changes-beside"
+            | "panel-tasks-beside" => &icons::COLUMNS,
             "card-design-seen" => &icons::EYE,
             "card-bundle" => &icons::PACKAGE,
             "card-join" => &icons::GIT_MERGE,
@@ -787,7 +802,63 @@ impl Action {
     }
 }
 
+/// Columns are for a window wider than a phone.
+const WIDE: Need = Need {
+    met: |s| !s.phone.get(),
+    why: "act-columns-phone",
+    shown: false,
+};
+/// A conversation that is not the active one.
+const ANOTHER: Need = Need {
+    met: |s| session::one(s).is_some_and(|id| s.model.open.as_ref() != Some(&id)),
+    why: "act-columns-this",
+    shown: false,
+};
+const COLUMN_ROOM: Need = Need {
+    met: |s| s.model.open.is_none() || s.model.may_add(),
+    why: "act-columns-full",
+    shown: true,
+};
+const COLUMNS: Need = Need {
+    met: |s| !s.model.columns.all.is_empty() && !panel::covered(s),
+    why: "act-columns-none",
+    shown: false,
+};
+const AT_LEFT: Need = Need {
+    met: |s| s.model.next_to(false).is_some(),
+    why: "act-columns-left",
+    shown: true,
+};
+const AT_RIGHT: Need = Need {
+    met: |s| s.model.next_to(true).is_some(),
+    why: "act-columns-right",
+    shown: true,
+};
+const HIDDEN: Need = Need {
+    met: |s| columns::hidden(s) > 0,
+    why: "act-columns-shown",
+    shown: false,
+};
+
+/// The conversation of the orchestrator of the project whose menu is open.
+fn project_talk(s: &State) -> Option<String> {
+    let of = project::project(s)?;
+    project::orchestrator(s, &of).map(|i| i.session_id.clone())
+}
+
 pub static ACTIONS: &[Action] = &[
+    act(
+        "session-beside",
+        Group::Session,
+        "",
+        &["talk-more", "session-beside"],
+        &[WIDE, ANOTHER, COLUMN_ROOM],
+        |s, tx| {
+            if let Some(id) = session::one(s) {
+                columns::beside(s, tx, id);
+            }
+        },
+    ),
     act(
         "session-open",
         Group::Sessions,
@@ -1067,6 +1138,19 @@ pub static ACTIONS: &[Action] = &[
     )
     .part(1),
     act(
+        "project-beside",
+        Group::Project,
+        "",
+        &["project-more", "project-beside"],
+        &[ON_PROJECT, WIDE, ORCHESTRATED, COLUMN_ROOM],
+        |s, tx| {
+            if let Some(id) = project_talk(s) {
+                columns::beside(s, tx, id);
+            }
+        },
+    )
+    .part(1),
+    act(
         "project-migrate",
         Group::Project,
         "",
@@ -1269,6 +1353,19 @@ pub static ACTIONS: &[Action] = &[
         },
     ),
     act(
+        "card-beside",
+        Group::Board,
+        "",
+        &["card-more", "card-beside"],
+        &[CARD, WIDE, CARD_SESSION, COLUMN_ROOM],
+        |s, tx| {
+            if let Some(id) = board::session(s) {
+                s.surface = None;
+                columns::beside(s, tx, id);
+            }
+        },
+    ),
+    act(
         "board-orchestrator",
         Group::Board,
         "",
@@ -1293,7 +1390,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-start"],
-        &[CARD, CARD_STARTS],
+        &[CARD, CARD_APPROVED, CARD_STARTS],
         |s, tx| board::write_one(s, tx.clock(), |c| Command::StartCard { card: c.id }),
     ),
     act(
@@ -1696,6 +1793,36 @@ pub static ACTIONS: &[Action] = &[
         },
     )
     .on(|s| panel::layout(s).is_some_and(|l| !l.side_open()))
+    .part(1),
+    act(
+        "panel-terminal-beside",
+        Group::Panel,
+        "",
+        &["panels", "panel-terminal-beside"],
+        &[TALK, WIDE],
+        |s, _| panel::beside(s, Pane::Terminal),
+    )
+    .on(|s| panel::is_beside(s, Pane::Terminal))
+    .part(1),
+    act(
+        "panel-changes-beside",
+        Group::Panel,
+        "",
+        &["panels", "panel-changes-beside"],
+        &[TALK, WIDE],
+        |s, _| panel::beside(s, Pane::Changes),
+    )
+    .on(|s| panel::is_beside(s, Pane::Changes))
+    .part(1),
+    act(
+        "panel-tasks-beside",
+        Group::Panel,
+        "",
+        &["panels", "panel-tasks-beside"],
+        &[TALK, WIDE],
+        |s, _| panel::beside(s, Pane::Tasks),
+    )
+    .on(|s| panel::is_beside(s, Pane::Tasks))
     .part(1),
     act(
         "panel-dock",
@@ -2219,6 +2346,81 @@ pub static ACTIONS: &[Action] = &[
             s.peek = None;
             crate::hub::turn_list(s);
         },
+    ),
+    act(
+        "column-left",
+        Group::Window,
+        "mod+alt+left",
+        &["columns-menu", "column-left"],
+        &[COLUMNS, AT_LEFT],
+        |s, tx| columns::go(s, tx, s.model.next_to(false)),
+    ),
+    act(
+        "column-right",
+        Group::Window,
+        "mod+alt+right",
+        &["columns-menu", "column-right"],
+        &[COLUMNS, AT_RIGHT],
+        |s, tx| columns::go(s, tx, s.model.next_to(true)),
+    ),
+    act(
+        "column-move-left",
+        Group::Window,
+        "mod+shift+left",
+        &["columns-menu", "column-move-left"],
+        &[COLUMNS, AT_LEFT],
+        |s, tx| {
+            s.send(tx.clock(), Event::MoveColumn(false));
+        },
+    )
+    .part(1),
+    act(
+        "column-move-right",
+        Group::Window,
+        "mod+shift+right",
+        &["columns-menu", "column-move-right"],
+        &[COLUMNS, AT_RIGHT],
+        |s, tx| {
+            s.send(tx.clock(), Event::MoveColumn(true));
+        },
+    )
+    .part(1),
+    act(
+        "column-even",
+        Group::Window,
+        "",
+        &["columns-menu", "column-even"],
+        &[COLUMNS],
+        |s, _| s.model.even_columns(),
+    )
+    .part(1),
+    act(
+        "column-hidden",
+        Group::Window,
+        "",
+        &["columns-menu", "column-hidden"],
+        &[COLUMNS, HIDDEN],
+        columns::go_hidden,
+    )
+    .part(2),
+    act(
+        "column-only",
+        Group::Window,
+        "",
+        &["columns-menu", "column-only"],
+        &[COLUMNS],
+        |s, tx| {
+            s.send(tx.clock(), Event::OnlyColumn);
+        },
+    )
+    .part(2),
+    act(
+        "column-close",
+        Group::Window,
+        "mod+w",
+        &["column-close"],
+        &[COLUMNS],
+        columns::close,
     ),
     act(
         "undo",

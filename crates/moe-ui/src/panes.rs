@@ -207,6 +207,31 @@ impl Panes {
         self.typed.clear();
     }
 
+    /// Another column is the active one now, and these are its panes. What the window still has to do, and what it knows for all of them, goes on
+    /// with it.
+    pub(crate) fn hands_over(&mut self, to: &mut Self) {
+        to.done.append(&mut self.done);
+        to.page = self.page.take().or(to.page.take());
+        to.design_page = self.design_page.take().or(to.design_page.take());
+        for (session, tab) in &self.picked {
+            let picked = to.picked.entry(session.clone());
+            picked.or_insert_with(|| tab.clone());
+        }
+    }
+
+    pub(crate) fn waits_for(&self, ask: &Ask, attempt: Attempt) -> bool {
+        let waits = match ask {
+            Ask::Tabs(_) => self.tabs.load.waiting_for(),
+            Ask::Screen(..) => self.screen.load.waiting_for(),
+            Ask::Changes(_) => self.changes.load.waiting_for(),
+            Ask::Diff(..) => self.diff.load.waiting_for(),
+            Ask::Blast(_) => self.blast.load.waiting_for(),
+            Ask::Tasks(_) => self.tasks.load.waiting_for(),
+            Ask::Digest(_) => self.digest.load.waiting_for(),
+        };
+        waits == Some(attempt)
+    }
+
     /// What the panes in sight lack now.
     pub(crate) fn next(&mut self, now: f64, pending: &[Pending]) -> (Vec<Ask>, Vec<Command>) {
         let (mut asks, mut does) = (Vec::new(), Vec::new());

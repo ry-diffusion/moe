@@ -207,7 +207,7 @@ fn came(t: Talk<'_>, at: usize, tool: &Tool, how: How) -> Option<Came> {
         How::Waits => Some(Came::Said(i.t("step-waits"))),
         _ if gone + come > 0 => Some(Came::Changed(come, gone)),
         How::Live if at + 1 == t.c.end() && width(t.k) != Width::Compact => {
-            let secs = t.s.model.turn_said()?;
+            let secs = t.of().turn_said()?;
             let time = [("time", say::secs_text(secs).into())];
             Some(Came::Said(i.ta("step-turn", &time)))
         }

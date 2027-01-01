@@ -6,6 +6,7 @@ mod beside;
 mod board;
 mod boundary;
 mod code;
+mod columns;
 mod composer;
 mod create;
 mod diary;

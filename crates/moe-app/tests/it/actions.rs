@@ -23,7 +23,7 @@ use moe_host::session::Session;
 use moe_host::{checkpoint, run_task, store};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link, Refusal};
-use moe_proto::{Command, Envelope, Lane, MigrateScope, Reason, RequestId, Slot};
+use moe_proto::{Command, Envelope, Lane, MigrateScope, Reason, RequestId, SessionInfo, Slot};
 use moe_ui::actions::ACTIONS;
 use moe_ui::acts::{Disk, Job};
 use moe_ui::app::{Connection, State, Surface};
@@ -287,6 +287,7 @@ fn scenario() {
     };
     let (one, two) = (key("Um"), key("Dois"));
     looking(&mut p, &moe, &one, &two);
+    side_by_side(&mut p, &one, &two);
     talking(&mut p, &moe, &a, &one);
     panels::panels(&mut p, &moe, &a, &one);
     lists(&mut p, &moe, &path_a, &one);
@@ -365,6 +366,44 @@ fn connections(p: &mut Person, moe: &Moe) {
     p.starts("host-open");
     p.until("open again", |w| w.model.link == Some(UP));
     p.starts("connection-pick");
+}
+
+/// Two conversations of the Host in columns: both are read, each keeps what is written in it, and what is sent goes to its own.
+fn side_by_side(p: &mut Person, one: &str, two: &str) {
+    p.w.send(Event::Open(one.into()));
+    p.w.picked = vec![two.into()];
+    p.starts("session-beside");
+    p.w.picked.clear();
+    let keys = |w: &Bare| {
+        let all = w.model.columns.all.iter();
+        all.map(|c| c.key.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&p.w), [one, two]);
+    let open = |w: &Bare| w.model.open.clone().unwrap();
+    assert_eq!(open(&p.w), two);
+    p.until("both conversations", |w| {
+        [one, two].iter().all(|key| {
+            let read = w.model.conversations.get(*key);
+            read.is_some_and(|c| c.load.shown().is_some())
+        })
+    });
+    p.starts("column-left");
+    assert_eq!(open(&p.w), one);
+    p.starts("column-right");
+    assert_eq!(open(&p.w), two);
+    p.starts("column-move-left");
+    assert_eq!(keys(&p.w), [two, one]);
+    p.starts("column-move-right");
+    assert_eq!((keys(&p.w), open(&p.w)), (vec![one.into(), two.into()], two.into()));
+    p.starts("column-even");
+    // Nothing is drawn here, so there is room for one.
+    p.starts("column-hidden");
+    assert_eq!(open(&p.w), one);
+    p.starts("column-close");
+    assert!(keys(&p.w).is_empty() && open(&p.w) == two);
+    p.w.send(Event::Beside(one.into()));
+    p.starts("column-only");
+    assert!(keys(&p.w).is_empty() && open(&p.w) == one);
 }
 
 /// What changes nothing in the Host, but is read from it.
@@ -976,6 +1015,15 @@ fn projects(p: &mut Person, moe: &Moe, project: &str) {
     p.until("no orchestrator", stopped);
     p.does("project-orchestrator");
     assert!(leader().is_some());
+    let leads = |s: &&SessionInfo| s.place.as_ref().is_some_and(|p| p.role == "coordinator");
+    let other = p.w.model.listed().iter().find(|s| !leads(s)).unwrap();
+    let other = other.session_id.clone();
+    p.w.send(Event::Open(other.clone()));
+    p.on(&project_key(project));
+    p.starts("project-beside");
+    assert_eq!(p.w.model.columns.all.len(), 2);
+    assert_ne!(p.w.model.open, Some(other));
+    p.w.send(Event::OnlyColumn);
 
     p.starts("project-migrate");
     assert_eq!(p.w.surface, Some(Surface::Migrate));
@@ -1248,6 +1296,11 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     p.until("its session", |w| can.blocked(w).is_none());
     p.starts("card-session");
     assert_eq!(p.w.model.open, stored(one).session_key);
+    p.w.send(Event::Board(project.clone()));
+    p.w.board.at = Some(one);
+    p.starts("card-beside");
+    assert_eq!(p.w.model.open, stored(one).session_key);
+    p.w.send(Event::OnlyColumn);
     p.w.send(Event::Board(project.clone()));
     p.w.board.at = Some(one);
     p.starts("card-stop");

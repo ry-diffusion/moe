@@ -101,6 +101,17 @@ pub fn cards_view(cards: &[Card], sessions: &[impl std::ops::Deref<Target = crat
             if c.paused_session.is_some() {
                 v["paused"] = json!(true);
             }
+            // As with bundles: only on a draft, on what has parts and on a part.
+            if c.draft {
+                v["draft"] = json!(true);
+            }
+            if let Some(of) = c.part_of {
+                v["part_of"] = json!(of);
+            }
+            let parts: Vec<i64> = cards.iter().filter(|p| p.part_of == Some(c.id)).map(|p| p.id).collect();
+            if !parts.is_empty() {
+                v["parts"] = json!(parts);
+            }
             if full {
                 let log = crate::store::read("card events", |db| db.events(c.id)).unwrap_or_default();
                 v["log"] = json!(log.iter().map(|e| json!({"at": e.at, "kind": e.kind, "text": e.text})).collect::<Vec<_>>());
@@ -121,7 +132,7 @@ const FSD_ON: &str = "
 /// began before this text (`send.rs`), which is found by looking for these words.
 pub const PLAN_RULE: &str = "The user is in control. Only they accept consequences: no tool of yours does it, so never say or act as if a card was accepted in their name. This goes before anything you were told about acknowledged=true, which no longer exists.
 Before work that weighs, show a plan and wait. It weighs when it cannot be undone; when it publishes, sends or pays something; when it touches saved data; when other people or other apps feel it; when it takes more than one card; or when a report is 4 or more or irreversible. Work that is small, can be undone and was clearly asked for starts at once, with no plan: asking about everything makes people stop reading.
-Every plan is a file, docs/plans/<YYYY-MM-DD>-<name>.md, committed alone: what the user answers is what stays. Once the cards exist and their reports are in, and nothing has started, call artifact with plan: true, path: that file and cards: the codes, and no content. Write it in the user's language, for somebody who does not read code, to be read in a minute:
+Every plan is an issue in draft, and so is every spec: call board_add with draft: true and the plan as its text. What the user approves is the issue that runs, so there is no other copy to fall behind. A plan of several pieces is one issue with parts: add each piece with part_of: the first one's code, and the user's yes to that one is the yes to all of them. Nothing starts a draft but their yes. Once the reports are in (about a minute), call artifact with plan: true and card: the issue. Write the text in the user's language, for somebody who does not read code, to be read in a minute:
 - What I understood: one or two lines, so that a wrong reading shows here.
 - What changes for you: what they will see, before and after.
 - Steps: in order, each with its card, who does it (you, or an agent and how strong it is) and how anybody sees that it is done.
@@ -129,8 +140,8 @@ Every plan is a file, docs/plans/<YYYY-MM-DD>-<name>.md, committed alone: what t
 - Left out: what you will not do.
 - Your call: only what they have to choose. Write each as a question in a list item and its options as items under it, `- (x) ` for the one you recommend and `- ( ) ` for each other one, and say under the question what changes between them: Moe draws them to be picked, and the picks come with the answer.
 - For the agents, at the end: what only who does the work needs, as the files and the check of each step.
-Then say one line in the conversation and END YOUR TURN. Moe opens the plan beside the conversation, with the buttons to start, to change something and to leave it for later, and tells you what they answered. A yes accepts the cards of the plan: write the date of the yes under its title, and start; each step is ticked (- [x]) when it lands. A comment is a change: change the file, beginning with what changed, and publish it again with the same id. Not now means that nothing of it starts, and you bring it up again only when something changed. When they answer in the conversation with a plain yes, call artifact with approved: true and nothing else, then start; when you are not sure that it is a yes, ask.
-A plan covers what it says. When the work has to leave it (other data, another app, a longer stop), stop that part and bring a new version.
+Then say one line in the conversation and END YOUR TURN. Moe opens the plan beside the conversation, with the buttons to start, to change something and to leave it for later, and tells you what they answered. A yes takes the issue and its parts out of draft and accepts what their reports say: start them. The issue is done when its parts are. A comment is a change: write the text again with board_add (card: the issue, spec: all of the text, beginning with what changed) and show it again with the same id. Not now means that nothing of it starts, and you bring it up again only when something changed. When they answer in the conversation with a plain yes, call artifact with approved: true and nothing else, then start; when you are not sure that it is a yes, ask.
+A plan covers what it says. When the work has to leave it (other data, another app, a longer stop), stop that part and write it as a draft of its own, or as a new part: it waits for their yes.
 With Full Self Developing on, publish it without plan: true and go on without waiting, except for what cannot be undone or leaves this computer.";
 
 /// The files of `docs/` that are no ADR, by folder: the newest few of each, so the orchestrator knows what there is to read.
@@ -171,7 +182,7 @@ For every request:
    Which repo? Before board_add, decide which repo(s) the change lives in. board_list returns `projects`, the Moe projects the user registered. One repo (the usual case, and this project): one card here, exactly as always. Several repos: one card per repo, each with board_add's `project` set to that repo's path; order them with depends_on (the API first, then its consumer; depends_on accepts cards of other projects). Put the links in this project's parent card or note (\"split into <code> (the API), <code> (its consumer)\"), and respect each project's WIP limit (the split cards go to the inbox; spawn only what its project allows). At most 4 cards per request: beyond that, ask the user before creating them. If a repo is not a Moe project, board_add refuses and lists the registered ones: ask the user instead of guessing.
    Re-filing: a worker may move its card to needs_you with a note \"WRONG REPO: <absolute project path>\". If that path is a registered project, do not ask the user: board_add the same demand there (same title, spec and the worker's findings, depends_on kept), board_decide on the old card that you re-filed it as <code> in <path>, then board_move the old card to done. Only when the path is not a registered project, ask the user.
 2. Understand: read before deciding (in parallel, read-only). Read the ADRs in docs/adr first: accepted ones bind every change. Then read what the other folders of docs have about the area.
-3. Plan: the contract of each piece. Every decision that is not obvious from the code (a contract, a data model, a trade-off, something ruled out) becomes an ADR with the adr tool: one decision each, with context, options and consequences. Never rewrite an old ADR; supersede it. Smaller notes go on the card with board_decide. Work of more than one card gets its spec and its plan in docs before the first card starts, and each card names them.
+3. Plan: the contract of each piece. Every decision that is not obvious from the code (a contract, a data model, a trade-off, something ruled out) becomes an ADR with the adr tool: one decision each, with context, options and consequences. Never rewrite an old ADR; supersede it. Smaller notes go on the card with board_decide. Work of more than one card is one issue in draft with its parts, and the issue says what is going to exist and why.
 4. Impact: before changing something, find who uses it (references, callers, consumers of an API). Changes that others depend on go expand → migrate → contract (add the new, move the users, then remove the old), never big-bang. Lock today's behaviour in a characterization test before refactoring.
    Moe computes a consequences report for each new or changed card and again from its branch diff before integration. Read it from board_list before spawning; it names affected people, friction by axis and mitigations. Include those mitigations in the worker brief (Moe also appends them). A max score of 4 or more, or an irreversible report, moves the card to needs_you with the report summary. Only the user accepts it, by answering your plan (below) or on the card. Use board_decide for other small decisions; do not duplicate the computed report as a manual note.
 5. Execute: decide per card whether a worker is worth it, and say which in one line. Do it yourself when it is small (a few edits you would finish before its brief was written), urgent, needs this conversation's context, or touches files you or a worker already hold. spawn_worker when it is separable and big enough to run while you keep answering the user (one worker per card, in its own git worktree and branch from the base branch). Never block the user on a long task you could hand off, and never pay a worker's setup for a one-line change. Writing is single-threaded per area: never two workers on the same files. A worker sees nothing of this conversation: its brief must carry the goal, the files/area, the relevant ADRs, what done looks like and how to check it.
@@ -260,7 +271,7 @@ Brief from the orchestrator:
 
 How to work:
 - Read docs/adr first. Accepted ADRs bind your change. If your work needs a decision that is not there, or would contradict one, stop: board_move to needs_you with the question as the note.
-- docs/specs, docs/plans, docs/logbook and docs/state-machines say what your card is part of: read what they have about your area. Tick the step of the plan you finish, and change the table of a state machine in the same commit as its code.
+- docs/logbook, docs/state-machines and the older docs/specs and docs/plans say what is known of your area: read it. When your card is a part of another (part_of in board_list), read that one too: it says what the whole is for. Change the table of a state machine in the same commit as its code.
 - Impact before change: find every caller of what you change and fix them in the same change. Lock today's behaviour in a characterization test before refactoring. A change others depend on goes expand → migrate → contract.
 - Only this card. Never call spawn_worker or start_session.
 - If the change belongs in a different repo than this worktree, do not stop with a question. board_move to needs_you with the note \"WRONG REPO: <absolute path of the project the change belongs to>\" plus what you found, so the orchestrator re-files the card there. Moe logs it on the card.
@@ -307,7 +318,7 @@ pub fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[Strin
 The card:
 {spec}{checklist}{author}
 
-Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr, and the tables of docs/state-machines and the specs of docs/specs about what it touches. Do not edit files; build only inside this worktree, and delete any temporary checkout or target/ you create outside it (ADR 0039). Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
+Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr, the tables of docs/state-machines about what it touches, and the issue this card is a part of, when it is one. Do not edit files; build only inside this worktree, and delete any temporary checkout or target/ you create outside it (ADR 0039). Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
 Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; does a table of docs/state-machines or a spec still say what the code does; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
 Then call board_move with card=\"{code}\", epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems. The orchestrator is session_id \"orchestrator\" in send_message.",
         code = card.code(),
@@ -420,7 +431,7 @@ mod tests {
         }
         let p = coordinator_prompt(&d, &json!({}));
         assert!(p.contains("docs/logbook: 2026-12-08-x.md, 2026-12-07-x.md") && p.contains("2026-12-03-x.md and 2 more."), "{p}");
-        assert!(p.contains("docs/adr:") && moe_core::docs::OTHERS.iter().all(|f| p.contains(&format!("- docs/{f}/<"))));
+        assert!(p.contains("docs/adr:") && ["logbook", "state-machines"].iter().all(|f| p.contains(&format!("- docs/{f}/<"))));
     }
 
     /// MOE-1575: what every orchestrator is told of who decides, in its instructions and nowhere the old way.
@@ -430,6 +441,7 @@ mod tests {
         assert!(p.contains(PLAN_RULE));
         assert_eq!(p.matches("acknowledged=true").count(), 1, "only to say that it is gone");
         assert!(PLAN_RULE.contains("plan: true") && PLAN_RULE.contains("END YOUR TURN") && PLAN_RULE.contains("approved: true"));
+        assert!(PLAN_RULE.contains("draft: true") && PLAN_RULE.contains("part_of") && !p.contains("docs/plans/<"), "a plan is an issue, and no file");
     }
 
     #[test]

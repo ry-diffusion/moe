@@ -125,12 +125,19 @@ impl State {
         if !std::mem::replace(&mut self.listed, true) {
             tracing::info!(rows = self.model.rows.len(), "the list is on screen");
         }
-        let Some(place) = self.back_to.take() else {
-            return false;
+        let nowhere = |m: &Model| m.open.is_none() && m.board.is_none();
+        let place = self.back_to.take().filter(|_| nowhere(&self.model));
+        let went = place.is_some_and(|place| self.go(now, place));
+        let Some(split) = self.split_left.take() else {
+            return went;
         };
-        if self.model.open.is_some() || self.model.board.is_some() {
-            return false;
+        // What it ended on is gone, and the ones beside it are not.
+        if went || !nowhere(&self.model) {
+            self.send(now, Event::BringColumns(split)) || went
+        } else {
+            let left = split.all.iter().map(|c| Place::Session(c.key.clone()));
+            let found = left.into_iter().any(|place| self.go(now, place));
+            self.send(now, Event::BringColumns(split)) || found
         }
-        self.go(now, place)
     }
 }

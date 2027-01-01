@@ -36,11 +36,43 @@ pub(crate) fn ask_hint(k: &Kit) -> &'static str {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaneOf {
     pub lane: Lane,
+    /// What waits for the person's yes (MOE-1589): of the first lane, and apart from it.
+    pub draft: bool,
     pub cards: Vec<i64>,
     pub count: usize,
 }
 
+impl LaneOf {
+    /// What its keys and its name end with.
+    pub fn code(&self) -> &'static str {
+        match self.draft {
+            true => "draft",
+            false => self.lane.code(),
+        }
+    }
+}
+
 pub type Lanes = Vec<LaneOf>;
+
+/// Takes the drafts out of the first lane: an issue nobody answered first, the newest before, and each with its parts under it.
+fn drafts(inbox: &mut LaneOf, cards: &HashMap<i64, Card>) -> Option<LaneOf> {
+    let is = |id: &i64| cards.get(id).is_some_and(|c| c.draft);
+    let (mut all, rest): (Vec<i64>, Vec<i64>) = inbox.cards.iter().partition(|id| is(id));
+    all.sort_unstable_by_key(|id| {
+        let whole = cards[id].part_of.filter(is);
+        let first = whole.unwrap_or(*id);
+        let waits = cards[&first].answer.is_none();
+        (!waits, std::cmp::Reverse(first), whole.is_some(), *id)
+    });
+    (inbox.count, inbox.cards) = (rest.len(), rest);
+    let count = all.len();
+    (count > 0).then_some(LaneOf {
+        lane: inbox.lane,
+        draft: true,
+        cards: all,
+        count,
+    })
+}
 
 /// The board of this project, in the order of the current interface: what is urgent and then what is older; the first lane as the queue goes;
 /// of the last lane only the newest.
@@ -64,9 +96,18 @@ pub fn lanes(project: &str, cards: &HashMap<i64, Card>) -> Lanes {
             _ => {}
         }
         let cards = here.into_iter().map(|c| c.id).collect();
-        LaneOf { lane, cards, count }
+        LaneOf {
+            lane,
+            draft: false,
+            cards,
+            count,
+        }
     };
-    Lane::ALL.map(of).into()
+    let mut all: Lanes = Lane::ALL.map(of).into();
+    if let Some(drafts) = drafts(&mut all[0], cards) {
+        all.insert(0, drafts);
+    }
+    all
 }
 
 /// The card that is open, with what only it was asked for.
@@ -309,7 +350,7 @@ pub fn narrows(s: &State) -> bool {
 /// The states in the order they are drawn: in the list, what waits for the person comes first.
 pub(crate) fn in_list(s: &State) -> impl Iterator<Item = &LaneOf> {
     let first = !s.board.columns;
-    let calls = move |of: &&LaneOf| first && of.lane == Lane::NeedsYou;
+    let calls = move |of: &&LaneOf| first && (of.draft || of.lane == Lane::NeedsYou);
     let all = &s.model.lanes;
     let rest = all.iter().filter(move |of| !calls(of));
     all.iter().filter(calls).chain(rest)
@@ -898,7 +939,8 @@ fn change(op: BundleOp) -> Command {
 
 /// The cards that wait in line, as they are drawn.
 fn line(s: &State) -> Vec<i64> {
-    let first = s.model.lanes.iter().find(|l| l.lane == Lane::Inbox);
+    let mut lanes = s.model.lanes.iter();
+    let first = lanes.find(|l| l.lane == Lane::Inbox && !l.draft);
     let waits = |id: &i64| {
         let c = s.model.card_of(*id);
         c.is_some_and(|c| c.queue_place.is_some())

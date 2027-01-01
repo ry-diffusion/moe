@@ -65,6 +65,20 @@ const MENUS: &[(&str, &[Entry])] = &[
             Act("nav-forward"),
             Line,
             Inside(
+                "bar-columns",
+                &[
+                    "column-left",
+                    "column-right",
+                    "column-move-left",
+                    "column-move-right",
+                    "column-even",
+                    "column-hidden",
+                    "column-only",
+                    "column-close",
+                ],
+            ),
+            Line,
+            Inside(
                 "bar-filter",
                 &[
                     "filter-all",
@@ -142,6 +156,10 @@ const MENUS: &[(&str, &[Entry])] = &[
             Act("panel-manager"),
             Line,
             Act("panel-hide"),
+            Line,
+            Act("panel-terminal-beside"),
+            Act("panel-changes-beside"),
+            Act("panel-tasks-beside"),
         ],
     ),
     ("Help", &[Act("help"), Act("welcome")]),

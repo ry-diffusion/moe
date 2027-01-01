@@ -37,6 +37,8 @@ pub const SESSIONS: usize = 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
     Ready,
+    /// Three that are seen side by side, of two projects: one works, one asks and one ended.
+    Columns,
     NoAnswer,
     Fails,
     ConversationNoAnswer,
@@ -153,6 +155,8 @@ pub enum Scenario {
     MachinesFree,
     MachinesFull,
     MachinesProjectFull,
+    /// [`Scenario::Board`] with what waits for the person's yes: one with parts, and one they put off.
+    Drafts,
 }
 
 /// The conversation of a scenario.
@@ -198,6 +202,36 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         }
         _ => (0..ITEMS).map(item).collect(),
     }
+}
+
+/// The ones of [`Scenario::Columns`]: it works, it asks, it ended.
+pub const SIDE_BY_SIDE: [usize; 3] = [0, 2, 9];
+
+fn transcript_of(session: &str, scenario: Scenario) -> Vec<Item> {
+    let at = SIDE_BY_SIDE.iter().position(|i| session_key(*i) == session);
+    match (scenario, at) {
+        // A plan waits for the person there.
+        (Scenario::Columns, None) if session == session_key(1) => transcript(Scenario::Plan),
+        (Scenario::Columns, Some(0)) => transcript(Scenario::InSight),
+        (Scenario::Columns, Some(1)) => transcript(Scenario::Permission),
+        (Scenario::Columns, Some(2)) => transcript(Scenario::InSightEnded),
+        _ => transcript(scenario),
+    }
+}
+
+/// So many of them side by side, with the first one active.
+pub(crate) fn columns(s: &mut State, many: fn(&mut State, f64)) {
+    set_to(s, Scenario::Columns, |h| {
+        h.kept.prefs.chat_style = "moe".into()
+    });
+    s.once_listed = Some(many);
+}
+
+pub(crate) fn beside_first(s: &mut State, now: f64, many: usize) {
+    for i in SIDE_BY_SIDE.iter().take(many).skip(1) {
+        s.send(now, crate::model::Event::Beside(session_key(*i)));
+    }
+    s.send(now, crate::model::Event::Column(session_key(0)));
 }
 
 const PROJECTS: [&str; 4] = [
@@ -1040,6 +1074,11 @@ impl TestHost {
                 | Scenario::MachinesFull
                 | Scenario::MachinesProjectFull => board::all(scenario == Scenario::BoardLong),
                 Scenario::BoardEmpty => Vec::new(),
+                Scenario::Drafts => {
+                    let mut all = board::all(false);
+                    all.extend(board::drafts());
+                    all
+                }
                 _ => cards(),
             },
             side: panels::Side::new(scenario),
@@ -1706,7 +1745,9 @@ impl Inner {
                 picks,
                 ..
             } => {
-                let was = transcript(self.scenario).into_iter().nth(*index);
+                let was = transcript_of(session_id, self.scenario)
+                    .into_iter()
+                    .nth(*index);
                 if let Some(Item::Artifact {
                     id,
                     version,
@@ -2028,8 +2069,16 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             },
             Scenario::OlderFails,
         ) => Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo")),
-        (Command::GetTranscriptPage { before, limit, .. }, _) => {
-            let all = transcript(scenario);
+        (
+            Command::GetTranscriptPage {
+                session_id,
+                before,
+                limit,
+                ..
+            },
+            _,
+        ) => {
+            let all = transcript_of(session_id, scenario);
             let total = all.len();
             let end = before.unwrap_or(total).min(total);
             let start = end.saturating_sub(*limit);
@@ -2194,6 +2243,9 @@ pub fn cards() -> Vec<CardView> {
         issue: None,
         person: None,
         public_spec: false,
+        draft: false,
+        answer: None,
+        part_of: None,
     };
     vec![
         card(

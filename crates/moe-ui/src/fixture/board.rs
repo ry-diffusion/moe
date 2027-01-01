@@ -111,6 +111,37 @@ pub(super) fn report() -> Report {
     }
 }
 
+/// What the person is asked before it runs.
+pub fn drafts() -> Vec<CardView> {
+    let base = cards().remove(0);
+    let card = |id: i64, title: &str, part_of| CardView {
+        id,
+        code: format!("EXA-{id}"),
+        title: title.into(),
+        lane: Lane::Inbox,
+        worker: None,
+        draft: true,
+        part_of,
+        created_at: 1_000 + id,
+        ..base.clone()
+    };
+    let later = moe_core::artifact::PlanAnswer {
+        go: false,
+        at: 1_767_200_000,
+        said: None,
+        picks: vec![],
+    };
+    vec![
+        CardView {
+            answer: Some(later),
+            ..card(80, "Trocar quem cobra os cartões", None)
+        },
+        card(81, "Vitrine nova, com o estoque à vista", None),
+        card(82, "Mostrar o estoque de cada produto", Some(81)),
+        card(83, "Avisar quando um produto volta", Some(81)),
+    ]
+}
+
 /// The board of the first project; the other cards are of the second.
 pub fn all(long: bool) -> Vec<CardView> {
     let base = cards().remove(0);

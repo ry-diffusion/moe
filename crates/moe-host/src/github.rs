@@ -626,7 +626,8 @@ fn plan_card(rules: &Rules, remote: &Remote, card: Card, before: Option<Seen>, i
     // What is still different goes to GitHub.
     let head = head_of(&card, &lane, deps, &rules.board.repo);
     let new_title = title_of(&code, &title);
-    let mut push = Push { create: card.issue.is_none(), ..Default::default() };
+    // A draft is between the person and who wrote it: nobody else reads it before the yes.
+    let mut push = Push { create: card.issue.is_none() && !card.draft, ..Default::default() };
     let mut refused = None;
     let mut publish = seen.text.clone();
     let mut publishes = seen.published;

@@ -33,6 +33,7 @@ mod plugins_1224;
 mod pre_card500_db;
 mod present_files_699;
 mod view_save_1306;
+mod drafts_1588;
 mod queue_737;
 mod reattach_565;
 mod restart_557;
