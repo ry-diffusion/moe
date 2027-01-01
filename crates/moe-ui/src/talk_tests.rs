@@ -616,6 +616,7 @@ fn shown(a: &moe_core::Artifact) -> Item {
     Item::Artifact {
         id: a.id.clone(),
         version: a.version,
+        plan: None,
     }
 }
 

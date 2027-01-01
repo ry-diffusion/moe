@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::connect::auto_continue_allowed;
 use crate::host::Host;
+use crate::orchestra::PLAN_RULE;
 use crate::plugin_glue::{wit_decision, wit_session};
 use crate::session::PendingMessage;
 
@@ -94,6 +95,12 @@ impl Host {
             s.is_about(&first());
         }
         s.rounds = 0;
+        // An orchestrator from before the plans hears how they work, once: its instructions went with its first message.
+        let knows = |i: &Item| matches!(i, Item::User { text, system: Some(_), .. } if text.contains(PLAN_RULE));
+        if system.is_none() && s.role == "coordinator" && s.preamble.is_none() && !s.t.items.iter().any(knows) {
+            s.t.items.push(crate::edit::brief_row(PLAN_RULE));
+            s.preamble = Some(PLAN_RULE.into());
+        }
         let mut blocks: Vec<Value> = vec![];
         // A fork's first message carries the conversation it came from.
         let forked = std::mem::take(&mut s.fork_context);
@@ -393,6 +400,22 @@ mod tests {
         let second = h.build_prompt(1, "go".into(), vec![], vec![], None, "go".into()).unwrap();
         assert_eq!(second.blocks[0]["text"], "instructions\n\n---\n\ngo");
         assert!(h.sessions[0].preamble.is_none());
+    }
+
+    /// MOE-1575: one that began before the plans hears the rule with the person's next message, and never again.
+    #[test]
+    fn an_old_orchestrator_hears_once_that_the_person_decides() {
+        let mut h = host();
+        h.sessions[0].role = "coordinator".into();
+        h.sessions[0].t.push_user("earlier".into(), vec![]);
+        let sent = |h: &mut Host, words: &str, system| h.build_prompt(1, words.into(), vec![], vec![], system, words.into()).unwrap().blocks[0]["text"].as_str().unwrap().to_string();
+        assert_eq!(sent(&mut h, "a card moved", Some("note")), "a card moved", "it waits for the person");
+        assert!(sent(&mut h, "make it pretty", None).starts_with(PLAN_RULE));
+        assert_eq!(sent(&mut h, "and quick", None), "and quick");
+        // A worker never does.
+        h.sessions[0].role = "worker".into();
+        h.sessions[0].t.items.clear();
+        assert_eq!(sent(&mut h, "go", None), "go");
     }
 
     #[test]

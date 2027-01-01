@@ -146,6 +146,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::DismissNotice { .. } | Command::ActNotice { .. } => "write-notice",
         Command::SetGithubBoard { .. } => "write-github",
         Command::SendSuggestion { .. } => "write-suggestion",
+        Command::AnswerPlan { .. } => "write-plan",
         Command::Send { .. } => "write-send",
         Command::StartChat { .. } => "write-start-chat",
         Command::CreateProject { .. } => "write-create-project",
@@ -268,6 +269,7 @@ pub const WHATS: &[&str] = &[
     "write-notice",
     "write-github",
     "write-suggestion",
+    "write-plan",
     "write-send",
     "write-start-chat",
     "write-create-project",
@@ -368,6 +370,7 @@ pub fn about(cmd: &Command) -> Vec<String> {
         | Command::PromoteOrchestrator { session_id, .. }
         | Command::Stop { session_id, .. }
         | Command::SendSuggestion { session_id, .. }
+        | Command::AnswerPlan { session_id, .. }
         | Command::ActOnQueued { session_id, .. }
         | Command::Send { session_id, .. }
         | Command::AnswerPermission { session_id, .. }

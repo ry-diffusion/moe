@@ -80,7 +80,7 @@ fn building(host: &mut Host, p: &Path, title: &str, urgent: bool) -> (i64, Strin
 }
 
 fn request(p: &Path, card: i64, queue: Option<QueueMode>) -> SpawnRequest {
-    SpawnRequest { project: p.to_path_buf(), card, brief: "make it so".into(), acknowledged: false, agent: None, model: None, from: None, free: None, queue, contract: None }
+    SpawnRequest { project: p.to_path_buf(), card, brief: "make it so".into(), agent: None, model: None, from: None, free: None, queue, contract: None }
 }
 
 fn spawn(h: &HostHandle, req: SpawnRequest) -> Result<serde_json::Value, String> {
@@ -320,14 +320,19 @@ fn high_report(id: i64) {
     moe_host::store::with("test: high report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("report stored");
 }
 
-/// Queues `id` with `acknowledged: true` behind the running card and returns the answer's message.
-fn queue_acknowledged(h: &HostHandle, p: &Path, id: i64) -> String {
-    let r = spawn(h, SpawnRequest { acknowledged: true, ..request(p, id, None) }).expect("queued");
+/// The person accepts `id` and it is queued behind the running card.
+fn accept_and_queue(h: &HostHandle, p: &Path, id: i64) {
+    accept(h, id);
+    let r = spawn(h, request(p, id, None)).expect("queued");
     assert_eq!(r["queued"], true, "{r}");
-    r["message"].as_str().unwrap().to_string()
 }
 
-/// The slot of `running` opens and `id` starts the way Autopilot starts it: without `acknowledged`. The raw answer (a hold is plain text).
+fn accept(h: &HostHandle, id: i64) {
+    h.test_call("accept", move |host| host.acknowledge_card(id)).unwrap().expect("accepted");
+    moe_host::store::flush();
+}
+
+/// The slot of `running` opens and `id` starts the way Autopilot starts it. The raw answer (a hold is plain text).
 fn start_from_line(h: &HostHandle, p: &Path, running: i64, id: i64) -> String {
     moe_host::store::with("test: validating", move |db| db.move_card(running, "validating", None, None)).unwrap();
     load(h, p);
@@ -354,32 +359,11 @@ fn an_acknowledged_card_that_waited_in_line_starts_without_asking_again() {
     let actor = HostActor::start(host);
     let h = actor.handle();
     load(&h, &p);
-    let said = queue_acknowledged(&h, &p, b);
-    assert!(!said.contains("not recorded"), "{said}");
+    accept_and_queue(&h, &p, b);
     assert!(acknowledged_on_log(b));
     let started = start_from_line(&h, &p, a, b);
     assert!(moe_host::orchestra::autopilot::reply_has_session(&started), "{started}");
     assert_eq!(lane_in_cache(&h, b), "building");
-}
-
-#[test]
-fn a_card_without_a_report_joins_the_line_but_its_acknowledgement_is_not_recorded() {
-    let p = project("ack-none", true);
-    let mut host = Host::new();
-    let (a, _) = building(&mut host, &p, "running", false);
-    let key = project_key(&p);
-    let b = moe_host::store::with("test: add card", move |db| db.add_card(&moe_db::NewCard { project: key, title: "b".into(), spec: "do it".into(), ..Default::default() })).unwrap();
-    let actor = HostActor::start(host);
-    let h = actor.handle();
-    load(&h, &p);
-    let said = queue_acknowledged(&h, &p, b);
-    assert!(said.contains("not recorded") && said.contains("no consequences report yet"), "{said}");
-    assert!(!acknowledged_on_log(b));
-    // The report arrives and it is high: nobody accepted it, so the gate asks.
-    high_report(b);
-    let held = start_from_line(&h, &p, a, b);
-    assert!(held.contains("was not started"), "{held}");
-    assert_eq!(lane_in_cache(&h, b), "needs_you");
 }
 
 #[test]
@@ -395,7 +379,7 @@ fn an_acknowledgement_given_in_line_does_not_cover_a_spec_changed_after_it() {
     let actor = HostActor::start(host);
     let h = actor.handle();
     load(&h, &p);
-    queue_acknowledged(&h, &p, b);
+    accept_and_queue(&h, &p, b);
     assert!(acknowledged_on_log(b));
     moe_host::store::with("test: edit spec", move |db| db.upsert_external(&moe_db::NewCard { spec: "do something else".into(), ..new })).unwrap();
     high_report(b);
@@ -407,8 +391,7 @@ fn an_acknowledgement_given_in_line_does_not_cover_a_spec_changed_after_it() {
 
 // ---- card #1156: the acknowledgement given while the card is still in needs_you ----
 
-/// MOE-1036: the gate parked the card in `needs_you`, the slots filled up, and the user's go-ahead came as a `spawn_worker acknowledged=true`
-/// that was refused ("only inbox cards queue"). Returns the project, the Host, the running card and the card, back in the inbox.
+/// MOE-1036: the gate parked the card in `needs_you`, the slots filled up, and the person accepted it there. Returns the project, the Host, the running card and the card, back in the inbox.
 fn accepted_in_needs_you(tag: &str) -> (PathBuf, HostActor, i64, i64) {
     let p = project(tag, true);
     let mut host = Host::new();
@@ -424,15 +407,14 @@ fn accepted_in_needs_you(tag: &str) -> (PathBuf, HostActor, i64, i64) {
     moe_host::store::with("test: building", move |db| db.move_card(a, "building", None, None)).unwrap();
     moe_host::store::with("test: needs_you", move |db| db.move_card(b, "needs_you", None, None)).unwrap();
     load(&h, &p);
-    let refused = spawn(&h, SpawnRequest { acknowledged: true, ..request(&p, b, Some(QueueMode::Next)) }).unwrap_err();
-    assert!(refused.contains("only inbox cards queue"), "{refused}");
-    assert!(acknowledged_on_log(b), "the refusal does not lose the go-ahead");
-    moe_host::store::with("test: inbox", move |db| db.move_card(b, "inbox", None, None)).unwrap();
+    accept(&h, b);
+    assert!(acknowledged_on_log(b));
+    assert_eq!(lane_in_cache(&h, b), "inbox", "it no longer waits for the person");
     (p, actor, a, b)
 }
 
 #[test]
-fn a_card_accepted_in_needs_you_and_sent_back_to_the_inbox_starts_from_the_line() {
+fn a_card_accepted_in_needs_you_goes_back_to_the_inbox_and_starts_from_the_line() {
     let (p, actor, a, b) = accepted_in_needs_you("ack-parked");
     let h = actor.handle();
     let started = start_from_line(&h, &p, a, b);
@@ -452,24 +434,3 @@ fn a_card_accepted_in_needs_you_whose_spec_changed_asks_again() {
     assert_eq!(lane_in_cache(&h, b), "needs_you");
 }
 
-/// Any other refusal keeps the go-ahead too, once; with the queue off nothing changes.
-#[test]
-fn a_refused_spawn_keeps_the_acknowledgement_only_with_the_queue_on() {
-    for on in [true, false] {
-        let p = project(&format!("ack-refused-{on}"), on);
-        let dep = inbox_card(&p, "first");
-        let b = inbox_card(&p, "b");
-        moe_host::store::with("test: dep", move |db| db.set_card_deps(b, &[dep])).unwrap();
-        high_report(b);
-        let actor = HostActor::start(Host::new());
-        let h = actor.handle();
-        load(&h, &p);
-        for _ in 0..2 {
-            let e = spawn(&h, SpawnRequest { acknowledged: true, ..request(&p, b, None) }).unwrap_err();
-            assert!(e.contains("is blocked by"), "{e}");
-            moe_host::store::flush();
-        }
-        let marks = moe_host::store::with("test: events", move |db| db.events(b)).unwrap().iter().filter(|e| e.kind == "decision").count();
-        assert_eq!(marks, usize::from(on), "queue on: {on}");
-    }
-}

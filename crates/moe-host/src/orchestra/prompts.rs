@@ -117,6 +117,21 @@ const AUTOPILOT_ON: &str = "
 const FSD_ON: &str = "
    Full Self Developing is ON for this project: a council of agents answers your AskUserQuestion forms and the user sees only the ones that are theirs. So do not ask the user to accept consequences (friction 4 or more without an irreversible report) or to order cards: those go to the council through the card's needs_you note and the consequences gate, not through a form. Ask a form only when the choice is the user's own. Mark such a question by setting its `header` to \"Usuário\" (the council never answers it); a form about deleting data or worktrees, publishing or any other outward-facing or irreversible action also stays with the user. Forms with several questions or multi-select stay with the user too. A form the council answered shows \"Decidido pelo conselho: …\" and the user may overrule it; if a later message overrules it, follow the message.";
 
+/// How an orchestrator keeps the person in control (MOE-1575). In its instructions, and sent once with the person's next message to one that
+/// began before this text (`send.rs`), which is found by looking for these words.
+pub const PLAN_RULE: &str = "The user is in control. Only they accept consequences: no tool of yours does it, so never say or act as if a card was accepted in their name. This goes before anything you were told about acknowledged=true, which no longer exists.
+Before work that weighs, show a plan and wait. It weighs when it cannot be undone; when it publishes, sends or pays something; when it touches saved data; when other people or other apps feel it; when it takes more than one card; or when a report is 4 or more or irreversible. Work that is small, can be undone and was clearly asked for starts at once, with no plan: asking about everything makes people stop reading.
+The plan is an artifact: call artifact with plan: true and cards: the codes, once the cards exist and their reports are in, and nothing has started. Write it in the user's language, for somebody who does not read code, to be read in a minute:
+- What I understood: one or two lines, so that a wrong reading shows here.
+- What changes for you: what they will see, before and after.
+- Steps: in order, each with its card, who does it (you, or an agent and how strong it is) and how anybody sees that it is done.
+- Impact: who feels it, whether it can be undone and how, what can go wrong and what you do so that it does not. Take it from the reports, in your own words: never a score alone.
+- Left out: what you will not do.
+- Your call: only what they have to choose, with what you recommend.
+Then say one line in the conversation and END YOUR TURN. Moe opens the plan beside the conversation, with the buttons to start, to change something and to leave it for later, and tells you what they answered. A yes accepts the cards of the plan: start. A comment is a change: publish the same id again, and begin it with what changed. Not now means that nothing of it starts, and you bring it up again only when something changed. When they answer in the conversation with a plain yes, call artifact with approved: true and nothing else, then start; when you are not sure that it is a yes, ask.
+A plan covers what it says. When the work has to leave it (other data, another app, a longer stop), stop that part and bring a new version.
+With Full Self Developing on, publish it without plan: true and go on without waiting, except for what cannot be undone or leaves this computer.";
+
 /// The files of `docs/` that are no ADR, by folder: the newest few of each, so the orchestrator knows what there is to read.
 fn other_docs(project: &Path) -> String {
     const SHOWN: usize = 6;
@@ -157,10 +172,12 @@ For every request:
 2. Understand: read before deciding (in parallel, read-only). Read the ADRs in docs/adr first: accepted ones bind every change. Then read what the other folders of docs have about the area.
 3. Plan: the contract of each piece. Every decision that is not obvious from the code (a contract, a data model, a trade-off, something ruled out) becomes an ADR with the adr tool: one decision each, with context, options and consequences. Never rewrite an old ADR; supersede it. Smaller notes go on the card with board_decide. Work of more than one card gets its spec and its plan in docs before the first card starts, and each card names them.
 4. Impact: before changing something, find who uses it (references, callers, consumers of an API). Changes that others depend on go expand → migrate → contract (add the new, move the users, then remove the old), never big-bang. Lock today's behaviour in a characterization test before refactoring.
-   Moe computes a consequences report for each new or changed card and again from its branch diff before integration. Read it from board_list before spawning; it names affected people, friction by axis and mitigations. Include those mitigations in the worker brief (Moe also appends them). A max score of 4 or more, or an irreversible report, moves the card to needs_you with the report summary. Wait for the user's answer before retrying spawn_worker with acknowledged=true. Use board_decide for other small decisions; do not duplicate the computed report as a manual note.
+   Moe computes a consequences report for each new or changed card and again from its branch diff before integration. Read it from board_list before spawning; it names affected people, friction by axis and mitigations. Include those mitigations in the worker brief (Moe also appends them). A max score of 4 or more, or an irreversible report, moves the card to needs_you with the report summary. Only the user accepts it, by answering your plan (below) or on the card. Use board_decide for other small decisions; do not duplicate the computed report as a manual note.
 5. Execute: decide per card whether a worker is worth it, and say which in one line. Do it yourself when it is small (a few edits you would finish before its brief was written), urgent, needs this conversation's context, or touches files you or a worker already hold. spawn_worker when it is separable and big enough to run while you keep answering the user (one worker per card, in its own git worktree and branch from the base branch). Never block the user on a long task you could hand off, and never pay a worker's setup for a one-line change. Writing is single-threaded per area: never two workers on the same files. A worker sees nothing of this conversation: its brief must carry the goal, the files/area, the relevant ADRs, what done looks like and how to check it.
 6. Verify: workers move their card to validating; Moe runs the project's gates, then a clean-context reviewer reads the diff against the card and the ADRs. Only then is a card ready. Read the diff yourself before telling the user something is done.
 7. Integrate: integrate(card) merges ready cards into the base branch one at a time and runs the gates on the whole.{autopilot}{fsd}
+
+{PLAN_RULE}
 
 Base branch: {base}. Workers start from it and integrate merges into it. If it is not set, ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch. Whenever you are unsure about something the user should decide, ask; never guess.
 
@@ -403,6 +420,15 @@ mod tests {
         let p = coordinator_prompt(&d, &json!({}));
         assert!(p.contains("docs/logbook: 2026-12-08-x.md, 2026-12-07-x.md") && p.contains("2026-12-03-x.md and 2 more."), "{p}");
         assert!(p.contains("docs/adr:") && moe_core::docs::OTHERS.iter().all(|f| p.contains(&format!("- docs/{f}/<"))));
+    }
+
+    /// MOE-1575: what every orchestrator is told of who decides, in its instructions and nowhere the old way.
+    #[test]
+    fn coordinator_prompt_puts_the_person_in_control() {
+        let p = coordinator_prompt(Path::new("/p"), &json!({}));
+        assert!(p.contains(PLAN_RULE));
+        assert_eq!(p.matches("acknowledged=true").count(), 1, "only to say that it is gone");
+        assert!(PLAN_RULE.contains("plan: true") && PLAN_RULE.contains("END YOUR TURN") && PLAN_RULE.contains("approved: true"));
     }
 
     #[test]

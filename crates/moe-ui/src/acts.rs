@@ -238,7 +238,7 @@ pub(crate) fn read_run(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn artifact(s: &State) -> Option<(String, u32)> {
     one(s, |_, item| match item {
-        Item::Artifact { id, version } => Some((id.clone(), *version)),
+        Item::Artifact { id, version, .. } => Some((id.clone(), *version)),
         _ => None,
     })
 }

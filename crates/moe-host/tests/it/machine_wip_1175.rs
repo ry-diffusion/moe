@@ -98,7 +98,7 @@ fn with_the_start_queue_on_a_full_machine_gives_a_place_in_line_and_says_which_m
     building(&a);
     let next = add(&p, "next");
     let mut h = host();
-    let rx = h.spawn_worker(SpawnRequest { project: p, card: next, brief: "go".into(), acknowledged: false, agent: None, model: None, from: None, free: None, queue: None, contract: None });
+    let rx = h.spawn_worker(SpawnRequest { project: p, card: next, brief: "go".into(), agent: None, model: None, from: None, free: None, queue: None, contract: None });
     let r: serde_json::Value = serde_json::from_str(&futures::executor::block_on(rx).unwrap().expect("never an error")).unwrap();
     assert_eq!((r["queued"].clone(), r["position"].clone()), (true.into(), 1.into()));
     assert!(r["message"].as_str().unwrap().contains("(queue-box 1/1)"), "{r}");

@@ -104,7 +104,7 @@ pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(Str
 fn artifacts_of(t: &moe_core::Transcript) -> Vec<ArtifactAt> {
     let mut seen = std::collections::HashSet::new();
     let of = t.items.iter().enumerate().rev().filter_map(|(index, it)| match it {
-        Item::Artifact { id, version } if seen.insert(id) => t.artifact(id, Some(*version)).map(|a| ArtifactAt { index, title: a.title.clone(), kind: a.kind.clone() }),
+        Item::Artifact { id, version, .. } if seen.insert(id) => t.artifact(id, Some(*version)).map(|a| ArtifactAt { index, title: a.title.clone(), kind: a.kind.clone() }),
         _ => None,
     });
     of.collect()

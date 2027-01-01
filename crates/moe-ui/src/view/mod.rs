@@ -93,6 +93,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     k.set_ext(team::Fits(team::fits(s, window)));
     let room = crate::panel::area(s, window).0 - group::column_w(s, window);
     k.set_ext(Room(room));
+    s.beside_fits.set(moe_kit::panel::fits(room, 2));
     let [above, _, under, _] = cx.safe_area();
     // A finger is wider than a pointer, and a page goes up to the edge of the screen.
     if wide == Width::Compact {
@@ -490,6 +491,7 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::QueuedGone) => s.i18n.t("why-queued-gone"),
         Some(Reason::AgentRefused) => s.i18n.t("why-agent-refused"),
         Some(Reason::SuggestionGone) => s.i18n.t("why-suggestion-gone"),
+        Some(Reason::PlanGone) => s.i18n.t("why-plan-gone"),
         Some(Reason::EmptyRule) => s.i18n.t("mem-usage"),
         Some(Reason::RuleExists) => s.i18n.t("mem-exists"),
         Some(Reason::CardWithPerson) => s.i18n.t("why-card-with-person"),

@@ -17,8 +17,8 @@ use crate::values::{
     ADDRESS_W, BAR, BAR_MIN, COMMENT_W, DOT, GLYPH_LG, GLYPH_MD, GUEST_INK, HOT_FILL, IC_CARET,
     IC_SM, INDENT, LEAD_HEAD, LEAD_TITLE, LINE, NOTICE_H, PIN_LINE, POINTER, RAD_LG, RAD_MD,
     RAD_ROW, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, STAGE_REST, STAGE_ROOM,
-    STAT_W, THUMB_H, THUMB_SHAPE, THUMB_W, TXT_HEAD, TXT_TITLE, USE_CPU_W, USE_DISK_W, USE_MEM_W,
-    WHOLE_H, guest, roles,
+    STANDS_W, STAT_W, THUMB_H, THUMB_SHAPE, THUMB_W, TXT_HEAD, TXT_TITLE, USE_CPU_W, USE_DISK_W,
+    USE_MEM_W, WHOLE_H, guest, roles,
 };
 
 /// What is inside a pane, which scrolls on its own.
@@ -628,6 +628,20 @@ pub fn said(k: &Kit, said: String) -> El {
         .grow(1.0)
         .shrink()
         .min_w(0.0)
+}
+
+/// How a thing stands, in as many lines as it takes, and after it what can be done about it: under it where both do not fit.
+pub fn stands(k: &Kit, said: String, acts: Vec<El>) -> El {
+    let said = text(said).font(k.ty.small).color(k.c.text_muted).wrap();
+    let acts = row().gap(SP_2).items_center().children(acts);
+    row()
+        .w_full()
+        .gap(SP_2)
+        .items_center()
+        .flex_wrap()
+        .justify_end()
+        .child(said.grow(1.0).shrink().min_w(STANDS_W))
+        .child(acts)
 }
 
 /// The place of a layer on it.
