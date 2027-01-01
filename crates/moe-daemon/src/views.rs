@@ -807,9 +807,14 @@ fn size_of(shape: ViewShape, fixed: Option<(u16, u16)>) -> Size {
     }
 }
 
+/// The largest room a page is given, in points: a wide screen whole. And the pixels of its longer side, past which each point gets fewer.
+const ROOM_MOST: u32 = 5120;
+const PIXELS_MOST: f32 = 7680.0;
+
 fn bounded(room: Size) -> Size {
+    let (width, height) = (room.width.clamp(200, ROOM_MOST), room.height.clamp(200, ROOM_MOST));
     let scale = if room.scale.is_finite() { room.scale.clamp(1.0, 3.0) } else { 1.0 };
-    Size { width: room.width.clamp(200, 2048), height: room.height.clamp(200, 2048), scale }
+    Size { width, height, scale: scale.min(PIXELS_MOST / width.max(height) as f32) }
 }
 
 impl Looking {
@@ -1304,6 +1309,17 @@ mod tests {
         fn shot(&self, _: u64, seen: u64) -> Option<(u64, Arc<str>)> {
             (seen < 1).then(|| (1, base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 9]).into()))
         }
+    }
+
+    /// A page was no wider than 2048 points, and half of an ultrawide screen stayed empty.
+    #[test]
+    fn a_wide_screen_is_filled_and_a_huge_one_gets_fewer_pixels() {
+        let room = |width, height, scale| bounded(Size { width, height, scale });
+        let is = |s: Size| (s.width, s.height, s.scale);
+        assert_eq!(is(room(3100, 1290, 1.0)), (3100, 1290, 1.0));
+        assert_eq!(is(room(1728, 1000, 2.0)), (1728, 1000, 2.0));
+        assert_eq!(is(room(5120, 1440, 2.0)), (5120, 1440, 1.5));
+        assert_eq!(is(room(90_000, 1, f32::NAN)), (5120, 200, 1.0));
     }
 
     /// Card MOE-1352: what an app or a simulator needs is only this.

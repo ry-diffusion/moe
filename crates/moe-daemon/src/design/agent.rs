@@ -236,9 +236,7 @@ fn run(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &Valu
     if let Some(layer) = ahead {
         point(&page, layer);
     }
-    if changes && let Err(why) = page.ask("settled", &Value::Null) {
-        failed.get_or_insert(why);
-    }
+    let lost = changes.then(|| page.ask("settled", &Value::Null).err()).flatten();
     let all = json!(done).to_string();
     let said = if all.len() > MOST_TOLD {
         // What was done stays done: only the answer is too long.
@@ -246,6 +244,12 @@ fn run(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &Valu
     } else {
         all
     };
+    if let Some(why) = lost {
+        // Past its size the server takes nothing more, and says so in these words.
+        let large = ["large", "limit"].iter().any(|w| why.contains(w));
+        let split = if large { ". It is too large to draw in: put part of it in another file" } else { "" };
+        return Err(format!("{UNTRUSTED}\nFigCraft did not keep all of this: {why}{split}\nRead the layers before you go on. What the commands answered: {said}"));
+    }
     if let Some(why) = failed {
         return Err(format!("{UNTRUSTED}\nstopped at command {} of {}: {why}\nthe ones before it are done: {said}", done.len() + 1, steps.len()));
     }
