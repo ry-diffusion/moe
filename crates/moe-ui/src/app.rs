@@ -34,6 +34,7 @@ use crate::changes;
 use crate::columns::Columns;
 use crate::commands::on_key;
 use crate::design;
+use crate::fixture::overview::{Goes, Shows};
 use crate::fixture::{self, Scenario};
 use crate::held::{self, Held};
 use crate::inside::Inside;
@@ -369,6 +370,8 @@ pub struct State {
     /// The page each project was left on, by its path.
     pub pages: std::collections::BTreeMap<String, crate::kept::Page>,
     pub files: crate::files::Files,
+    /// The overview of each project: whether there is one, and where it was opened.
+    pub overview: crate::overview::Overview,
     pub code: crate::code::Code,
     /// What the window keeps of the tabs that are not the active one.
     pub(crate) tabs: tabs::Tabs,
@@ -576,6 +579,7 @@ impl State {
             bar: Default::default(),
             open_first: None,
             team_hidden: false,
+            overview: crate::overview::Overview::default(),
             inbox: false,
             home: false,
             views: crate::views::Views::default(),
@@ -949,6 +953,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= tabs::settle(s, now, tx);
     s.model.columns.keep_in_sight(s.columns_fit.get());
     changed |= board::follow(s, now);
+    changed |= crate::overview::follow(s, now, tx);
     changed |= panel::follow(s, now, tx);
     changed |= crate::account::follow(s, now);
     changed |= settings::form::follow(s, now);
@@ -1727,6 +1732,30 @@ pub fn app(state: State) -> App<State> {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
                     crate::files::open(s, now, crate::files::Shelf::Servers);
                 });
+            }),
+            ("overview", |s| {
+                fixture::overview::scene(s, Goes::Busy, Shows::Page);
+            }),
+            ("overview-many", |s| {
+                fixture::overview::scene(s, Goes::Many, Shows::Page);
+            }),
+            ("overview-quiet", |s| {
+                fixture::overview::scene(s, Goes::Quiet, Shows::Page);
+            }),
+            ("overview-empty", |s| {
+                fixture::overview::scene(s, Goes::Empty, Shows::Page);
+            }),
+            ("overview-asleep", |s| {
+                fixture::overview::scene(s, Goes::Asleep, Shows::Page);
+            }),
+            ("overview-lost", |s| {
+                fixture::overview::scene(s, Goes::Busy, Shows::Lost);
+            }),
+            ("overview-line", |s| {
+                fixture::overview::scene(s, Goes::Busy, Shows::Talk);
+            }),
+            ("overview-line-quiet", |s| {
+                fixture::overview::scene(s, Goes::Quiet, Shows::Talk);
             }),
             ("docs-diary", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {

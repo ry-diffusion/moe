@@ -631,7 +631,8 @@ fn on_another_computer_everything_is_there_and_off_with_one_reason() {
                     && !key.starts_with("set-tasks-")
                     && !key.starts_with("set-open-")
                     && !key.starts_with("set-limits-")
-                    && !["set-phone-copy", "set-ways"].contains(&key)
+                    // The overview is of this window, whoever's computer it looks at.
+                    && !["set-phone-copy", "set-ways", "set-overview"].contains(&key)
             })
             .collect();
         assert!(on.is_empty(), "{page:?}: {on:#?}");

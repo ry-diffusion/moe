@@ -177,6 +177,9 @@ const EVERY_WAY: &[&str] = &[
 
 /// What a phone and a tablet upright have to show whole (MOE-1278).
 const PHONE: &[&str] = &[
+    "overview",
+    "overview-line",
+    "overview-many",
     "columns",
     "tabs",
     "moe-style",
@@ -214,7 +217,7 @@ fn keeps_the_rules(scene: &str, secs: f64) {
     if PHONE.contains(&scene) {
         ways.extend([((390.0, 844.0), true), ((744.0, 1024.0), false)]);
     }
-    if scene.starts_with("columns") || scene == "tabs" {
+    if scene.starts_with("columns") || scene == "tabs" || scene.starts_with("overview") {
         ways.extend([((2560.0, 1080.0), true), ((1280.0, 800.0), false)]);
     }
     for (size, dark) in ways {
@@ -765,6 +768,30 @@ fn every_state_is_drawn(of: &str) {
         ),
         ("welcome-sign-in", "3", "codex login + welcome-copy"),
         (
+            "overview",
+            "3",
+            "overview-needs + overview-later-81 + overview-agent-s1 + sem novidade há 11 min + overview-plan-79 + 1 de 4",
+        ),
+        ("overview-many", "3", "overview-more + Mostrar mais 6"),
+        (
+            "overview-quiet",
+            "3",
+            "overview-none + Ninguém trabalhando + overview-ask",
+        ),
+        ("overview-empty", "3", "overview-none"),
+        ("overview-asleep", "3", "Espera o limite do plano. Volta às"),
+        (
+            "overview-lost",
+            "3",
+            "overview-age + como estava há 7 min + Quem trabalhava",
+        ),
+        ("overview-line", "3", "overview-line + 3 esperam por você"),
+        (
+            "overview-line-quiet",
+            "3",
+            "overview-line + Ninguém trabalhando",
+        ),
+        (
             "docs-diary",
             "3",
             "diary-search + diary-of-done + Hoje · + Ontem · + Os preços vêm do servidor + Falta escolher a cor do botão.",
@@ -1079,8 +1106,16 @@ fn every_state_is_drawn(of: &str) {
         ),
         ("card-talk-empty", "3", "card-talk-empty + card-marks"),
         ("card-talk-thinking", "3", "comment-thinking + card-impact"),
-        ("card-talk-answered", "3", "Conselho de UX + Fica embaixo, então."),
-        ("card-talk-failed", "3", "comment-retry-2 + card-impact-retry"),
+        (
+            "card-talk-answered",
+            "3",
+            "Conselho de UX + Fica embaixo, então.",
+        ),
+        (
+            "card-talk-failed",
+            "3",
+            "comment-retry-2 + card-impact-retry",
+        ),
         ("card-talk-many", "3", "card-talk-older"),
         ("card-talk-offline", "3", "card-talk-offline"),
         ("sheet-queue-remote", "3", "only-here + gate-switch"),

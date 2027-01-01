@@ -453,6 +453,8 @@ pub(super) struct Sheets {
     rules: String,
     views: Vec<SavedView>,
     maps: Vec<(String, MapState)>,
+    /// Nothing ever happened in the project.
+    pub(super) is_new: bool,
     /// How many times the files were read again for the map.
     map_rev: u64,
     /// What an agent wrote at the end of every file since.
@@ -587,6 +589,7 @@ impl Sheets {
                 dropped_model: Some("claude-sonnet-5".into()),
             },
             machines: machines(scenario),
+            is_new: false,
             watchers: vec![
                 watcher("w1", 7, "watching", "board"),
                 watcher("w2", 9, "paused", "session"),
@@ -612,6 +615,7 @@ impl Sheets {
             return sheets;
         }
         Self {
+            is_new: false,
             settings: BoardSettings {
                 base: None,
                 ..sheets.settings
@@ -751,6 +755,7 @@ impl Sheets {
                 let text = format!("{text}{}", self.wrote);
                 SourceFile { text, changed, was }.into()
             }
+            Command::GetDiary { .. } if self.is_new => Diary::default().into(),
             Command::GetDiary { .. } => diary(),
             Command::GetProjectRules { .. } => ProjectRules {
                 text: self.rules.clone(),

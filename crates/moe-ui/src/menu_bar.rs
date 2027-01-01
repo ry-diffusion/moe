@@ -137,6 +137,7 @@ const MENUS: &[(&str, &[Entry])] = &[
     (
         "Project",
         &[
+            Act("overview"),
             Act("board-open"),
             Act("project-orchestrator"),
             Act("project-branch"),

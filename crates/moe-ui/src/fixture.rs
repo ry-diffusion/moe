@@ -26,6 +26,7 @@ pub mod beside;
 pub mod board;
 mod code_map;
 pub(crate) mod kinds;
+pub mod overview;
 mod panels;
 pub mod settings;
 pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};

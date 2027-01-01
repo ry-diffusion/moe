@@ -149,6 +149,11 @@ const PROJECT: Need = Need {
     why: "act-no-project",
     shown: true,
 };
+const OVERVIEW: Need = Need {
+    met: |s| crate::overview::here(s).is_some(),
+    why: "act-no-overview",
+    shown: false,
+};
 const GITHUB_HERE: Need = Need {
     met: |s| s.model.local,
     why: "act-github-not-here",
@@ -704,7 +709,7 @@ impl Action {
             | "panel-terminal-beside"
             | "panel-changes-beside"
             | "panel-tasks-beside" => &icons::COLUMNS,
-            "card-design-seen" => &icons::EYE,
+            "card-design-seen" | "overview" => &icons::EYE,
             "card-bundle" => &icons::PACKAGE,
             "card-join" => &icons::GIT_MERGE,
             "tab-new" => &icons::PLUS,
@@ -1230,6 +1235,18 @@ pub static ACTIONS: &[Action] = &[
         |s, tx| project::delete_group(s, tx.clock()),
     )
     .part(1),
+    act(
+        "overview",
+        Group::Project,
+        "mod+g",
+        &["go-overview"],
+        &[OVERVIEW],
+        |s, tx| {
+            if let Some(of) = crate::overview::here(s) {
+                crate::overview::go_by_keys(s, tx, of);
+            }
+        },
+    ),
     act(
         "board-open",
         Group::Board,

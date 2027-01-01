@@ -12,6 +12,10 @@ A window has one tab, which is all of it and has no head of its own, or from two
 | asks | something is picked in it | active | it is in no other tab | it opens there, and has the keyboard |
 | asks | something is picked that is in another tab | gone | | that tab is the active one |
 | asks | Escape, with nothing written | gone | | as when it is closed |
+| alone, active | the project of the conversation is looked at | the same | three tabs have room, the Overview was never open in this project, none is open, nothing covers the tabs and the person did not turn it off (MOE-1584) | the Overview of the project opens in a tab beside, and the conversation is still the active one |
+| active | the line of what goes on is pressed, or Cmd+G | beside | the Overview of this project is in no tab | it opens in a new tab at the right, which is the active one |
+| active | the line of what goes on is pressed, or Cmd+G | beside | the Overview of this project is in a tab | that tab is the active one |
+| active | a line of the Overview is pressed | beside | there is another tab | what it is about opens in the tab at the left of it, or is gone to where it is already; the Overview stays |
 | gone | the last one closed is asked for (Cmd+Shift+T) | active | what was in it is still there, and there are fewer than eight | it is opened again at the place it had; its scroll and its filters are not kept |
 | active | a place is opened in a new tab | beside | there are fewer than eight | the new one is at its right and is the active one; every tab gets the same width when there was only one, and its part of it otherwise. One that does not fit waits |
 | active | a conversation that is in another tab is opened | beside | | that tab is the active one, and a page that was over the conversation goes |
@@ -42,6 +46,8 @@ A window has one tab, which is all of it and has no head of its own, or from two
 
 - With eight tabs a ninth is asked about: the oldest one where nobody waits for the person closes for it, if they say so. With somebody waiting in all of them a notice says that one has to be closed. Nothing closes by itself.
 - On a phone one tab shows at a time, and a button of its bar says how many there are and has their list (MOE-1621). Nothing opens beside another by itself there.
+- The Overview that was open once in a project, by itself or not, does not open by itself there again, also after Moe opens again. The line and its place in the list are the way back.
+- On a phone the line is a pill under the bar, and the Overview is a page over the conversation with the way back.
 - A place of another machine does not open beside one of this: it is opened as a press does.
 - The last tab is not closed: the key does nothing.
 - While a menu or a dialog is open, a press in another tab closes it and does not change the active one.

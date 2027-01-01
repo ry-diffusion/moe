@@ -327,6 +327,12 @@ pub fn hour_now(at: u64) -> Option<String> {
     Some(format!("{:02}:{:02}", t.hour(), t.minute()))
 }
 
+/// When the day of `now` began where the person is. Both in Unix seconds.
+pub fn day_start(now: i64) -> i64 {
+    let at = Timestamp::from_second(now).ok().map(|t| t.to_zoned_datetime(ZonedDateTime::now().time_zone().clone()));
+    at.and_then(|t| t.start_of_day().ok()).map_or(now, |t| t.timestamp().as_second())
+}
+
 /// The day something happened on, for what is told day by day: "Hoje · quarta, 31 dez", or "sexta, 5 dez 2025" of another year.
 fn day_at(i: &I18n, at: i64, now: &ZonedDateTime) -> Option<String> {
     let day = Timestamp::from_second(at).ok()?.to_zoned_datetime(now.time_zone().clone()).date();

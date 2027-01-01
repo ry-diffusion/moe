@@ -21,6 +21,7 @@ mod loads;
 mod machines;
 mod many;
 mod menu_bar;
+mod overview;
 mod pacing;
 mod panel;
 mod panes;

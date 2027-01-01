@@ -79,6 +79,13 @@ pub(crate) struct Kept {
     under: Option<String>,
 }
 
+impl Kept {
+    /// It is this shelf of this project.
+    pub(crate) fn is(&self, shelf: Shelf, of: &str) -> bool {
+        self.of == of && matches!(&self.page, Page::Shelf(s, ..) if *s == shelf)
+    }
+}
+
 /// What is kept of the tab with this key. `None`: it is a conversation, which has only its name.
 fn page_in(s: &State, c: &Column) -> Option<Kept> {
     if let Some(left) = s.pages_left.get(&c.key) {
@@ -249,6 +256,7 @@ pub(crate) fn write(s: &State) -> String {
         "columns": s.board.columns,
         "side": !s.sidebar_hidden, "side_hub": s.side_in_hub,
         "relayed": s.views.relayed, "view_size": s.views.size,
+        "overview": {"off": s.overview.off, "opened": s.overview.opened},
         "scripts": s.model.view == TranscriptView::Scripts,
         "split": split(s),
     })
@@ -281,6 +289,10 @@ pub fn read(s: &mut State, kept: &str) {
     s.side_in_hub = v["side_hub"].as_bool().unwrap_or_default();
     s.views.relayed = v["relayed"].as_bool().unwrap_or_default();
     s.views.size = serde_json::from_value(v["view_size"].clone()).unwrap_or_default();
+    s.overview.off = v["overview"]["off"] == true;
+    let opened = v["overview"]["opened"].as_array().into_iter().flatten();
+    let opened = opened.filter_map(|p| Some(p.as_str()?.to_string()));
+    s.overview.opened = opened.collect();
     let mut left = HashMap::new();
     s.split_left = read_split(&v["split"], &mut left);
     if s.split_left.is_some() {

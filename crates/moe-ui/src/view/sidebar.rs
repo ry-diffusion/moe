@@ -11,6 +11,7 @@ use moe_kit::columns::side;
 use moe_kit::controls::Tone;
 use moe_kit::feedback::loading;
 use moe_kit::motion::still;
+use moe_kit::overview::At;
 use moe_kit::tree::{
     Drop, Glyph, Of, Sign, Tile, TreeRow, caret_button, group_tile, off_hover, on_hover,
     project_mark, tree_note, tree_row, working_dot,
@@ -405,8 +406,16 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(working_dot(k))
             .child(words)
     });
+    // Of one project the line says it, with what waits for the person.
+    let one = of.filter(|_| !s.overview.off && !is_of_all(s));
+    let at_work = at_work.filter(|_| one.is_none());
+    let line = one.and_then(|of| super::overview::line(s, k, of, At::List));
+    let line = line.map(|line| {
+        let line = row().w_full().px(SP_2 + SP_1).pb(SP_1).child(line);
+        line.key("list-overview")
+    });
     // The button has a space of its own around the words, so they start where the rows do.
-    row()
+    let name = row()
         .w_full()
         .pl(SP_2 + SP_1)
         .pr(SP_2 + SP_2)
@@ -424,7 +433,8 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             (width(k) == Width::Compact)
                 .then(|| super::team::turn(s, k))
                 .flatten(),
-        )
+        );
+    col().w_full().child(name).children(line)
 }
 
 /// The tree, or why there is none yet. What is already shown stays under any trouble with a newer answer.
@@ -878,6 +888,7 @@ pub(super) fn tool_icon(tool: Tool) -> &'static str {
     match tool {
         Tool::Inbox => "archive",
         Tool::Board => "check-circle",
+        Tool::Shelf(Shelf::Overview) => "eye",
         Tool::Shelf(Shelf::Source) => "code",
         Tool::Shelf(Shelf::Symbols) => "graph",
         Tool::Shelf(Shelf::Skills) => "lightning",
@@ -1366,7 +1377,10 @@ fn wired(e: El, line: &Row, key: String) -> El {
             Tool::Inbox => e,
             _ => opens(e, Place::Tool(tool, project.clone()), named),
         };
-        return e.on_press(move |s: &mut State, tx: &mut Tx| go_to(s, tx, tool, &project));
+        return e.on_press(move |s: &mut State, tx: &mut Tx| match tool {
+            Tool::OVERVIEW => crate::overview::go(s, tx, project.clone()),
+            _ => go_to(s, tx, tool, &project),
+        });
     }
     if let Row::View { id, project, .. } = line {
         let id = *id;

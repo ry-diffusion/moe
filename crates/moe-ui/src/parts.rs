@@ -443,6 +443,11 @@ const MANY: &[Part] = &[
     Part::theirs("rail-"),
     Part::new("go-"),
     Part::theirs("team-"),
+    // What goes on in a project: its line, the agents, the plans and what was delivered, and the ways to answer.
+    Part::theirs("overview-agent-"),
+    Part::theirs("overview-plan-"),
+    Part::theirs("overview-done-"),
+    Part::new("overview-"),
     // What waits and what is read, by the names people gave.
     Part::theirs("inbox-talk-"),
     Part::theirs("inbox-card-"),

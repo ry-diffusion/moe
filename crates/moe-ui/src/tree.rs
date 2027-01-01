@@ -63,6 +63,8 @@ pub enum Tool {
 }
 
 impl Tool {
+    /// What goes on in the project now: the first of its places.
+    pub const OVERVIEW: Tool = Tool::Shelf(Shelf::Overview);
     /// What is done with its code.
     pub const CODE: &[Tool] = &[
         Tool::Board,
@@ -296,6 +298,8 @@ pub struct Look<'a> {
     pub focus: Option<&'a str>,
     /// How many things of that one wait for the person.
     pub waits: usize,
+    /// The overview is one of its places: the person did not turn it off.
+    pub overview: bool,
     /// The pages that are open, of every project, and the Views saved in the one the list is narrowed to.
     pub live: &'a [ViewInfo],
     pub saved: &'a [SavedView],
@@ -639,6 +643,13 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
         let all = look.cards.map(|all| all.values().filter(calls).count());
         all.unwrap_or_default()
     };
+    if everything && look.overview {
+        out.push(Row::Tool {
+            tool: Tool::OVERVIEW,
+            project: path.into(),
+            waits: 0,
+        });
+    }
     if everything {
         out.push(Row::Tool {
             tool: Tool::Inbox,

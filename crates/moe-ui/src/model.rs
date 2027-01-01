@@ -725,6 +725,10 @@ pub struct Model {
     narrowed: bool,
     /// What goes on in each project.
     pub(crate) glances: Glances,
+    /// The list has the overview of its project.
+    overview: bool,
+    /// When the connection fell, in Unix seconds: all that is here is as it was then.
+    pub(crate) fell_at: Option<i64>,
     /// The Host is on this computer, the only place where the order of the sidebar can be changed.
     pub local: bool,
     pub page: usize,
@@ -838,6 +842,8 @@ impl Default for Model {
             narrow: false,
             narrowed: false,
             glances: Glances::new(),
+            overview: true,
+            fell_at: None,
             local: false,
             page: PAGE,
             connection: 0,
@@ -1260,6 +1266,7 @@ impl Model {
             // The list of one project is of the machine in use; of the others all is seen.
             focus: self.focused().filter(|_| !self.aside),
             waits: self.focused().map_or(0, |p| self.glance(p).waits.len()),
+            overview: self.overview,
             live: &self.live_views,
             saved: self.saved_views(),
         }
@@ -1336,10 +1343,7 @@ impl Model {
         let talks = talks.filter_map(|s| glance::Talk::listed(s, self.grouped()));
         let issues = self.board_cards().into_iter().flat_map(|c| c.values());
         let issues = issues.filter_map(glance::Issue::listed);
-        self.glances = glance::by_project(
-            &talks.collect::<Vec<_>>(),
-            &issues.collect::<Vec<_>>(),
-        );
+        self.glances = glance::by_project(&talks.collect::<Vec<_>>(), &issues.collect::<Vec<_>>());
         let rows = tree::build(&self.look());
         if *self.rows != rows {
             self.rows = Arc::new(rows);
@@ -1351,6 +1355,16 @@ impl Model {
     pub(crate) fn glance(&self, project: &str) -> &Glance {
         static QUIET: LazyLock<Glance> = LazyLock::new(Glance::default);
         self.glances.get(&Some(project.into())).unwrap_or(&QUIET)
+    }
+
+    /// The overview of a project is in its list, or is not. True when that changed.
+    pub(crate) fn has_overview(&mut self, is: bool) -> bool {
+        let other = self.overview != is;
+        if other {
+            self.overview = is;
+            self.refresh();
+        }
+        other
     }
 
     /// What goes on in each project, without the conversations that are of none.
@@ -2115,6 +2129,7 @@ impl Model {
         let mut effects = Effects::none();
         if self.link.as_ref() != Some(&link) {
             tracing::info!(?link, "the connection changed");
+            self.fell_at = (!up).then(|| self.fell_at.unwrap_or_else(tree::unix_now));
             self.link = Some(link);
             effects.push(Effect::Redraw);
         }

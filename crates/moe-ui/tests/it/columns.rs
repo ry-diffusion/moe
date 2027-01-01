@@ -36,6 +36,9 @@ pub(super) fn at(
     set: impl FnOnce(&mut State),
 ) -> Runtime<State> {
     let mut state = window(vec![host.named("a")]);
+    // It opens by itself once in each project, which is for overview.rs.
+    let been = ["a", "b", "c"].map(|p| format!("/exemplo/proj-{p}"));
+    state.overview.opened.extend(been);
     set(&mut state);
     let mut rt = app(state).headless_runtime(size, Env::new(true, 1.0));
     run(&mut rt, 0.5);

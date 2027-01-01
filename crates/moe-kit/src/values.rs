@@ -411,6 +411,8 @@ pub const LIST_W: f32 = z(360.0);
 pub const FOLDER_GIVES: f32 = 100.0;
 /// The width of a conversation under which the bar and the row under the box keep only what cannot be found elsewhere.
 pub const TIGHT_W: f32 = z(480.0);
+/// Under this width the line of what goes on, in the bar of a conversation, says only what the person acts on.
+pub const BAR_LINE_W: f32 = z(700.0);
 pub const LIST_DETAIL_W: f32 = z(800.0);
 /// The colour behind a line that came or left, and behind words that say what is missing.
 pub const ACT_LINE: f32 = 0.08;
@@ -1105,6 +1107,9 @@ fn every<T: Copy>(m: T) -> BySize<T> {
         extra_large: m,
     }
 }
+
+/// What a finger presses is at least this high.
+pub const TOUCH_H: f32 = 44.0;
 
 /// A finger that went further than this on a live page is scrolling, not pressing.
 pub const TOUCH_SLOP: f32 = 6.0;

@@ -8,10 +8,11 @@ use moe_kit::containers::empty;
 use moe_kit::feedback::loading;
 use moe_kit::floating::{Glass, edge, floating, floats, on_glass, over_page, toolbar};
 use moe_kit::motion::{self, still};
-use moe_kit::nav::tight;
+use moe_kit::nav::{Above, tight};
+use moe_kit::overview::At;
 use moe_kit::{
-    BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_1, SP_2, SP_3, SP_5, TALK_W, Width, above, bar_h, icons,
-    width,
+    BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_1, SP_2, SP_3, SP_5, TALK_W, TOUCH_H, Width, above,
+    bar_h, icons, width,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -78,7 +79,15 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>, first: bool) -> El {
     let ends = ends.chain(super::columns::tools(s, k, layer)).collect();
     let some = width(k) != Width::Compact;
     let plugins = some.then(|| super::plugins::tools(s, k, layer));
-    let bar = bar_with(s, k, layer, said, plugins.flatten(), ends, first);
+    // The box of the new name needs its place.
+    let line = (some && s.renaming.is_none()).then(|| super::overview::of_talk(s, k, At::Bar));
+    let line = line
+        .flatten()
+        .map(|line| toolbar(k, "bar-overview", s.i18n.t("shelf-overview"), vec![line]));
+    let aside = [line, plugins.flatten()].into_iter().flatten();
+    let aside: Vec<El> = aside.collect();
+    let aside = (!aside.is_empty()).then(|| row().key("bar-aside").gap(SP_2).children(aside));
+    let bar = bar_with(s, k, layer, said, aside, ends, first);
     edge(chat_kit(k, &s.model.chat_style()).c.bg_base, bar)
 }
 
@@ -302,9 +311,19 @@ pub(super) fn one(
     } else {
         super::columns::head(s, &glass, layer, key, first)
     };
+    // On a phone it has a pill of its own, and the conversation starts under it.
+    let pill = (active && width(k) == Width::Compact && s.finding.is_none())
+        .then(|| super::overview::of_talk(s, &glass, At::Phone))
+        .flatten();
+    let under = if pill.is_some() { TOUCH_H + SP_2 } else { 0.0 };
+    let pill = pill.map(|line| {
+        let line = row().w_full().px(SP_2).justify_center().child(line);
+        line.key("phone-overview").pb(SP_2)
+    });
     let head = col()
         .pin(Some(0.0), Some(0.0), Some(0.0), None)
         .child(bar)
+        .children(pill)
         .children(active.then(|| super::trouble_under(s, k)).flatten());
     let area = col()
         .key("conversation")
@@ -321,7 +340,9 @@ pub(super) fn one(
     let words = col().w_full().grow(1.0).shrink().min_h(0.0);
     // The style of the chat changes the conversation and its box; the bar and the panes keep the app's kit.
     let chat = chat_kit(k, &s.model.chat_style());
-    let words = words_of(s, &chat, float.high, key, fetch, words)
+    let mut lower = chat.clone();
+    lower.set_ext(Above(above(k) + under));
+    let words = words_of(s, &lower, float.high, key, fetch, words)
         .children(active.then(|| find_bar(s, k)).flatten());
     let talk = col()
         .key("talk-column")

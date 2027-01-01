@@ -66,6 +66,7 @@ pub(super) fn page(
     let alone = match shelf {
         Shelf::Servers => Some(servers(s, k, of)),
         Shelf::Symbols => super::symbols::before(s, k, of),
+        Shelf::Overview => Some(super::overview::page(s, k, of)),
         _ => None,
     };
     if let Some(all) = alone {

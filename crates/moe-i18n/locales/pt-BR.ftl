@@ -3926,3 +3926,42 @@ tab-many = { $n } abas abertas
 ask-tabs-full = Fechar "{ $name }" para abrir esta?
 ask-tabs-full-lost = Já há oito abas, o máximo. Essa é a mais antiga em que ninguém espera por você. O que está nela continua, e ⌘⇧T traz de volta.
 ask-tabs-full-yes = Fechar e abrir
+
+# What goes on in a project: the line that is always in sight, and its page (MOE-1584).
+shelf-overview = Visão geral
+shelf-overview-about = O que acontece no projeto agora.
+overview-waits = { $n ->
+    [one] 1 espera por você
+   *[other] { $n } esperam por você
+}
+overview-sleep = { $n ->
+    [one] 1 espera o limite do plano
+   *[other] { $n } esperam o limite do plano
+}
+overview-quiet = Ninguém trabalhando
+overview-as-of = como estava { $ago }
+overview-lt-min = há menos de 1 min
+overview-open = { $what }. Abrir a Visão geral
+overview-needs = Precisa de você
+overview-agents = Agora
+overview-agents-was = Quem trabalhava
+overview-plans = Plano em andamento
+overview-today = Entregue hoje
+overview-last = Última entrega
+overview-plan-name = Plano: { $title }
+overview-steps = { $n ->
+    [one] 1 passo
+   *[other] { $n } passos
+}
+overview-review = Revisar
+overview-later = Agora não
+overview-silent = sem novidade { $ago }
+overview-asleep = Espera o limite do plano. Volta às { $hour }.
+overview-of = { $done } de { $of }
+overview-left = Falta: { $what }
+overview-more = Mostrar mais { $n }
+act-overview = Visão geral
+act-overview-help = Mostra quem trabalha neste projeto, o que espera por você e o que foi entregue hoje.
+act-no-overview = Abra uma conversa de um projeto, ou ligue a Visão geral nos ajustes.
+set-overview = Visão geral do projeto
+set-overview-hint = A linha que diz quem trabalha e o que espera por você, e a página que ela abre.

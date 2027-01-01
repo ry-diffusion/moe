@@ -3917,3 +3917,42 @@ tab-many = { $n } open tabs
 ask-tabs-full = Close "{ $name }" to open this one?
 ask-tabs-full-lost = There are eight tabs, the most there can be. That one is the oldest where nobody waits for you. What is in it goes on, and ⌘⇧T brings it back.
 ask-tabs-full-yes = Close and open
+
+# What goes on in a project: the line that is always in sight, and its page (MOE-1584).
+shelf-overview = Overview
+shelf-overview-about = What goes on in the project now.
+overview-waits = { $n ->
+    [one] 1 waits for you
+   *[other] { $n } wait for you
+}
+overview-sleep = { $n ->
+    [one] 1 waits for the plan limit
+   *[other] { $n } wait for the plan limit
+}
+overview-quiet = Nobody at work
+overview-as-of = as it was { $ago }
+overview-lt-min = less than 1 min ago
+overview-open = { $what }. Open the Overview
+overview-needs = Needs you
+overview-agents = Now
+overview-agents-was = Who was at work
+overview-plans = Plan under way
+overview-today = Delivered today
+overview-last = Last delivery
+overview-plan-name = Plan: { $title }
+overview-steps = { $n ->
+    [one] 1 step
+   *[other] { $n } steps
+}
+overview-review = Review
+overview-later = Not now
+overview-silent = last heard { $ago }
+overview-asleep = Waits for the plan limit. Back at { $hour }.
+overview-of = { $done } of { $of }
+overview-left = Left: { $what }
+overview-more = Show { $n } more
+act-overview = Overview
+act-overview-help = Shows who works on this project, what waits for you and what was delivered today.
+act-no-overview = Open a conversation of a project, or turn the Overview on in the settings.
+set-overview = Project overview
+set-overview-hint = The line that says who works and what waits for you, and the page it opens.

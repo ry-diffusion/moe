@@ -43,6 +43,7 @@ mod machines;
 pub mod manager;
 pub mod menu_bar;
 pub mod model;
+pub mod overview;
 pub mod panel;
 pub mod panes;
 pub mod parts;

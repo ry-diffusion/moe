@@ -312,6 +312,10 @@ fn ready_for(id: &str) -> Runtime<State> {
             rt.state.at_row = Some("project-/exemplo/proj-b".into());
         }
         "project-new" | "project-add" | "group-new" => {}
+        "overview" => {
+            rt.click("rail-/exemplo/proj-a");
+            run(&mut rt, 1.0);
+        }
         "board-open" => rt.state.at_row = Some("project-/exemplo/proj-a".into()),
         _ if id.starts_with("board-") || id.starts_with("card-") => {
             if id == "board-ask" {

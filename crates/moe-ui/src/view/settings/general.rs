@@ -56,6 +56,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             languages.into(),
             |v| set(Preference::Language(v)),
         ),
+        overview(s, k),
     ];
     let awake = ["off", "while_agents_run", "always"];
     let system = vec![
@@ -96,6 +97,17 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         .chain(groups)
         .chain(browser(s, k))
         .collect()
+}
+
+/// The line of what goes on, and its page. It is of this window, as the tabs are.
+fn overview(s: &State, k: &Kit) -> El {
+    let title = s.i18n.t("set-overview");
+    let look = Switch::new(!s.overview.off)
+        .label(title.clone())
+        .hide_label()
+        .on_toggle(|s: &mut State| s.overview.off = !s.overview.off);
+    let hint = Some(s.i18n.t("set-overview-hint"));
+    line(k, title, hint, Some(switch(k, "set-overview", look)))
 }
 
 /// How the engine's files are on this computer, and what may be done with them. `None`: it is another computer.

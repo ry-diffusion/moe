@@ -1,0 +1,450 @@
+//! What goes on in a project: the line that is always in sight, and its page (MOE-1584). When it opens and what is asked for is in
+//! `crate::overview`; the numbers are from `crate::glance`.
+
+use std::collections::HashSet;
+
+use moe_core::say::{day_now, day_start, hour_now};
+use moe_core::text::model_label;
+use moe_kit::button::{send, small};
+use moe_kit::nav::Room;
+use moe_kit::overview::{self as look, At};
+use moe_kit::{BAR_LINE_W, SP_2, SP_5, TOUCH_H, Width, icons, width};
+use moe_proto::{DiaryEntry, PlanStatus, SessionInfo};
+use rune::{El, Tx, col, row, text};
+use rune_kit::{ButtonVariant, IconButton, Kit, TextInput};
+
+use crate::app::State;
+use crate::board;
+use crate::cards::Card;
+use crate::columns::Place;
+use crate::glance::{Glance, Plan, Wait, delivered};
+use crate::load::LoadError;
+use crate::model::Read;
+use crate::overview::{self, QUIET};
+use crate::project;
+use crate::tree::{in_chats, project_of, unix_now};
+use crate::writes::orchestrates;
+
+/// How many agents there are at first, and how many more each time.
+const AGENTS: usize = 8;
+
+/// How long ago it was. It never says "now": what is read may be from a while ago.
+fn ago(s: &State, at: i64) -> String {
+    if unix_now() - at < 60 {
+        return s.i18n.t("overview-lt-min");
+    }
+    super::project::ago(s, at)
+}
+
+/// How old all of it is, while there is no connection.
+fn age(s: &State) -> Option<String> {
+    let at = s.model.fell_at?;
+    let ago = ago(s, at);
+    Some(s.i18n.ta("overview-as-of", &[("ago", ago.into())]))
+}
+
+/// The line of this project. `None`: there is nothing to say there, or it is turned off.
+pub(super) fn line(s: &State, k: &Kit, of: &str, at: At) -> Option<El> {
+    if s.overview.off || s.model.sessions.load.shown().is_none() {
+        return None;
+    }
+    let i = &s.i18n;
+    let g = s.model.glance(of);
+    let old = age(s);
+    // Over the conversation it is always there, and elsewhere it takes no room for nothing.
+    if g.is_quiet() && at != At::Bar {
+        return None;
+    }
+    let many = |id: &str, n: usize| (n > 0).then(|| i.ta(id, &[("n", n.into())]));
+    let works = many("sb-running", g.works.len());
+    let waits = many("overview-waits", g.waits.len());
+    let asleep = (works.is_none() && waits.is_none())
+        .then(|| many("overview-sleep", g.asleep.len()))
+        .flatten();
+    let rest = asleep.or_else(|| g.is_quiet().then(|| i.t("overview-quiet")));
+    let rest = [rest, old].into_iter().flatten().collect::<Vec<_>>();
+    let rest = (!rest.is_empty()).then(|| rest.join(" · "));
+    let all = [works.clone(), waits.clone(), rest.clone()];
+    let all = all.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let label = i.ta("overview-open", &[("what", all.into())]);
+    // A narrow bar has room for one thing: what the person acts on, when there is any. What is read out is all of it.
+    let narrow = at == At::Bar && k.ext::<Room>().0 < BAR_LINE_W;
+    let works = works.filter(|_| !narrow || waits.is_none());
+    let words = look::Line {
+        rest: rest.filter(|_| !narrow || (waits.is_none() && works.is_none())),
+        works,
+        waits,
+    };
+    let key = match at {
+        At::Bar => "overview-line",
+        At::List => "overview-line-list",
+        At::Phone => "overview-line-phone",
+    };
+    let of = of.to_string();
+    let line = look::line(k, key, label, at, words);
+    Some(line.on_press(move |s: &mut State, tx: &mut Tx| overview::go(s, tx, of.clone())))
+}
+
+/// The line of the project of the open conversation.
+pub(super) fn of_talk(s: &State, k: &Kit, at: At) -> Option<El> {
+    let info = s.model.session(s.model.open.as_deref()?)?;
+    let chats = in_chats(info) || crate::hub::is_open(s);
+    let of = (!chats).then(|| project_of(info, s.model.grouped()))?;
+    line(s, k, &of, at)
+}
+
+/// The key of the first thing on the page that the keyboard goes to.
+pub(crate) fn first(s: &State, of: &str) -> Option<String> {
+    let g = s.model.glance(of);
+    let wait = g.waits.first().map(|w| match w {
+        Wait::Talk(id) => format!("overview-answer-{id}"),
+        Wait::Issue(id, _) => {
+            let draft = |c: &&Card| c.draft && c.answer.is_none();
+            let plan = s.model.card_of(*id).filter(draft).is_some();
+            format!("overview-{}-{id}", if plan { "later" } else { "answer" })
+        }
+    });
+    let agent = || {
+        let mut all = g.works.iter().filter_map(|id| s.model.session(id));
+        let late = all.clone().find(|i| since(s, i).late);
+        let first = late.or_else(|| all.next())?;
+        Some(format!("overview-agent-{}", first.session_id))
+    };
+    let asleep = || g.asleep.first().map(|id| format!("overview-agent-{id}"));
+    let plan = || g.plans.first().map(|p| format!("overview-plan-{}", p.id));
+    wait.or_else(agent).or_else(asleep).or_else(plan)
+}
+
+/// Goes to this place, and the page stays.
+fn leads(e: El, to: Place) -> El {
+    e.on_press(move |s: &mut State, tx: &mut Tx| overview::lead(s, tx, to.clone()))
+}
+
+fn issue(c: &Card) -> Place {
+    Place::Issue(c.id, c.project.clone())
+}
+
+fn button(
+    k: &Kit,
+    key: &str,
+    name: String,
+    look: ButtonVariant,
+    off: bool,
+    press: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let e = small(k, key, name, |b| {
+        b.variant(look).disabled(off).on_press(press)
+    });
+    match width(k) {
+        Width::Compact => e.min_h(TOUCH_H),
+        _ => e,
+    }
+}
+
+/// What waits for the person, with the ways to answer it.
+fn asks(s: &State, k: &Kit, w: &Wait) -> Option<El> {
+    let i = &s.i18n;
+    let to = |key: &str, name: &str, place: Place| {
+        let go = move |s: &mut State, tx: &mut Tx| overview::lead(s, tx, place.clone());
+        button(k, key, i.t(name), ButtonVariant::Submit, false, go)
+    };
+    let id = match w {
+        Wait::Talk(id) => {
+            let info = s.model.session(id)?;
+            let last = info.last_message.as_deref().unwrap_or_default();
+            let last = moe_core::text::clean_status_line(last).0;
+            let go = to(
+                &format!("overview-answer-{id}"),
+                "inbox-answer",
+                Place::Talk(id.clone()),
+            );
+            let key = format!("overview-wait-{id}");
+            return Some(look::asks(k, &key, name_of(s, info), last, vec![go]));
+        }
+        Wait::Issue(id, _) => *id,
+    };
+    let c = s.model.card_of(id)?;
+    let key = format!("overview-issue-{id}");
+    if !(c.draft && c.answer.is_none()) {
+        let title = format!("{} · {}", c.code, c.title);
+        let go = to(&format!("overview-answer-{id}"), "inbox-answer", issue(c));
+        return Some(look::asks(k, &key, title, c.note.clone(), vec![go]));
+    }
+    let title = i.ta("overview-plan-name", &[("title", c.title.as_str().into())]);
+    let steps = board::parts(s, id).len();
+    let steps = (steps > 0).then(|| i.ta("overview-steps", &[("n", steps.into())]));
+    let report = c.consequences.as_ref().map(|r| super::board::impact(s, r));
+    let about = steps.into_iter().chain(report).collect::<Vec<_>>();
+    let going = overview::answering(s, &s.board, id);
+    let later = button(
+        k,
+        &format!("overview-later-{id}"),
+        i.t("overview-later"),
+        ButtonVariant::GhostMuted,
+        going || s.model.cut_off(),
+        move |s: &mut State, _: &mut Tx| overview::put_off(s, id),
+    );
+    let review = to(
+        &format!("overview-review-{id}"),
+        "overview-review",
+        issue(c),
+    );
+    let acts = vec![later, review];
+    Some(look::asks(k, &key, title, about.join(" · "), acts))
+}
+
+/// The persona that has the issue, or else the name of the conversation.
+fn name_of(s: &State, info: &SessionInfo) -> String {
+    if orchestrates(info) {
+        return s.i18n.t("orchestrator");
+    }
+    let card = info.place.as_ref().and_then(|p| s.model.card_of(p.card?));
+    let who = card
+        .and_then(|c| c.persona.as_ref())
+        .map(|p| p.name.clone());
+    who.unwrap_or_else(|| info.title.clone())
+}
+
+/// What an agent does in its own words. Moe makes none up.
+fn said(s: &State, info: &SessionInfo) -> String {
+    let place = info.place.as_ref();
+    let own = place.and_then(|p| p.now.as_ref()).map(|n| n.said.clone());
+    let step = info.plan.iter().find(|p| p.status == PlanStatus::Running);
+    let step = step.map(|p| p.content.clone());
+    let doing = place.and_then(|p| p.doing.clone());
+    let all = [own, step, doing].into_iter().flatten();
+    let mut all = all.filter(|w| !w.trim().is_empty());
+    all.next().unwrap_or_else(|| s.i18n.t("ui-mark-working"))
+}
+
+/// An agent at work: since when it does this, and whether it said nothing new for a while.
+struct Since {
+    at: Option<i64>,
+    late: bool,
+}
+
+fn since(s: &State, info: &SessionInfo) -> Since {
+    let place = info.place.as_ref();
+    let own = place.and_then(|p| p.now.as_ref()).map(|n| n.since);
+    let last = own.or_else(|| place.and_then(|p| p.last_activity));
+    // With no connection nobody knows what came after.
+    let now = s.model.fell_at.unwrap_or_else(unix_now);
+    let late = last.is_some_and(|at| now - at > QUIET);
+    let began = own.or_else(|| place.and_then(|p| p.turn_started));
+    Since {
+        at: if late { last } else { began.or(last) },
+        late,
+    }
+}
+
+fn agent(s: &State, k: &Kit, info: &SessionInfo, asleep: bool) -> El {
+    let i = &s.i18n;
+    let place = info.place.as_ref();
+    let role = place.map(|p| p.role.as_str()).unwrap_or_default();
+    let role = match role {
+        "worker" => Some(i.t("role-worker")),
+        "reviewer" => Some(i.t("role-reviewer")),
+        _ => None,
+    };
+    let model = place.and_then(|p| p.model.as_deref()).map(model_label);
+    let card = place.and_then(|p| s.model.card_of(p.card?));
+    let about = [role, model, card.map(|c| c.code.clone())];
+    let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let Since { at, late } = since(s, info);
+    let late = late && !asleep;
+    // A phone has no room for both, and that there is no news says more.
+    let about = if late && width(k) == Width::Compact {
+        String::new()
+    } else {
+        about
+    };
+    let ago = at.map(|at| ago(s, at)).unwrap_or_default();
+    let when = if late {
+        i.ta("overview-silent", &[("ago", ago.into())])
+    } else if asleep {
+        String::new()
+    } else {
+        ago
+    };
+    let until = place.and_then(|p| p.asleep_until).filter(|_| asleep);
+    let said = match until {
+        Some(at) => {
+            let hour = moe_core::sleep::clock(at, None);
+            i.ta("overview-asleep", &[("hour", hour.into())])
+        }
+        None => said(s, info),
+    };
+    let who = look::Agent {
+        name: name_of(s, info),
+        about,
+        when,
+        late,
+        works: !asleep,
+        said,
+    };
+    let id = info.session_id.clone();
+    let line = look::agent(k, &format!("overview-agent-{id}"), who);
+    leads(line, Place::Talk(id))
+}
+
+/// The ones with no news are first: they are what the person may want to look at.
+fn agents(s: &State, k: &Kit, g: &Glance) -> Vec<El> {
+    let of = |ids: &[String]| -> Vec<&SessionInfo> {
+        ids.iter().filter_map(|id| s.model.session(id)).collect()
+    };
+    let mut works = of(&g.works);
+    works.sort_by_key(|i| !since(s, i).late);
+    let all = works.into_iter().map(|i| (i, false));
+    let all: Vec<_> = all
+        .chain(of(&g.asleep).into_iter().map(|i| (i, true)))
+        .collect();
+    let most = AGENTS * (s.files.pages + 1);
+    let rest = all.len().saturating_sub(most);
+    let more = (rest > 0).then(|| {
+        let name = s.i18n.ta("overview-more", &[("n", rest.into())]);
+        let turn = |s: &mut State, _: &mut Tx| s.files.pages += 1;
+        let look = ButtonVariant::GhostMuted;
+        row().child(button(k, "overview-more", name, look, false, turn))
+    });
+    let lines = all.into_iter().take(most);
+    lines
+        .map(|(i, asleep)| agent(s, k, i, asleep))
+        .chain(more)
+        .collect()
+}
+
+fn plan(s: &State, k: &Kit, p: &Plan) -> Option<El> {
+    let i = &s.i18n;
+    let c = s.model.card_of(p.id)?;
+    let count = [("done", p.done.into()), ("of", p.of().into())];
+    let names = p.left.iter().filter_map(|id| s.model.card_of(*id));
+    let names = names.map(|c| c.title.clone()).collect::<Vec<_>>();
+    let left =
+        (!names.is_empty()).then(|| i.ta("overview-left", &[("what", names.join(", ").into())]));
+    let (key, count) = (
+        format!("overview-plan-{}", p.id),
+        i.ta("overview-of", &count),
+    );
+    let line = look::plan(k, &key, c.title.clone(), (p.done, p.of()), count, left);
+    Some(leads(line, issue(c)))
+}
+
+fn done(s: &State, k: &Kit, n: usize, e: &DiaryEntry, today: bool) -> El {
+    let c = e.card.and_then(|id| s.model.card_of(id));
+    let title = c.map_or_else(|| e.text.clone(), |c| c.title.clone());
+    let hour = u64::try_from(e.at).ok().filter(|_| !e.day_only);
+    let when = if today {
+        hour.and_then(hour_now)
+    } else {
+        day_now(&s.i18n, e.at)
+    };
+    let line = look::done(
+        k,
+        &format!("overview-done-{n}"),
+        title,
+        when.unwrap_or_default(),
+    );
+    match c {
+        Some(c) => leads(line, issue(c)),
+        None => line.disabled(true),
+    }
+}
+
+/// An issue that ended twice was delivered once.
+fn once(all: Vec<&DiaryEntry>) -> Vec<&DiaryEntry> {
+    let mut seen = HashSet::new();
+    let new = |e: &&DiaryEntry| e.card.is_none_or(|id| seen.insert(id));
+    all.into_iter().filter(new).collect()
+}
+
+/// Where something is asked for, when nothing goes on.
+fn asks_for(s: &State, k: &Kit, of: &str) -> Option<El> {
+    project::orchestrator(s, of)?;
+    let name = s.i18n.t("home-ask");
+    let (enter, press) = (of.to_string(), of.to_string());
+    let field = TextInput::new(&s.board.ask)
+        .label(name.clone())
+        .placeholder(s.i18n.t(board::ask_hint(k)))
+        .width(None)
+        .plain()
+        .on_edit(|s: &mut State| &mut s.board.ask)
+        .on_submit(move |s: &mut State, tx: &mut Tx| board::ask_in(s, tx, &enter));
+    let go = IconButton::new(&icons::PAPER_PLANE_TILT)
+        .label(name.clone())
+        .disabled(s.board.ask.text.trim().is_empty())
+        .on_press(move |s: &mut State, tx: &mut Tx| board::ask_in(s, tx, &press));
+    let go = send(k, "overview-ask-send", go).help(name);
+    let field = field.build(k).key("overview-ask");
+    Some(moe_kit::board::ask(k, "overview-ask-line", field, Some(go)))
+}
+
+/// What is on the page, under its bar. A part with nothing in it is not there.
+pub(super) fn page(s: &State, k: &Kit, of: &str) -> El {
+    let i = &s.i18n;
+    let g = s.model.glance(of);
+    let diary = &s.model.sheets.diary.load;
+    let today = day_start(unix_now());
+    let some = diary.shown().map(|d| once(delivered(d, today)));
+    let some = some.unwrap_or_default();
+    let quiet = g.is_quiet() && g.plans.is_empty();
+    let last = diary.shown().filter(|_| quiet && some.is_empty());
+    let last = last.and_then(|d| delivered(d, 0).into_iter().next());
+    let now = match s.model.fell_at {
+        None => "overview-agents",
+        Some(_) => "overview-agents-was",
+    };
+    let parts: [(&str, &str, Vec<El>); 5] = [
+        (
+            "overview-needs",
+            "overview-needs",
+            g.waits.iter().filter_map(|w| asks(s, k, w)).collect(),
+        ),
+        ("overview-agents", now, agents(s, k, g)),
+        (
+            "overview-plans",
+            "overview-plans",
+            g.plans.iter().filter_map(|p| plan(s, k, p)).collect(),
+        ),
+        (
+            "overview-today",
+            "overview-today",
+            some.iter()
+                .enumerate()
+                .map(|(n, e)| done(s, k, n, e, true))
+                .collect(),
+        ),
+        (
+            "overview-last",
+            "overview-last",
+            last.into_iter().map(|e| done(s, k, 0, e, false)).collect(),
+        ),
+    ];
+    let parts = parts.into_iter().filter(|p| !p.2.is_empty());
+    let parts = parts.map(|(key, name, all)| look::part(k, key, i.t(name), all));
+    let faint = |said: String| text(said).font(k.ty.small).color(k.c.text_faint).wrap();
+    let old = age(s).map(|said| faint(said).key("overview-age").w_full());
+    let known = s.model.sessions.load.shown().is_some();
+    let none = (quiet && known).then(|| {
+        let said = text(i.t("overview-quiet")).font(k.ty.ui);
+        let said = said.color(k.c.text_muted).wrap().w_full();
+        col()
+            .key("overview-none")
+            .w_full()
+            .gap(SP_2)
+            .child(said)
+            .children(asks_for(s, k, of))
+    });
+    // The connection says so itself.
+    let error = diary.error().filter(|e| **e != LoadError::Offline);
+    let failed = error.map(|e| {
+        let read = Read::Diary(of.into());
+        super::failure(s, k, "overview-failed", "diary-failed", e, read)
+    });
+    col()
+        .w_full()
+        .gap(SP_5)
+        .children(old)
+        .children(none)
+        .children(parts)
+        .children(failed)
+}

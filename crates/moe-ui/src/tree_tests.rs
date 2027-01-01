@@ -36,6 +36,7 @@ impl Seen {
             finished: &self.finished,
             focus: self.focus.as_deref(),
             waits: 0,
+            overview: true,
             live: &self.live,
             saved: &self.saved,
         })
@@ -238,6 +239,7 @@ fn without_the_projects_the_sessions_are_under_their_folders() {
         finished: &s.finished,
         focus: None,
         waits: 0,
+        overview: true,
         live: &[],
         saved: &[],
     });
@@ -372,6 +374,7 @@ fn one_project_has_its_parts_in_order_and_nothing_of_another() {
     };
     let order = [
         "project-/exemplo/proj-a",
+        "go-overview",
         "go-inbox",
         "session-s2",
         "part-code",

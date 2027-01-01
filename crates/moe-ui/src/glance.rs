@@ -112,6 +112,17 @@ pub enum Wait {
     Issue(i64, Option<String>),
 }
 
+impl Wait {
+    /// It is the same thing, whichever conversation asks it.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Wait::Issue(a, _), Wait::Issue(b, _)) => a == b,
+            (Wait::Talk(a), Wait::Talk(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 /// An issue that was approved and has parts, with something of it begun.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {

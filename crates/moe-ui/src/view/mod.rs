@@ -41,6 +41,7 @@ pub mod github;
 mod group;
 mod home;
 mod inbox;
+pub(crate) mod overview;
 mod panel;
 pub(crate) mod phone;
 mod plan;

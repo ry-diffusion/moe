@@ -19,6 +19,8 @@ pub enum Shelf {
     Skills,
     /// The MCP servers, as the last conversation of the project has them.
     Servers,
+    /// What goes on in the project now (MOE-1584). No file is walked there.
+    Overview,
 }
 
 impl Shelf {
@@ -33,13 +35,20 @@ impl Shelf {
             Shelf::Symbols => "symbols",
             Shelf::Skills => "skills",
             Shelf::Servers => "mcp",
+            Shelf::Overview => "overview",
         }
     }
 
     /// The one with this slug. The copies had a page of their own, which a window may have kept.
     pub fn of(slug: &str) -> Option<Self> {
         let slug = if slug == "worktrees" { "source" } else { slug };
-        let others = [Shelf::Source, Shelf::Symbols, Shelf::Skills, Shelf::Servers];
+        let others = [
+            Shelf::Source,
+            Shelf::Symbols,
+            Shelf::Skills,
+            Shelf::Servers,
+            Shelf::Overview,
+        ];
         let mut all = Shelf::DOCS.iter().copied().chain(others);
         all.find(|s| s.slug() == slug)
     }
@@ -50,7 +59,7 @@ impl Shelf {
             Shelf::Decisions => "docs/adr/",
             Shelf::Logbook => "docs/logbook/",
             Shelf::Machines => "docs/state-machines/",
-            Shelf::Source | Shelf::Symbols | Shelf::Servers => "",
+            Shelf::Source | Shelf::Symbols | Shelf::Servers | Shelf::Overview => "",
             Shelf::Skills => ".moe/skills/",
         }
     }
@@ -83,6 +92,8 @@ pub struct Files {
     pub what: Option<String>,
     /// The reading of the map that the open symbol is from.
     pub rev: u64,
+    /// Of the overview: how many issues of the project had ended when it was last looked at.
+    pub(crate) ended: Option<usize>,
     /// What was here when something on it was followed: from one symbol to another, or to its source.
     pub from: Option<Box<Files>>,
 }
@@ -178,6 +189,11 @@ pub(crate) fn open(s: &mut State, now: f64, shelf: Shelf) {
         },
         Shelf::Symbols => Read::CodeMap(project, String::new(), None),
         Shelf::Logbook => Read::Diary(project),
+        Shelf::Overview => {
+            s.overview.opened.insert(project.clone());
+            tracing::debug!(asks = "the diary, once", "the overview opens");
+            Read::Diary(project)
+        }
         _ => Read::Files(project, None),
     };
     s.send(now, Event::Again(read));

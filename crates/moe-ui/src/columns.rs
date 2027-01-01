@@ -1201,7 +1201,7 @@ pub(crate) fn put(s: &mut State, tx: &mut Tx, id: String, onto: &str, right: boo
 }
 
 /// What is over the whole window gives the tabs their place back, to open one beside them.
-fn uncover(s: &mut State, now: f64) {
+pub(crate) fn uncover(s: &mut State, now: f64) {
     if !crate::panel::covers_all(s) {
         return;
     }

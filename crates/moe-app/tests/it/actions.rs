@@ -30,6 +30,7 @@ use moe_ui::app::{Connection, State, Surface};
 use moe_ui::bare::Bare;
 use moe_ui::beside::Ask;
 use moe_ui::cards;
+use moe_ui::files::Shelf;
 use moe_ui::load::Load;
 use moe_ui::model::{Event, Read};
 use moe_ui::tree::{Filter, project_key, running, session_key};
@@ -1208,6 +1209,17 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     let last = a_card(dir, "Segundo", &calm);
     let waits = a_card(dir, "Terceiro", &grave);
     let project = dir.display().to_string();
+    p.w.surface = None;
+    // What goes on in it, in a tab of its own: the real Host tells what was delivered.
+    p.w.send(Event::Focus(Some(project.clone())));
+    p.starts("overview");
+    assert_eq!(p.w.files.shelf, Some(Shelf::Overview));
+    p.until("what was delivered", |w| {
+        w.model.sheets.diary.load.shown().is_some()
+    });
+    let diaries = moe.times_sent(|c| matches!(c, Command::GetDiary { .. }));
+    assert_eq!(diaries, 1);
+    p.starts("column-close");
     p.w.surface = None;
     p.on(&project_key(&project));
     p.starts("board-open");

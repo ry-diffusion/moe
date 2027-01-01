@@ -84,6 +84,9 @@ fn pages_of(s: &State, k: &Kit, of: &str) -> El {
         let key = format!("tab-page-{}", tool.slug());
         let e = list_row(k, "tab-pages", &key, look).w(TAB_PAGE_W);
         e.on_press(move |s: &mut State, tx: &mut Tx| {
+            if tool == Tool::OVERVIEW {
+                return crate::overview::pick(s, tx, of.clone());
+            }
             columns::open_place(s, tx, Place::Tool(tool, of.clone()));
         })
     };
@@ -98,10 +101,11 @@ fn pages_of(s: &State, k: &Kit, of: &str) -> El {
             columns::in_new(s, tx, |s, tx| a.press(s, tx));
         })
     });
+    let first = (!s.overview.off).then(|| (Tool::OVERVIEW, tool_name(s, Tool::OVERVIEW)));
     let code = Tool::CODE.iter().map(|tool| (*tool, tool_name(s, *tool)));
     // One way to all that is written of it: the page has the others.
     let docs = (Tool::Shelf(Shelf::Decisions), s.i18n.t("projects-docs"));
-    let all = code.chain([docs]).map(one);
+    let all = first.into_iter().chain(code).chain([docs]).map(one);
     let all = all.chain(views).collect();
     let name = moe_kit::talk::part_name(k, named);
     col().w_full().gap(SP_2).child(name).child(grid(all))

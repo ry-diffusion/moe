@@ -147,6 +147,8 @@ pub struct Form {
     pub(crate) commenting: Option<i64>,
     /// The issue whose older comments were asked for.
     pub(crate) all_talk: Option<i64>,
+    /// The draft that was put off from the overview, until all of it is read: the answer says which text it is of.
+    pub(crate) later: Option<i64>,
     /// The cards are in columns, not in a list.
     pub columns: bool,
     /// The parts of the list that are not as they start: only what is done starts folded.
@@ -603,9 +605,11 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
         Some(open) if asks(open) => s.board.at,
         _ => s.board.page,
     };
+    let page = is.is_some();
+    let is = is.or(s.board.later);
     let mut changed = false;
     if s.model.card.as_ref().map(|c| c.id) != is {
-        if is.is_some() {
+        if page {
             s.board.at = is;
         }
         // The words that were sent wait for their card, and are not for another one.
@@ -616,7 +620,7 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
         }
         changed = s.send(now, Event::Card(is));
         // What the council decided about it is on it.
-        let of = is.and_then(|id| s.model.card_of(id));
+        let of = is.filter(|_| page).and_then(|id| s.model.card_of(id));
         if let Some(project) = of.map(|c| c.project.clone()) {
             s.send(now, Event::Again(Read::Council(project)));
         }
@@ -809,13 +813,18 @@ pub(crate) const ASK: &str = "ask-text";
 /// Sends what is written to the orchestrator of the board; without words, goes to the box. When it is not sent it is in the box of its
 /// conversation.
 pub(crate) fn ask_orchestrator(s: &mut State, tx: &mut Tx) {
+    let project = s.model.board.clone().unwrap_or_default();
+    ask_in(s, tx, &project);
+}
+
+/// The same to the one of this project.
+pub(crate) fn ask_in(s: &mut State, tx: &mut Tx, project: &str) {
     let message = s.board.ask.text.trim().to_string();
     if message.is_empty() {
         tabs::focus(s, tx, ASK, true);
         return;
     }
-    let project = s.model.board.clone().unwrap_or_default();
-    let Some(to) = project::orchestrator(s, &project) else {
+    let Some(to) = project::orchestrator(s, project) else {
         return;
     };
     let command = Command::Send {
