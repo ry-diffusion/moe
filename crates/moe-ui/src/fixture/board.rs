@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use moe_core::consequences::{Affected, Axis, Report};
 use moe_core::machines::{ProjectLoad, Usage};
 use moe_proto::{
-    Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, CodeMap, Command,
-    CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Diary, DiaryEntry, Engine,
-    Engines, ErrorCode, FileMark, FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList,
-    MapState, ModelOpt, Next, PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply,
-    SavedStep, SavedSteps, SavedView, SavedViews, SourceFile, StartState, SymbolAt, Symbols,
-    TeamPick, WatcherView, Watchers, Worktree, Worktrees,
+    Blocker, BoardSettings, CardComment, CardLog, CardLogEntry, CardStart, CardTalk, CardView,
+    CodeMap, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Diary,
+    DiaryEntry, Engine, Engines, ErrorCode, FileMark, FrameRef, Lane, MachineTask, MachineWorkers,
+    MachineWorkersList, MapState, ModelOpt, Next, PersonaRef, ProjectFiles, ProjectRules,
+    ProtoError, Reason, Reply, SavedStep, SavedSteps, SavedView, SavedViews, SourceFile,
+    StartState, SymbolAt, Symbols, TeamPick, WatcherView, Watchers, Worktree, Worktrees,
 };
 
 use super::{PROJECTS, Scenario, ago, cards, code_map};
@@ -327,6 +327,123 @@ pub(super) fn answer(cmd: &Command, all: &[CardView]) -> Result<Reply, ProtoErro
     }
 }
 
+/// What is said on each issue that has something said, or marked.
+#[derive(Default)]
+pub(super) struct Talks(BTreeMap<i64, CardTalk>);
+
+impl Talks {
+    pub(super) fn of(&self, card: i64) -> CardTalk {
+        let none = || CardTalk {
+            card,
+            ..CardTalk::default()
+        };
+        self.0.get(&card).cloned().unwrap_or_else(none)
+    }
+
+    pub(super) fn set(&mut self, talk: CardTalk) {
+        self.0.insert(talk.card, talk);
+    }
+
+    /// What the person says is kept, and each member they called is thinking about it. The issue it changed, if the command is of a talk.
+    pub(super) fn write(&mut self, cmd: &Command) -> Option<i64> {
+        let card = match cmd {
+            Command::CommentCard { card, .. }
+            | Command::RetryComment { card, .. }
+            | Command::MarkCardMember { card, .. } => *card,
+            _ => return None,
+        };
+        let mut talk = self.of(card);
+        match cmd {
+            Command::CommentCard { text, reply_to, .. } => {
+                let asked = say(&mut talk, "person", "", text, *reply_to, "said");
+                for member in moe_core::member::called(text) {
+                    say(&mut talk, "member", member, "", Some(asked), "thinking");
+                }
+            }
+            Command::RetryComment {
+                comment: Some(id), ..
+            } => {
+                if let Some(c) = talk.comments.iter_mut().find(|c| c.id == *id) {
+                    (c.state, c.text) = ("thinking".into(), String::new());
+                }
+            }
+            Command::RetryComment { comment: None, .. } => talk.impact = Some("thinking".into()),
+            Command::MarkCardMember { member, on, .. } => {
+                talk.members.retain(|m| m != member);
+                talk.members.extend(on.then(|| member.clone()));
+            }
+            _ => {}
+        }
+        self.set(talk);
+        Some(card)
+    }
+}
+
+fn say(
+    talk: &mut CardTalk,
+    who: &str,
+    name: &str,
+    text: &str,
+    reply_to: Option<i64>,
+    state: &str,
+) -> i64 {
+    let id = talk.comments.last().map_or(1, |c| c.id + 1);
+    talk.comments.push(CardComment {
+        id,
+        at: ago(0),
+        who: who.into(),
+        name: name.into(),
+        text: text.into(),
+        reply_to,
+        state: state.into(),
+        lacks: String::new(),
+    });
+    id
+}
+
+/// The talks the images are of: `thinking`, `answered`, `failed` or `many`.
+pub(super) fn talk_of(card: i64, state: &str) -> CardTalk {
+    let mut talk = CardTalk {
+        card,
+        members: vec!["ux".into()],
+        ..CardTalk::default()
+    };
+    let t = &mut talk;
+    if state == "many" {
+        for n in 1..=30 {
+            let words = format!("Comentário número {n} sobre a cor do botão.");
+            say(t, "person", "", &words, None, "said");
+        }
+    }
+    let words = "@Conselho/UX o botão pode ficar no alto da página?";
+    let asked = say(t, "person", "", words, None, "said");
+    match state {
+        "thinking" => {
+            say(t, "member", "ux", "", Some(asked), "thinking");
+            t.impact = Some("thinking".into());
+        }
+        "failed" => {
+            let why = "O motor não respondeu a tempo.";
+            say(t, "member", "ux", why, Some(asked), "failed");
+            t.impact = Some("failed".into());
+        }
+        _ => {
+            let said = "Pode, mas no alto ele fica longe do polegar no telefone. Eu deixaria embaixo, fixo, e repetiria o total ao lado.\n\n- **Vê-se sem rolar**\n- O dedo alcança";
+            let answer = say(t, "member", "ux", said, Some(asked), "said");
+            let words = "Fica embaixo, então.";
+            say(
+                t,
+                "agent",
+                "Exemplo · pagamento",
+                words,
+                Some(answer),
+                "said",
+            );
+        }
+    }
+    talk
+}
+
 /// What the sheets of the board show, and what they change.
 pub(super) struct Sheets {
     settings: BoardSettings,
@@ -376,6 +493,8 @@ pub(super) fn is_setting(cmd: &Command) -> bool {
             | Command::SetMachineWorkerLimit { .. }
             | Command::SetTeamPick { .. }
             | Command::SetCouncilPick { .. }
+            | Command::SetMemberSkill { .. }
+            | Command::SetMemberAsk { .. }
             | Command::SetAutopilot { .. }
             | Command::SetGate { .. }
             | Command::SetFsd { .. }
@@ -462,6 +581,8 @@ impl Sheets {
                     })
                     .into(),
                 council: Default::default(),
+                member_skills: Default::default(),
+                member_ask_off: false,
                 next: next(),
                 dropped_model: Some("claude-sonnet-5".into()),
             },

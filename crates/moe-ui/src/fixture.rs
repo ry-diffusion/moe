@@ -624,6 +624,25 @@ pub(crate) fn moves(s: &mut State, scenario: Scenario) {
     });
 }
 
+/// The page of an issue with something said on it: `none`, `thinking`, `answered`, `failed`, `many`, or `offline`.
+pub(crate) fn comments(s: &mut State, state: &str) {
+    let host = TestHost::new(Scenario::Board);
+    if state != "none" {
+        let state = if state == "offline" {
+            "answered"
+        } else {
+            state
+        };
+        host.talk_is(board::talk_of(TALKED, state));
+    }
+    host.with(|h| h.falls_on_talk = state == "offline");
+    scene_on(s, &host, true);
+    s.once_listed = Some(|s, now| board::issue(s, now, TALKED));
+}
+
+/// The issue whose talk the images show.
+const TALKED: i64 = 12;
+
 /// Words that no name has and some conversations do.
 pub(crate) fn searches(s: &mut State, scenario: Scenario) {
     const WORDS: &str = "guarda-chuva";
@@ -987,9 +1006,12 @@ struct Inner {
     /// The last thing an agent asked, and where.
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
+    talks: board::Talks,
     side: panels::Side,
     /// How many times the window looked for answers since a pane was read.
     looks: Option<u32>,
+    /// The link is gone once the talk of an issue was read.
+    falls_on_talk: bool,
     beside: beside::Held,
     kept: settings::Kept,
     sheets: board::Sheets,
@@ -1059,6 +1081,9 @@ fn is_write(cmd: &Command) -> bool {
                 | Command::StopCard { .. }
                 | Command::EditCard { .. }
                 | Command::DecideCard { .. }
+                | Command::CommentCard { .. }
+                | Command::RetryComment { .. }
+                | Command::MarkCardMember { .. }
                 | Command::AcknowledgeConsequences { .. }
                 | Command::AnswerDraft { .. }
                 | Command::EditParts { .. }
@@ -1125,8 +1150,10 @@ impl TestHost {
                 }
                 _ => cards(),
             },
+            talks: board::Talks::default(),
             side: panels::Side::new(scenario),
             looks: None,
+            falls_on_talk: false,
             beside: beside::Held::new(
                 scenario == Scenario::BesideEmpty,
                 scenario == Scenario::Beside,
@@ -1282,6 +1309,17 @@ impl TestHost {
     pub fn write(&self, cmd: &Command) {
         let done = self.with(|h| h.write(cmd));
         debug_assert!(done.is_ok(), "{cmd:?}");
+    }
+
+    /// What is said on an issue is this from now on, and whoever has it open is told.
+    pub fn talk_is(&self, talk: moe_proto::CardTalk) {
+        self.with(|h| {
+            let of = h.cards.iter().find(|c| c.id == talk.card).cloned();
+            h.talks.set(talk);
+            if let Some(card) = of {
+                h.push(1, Event::CardChanged { card });
+            }
+        });
     }
 
     /// The shell of this tab says one more line, or ends.
@@ -1506,6 +1544,7 @@ impl Inner {
                 }
                 .into())
             }
+            Command::GetCardTalk { card } => Ok(self.talks.of(*card).into()),
             Command::GetCard { .. }
             | Command::GetCardLog { .. }
             | Command::ListDesignFrames { .. } => board::answer(cmd, &self.cards),
@@ -1569,6 +1608,12 @@ impl Inner {
         }
         let what = crate::writes::what(cmd, &self.sessions);
         crate::writes::apply(cmd, what, &mut self.projects, &mut self.sessions);
+        if let Some(card) = self.talks.write(cmd) {
+            let of = self.cards.iter().find(|c| c.id == card).cloned();
+            let card = of.ok_or_else(|| refusal(cmd))?;
+            self.push(1, Event::CardChanged { card });
+            return Ok(Reply::Ack);
+        }
         if crate::writes::card_of(cmd).is_some() || matches!(cmd, Command::CreateBundle { .. }) {
             let (reply, changed) = board::write(cmd, &mut self.cards)?;
             for card in changed {
@@ -2053,6 +2098,9 @@ impl Client for TestClient {
                 if h.scenario == Scenario::LosesLink
                     && matches!(cmd, Command::GetTranscriptPage { .. })
                 {
+                    h.link = Some(reconnecting());
+                }
+                if h.falls_on_talk && matches!(cmd, Command::GetCardTalk { .. }) {
                     h.link = Some(reconnecting());
                 }
                 // The cards are the last of the lists.

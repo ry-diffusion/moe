@@ -12,7 +12,7 @@ use moe_proto::lanes::{
     BundleOp, DONE_LANE_MAX, Dragged, drawn_bundles, drop_member_on_bundle, drop_on_bundle,
     drop_out_on_lane, joinable_selection, lane_cards, queue_drop, queue_sorted,
 };
-use moe_proto::{CardLogEntry, Command, DesignRef, Lane};
+use moe_proto::{CardLogEntry, CardTalk, Command, DesignRef, Lane};
 use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 use rune_kit::Kit;
 
@@ -118,6 +118,8 @@ pub struct OpenCard {
     pub id: i64,
     pub full: Fetch<Card>,
     pub log: Fetch<Vec<CardLogEntry>>,
+    /// What is said on it (MOE-1590).
+    pub talk: Fetch<CardTalk>,
 }
 
 impl OpenCard {
@@ -126,6 +128,7 @@ impl OpenCard {
             id,
             full: Fetch::default(),
             log: Fetch::default(),
+            talk: Fetch::default(),
         }
     }
 }
@@ -140,6 +143,10 @@ pub struct Form {
     pub settings: Option<Section>,
     /// The report of what a change may cause is open on the page of its issue.
     pub(crate) report: bool,
+    /// The draft whose box for a comment was asked for: it has one for its answer already.
+    pub(crate) commenting: Option<i64>,
+    /// The issue whose older comments were asked for.
+    pub(crate) all_talk: Option<i64>,
     /// The cards are in columns, not in a list.
     pub columns: bool,
     /// The parts of the list that are not as they start: only what is done starts folded.
@@ -748,7 +755,7 @@ pub(crate) fn yes(s: &mut State, now: f64) {
     shut(s);
 }
 
-/// Records what is written in the box of the open card; without words, or from elsewhere, goes to the box.
+/// Publishes what is written in the box of the open card as a comment; without words, or from elsewhere, goes to the box.
 pub(crate) fn decide(s: &mut State, tx: &mut Tx) {
     let text = s.board.decision.text.trim().to_string();
     let Some(id) = card(s).map(|c| c.id) else {
@@ -762,13 +769,28 @@ pub(crate) fn decide(s: &mut State, tx: &mut Tx) {
         return;
     }
     if s.board.decided.is_none() {
-        let command = Command::DecideCard {
+        let command = Command::CommentCard {
             card: id,
             text,
-            project: None,
+            reply_to: None,
         };
         s.board.decided = Some((id, write(s, tx.clock(), command)));
     }
+}
+
+/// Tries again the answer of a member, or, with no comment, the reading of the impact.
+pub(crate) fn retry(s: &mut State, now: f64, card: i64, comment: Option<i64>) {
+    write(s, now, Command::RetryComment { card, comment });
+}
+
+/// Marks the issue with a member of the council, or takes the mark out.
+pub(crate) fn mark_member(s: &mut State, now: f64, card: i64, member: &str, on: bool) {
+    let command = Command::MarkCardMember {
+        card,
+        member: member.into(),
+        on,
+    };
+    write(s, now, command);
 }
 
 /// The key of the box of a decision, and of the one for the orchestrator.

@@ -10,15 +10,15 @@ use moe_core::notice::Progress;
 use moe_core::say::TranscriptView;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
-    BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
-    Command, Composer, DesignFrames, DesignOpened, Draft, Envelope, ErrorCode, Event as Wire,
-    FoundItems, GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp, Markdown,
-    Mentions, Notice as HostNotice, NoticesReply, Peer, Peers, Places, PluginEffect, Preferences,
-    ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError,
-    PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response, SavedStep,
-    SavedSteps, SavedView, SavedViews, SearchHit, SearchHits, SessionDigest, SessionInfo,
-    SessionStarted, SessionStatus, SessionsReply, StartState, SymbolKind, TaskOutput, TasksReply,
-    TermOpened, TranscriptPage, ViewInfo, Watch,
+    BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardTalk,
+    CardView, Command, Composer, DesignFrames, DesignOpened, Draft, Envelope, ErrorCode,
+    Event as Wire, FoundItems, GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp,
+    Markdown, Mentions, Notice as HostNotice, NoticesReply, Peer, Peers, Places, PluginEffect,
+    Preferences, ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply,
+    ProtoError, PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response,
+    SavedStep, SavedSteps, SavedView, SavedViews, SearchHit, SearchHits, SessionDigest,
+    SessionInfo, SessionStarted, SessionStatus, SessionsReply, StartState, SymbolKind, TaskOutput,
+    TasksReply, TermOpened, TranscriptPage, ViewInfo, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -157,6 +157,8 @@ pub enum Read {
     Card(i64),
     /// What happened to a card.
     CardLog(i64),
+    /// What is said on it.
+    CardTalk(i64),
     /// The limits and the switches of the board of this project.
     Board(String),
     /// The pull requests this project's board watches.
@@ -221,6 +223,7 @@ impl Read {
                 | Read::Board(_)
                 | Read::Card(_)
                 | Read::CardLog(_)
+                | Read::CardTalk(_)
                 | Read::Frames(_)
                 | Read::SavedViews(_)
                 | Read::SavedView(..)
@@ -352,6 +355,7 @@ impl Read {
                 project: None,
             },
             Read::CardLog(card) => Command::GetCardLog { card: *card },
+            Read::CardTalk(card) => Command::GetCardTalk { card: *card },
             Read::Board(project) => Command::GetBoardSettings {
                 project: project.clone(),
             },
@@ -1415,6 +1419,7 @@ impl Model {
             self.frames.as_ref().and_then(|f| f.1.due()),
             self.card.as_ref().and_then(|c| c.full.due()),
             self.card.as_ref().and_then(|c| c.log.due()),
+            self.card.as_ref().and_then(|c| c.talk.due()),
             self.boxes.names.as_ref().and_then(Names::due),
             self.boxes.map.as_ref().and_then(|m| m.1.due()),
             self.tasks_at.filter(|_| self.may_ask_tasks()),
@@ -1464,7 +1469,7 @@ impl Model {
         let mut changed = self.settings.tick(now) | self.sheets.tick(now);
         changed |= self.frames.as_mut().is_some_and(|f| f.1.tick(now));
         if let Some(c) = &mut self.card {
-            changed |= c.full.tick(now) | c.log.tick(now);
+            changed |= c.full.tick(now) | c.log.tick(now) | c.talk.tick(now);
         }
         changed
     }
@@ -1648,6 +1653,10 @@ impl Model {
             },
             Read::CardLog(id) => match self.card.as_mut().filter(|c| c.id == *id) {
                 Some(c) => c.log.begin(attempt, now, Patience::Quiet),
+                None => return Effects::none(),
+            },
+            Read::CardTalk(id) => match self.card.as_mut().filter(|c| c.id == *id) {
+                Some(c) => c.talk.begin(attempt, now, Patience::Quiet),
                 None => return Effects::none(),
             },
             Read::Board(_) => self.settings.begin(attempt, now, Patience::Quiet),
@@ -2186,6 +2195,9 @@ impl Model {
         }
         if let Some(c) = &self.card {
             let (id, full, log) = (c.id, c.full.load.is_offline(), c.log.load.is_offline());
+            if c.talk.load.is_offline() {
+                effects.extend(self.ask(now, Read::CardTalk(id)));
+            }
             if full {
                 effects.extend(self.ask(now, Read::Card(id)));
             }
@@ -2525,6 +2537,11 @@ impl Model {
                 let log = answer.and_then(decode::<CardLog>).map(|l| l.entries);
                 let open = self.card.as_mut().filter(|c| c.id == *id);
                 open.is_some_and(|c| c.log.load.finish(attempt, log))
+            }
+            Read::CardTalk(id) => {
+                let talk = answer.and_then(decode::<CardTalk>);
+                let open = self.card.as_mut().filter(|c| c.id == *id);
+                open.is_some_and(|c| c.talk.load.finish(attempt, talk))
             }
             Read::Board(_) => {
                 let settings = answer.and_then(decode::<BoardSettings>);
@@ -3228,6 +3245,7 @@ impl Model {
     fn ask_card(&mut self, now: f64, id: i64) -> Effects<Effect> {
         let mut effects = self.ask(now, Read::Card(id));
         effects.extend(self.ask(now, Read::CardLog(id)));
+        effects.extend(self.ask(now, Read::CardTalk(id)));
         effects
     }
 
@@ -3512,6 +3530,9 @@ impl Model {
                 let mut effects = redraw(changed);
                 if changed && has(&self.card) {
                     effects.extend(self.ask_card(now, id));
+                } else if has(&self.card) {
+                    // A comment changes nothing of the card itself, and the Host says the card to say there is one.
+                    effects.extend(self.ask(now, Read::CardTalk(id)));
                 }
                 for key in beside.iter().filter(|_| changed) {
                     let asked = self.as_open(key, |m| m.ask_card(now, id));

@@ -1010,6 +1010,12 @@ pub fn app(state: State) -> App<State> {
                     s.surface = Some(Surface::Card(12));
                 });
             }),
+            ("card-talk-empty", |s| fixture::comments(s, "none")),
+            ("card-talk-thinking", |s| fixture::comments(s, "thinking")),
+            ("card-talk-answered", |s| fixture::comments(s, "answered")),
+            ("card-talk-failed", |s| fixture::comments(s, "failed")),
+            ("card-talk-many", |s| fixture::comments(s, "many")),
+            ("card-talk-offline", |s| fixture::comments(s, "offline")),
             ("github", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.once_listed = Some(|s, now| s.open_github(now, "/exemplo/proj-a".into()));
