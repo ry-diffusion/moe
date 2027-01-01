@@ -20,6 +20,7 @@ There is one for each agent and design, in the memory of the Moe that has the en
 | open, behind | it crashed | none | no call is at work | the same |
 | open, behind | its place is taken by a fifth page | none | no call is at work | the same |
 | open | the page lost the file (the server ended) | open | found by the next call | closed and opened again by a new ticket, once; the call goes on, or is told as above when the copy is another |
-| any | the engine ends, or the Views are turned off | none | | every page goes with it |
+| open, behind | the Views are turned off | as it was | | the engine goes on and no page is closed; each call is refused, so the page goes after its ten minutes. Turned on before that, the next call finds it |
+| any | the engine ends | none | | every page goes with it |
 
 The copy an agent was last in is remembered after its page is gone, and only `reload` forgets it. It is not kept when Moe closes: the first call after that is told nothing of an older copy.
