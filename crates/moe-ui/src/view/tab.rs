@@ -9,7 +9,7 @@ use rune::{El, Tx, el};
 use rune_kit::Kit;
 
 use super::conversation::{self, Float};
-use super::{board, card, code, columns, files, views};
+use super::{board, card, code, columns, files, fresh, views};
 use crate::app::State;
 use crate::files::Shelf;
 use crate::tabs;
@@ -51,6 +51,9 @@ pub(super) fn page(
     float: Float,
     window: (f32, f32),
 ) -> Option<El> {
+    if s.asks {
+        return Some(fresh::page(s, k, layer));
+    }
     if let Some(page) = card::page(s, k, layer, window) {
         return Some(page);
     }

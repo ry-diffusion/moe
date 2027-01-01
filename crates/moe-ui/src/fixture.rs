@@ -237,18 +237,30 @@ pub(crate) fn tabs(s: &mut State) {
         place.role = "coordinator".into();
     });
     scene_on(s, &host, false);
+    s.once_listed = Some(in_tabs);
+}
+
+fn in_tabs(s: &mut State, now: f64) {
+    use crate::model::Event;
+    let of = PROJECTS[0].to_string();
+    s.send(now, Event::Open(session_key(1)));
+    s.send(now, Event::Focus(Some(of.clone())));
+    s.send(now, Event::PageAt(1, None));
+    s.model.focus = Some(of.clone());
+    crate::board::open(s, now, of.clone());
+    s.send(now, Event::PageAt(2, None));
+    s.model.focus = Some(of);
+    crate::files::open(s, now, crate::files::Shelf::Source);
+    crate::files::read(s, now, "src/loja.rs".into());
+}
+
+/// The same with one more, which asks what to open.
+pub(crate) fn tab_new(s: &mut State) {
+    tabs(s);
     s.once_listed = Some(|s, now| {
-        use crate::model::Event;
-        let of = PROJECTS[0].to_string();
-        s.send(now, Event::Open(session_key(1)));
-        s.send(now, Event::Focus(Some(of.clone())));
-        s.send(now, Event::PageAt(1, None));
-        s.model.focus = Some(of.clone());
-        crate::board::open(s, now, of.clone());
-        s.send(now, Event::PageAt(2, None));
-        s.model.focus = Some(of);
-        crate::files::open(s, now, crate::files::Shelf::Source);
-        crate::files::read(s, now, "src/loja.rs".into());
+        in_tabs(s, now);
+        s.send(now, crate::model::Event::PageAt(3, None));
+        s.asks = true;
     });
 }
 

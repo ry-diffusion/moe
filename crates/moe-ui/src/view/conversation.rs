@@ -188,7 +188,8 @@ fn bar_with(
         .items_center()
         .window_drag()
         .children(
-            (first && super::alone(s) && !narrow).then(|| super::sidebar::controls(s, k, layer)),
+            (first && super::alone(s) && !narrow && !crate::tabs::has_row(s))
+                .then(|| super::sidebar::controls(s, k, layer)),
         )
         .children(up.map(|b| row().pl(SP_2).child(b)))
         .child(said)

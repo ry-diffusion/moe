@@ -299,12 +299,12 @@ fn what_has_no_room_waits_and_comes_back_with_its_words() {
         "the active one and the one beside it"
     );
     assert_eq!(open(&rt), "s9");
-    assert!(says(&rt, "+1"));
+    assert!(get(&rt, "tab-waits-s0").is_some(), "it waits over them");
     types(&mut rt, "aqui");
     assert_eq!(draft(&rt, "s9"), "aqui", "the keyboard stayed");
     let found = broken(&rt, part);
     assert!(found.is_empty(), "{found:#?}");
-    press(&mut rt, "columns-hidden");
+    press(&mut rt, "tab-waits-s0");
     assert_eq!(
         (open(&rt), drawn(&rt)),
         ("s0", vec!["s0".into(), "s2".into()])
@@ -401,8 +401,9 @@ fn a_plan_does_not_cover_the_conversation_of_a_narrow_column_and_takes_no_keyboa
     assert!(host.wrote().is_empty());
 }
 
+/// Only the button with how many there are is more than with one conversation.
 #[test]
-fn a_phone_has_no_columns() {
+fn a_phone_shows_one_of_the_tabs() {
     let host = TestHost::new(Scenario::Columns);
     let mut rt = at(&host, (390.0, 844.0), |s| {
         s.back_to = Some(Place::Session("s0".into()));
@@ -419,12 +420,14 @@ fn a_phone_has_no_columns() {
         assert!(get(&rt, gone).is_none(), "{gone}");
     }
     let now = tree(&rt);
-    let differs: Vec<_> = now.iter().filter(|e| !before.contains(e)).collect();
-    assert!(
-        differs.is_empty(),
-        "it is as with one conversation: {differs:#?}"
-    );
-    assert_eq!(now.len(), before.len());
+    let names = |all: &[String]| -> Vec<String> {
+        let all = all.iter().filter_map(|e| e.split(' ').next());
+        all.map(String::from).collect()
+    };
+    let (before, now) = (names(&before), names(&now));
+    let more: Vec<_> = now.iter().filter(|e| !before.contains(e)).collect();
+    assert_eq!(more, ["tabs-menu-trigger", "tabs", "label"]);
+    assert_eq!(now.len(), before.len() + 3);
 }
 
 /// What is on the screen of the phone, with its places.
@@ -534,8 +537,9 @@ fn the_agent_a_step_started_opens_beside_by_its_menu_and_by_a_press_with_cmd() {
     assert_eq!((keys(&rt), open(&rt)), (vec!["s0", "h1", "h0"], "h1"));
 }
 
+/// Nothing closes by itself: with as many as there may be the person says whether the oldest one goes.
 #[test]
-fn a_ninth_is_refused_and_says_so() {
+fn a_ninth_asks_whether_the_oldest_closes_for_it() {
     let host = TestHost::new(Scenario::Columns);
     let mut rt = three(&host);
     for n in 4..=8 {
@@ -543,9 +547,25 @@ fn a_ninth_is_refused_and_says_so() {
         press_with(&mut rt, "session-s1", Mods::CMD);
         assert_eq!((keys(&rt).len(), open(&rt)), (n, "s1"));
     }
+    let all: Vec<String> = keys(&rt).into_iter().map(String::from).collect();
     press_with(&mut rt, "session-s8", Mods::CMD);
-    assert_eq!((keys(&rt).len(), open(&rt)), (8, "s1"));
-    assert!(says(&rt, "O máximo são oito abas"));
+    assert!(says(&rt, "Já há oito abas, o máximo."));
+    assert!(broken(&rt, part).is_empty());
+    press(&mut rt, "tabs-full-no");
+    run(&mut rt, 0.4);
+    assert_eq!(
+        (keys(&rt), open(&rt)),
+        (all.iter().map(|k| k.as_str()).collect(), "s1")
+    );
+    press_with(&mut rt, "session-s8", Mods::CMD);
+    press(&mut rt, "tabs-full-yes");
+    run(&mut rt, 0.4);
+    assert_eq!((keys(&rt).len(), open(&rt)), (8, "s8"));
+    let gone: Vec<_> = all
+        .iter()
+        .filter(|k| !keys(&rt).contains(&k.as_str()))
+        .collect();
+    assert_eq!(gone.len(), 1, "one went: {gone:?}");
 }
 
 #[test]

@@ -25,9 +25,11 @@ use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 use super::conversation::{Float, aside, bar_of, framed};
 use super::project::of_read;
 use super::session::{Ask, question};
+use super::sidebar::opens;
 use crate::app::{State, Surface};
 use crate::cards::Card;
 use crate::code::{self, AT, Follows, SCROLL, Who};
+use crate::columns::Place;
 use crate::files::{self, Line, Shelf};
 use crate::model::Read;
 use crate::project;
@@ -388,6 +390,10 @@ fn line(s: &State, k: &Kit, (deep, l): &(u8, Line), whole: bool, who: &[Who]) ->
             let row = list_row(k, "files", &key(l), look);
             let row = row.on_press(move |s: &mut State, tx: &mut Tx| {
                 files::read(s, tx.clock(), to.clone());
+            });
+            let of = here.of.map(String::from);
+            let row = of.into_iter().fold(row, |row, of| {
+                opens(row, Place::File(Shelf::Source, path.clone(), of), key(l))
             });
             (path, row)
         }

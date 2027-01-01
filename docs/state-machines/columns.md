@@ -6,8 +6,13 @@ A window has one tab, which is all of it and has no head of its own, or from two
 
 | State | Event | Goes to | Condition | What else happens |
 |---|---|---|---|---|
-| alone | a place is opened in a new tab | active | wider than a phone, and there is something in this one | the one that was alone is beside, and the new one is at its right |
-| alone | a place is opened in a new tab | alone | there is nothing in this one, or it is a phone | it is opened in this one |
+| alone | a place is opened in a new tab | active | there is something in this one | the one that was alone is beside, and the new one is at its right |
+| alone | a place is opened in a new tab | alone | there is nothing in this one | it is opened in this one |
+| alone, active | a new tab is asked for (Cmd+T, +) | asks | there is something in this one, and there are fewer than eight | a tab at the right asks what to open: the search, the pages of the project, where the person was and the other projects |
+| asks | something is picked in it | active | it is in no other tab | it opens there, and has the keyboard |
+| asks | something is picked that is in another tab | gone | | that tab is the active one |
+| asks | Escape, with nothing written | gone | | as when it is closed |
+| gone | the last one closed is asked for (Cmd+Shift+T) | active | what was in it is still there, and there are fewer than eight | it is opened again at the place it had; its scroll and its filters are not kept |
 | active | a place is opened in a new tab | beside | there are fewer than eight | the new one is at its right and is the active one; every tab gets the same width when there was only one, and its part of it otherwise. One that does not fit waits |
 | active | a conversation that is in another tab is opened | beside | | that tab is the active one, and a page that was over the conversation goes |
 | active | another place is opened with a plain press | the same | it is in no other tab, or it is no conversation | it takes the place of what was in this tab; what was there is where "back" goes |
@@ -35,8 +40,8 @@ A window has one tab, which is all of it and has no head of its own, or from two
 
 ## What does not fit
 
-- A ninth tab is refused and a notice says so; nothing closes by itself to make room.
-- On a phone there are no tabs: opening in a new one opens as a press does, and tabs that came from a wider window are not shown and not announced.
+- With eight tabs a ninth is asked about: the oldest one where nobody waits for the person closes for it, if they say so. With somebody waiting in all of them a notice says that one has to be closed. Nothing closes by itself.
+- On a phone one tab shows at a time, and a button of its bar says how many there are and has their list (MOE-1621). Nothing opens beside another by itself there.
 - A place of another machine does not open beside one of this: it is opened as a press does.
 - The last tab is not closed: the key does nothing.
 - While a menu or a dialog is open, a press in another tab closes it and does not change the active one.

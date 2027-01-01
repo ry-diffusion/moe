@@ -380,7 +380,12 @@ fn every_state_is_drawn(of: &str) {
             "column-s0 + column-s1 + Nada começa antes do seu sim.",
         ),
         ("tabs", "3", "column-s1 + board-page + code-tab-src/loja.rs"),
-        ("columns-narrow", "3", "column-s9 + columns-hidden"),
+        ("columns-narrow", "3", "column-s9 + tabs-waiting + tab-add"),
+        (
+            "tab-new",
+            "3",
+            "tab-query + tab-page-board + commands-option-project:/exemplo/proj-b",
+        ),
         ("projects-failed", "3", "projects-failed"),
         ("hidden", "3", "sidebar-toggle"),
         ("summary", "3", "3 arquivos mudados"),

@@ -67,6 +67,8 @@ const MENUS: &[(&str, &[Entry])] = &[
             Inside(
                 "bar-columns",
                 &[
+                    "tab-new",
+                    "tab-back",
                     "column-left",
                     "column-right",
                     "column-move-left",

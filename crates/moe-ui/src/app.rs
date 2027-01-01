@@ -143,6 +143,10 @@ pub enum Surface {
     Card(i64),
     /// The menu of a card, its form, and the questions before its consequences are accepted, its worker stops and it is integrated.
     CardMenu,
+    /// Where what was pressed opens: in a new tab, or in this one.
+    Place,
+    /// There is no room for one more tab: whether the oldest closes for it.
+    TabsFull,
     CardEdit,
     /// The frames that can be linked to it.
     CardDesign,
@@ -252,6 +256,14 @@ pub struct State {
     /// What the Host did not do before a yes, and what would stop with it.
     pub(crate) stops: Option<(Command, String)>,
     pub(crate) menu_at: (f32, f32),
+    /// What the menu that asks where to open is about, where it is, and the part it is of.
+    pub(crate) place: Option<(crate::columns::Place, (f32, f32), String)>,
+    /// The active tab has nothing in it and asks what to open.
+    pub(crate) asks: bool,
+    /// What waits for the person to close one of too many tabs, with the key of that one. With no place it is a tab that asks.
+    pub(crate) full: Option<(String, Option<crate::columns::Place>)>,
+    /// What was in the tabs that were closed, and where each was, the last one at the end.
+    pub(crate) closed: Vec<(crate::columns::Place, usize)>,
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
     pub board: board::Form,
@@ -516,6 +528,10 @@ impl State {
             about: Vec::new(),
             stops: None,
             menu_at: (0.0, 0.0),
+            place: None,
+            asks: false,
+            full: None,
+            closed: Vec::new(),
             asked: Asked::default(),
             board: board::Form::default(),
             panels: panel::Panels::default(),
@@ -1098,6 +1114,7 @@ pub fn app(state: State) -> App<State> {
                 fixture::columns(s, |s, now| fixture::beside_first(s, now, 3));
             }),
             ("tabs", fixture::tabs),
+            ("tab-new", fixture::tab_new),
             ("columns-two", |s| {
                 fixture::columns(s, |s, now| fixture::beside_first(s, now, 2));
             }),

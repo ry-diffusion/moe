@@ -18,9 +18,10 @@ use moe_kit::columns::EVEN;
 
 use moe_core::tiles::Pane;
 
-use crate::app::State;
+use crate::app::{State, Surface};
 use crate::board::{Lanes, OpenCard};
 use crate::composer::Draft;
+use crate::files::Shelf;
 use crate::load::Load;
 use crate::model::{Conversation, Effect, Event, Fetch, Found, Model, Read, Saved, TURN_SAID};
 use crate::panes::Panes;
@@ -823,6 +824,13 @@ impl Model {
         effects
     }
 
+    /// The list is of this project, when it is one of the Host's.
+    fn looks_at(&mut self, of: Option<&String>) {
+        if let Some(of) = of.filter(|of| self.lists(of)) {
+            self.focus = Some(of.clone());
+        }
+    }
+
     /// Only the active one stays.
     pub(crate) fn only_column(&mut self) -> Effects<Effect> {
         self.land();
@@ -1044,17 +1052,74 @@ pub(crate) enum Place {
     Pane(Pane, String),
     /// A View of a project, or all of its results.
     View(Option<ViewId>, String),
+    /// The page of an issue of a project.
+    Issue(i64, String),
+    /// A file of a project, in the page it was pressed in.
+    File(Shelf, String, String),
+}
+
+impl Place {
+    /// The project it is of, when that is said in it.
+    fn project(&self) -> Option<&String> {
+        match self {
+            Place::Talk(_) | Place::Pane(..) => None,
+            Place::Tool(_, of) | Place::View(_, of) => Some(of),
+            Place::Issue(_, of) | Place::File(_, _, of) => Some(of),
+        }
+    }
+}
+
+/// What a press of the row of this place does: it opens in the active tab.
+pub(crate) fn open_here(s: &mut State, tx: &mut Tx, place: Place) {
+    let now = tx.clock();
+    match place {
+        Place::Talk(id) => {
+            s.send(now, Event::Open(id));
+        }
+        Place::Tool(tool, of) => go_to(s, tx, tool, &of),
+        Place::Pane(pane, _) => crate::panel::show(s, pane),
+        Place::View(Some(id), _) => crate::views::show(s, now, id),
+        Place::View(None, _) => crate::views::results(s, now),
+        Place::Issue(id, of) => {
+            if s.model.board.as_ref() != Some(&of) {
+                crate::board::open(s, now, of);
+            }
+            crate::board::go_to(s, id);
+        }
+        Place::File(shelf, path, _) => {
+            if s.files.shelf != Some(shelf) {
+                crate::files::open(s, now, shelf);
+            }
+            crate::files::read(s, now, path);
+        }
+    }
+}
+
+/// Asks where this place opens, at this point.
+pub(crate) fn ask(s: &mut State, place: Place, at: (f32, f32), part: String) {
+    (s.place, s.peek, s.from_keys) = (Some((place, at, part)), None, false);
+    s.surface = Some(Surface::Place);
 }
 
 /// Opens this place in a new tab at the right of the active one, and goes to it. Where there are no tabs it is opened as with a simple press.
 pub(crate) fn open_place(s: &mut State, tx: &mut Tx, place: Place) {
     let at = s.model.columns.at + 1;
+    open_place_at(s, tx, place, at);
+}
+
+fn open_place_at(s: &mut State, tx: &mut Tx, place: Place, at: usize) {
     let now = tx.clock();
+    if s.asks {
+        // It is the new one already.
+        return in_new(s, tx, |s, tx| {
+            if let Place::Pane(_, id) = &place {
+                s.send(now, Event::About(id.clone()));
+            }
+            s.model.looks_at(place.project());
+            open_here(s, tx, place);
+        });
+    }
     let place = match place {
-        Place::Talk(id) if s.phone.get() => {
-            s.send(now, Event::Open(id));
-            return;
-        }
         Place::Talk(id) => return open_at(s, tx, id, at),
         // What waits for the person is over the whole window.
         Place::Tool(Tool::Inbox, of) => return go_to(s, tx, Tool::Inbox, &of),
@@ -1074,9 +1139,9 @@ pub(crate) fn open_place(s: &mut State, tx: &mut Tx, place: Place) {
     };
     uncover(s, now);
     s.model.is_under(crate::tabs::is_page(s));
-    let alone = s.phone.get() || has_nothing(s);
+    let alone = has_nothing(s);
     if !alone && !s.model.may_add() {
-        return refuse(s, now);
+        return full(s, now, Some(place));
     }
     let about = match &place {
         Place::Pane(_, id) => Some(id.clone()),
@@ -1087,18 +1152,8 @@ pub(crate) fn open_place(s: &mut State, tx: &mut Tx, place: Place) {
     } else if let Some(id) = about {
         s.send(now, Event::Open(id));
     }
-    if let Place::Tool(_, of) | Place::View(_, of) = &place
-        && s.model.lists(of)
-    {
-        s.model.focus = Some(of.clone());
-    }
-    match place {
-        Place::Talk(_) => {}
-        Place::Tool(tool, of) => go_to(s, tx, tool, &of),
-        Place::Pane(pane, _) => crate::panel::show(s, pane),
-        Place::View(Some(id), _) => crate::views::show(s, now, id),
-        Place::View(None, _) => crate::views::results(s, now),
-    }
+    s.model.looks_at(place.project());
+    open_here(s, tx, place);
     crate::view::composer::focus_box(s, tx);
 }
 
@@ -1107,9 +1162,31 @@ fn has_nothing(s: &State) -> bool {
     s.model.open.is_none() && s.model.columns.all.is_empty() && !crate::tabs::is_page(s)
 }
 
-fn refuse(s: &mut State, now: f64) {
-    let why = s.i18n.t("act-columns-full");
-    s.send(now, Event::Failed("write-column", why));
+/// There is no room for one more: asks whether the oldest one that waits for nobody closes for it. Nothing closes by itself.
+fn full(s: &mut State, now: f64, place: Option<Place>) {
+    let all = s.model.columns.all.iter();
+    let idle = all.filter(|c| c.no != s.model.columns.now);
+    let idle = idle.filter(|c| !crate::view::waits_in(s, &c.key));
+    let Some(key) = idle.min_by_key(|c| c.no).map(|c| c.key.clone()) else {
+        let why = s.i18n.t("act-columns-full");
+        s.send(now, Event::Failed("write-column", why));
+        return;
+    };
+    s.full = Some((key, place));
+    s.surface = Some(Surface::TabsFull);
+}
+
+/// The person closes that one for it.
+pub(crate) fn make_room(s: &mut State, tx: &mut Tx) {
+    s.surface = None;
+    let Some((key, place)) = s.full.take() else {
+        return;
+    };
+    shut(s, tx.clock(), key);
+    match place {
+        Some(place) => open_place(s, tx, place),
+        None => ask_new(s, tx),
+    }
 }
 
 /// Opens this conversation in a tab beside the active one, and gives it the keyboard.
@@ -1146,7 +1223,7 @@ fn open_at(s: &mut State, tx: &mut Tx, id: String, at: usize) {
     } else if s.model.may_add() || s.model.columns.has(&id) {
         s.send(now, Event::PutAt(id, at));
     } else {
-        return refuse(s, now);
+        return full(s, now, Some(Place::Talk(id)));
     }
     crate::view::composer::focus_box(s, tx);
 }
@@ -1170,9 +1247,80 @@ pub(crate) fn go_hidden(s: &mut State, tx: &mut Tx) {
     go(s, tx, next.or(shown.start.checked_sub(1)));
 }
 
+/// A new tab that asks what to open in it. With nothing open, or on a phone, the search asks.
+pub(crate) fn ask_new(s: &mut State, tx: &mut Tx) {
+    let now = tx.clock();
+    uncover(s, now);
+    s.model.is_under(crate::tabs::is_page(s));
+    let alone = has_nothing(s);
+    if !alone && !s.asks {
+        if !s.model.may_add() {
+            return full(s, now, None);
+        }
+        s.send(now, Event::PageAt(s.model.columns.at + 1, None));
+        s.asks = true;
+    }
+    s.query.replace_text("");
+    s.send(now, Event::Find(String::new()));
+    (s.pointed, s.only_sessions) = (None, false);
+    if alone {
+        s.surface = Some(Surface::Search);
+    } else {
+        crate::tabs::focus_when_shown(s, tx, crate::view::NEW_TAB, true);
+    }
+}
+
+/// Opens something in the tab that asked. When that went to where it already is, in another one, this has nothing to say and goes.
+pub(crate) fn in_new(s: &mut State, tx: &mut Tx, opens: impl FnOnce(&mut State, &mut Tx)) {
+    let no = s.model.columns.now;
+    opens(s, tx);
+    // The field goes, and the keyboard would fall in the tab beside, which is the person going there.
+    tx.blur();
+    crate::view::composer::focus_box(s, tx);
+    if s.model.columns.now == no {
+        return;
+    }
+    let all = s.model.columns.all.iter();
+    let left = all.filter(|c| c.no == no).map(|c| c.key.clone()).next();
+    if let Some(key) = left.filter(|_| s.tabs.desk(no).is_some_and(|d| d.asks)) {
+        s.send(tx.clock(), Event::CloseColumn(key));
+    }
+}
+
+/// What was in the last one that was closed comes back, where it was.
+pub(crate) fn open_closed(s: &mut State, tx: &mut Tx) {
+    while let Some((place, at)) = s.closed.pop() {
+        // What is gone meanwhile has nothing to come back to.
+        let there = match &place {
+            Place::Talk(id) | Place::Pane(_, id) => {
+                s.model.session(id).is_some_and(|i| !archived(i))
+            }
+            Place::Issue(id, _) => s.model.card_of(*id).is_some(),
+            _ => true,
+        };
+        if there {
+            return open_place_at(s, tx, place, at);
+        }
+    }
+}
+
+/// How many of the closed ones are remembered.
+const CLOSED: usize = 10;
+
+/// The person closes this one.
+pub(crate) fn shut(s: &mut State, now: f64, key: String) {
+    let at = s.model.columns.place(&key);
+    if let Some(was) = crate::tabs::place(s, &key).zip(at) {
+        s.closed.push(was);
+        let more = s.closed.len().saturating_sub(CLOSED);
+        s.closed.drain(..more);
+    }
+    s.send(now, Event::CloseColumn(key));
+}
+
 pub(crate) fn close(s: &mut State, tx: &mut Tx) {
     if let Some(key) = s.model.tab_key().map(String::from) {
-        s.send(tx.clock(), Event::CloseColumn(key));
+        shut(s, tx.clock(), key);
         crate::view::composer::focus_box(s, tx);
     }
 }

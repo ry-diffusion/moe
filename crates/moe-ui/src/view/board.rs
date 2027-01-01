@@ -1057,7 +1057,14 @@ fn wired(k: &Kit, e: El, c: &Card) -> El {
         .on_drag_payload(move |_: &State| Some(DragPayload::new(Carried(id))))
         .drag_preview(move |_: &State| look::carried(&kit, code.clone(), title.clone()))
         .on_payload_drag_end(|s: &mut State, _, _: &mut Tx| s.board.over = None)
-        .on_press_with(Mods::CMD, move |s: &mut State| board::pick(s, id))
+        // As in the list of conversations: with Cmd alone it opens in a new tab.
+        .on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
+            board::open_in_tab(s, tx, id);
+        })
+        .on_middle_press(move |s: &mut State, tx: &mut Tx| board::open_in_tab(s, tx, id))
+        .on_press_with(Mods::CMD | Mods::SHIFT, move |s: &mut State| {
+            board::pick(s, id);
+        })
         .on_focus_change(move |s: &mut State, there, _: &mut Tx| {
             // It can come after the press on a line's ⋯, which gives the focus to the bundle around it.
             if there && s.surface.is_none() {

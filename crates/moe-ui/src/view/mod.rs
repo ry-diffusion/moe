@@ -15,7 +15,7 @@ use rune::{Cx, El, SwipeEdge, Tx, col, el, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
 
 use crate::app::State;
-use crate::commands::{dialogs, row_menu};
+use crate::commands::{dialogs, place_menu, row_menu};
 use crate::load::LoadError;
 use crate::model::{Event, Model, Patience, Read};
 use crate::panes::Ask;
@@ -36,6 +36,7 @@ mod conversation;
 mod create;
 mod diary;
 mod files;
+mod fresh;
 pub mod github;
 mod group;
 mod home;
@@ -62,8 +63,9 @@ mod welcome;
 mod who;
 pub(crate) use talk::ask::meet;
 
-pub(crate) use columns::key_of as column_key;
+pub(crate) use columns::{key_of as column_key, waits_in};
 pub(crate) use conversation::{rows_key, talk_key};
+pub(crate) use fresh::NEW_TAB;
 pub(crate) use sidebar::{arrows, go_to, key_in};
 pub(crate) use talk::{is_group, typed};
 
@@ -200,6 +202,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if !floats.is_empty() {
         apart = true;
         columns::columns(s, &k, &mut layer, floats, window)
+    } else if s.asks {
+        // Of several there is room for this one.
+        comes(fresh::page(s, &k, &mut layer))
     } else if let Some(page) = card::page(s, &k, &mut layer, window) {
         if by_hand { page } else { motion::opens(page) }
     } else if let Some(page) = tab::shelf(s, &k, &mut layer, float, window) {
@@ -281,6 +286,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     github::github(s, &k, &mut layer, cx.window_size());
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
+    place_menu(s, &k, &mut layer);
+    columns::over(s, &k, &mut layer, cx.window_size());
     talk::whole(s, &k, &mut layer, cx.window_size());
     composer::map(s, &k, &mut layer, cx.window_size());
     talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);
