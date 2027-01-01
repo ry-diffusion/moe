@@ -103,6 +103,7 @@ pub mod terminals;
 pub mod turn;
 pub mod watchers;
 pub mod remote_view;
+mod repository;
 pub mod rule_files;
 pub mod run_task;
 pub mod script_only;

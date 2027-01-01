@@ -105,7 +105,7 @@ impl Host {
     pub fn read_command(&self, cmd: &Command, caller: Option<u64>, board_version: u64) -> Result<Reply, Failure> {
         match cmd {
             Command::Ping => Ok(Reply::Pong),
-            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()), names: self.project_names.clone(), codes: self.project_codes(), person: person(), icons: self.project_logos(), account: account() }.into()),
+            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()), names: self.project_names.clone(), codes: self.project_codes(), person: person(), icons: self.project_logos(), account: account(), repositories: self.repositories() }.into()),
             Command::ListSessions { all, status, project, session_id } => {
                 let status = match status {
                     Some(s) => Some(status_code(*s).ok_or_else(|| ProtoError::new(ErrorCode::BadRequest, "unknown status"))?),

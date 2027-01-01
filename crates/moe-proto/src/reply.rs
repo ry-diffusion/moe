@@ -527,6 +527,10 @@ pub struct ProjectsReply {
     /// Whose account the Host's computer is in (card MOE-1381). Left out: in none. Additive in v1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<AccountOf>,
+    /// The repository of each project that has one, by project: "github.com/owner/name", the same on every computer, with no user and no token in
+    /// it (card MOE-1609). Additive in v1.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub repositories: std::collections::BTreeMap<String, String>,
 }
 
 /// The person of an account of the central server.
