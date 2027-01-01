@@ -118,7 +118,7 @@ pub(super) fn project_settings(
         .on_press(|s: &mut State, tx: &mut Tx| crate::board::turn_settings(s, tx.clock(), None));
     let title = moe_kit::board::title(k, project::name(s, of));
     let title = row().w_full().px(SP_3).child(title);
-    let head = super::settings::menu_head(k, quiet(k, "project-back", back), title);
+    let head = super::settings::menu_head(k, true, quiet(k, "project-back", back), title);
     let nav = look::nav(k, i.t("act-board-queue"), head, parts);
     let body = match on {
         Section::Work => work(s, k, layer, of),
