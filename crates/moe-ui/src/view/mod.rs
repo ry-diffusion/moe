@@ -15,7 +15,7 @@ use rune::{Cx, El, SwipeEdge, Tx, col, el, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
 
 use crate::app::State;
-use crate::commands::{dialogs, row_menu};
+use crate::commands::{dialogs, place_menu, row_menu};
 use crate::load::LoadError;
 use crate::model::{Event, Model, Patience, Read};
 use crate::panes::Ask;
@@ -280,6 +280,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     github::github(s, &k, &mut layer, cx.window_size());
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
+    place_menu(s, &k, &mut layer);
     talk::whole(s, &k, &mut layer, cx.window_size());
     composer::map(s, &k, &mut layer, cx.window_size());
     talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);

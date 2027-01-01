@@ -143,6 +143,8 @@ pub enum Surface {
     Card(i64),
     /// The menu of a card, its form, and the questions before its consequences are accepted, its worker stops and it is integrated.
     CardMenu,
+    /// Where what was pressed opens: in a new tab, or in this one.
+    Place,
     CardEdit,
     /// The frames that can be linked to it.
     CardDesign,
@@ -252,6 +254,8 @@ pub struct State {
     /// What the Host did not do before a yes, and what would stop with it.
     pub(crate) stops: Option<(Command, String)>,
     pub(crate) menu_at: (f32, f32),
+    /// What the menu that asks where to open is about, where it is, and the part it is of.
+    pub(crate) place: Option<(crate::columns::Place, (f32, f32), String)>,
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
     pub board: board::Form,
@@ -516,6 +520,7 @@ impl State {
             about: Vec::new(),
             stops: None,
             menu_at: (0.0, 0.0),
+            place: None,
             asked: Asked::default(),
             board: board::Form::default(),
             panels: panel::Panels::default(),

@@ -10,6 +10,8 @@ const OTHERS: &[Part] = &[
     Part::new("card-close"),
     Part::new("card-issues"),
     Part::new("card-report"),
+    Part::new("place-tab"),
+    Part::new("place-here"),
     Part::new("card-state"),
     Part::new("card-effort"),
     Part::new("board-pages"),

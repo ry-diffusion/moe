@@ -79,6 +79,51 @@ pub(crate) fn row_menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let _ = menu_of(s, k, layer, Surface::Row, "row-menu", from, 0.0, entries);
 }
 
+/// The menu of what opens a place: in a new tab, which the press alone does not do, or in this one.
+pub(crate) fn place_menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some((place, at, part)) = &s.place else {
+        return;
+    };
+    // On a phone, and with no room for one more, it says why not.
+    let off = match (s.phone.get(), s.model.may_add()) {
+        (true, _) => Some("act-columns-phone"),
+        (_, false) => Some("act-columns-full"),
+        _ => None,
+    };
+    let choice = |key: &str, icon, off: Option<String>| Choice {
+        key: key.into(),
+        lead: Some(lead(k, icon)),
+        label: s.i18n.t(key),
+        off,
+        ..Choice::default()
+    };
+    let all = vec![
+        choice("place-tab", &icons::COLUMNS, off.map(|id| s.i18n.t(id))),
+        choice("place-here", &icons::ARROW_SQUARE_OUT, None),
+    ];
+    let (place, from) = (place.clone(), Anchor::Point(*at, part.clone()));
+    let _ = pick_under(
+        k,
+        layer,
+        "place-menu",
+        from,
+        0.0,
+        s.surface == Some(Surface::Place),
+        None,
+        all,
+        move |s: &mut State, i, tx: &mut Tx| {
+            s.surface = None;
+            match i {
+                0 => crate::columns::open_place(s, tx, place.clone()),
+                _ => crate::columns::open_here(s, tx, place.clone()),
+            }
+        },
+        |s: &mut State| {
+            s.surface.take_if(|open| *open == Surface::Place);
+        },
+    );
+}
+
 /// The menu of the actions that say `trigger` in their path, for a row that is drawn in the list.
 pub(crate) fn menu_at(
     s: &State,

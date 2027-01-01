@@ -243,11 +243,19 @@ pub(super) fn rail(s: &State, k: &Kit, alone: bool) -> Option<El> {
             };
             let key = key_in(s, n, &format!("rail-{path}"));
             let of = crate::tree::project_key(&path);
-            let to = path.clone();
+            let (to, beside, middle) = (path.clone(), path.clone(), path.clone());
             tiles.push(group_tile(k, &key, tile, |b| {
                 b.on_press(move |s: &mut State, tx: &mut Tx| {
                     s.take_up(tx.clock(), n);
                     crate::kept::go(s, tx, &to);
+                })
+                .on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
+                    s.take_up(tx.clock(), n);
+                    project_aside(s, tx, &beside);
+                })
+                .on_middle_press(move |s: &mut State, tx: &mut Tx| {
+                    s.take_up(tx.clock(), n);
+                    project_aside(s, tx, &middle);
                 })
                 .on_secondary_press(move |s: &mut State, at, tx: &mut Tx| {
                     s.take_up(tx.clock(), n);
@@ -1300,6 +1308,14 @@ fn aside(s: &mut State, tx: &mut Tx, id: &str) {
     crate::columns::beside(s, tx, id.into());
 }
 
+/// The orchestrator of a project in a new tab, or its start where it has none.
+pub(super) fn project_aside(s: &mut State, tx: &mut Tx, path: &str) {
+    match project::orchestrator(s, path).map(|i| i.session_id.clone()) {
+        Some(id) => aside(s, tx, &id),
+        None => project::open(s, tx.clock(), path),
+    }
+}
+
 /// A row carried over the edge of the column of `key` opens beside it, at that side.
 pub(super) fn takes_rows(e: El, key: &str) -> El {
     let (over, onto) = (key.to_string(), key.to_string());
@@ -1321,30 +1337,40 @@ pub(super) fn takes_rows(e: El, key: &str) -> El {
     })
 }
 
+/// What opens a place opens it in a new tab with Cmd, with the button in the middle, and with the menu of the other button or of a finger that
+/// stays. `part` is its key, which the menu is of.
+pub(super) fn opens(e: El, place: Place, part: String) -> El {
+    let (cmd, middle) = (place.clone(), place.clone());
+    e.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
+        open_place(s, tx, cmd.clone());
+    })
+    .on_middle_press(move |s: &mut State, tx: &mut Tx| open_place(s, tx, middle.clone()))
+    .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+        crate::columns::ask(s, place.clone(), (at.x, at.y), part.clone());
+    })
+}
+
 /// What a row does.
 fn wired(e: El, line: &Row, key: String) -> El {
     if let Row::Tool { tool, project, .. } = line {
         let (tool, project) = (*tool, project.clone());
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
-        let of = project.clone();
-        let e = e.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
-            open_place(s, tx, Place::Tool(tool, of.clone()));
-        });
+        let named = format!("go-{}", tool.slug());
+        // What waits for the person is over the whole window, and has no tab.
+        let e = match tool {
+            Tool::Inbox => e,
+            _ => opens(e, Place::Tool(tool, project.clone()), named),
+        };
         return e.on_press(move |s: &mut State, tx: &mut Tx| go_to(s, tx, tool, &project));
     }
     if let Row::View { id, project, .. } = line {
-        let (id, of) = (*id, project.clone());
-        let e = e.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
-            open_place(s, tx, Place::View(Some(id), of.clone()));
-        });
+        let id = *id;
+        let e = opens(e, Place::View(Some(id), project.clone()), key.clone());
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
         return e.on_press(move |s: &mut State, tx: &mut Tx| views::show(s, tx.clock(), id));
     }
     if let Row::AllResults { project, .. } = line {
-        let of = project.clone();
-        let e = e.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
-            open_place(s, tx, Place::View(None, of.clone()));
-        });
+        let e = opens(e, Place::View(None, project.clone()), key.clone());
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
         return e.on_press(|s: &mut State, tx: &mut Tx| views::results(s, tx.clock()));
     }
@@ -1422,14 +1448,12 @@ fn wired(e: El, line: &Row, key: String) -> El {
     };
     if let Row::Project { path, .. } = line {
         let (path, rested, beside) = (path.clone(), path.clone(), path.clone());
+        let middle = path.clone();
         return e
             .on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
-                let of = project::orchestrator(s, &beside).map(|i| i.session_id.clone());
-                match of {
-                    Some(id) => aside(s, tx, &id),
-                    None => project::open(s, tx.clock(), &beside),
-                }
+                project_aside(s, tx, &beside);
             })
+            .on_middle_press(move |s: &mut State, tx: &mut Tx| project_aside(s, tx, &middle))
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 // A folder that is in no list has no orchestrator to open.
                 if project::listed(s, &path) {
@@ -1455,10 +1479,11 @@ fn wired(e: El, line: &Row, key: String) -> El {
     };
     let (id, rested) = (id.clone(), id.clone());
     let (one, upto, asked, asked_key) = (id.clone(), id.clone(), id.clone(), key.clone());
-    let beside = id.clone();
+    let (beside, middle) = (id.clone(), id.clone());
     e.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
         aside(s, tx, &beside);
     })
+    .on_middle_press(move |s: &mut State, tx: &mut Tx| aside(s, tx, &middle))
     // Several are picked one by one with both: with Cmd alone a row opens beside.
     .on_press_with(Mods::CMD | Mods::SHIFT, move |s: &mut State| {
         session::pick(s, &one);

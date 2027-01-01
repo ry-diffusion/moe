@@ -700,6 +700,7 @@ impl Action {
             | "session-beside"
             | "project-beside"
             | "card-beside"
+            | "card-tab"
             | "panel-terminal-beside"
             | "panel-changes-beside"
             | "panel-tasks-beside" => &icons::COLUMNS,
@@ -1355,6 +1356,18 @@ pub static ACTIONS: &[Action] = &[
         &["card-at"],
         &[CARD],
         |s, _| s.surface = board::card(s).map(|c| Surface::Card(c.id)),
+    ),
+    act(
+        "card-tab",
+        Group::Board,
+        "",
+        &["card-more", "card-tab"],
+        &[CARD, WIDE, COLUMN_ROOM],
+        |s, tx| {
+            if let Some(id) = board::card(s).map(|c| c.id) {
+                board::open_in_tab(s, tx, id);
+            }
+        },
     ),
     act(
         "card-session",

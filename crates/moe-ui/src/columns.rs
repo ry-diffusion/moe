@@ -18,9 +18,10 @@ use moe_kit::columns::EVEN;
 
 use moe_core::tiles::Pane;
 
-use crate::app::State;
+use crate::app::{State, Surface};
 use crate::board::{Lanes, OpenCard};
 use crate::composer::Draft;
+use crate::files::Shelf;
 use crate::load::Load;
 use crate::model::{Conversation, Effect, Event, Fetch, Found, Model, Read, Saved, TURN_SAID};
 use crate::panes::Panes;
@@ -1044,6 +1045,42 @@ pub(crate) enum Place {
     Pane(Pane, String),
     /// A View of a project, or all of its results.
     View(Option<ViewId>, String),
+    /// The page of an issue of a project.
+    Issue(i64, String),
+    /// A file of a project, in the page it was pressed in.
+    File(Shelf, String, String),
+}
+
+/// What a press of the row of this place does: it opens in the active tab.
+pub(crate) fn open_here(s: &mut State, tx: &mut Tx, place: Place) {
+    let now = tx.clock();
+    match place {
+        Place::Talk(id) => {
+            s.send(now, Event::Open(id));
+        }
+        Place::Tool(tool, of) => go_to(s, tx, tool, &of),
+        Place::Pane(pane, _) => crate::panel::show(s, pane),
+        Place::View(Some(id), _) => crate::views::show(s, now, id),
+        Place::View(None, _) => crate::views::results(s, now),
+        Place::Issue(id, of) => {
+            if s.model.board.as_ref() != Some(&of) {
+                crate::board::open(s, now, of);
+            }
+            crate::board::go_to(s, id);
+        }
+        Place::File(shelf, path, _) => {
+            if s.files.shelf != Some(shelf) {
+                crate::files::open(s, now, shelf);
+            }
+            crate::files::read(s, now, path);
+        }
+    }
+}
+
+/// Asks where this place opens, at this point.
+pub(crate) fn ask(s: &mut State, place: Place, at: (f32, f32), part: String) {
+    (s.place, s.peek, s.from_keys) = (Some((place, at, part)), None, false);
+    s.surface = Some(Surface::Place);
 }
 
 /// Opens this place in a new tab at the right of the active one, and goes to it. Where there are no tabs it is opened as with a simple press.
@@ -1087,18 +1124,13 @@ pub(crate) fn open_place(s: &mut State, tx: &mut Tx, place: Place) {
     } else if let Some(id) = about {
         s.send(now, Event::Open(id));
     }
-    if let Place::Tool(_, of) | Place::View(_, of) = &place
+    if let Place::Tool(_, of) | Place::View(_, of) | Place::Issue(_, of) | Place::File(_, _, of) =
+        &place
         && s.model.lists(of)
     {
         s.model.focus = Some(of.clone());
     }
-    match place {
-        Place::Talk(_) => {}
-        Place::Tool(tool, of) => go_to(s, tx, tool, &of),
-        Place::Pane(pane, _) => crate::panel::show(s, pane),
-        Place::View(Some(id), _) => crate::views::show(s, now, id),
-        Place::View(None, _) => crate::views::results(s, now),
-    }
+    open_here(s, tx, place);
     crate::view::composer::focus_box(s, tx);
 }
 
