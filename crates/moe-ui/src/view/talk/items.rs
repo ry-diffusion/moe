@@ -255,7 +255,7 @@ fn decided(t: Talk<'_>, at: usize, decision: &Decision, sent: bool) -> El {
         let session_id = t.key.to_string();
         small(k, &format!("orch-send-{at}"), i.t("orch-send"), |b| {
             b.variant(ButtonVariant::Submit)
-                .disabled(t.s.model.sending(at))
+                .disabled(t.s.model.sending(t.key, at))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     let command = Command::SendSuggestion {
                         session_id: session_id.clone(),

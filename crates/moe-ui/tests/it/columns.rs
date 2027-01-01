@@ -280,6 +280,83 @@ fn what_has_no_room_waits_and_comes_back_with_its_words() {
     assert_eq!([draft(&rt, "s0"), draft(&rt, "s9")], ["fica", "aqui"]);
 }
 
+/// The one that works, active, and beside it one that was never the active one, where a plan waits.
+fn with_a_plan(host: &TestHost, size: (f32, f32)) -> Runtime<State> {
+    let all =
+        [("s0", 1.0), ("s1", 1.0)].map(|(id, share)| serde_json::json!({"id": id, "share": share}));
+    let kept = serde_json::json!({"split": {"at": 0, "all": all}}).to_string();
+    let mut rt = at(host, size, |s| {
+        kept::read(s, &kept);
+        s.back_to = Some(Place::Session("s0".into()));
+    });
+    run(&mut rt, 0.8);
+    assert_eq!((keys(&rt), open(&rt)), (vec!["s0", "s1"], "s0"));
+    rt
+}
+
+#[test]
+fn a_plan_in_a_column_that_is_not_active_comes_there_and_is_answered_there() {
+    let host = TestHost::new(Scenario::Columns);
+    let mut rt = with_a_plan(&host, WIDE);
+    assert!(
+        says(&rt, "Nada começa antes do seu sim."),
+        "it came by itself"
+    );
+    let [left, _, w, _] = rect(&rt, "column-s1");
+    let note = rect(&rt, "artifact-note");
+    assert!((left..left + w).contains(&note[0]), "in its own column");
+    let state = rect(&rt, "column-state");
+    assert!(
+        (left..left + w).contains(&state[0]),
+        "its head says that it waits"
+    );
+    press(&mut rt, "composer-text-s0");
+    types(&mut rt, "fica aqui");
+    assert_eq!((open(&rt), draft(&rt, "s0").as_str()), ("s0", "fica aqui"));
+    assert!(
+        says(&rt, "Nada começa antes do seu sim."),
+        "it stays in sight"
+    );
+    press(&mut rt, "artifact-start");
+    run(&mut rt, 0.5);
+    let wrote = host.wrote();
+    let [
+        Command::AnswerPlan {
+            session_id,
+            index: 5,
+            go: true,
+            ..
+        },
+    ] = &wrote[..]
+    else {
+        panic!("one answer, of one press: {wrote:?}");
+    };
+    assert_eq!(session_id, "s1");
+    assert_eq!(draft(&rt, "s0"), "fica aqui");
+}
+
+#[test]
+fn a_plan_does_not_cover_the_conversation_of_a_narrow_column_and_takes_no_keyboard() {
+    let host = TestHost::new(Scenario::Columns);
+    let mut rt = with_a_plan(&host, (1280.0, 800.0));
+    assert!(get(&rt, "artifact-start").is_none());
+    assert!(says(&rt, "Espera por você"), "its card says so");
+    press(&mut rt, "composer-text-s0");
+    types(&mut rt, "antes ");
+    rt.set_viewport(WIDE, 1.0);
+    run(&mut rt, 0.8);
+    assert!(
+        get(&rt, "artifact-start").is_some(),
+        "it comes with the room"
+    );
+    types(&mut rt, "depois");
+    assert_eq!(
+        (open(&rt), draft(&rt, "s0").as_str()),
+        ("s0", "antes depois")
+    );
+    assert!(host.wrote().is_empty());
+}
+
 #[test]
 fn a_phone_has_no_columns() {
     let host = TestHost::new(Scenario::Columns);
@@ -393,6 +470,24 @@ fn a_row_carried_to_an_edge_opens_at_that_side_and_in_the_middle_nothing_changes
     assert_eq!(keys(&rt), ["s2", "s0"]);
     assert!(carry(&mut rt, "session-s1", "column-s0", 0.95));
     assert_eq!((keys(&rt), open(&rt)), (vec!["s2", "s0", "s1"], "s1"));
+}
+
+#[test]
+fn the_agent_a_step_started_opens_beside_by_its_menu_and_by_a_press_with_cmd() {
+    let host = TestHost::new(Scenario::Helpers);
+    let mut rt = at(&host, WIDE, |_| ());
+    rt.click("session-s0");
+    run(&mut rt, 1.0);
+    press_with(&mut rt, "helper-h0", Mods::CMD);
+    assert_eq!((keys(&rt), open(&rt)), (vec!["s0", "h0"], "h0"));
+    key(&mut rt, Key::Left, SIDE);
+    let (x, y) = middle(rect(&rt, "helper-h1"));
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    run(&mut rt, 0.5);
+    press(&mut rt, "session-beside");
+    assert_eq!((keys(&rt), open(&rt)), (vec!["s0", "h1", "h0"], "h1"));
 }
 
 #[test]

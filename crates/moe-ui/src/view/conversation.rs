@@ -124,7 +124,9 @@ fn bar_with(
     let narrow = width(k) != Width::Expanded;
     let up = narrow.then(|| super::phone::lead(s, k)).flatten();
     // A phone says where it is, not the way there: that is the arrow.
-    let way = if said.len() > 2 && width(k) == Width::Compact {
+    // Neither does a narrow column, where the name would be cut for it.
+    let short = tight(k) && !s.model.columns.all.is_empty();
+    let way = if said.len() > 2 && (width(k) == Width::Compact || short) {
         2
     } else {
         0

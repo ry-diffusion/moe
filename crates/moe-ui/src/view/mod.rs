@@ -94,7 +94,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     k.set_ext(team::Fits(team::fits(s, window)));
     let room = crate::panel::area(s, window).0 - group::column_w(s, window);
     k.set_ext(Room(room));
-    s.beside_fits.set(moe_kit::panel::fits(room, 2));
     let [above, _, under, _] = cx.safe_area();
     // A finger is wider than a pointer, and a page goes up to the edge of the screen.
     if wide == Width::Compact {
@@ -125,6 +124,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         buttons => buttons,
     };
     let many = columns::shown(s, &k, window);
+    s.beside_fits.borrow_mut().clear();
+    if many.is_empty()
+        && let Some(open) = &s.model.open
+    {
+        columns::pane_fits(s, open, room);
+    }
     let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
     let float = conversation::Float {
         glass: s.glass.pick(cx.system_reduced_transparency()),

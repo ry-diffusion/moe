@@ -208,6 +208,8 @@ pub const SIDE_BY_SIDE: [usize; 3] = [0, 2, 9];
 fn transcript_of(session: &str, scenario: Scenario) -> Vec<Item> {
     let at = SIDE_BY_SIDE.iter().position(|i| session_key(*i) == session);
     match (scenario, at) {
+        // A plan waits for the person there.
+        (Scenario::Columns, None) if session == session_key(1) => transcript(Scenario::Plan),
         (Scenario::Columns, Some(0)) => transcript(Scenario::InSight),
         (Scenario::Columns, Some(1)) => transcript(Scenario::Permission),
         (Scenario::Columns, Some(2)) => transcript(Scenario::InSightEnded),
@@ -1734,7 +1736,9 @@ impl Inner {
                 go,
                 ..
             } => {
-                let was = transcript(self.scenario).into_iter().nth(*index);
+                let was = transcript_of(session_id, self.scenario)
+                    .into_iter()
+                    .nth(*index);
                 if let Some(Item::Artifact {
                     id,
                     version,

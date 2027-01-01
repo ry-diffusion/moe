@@ -29,8 +29,8 @@ mod terminal;
 /// What the pane shows. `key` is the session's.
 fn body(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
     // What these read and what the person has in hand there is of the active column only. In another they keep their place, and say how they
-    // come back; a shell goes on.
-    if !s.model.of(key).is_active() && pane != Pane::Terminal {
+    // come back; a shell goes on, and so does what was made there, where a plan may wait for the person.
+    if !s.model.of(key).is_active() && !matches!(pane, Pane::Terminal | Pane::Artifact) {
         let icon = panel::about_pane(pane).map_or(&icons::COLUMNS, |a| a.1);
         let said = s.i18n.t("column-pane-rests");
         return empty(k, "pane-rests", icon, said, None);

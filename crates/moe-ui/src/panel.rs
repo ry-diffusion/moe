@@ -117,6 +117,11 @@ pub fn layout_mut(s: &mut State) -> Option<&mut Layout> {
     Some(s.panels.of.entry(open).or_default())
 }
 
+/// The panes of the conversation of a column that is not the active one. What is done there takes no keyboard.
+pub(crate) fn layout_beside<'a>(s: &'a mut State, key: &str) -> &'a mut Layout {
+    s.panels.of.entry(key.to_string()).or_default()
+}
+
 pub fn is_visible(s: &State, pane: Pane) -> bool {
     page(s) == Some(pane) || layout(s).is_some_and(|l| l.visible(pane))
 }

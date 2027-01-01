@@ -63,6 +63,7 @@ const EVERY_WAY: &[&str] = &[
     "columns-two",
     "columns-terminal",
     "columns-narrow",
+    "columns-plan",
     "tasks-full",
     "progress",
     "antigravity",
@@ -358,6 +359,11 @@ fn every_state_is_drawn(of: &str) {
             "column-s0 + column-s2 + Executar este comando?",
         ),
         ("columns-terminal", "3", "column-s0 + term-tab-"),
+        (
+            "columns-plan",
+            "3",
+            "column-s0 + column-s1 + Nada começa antes do seu sim.",
+        ),
         ("columns-narrow", "3", "column-s9 + columns-hidden"),
         ("projects-failed", "3", "projects-failed"),
         ("hidden", "3", "sidebar-toggle"),
@@ -1102,7 +1108,9 @@ fn every_state_is_drawn(of: &str) {
             // The page of the machines is longer than a window, and what is under the edge is what it is about.
             let size = match scene.starts_with("machines-") && scene != "machines-move" {
                 true => "1200x2000".into(),
-                false if ["columns", "columns-terminal"].contains(&scene) => "2560x1080".into(),
+                false if ["columns", "columns-terminal", "columns-plan"].contains(&scene) => {
+                    "2560x1080".into()
+                }
                 false => format!("{}x{}", WINDOW.0, WINDOW.1),
             };
             run(&[

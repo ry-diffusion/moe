@@ -75,7 +75,7 @@ pub(super) fn chin(
 
 /// The key of a button whose menu opens over it. A menu looks for its button in all of the window, so with columns each has a key of its own,
 /// the same whether its column is the active one or not: a press that makes it so goes on being a press on it.
-fn button_key(s: &State, on: Of<'_>, name: &str) -> String {
+pub(super) fn button_key(s: &State, on: Of<'_>, name: &str) -> String {
     if !s.phone.get() && s.model.columns.has(on.key()) {
         format!("{name}-{}", on.key())
     } else {

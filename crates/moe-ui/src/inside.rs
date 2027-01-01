@@ -1,6 +1,8 @@
 //! What is on screen in the panels of card MOE-1221 and what the person has in hand there: which of them read, and the question before what does
 //! not come back.
 
+use std::collections::HashMap;
+
 use moe_core::tiles::Pane;
 use moe_proto::Command;
 use rune::{TextEdit, Tx};
@@ -22,10 +24,10 @@ pub struct Inside {
     pub side: side::Form,
     pub design: design::Form,
     pub plugins: plugins::Form,
-    /// What is being said of a deliverable, and of which.
-    pub note: (String, TextEdit),
-    /// The plan whose answer is on its way to the Host: what was written of it goes when the Host took it.
-    pub answering: Option<String>,
+    /// What is being said of a deliverable in each conversation, and of which.
+    pub notes: HashMap<String, (String, TextEdit)>,
+    /// The plan of each conversation whose answer is on its way to the Host: what was written of it goes when the Host took it.
+    pub answering: HashMap<String, String>,
     /// The plans that came beside the conversation by themselves: the conversation, the plan and its version.
     pub brought: std::collections::HashSet<(String, String, u32)>,
     pub(crate) doubt: Option<Doubt>,

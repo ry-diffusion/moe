@@ -1641,10 +1641,10 @@ impl Model {
     }
 
     /// The suggestion at this place, or the answer to the plan there, is on its way to the agent.
-    pub fn sending(&self, at: usize) -> bool {
+    pub fn sending(&self, key: &str, at: usize) -> bool {
         let mut all = self.pending.iter();
         all.any(|p| {
-            matches!(p.command, Command::SendSuggestion { index, .. } | Command::AnswerPlan { index, .. } if index == at)
+            matches!(p.command, Command::SendSuggestion { ref session_id, index, .. } | Command::AnswerPlan { ref session_id, index, .. } if index == at && session_id == key)
         })
     }
 

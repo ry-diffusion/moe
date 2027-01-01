@@ -346,8 +346,8 @@ pub struct State {
     pub within: Option<String>,
     /// The window is as narrow as a phone, as it was last drawn.
     pub phone: std::cell::Cell<bool>,
-    /// A pane has room beside the conversation, as it was last drawn.
-    pub beside_fits: std::cell::Cell<bool>,
+    /// The conversations on screen beside which a pane has room, as they were last drawn.
+    pub beside_fits: std::cell::RefCell<HashSet<String>>,
     /// How much of what is said to be keyboard is nothing: only of some phones ([`moe_kit::KEYBOARD_AIR`]).
     pub keyboard_air: f32,
     /// The page each project was left on, by its path.
@@ -556,7 +556,7 @@ impl State {
             list: false,
             within: None,
             phone: std::cell::Cell::default(),
-            beside_fits: std::cell::Cell::default(),
+            beside_fits: Default::default(),
             keyboard_air: 0.0,
             pages: Default::default(),
             files: Default::default(),
@@ -1079,6 +1079,13 @@ pub fn app(state: State) -> App<State> {
                 fixture::columns(s, |s, now| {
                     fixture::beside_first(s, now, 2);
                     crate::panel::beside(s, Pane::Terminal);
+                });
+            }),
+            // A plan came in the one that is not active.
+            ("columns-plan", |s| {
+                fixture::columns(s, |s, now| {
+                    s.send(now, Event::Beside(fixture::session_key(1)));
+                    s.send(now, Event::Column(fixture::session_key(0)));
                 });
             }),
             // What is active is the last one, and the others wait for the room.

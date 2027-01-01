@@ -38,6 +38,13 @@ pub(super) fn shown(s: &State, k: &Kit, window: (f32, f32)) -> Vec<String> {
     shown.map(|c| c.key.clone()).collect()
 }
 
+/// Takes note of whether a pane has room beside this conversation, which has this width.
+pub(super) fn pane_fits(s: &State, key: &str, room: f32) {
+    if moe_kit::panel::fits(room, 2) {
+        s.beside_fits.borrow_mut().insert(key.to_string());
+    }
+}
+
 pub(super) fn columns(
     s: &State,
     k: &Kit,
@@ -60,6 +67,7 @@ pub(super) fn columns(
     let room_of = |share: f32| (wide - gaps) * share / total;
     for (n, (key, float)) in floats.iter().enumerate() {
         let room = room_of(share(key));
+        pane_fits(s, key, room);
         let mut k = k.clone();
         k.set_ext(Room(room));
         let page = one(s, &k, layer, key, *float, (room, high), n == 0);
@@ -116,9 +124,7 @@ fn column(s: &State, k: &Kit, key: &str, page: El) -> El {
     let of = s.model.of(key);
     let name = of.info().map_or_else(String::new, |i| i.title.clone());
     let lands = s.lands.as_ref().filter(|l| l.0 == key).map(|l| l.1);
-    let is = of.info();
-    let is = is.map(|i| mark(i, s.model.cards.shown(), &s.model.finished));
-    let how = (of.is_active(), is == Some(Mark::Waiting));
+    let how = (of.is_active(), mark_of(s, key) == Some(Mark::Waiting));
     let look = look::column(k, (key_of(key), name), how, lands, page);
     let look = super::sidebar::takes_rows(look, key);
     if of.is_active() {
@@ -143,6 +149,15 @@ fn column(s: &State, k: &Kit, key: &str, page: El) -> El {
     })
 }
 
+/// How the one of a column is. A plan that has no answer waits for the person too.
+fn mark_of(s: &State, key: &str) -> Option<Mark> {
+    let info = s.model.session(key)?;
+    Some(match crate::artifacts::plan_waits(s, key) {
+        true => Mark::Waiting,
+        false => mark(info, s.model.cards.shown(), &s.model.finished),
+    })
+}
+
 /// What a column that is not active says of itself, and its closing.
 pub(super) fn head(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, first: bool) -> El {
     let info = s.model.session(key);
@@ -157,8 +172,7 @@ pub(super) fn head(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, first: bo
         ]
     });
     let title = info.map(|i| words(i.title.clone(), k.c.text_base).key("title").shrink());
-    let is = info.map(|i| mark(i, s.model.cards.shown(), &s.model.finished));
-    let state = is.filter(|is| *is != Mark::Quiet).map(|is| {
+    let state = mark_of(s, key).filter(|is| *is != Mark::Quiet).map(|is| {
         let tone = match is {
             Mark::Waiting => Tone::Warning,
             Mark::Finished => Tone::Success,

@@ -34,4 +34,5 @@ There is one conversation, or there are from two to four columns. One of the col
 - While a menu or a dialog is open, a press in another column closes it and does not change the active one.
 - A dropped row in the middle of a column changes nothing: only its edges open beside.
 - What was kept and cannot be read is thrown away, and nothing else of the window goes with it.
-- In a column that is not active the Terminal is live. Its other panes keep their place and come back when the column is the active one.
+- A plan that comes in a column that is not active opens beside its own conversation when that column has room for both, and neither makes it the active one nor takes the keyboard.
+- In a column that is not active the Terminal and the artifact are live. Its other panes (MOE-1580) keep their place and come back when the column is the active one.
