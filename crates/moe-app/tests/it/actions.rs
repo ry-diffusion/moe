@@ -1397,8 +1397,8 @@ fn sheets(p: &mut Person, dir: &Path) {
     p.until("as it was", |w| of(w) == first);
     p.starts("board-team");
     p.until("the engines", |w| w.model.sheets.engines.shown().is_some());
-    p.w.pick("worker", Some("codex"), None);
-    p.w.pick(moe_ui::sheets::COUNCIL[0], Some("claude"), None);
+    p.w.pick("worker", Some("codex"));
+    p.w.pick(moe_ui::sheets::COUNCIL[0], Some("claude"));
     p.taken("board-team");
     p.until("the team", |w| {
         let now = settings(w).unwrap();
@@ -1406,8 +1406,8 @@ fn sheets(p: &mut Person, dir: &Path) {
             .get("worker")
             .is_some_and(|t| t.agent.as_deref() == Some("codex"))
     });
-    p.w.pick("worker", None, None);
-    p.w.pick(moe_ui::sheets::COUNCIL[0], None, None);
+    p.w.pick("worker", None);
+    p.w.pick(moe_ui::sheets::COUNCIL[0], None);
     p.w.limit(None, was.worker_limit);
     p.w.limit(Some("local"), 0);
     p.taken("as it was");

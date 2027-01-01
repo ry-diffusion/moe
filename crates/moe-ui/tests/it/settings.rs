@@ -88,6 +88,18 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(said)
 }
 
+/// MOE-1587: an engine that runs the same on the four profiles says so, and one with a model for each does not.
+#[test]
+fn an_engine_with_one_model_for_the_four_profiles_says_so() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::Engines);
+    for (engine, same) in [("claude", false), ("codex", true), ("agy", true)] {
+        let said = get(&rt, &format!("set-same-{engine}"));
+        assert_eq!(said.is_some(), same, "{engine}");
+    }
+}
+
 fn set(preference: Preference) -> Command {
     Command::SetPreference { preference }
 }
@@ -188,12 +200,20 @@ fn all(page: Page) -> Vec<One> {
             (&[], &["set-worker-agent-codex"], role("worker", "codex")),
             (
                 &[],
-                &["set-grade-lite", "set-pick-3"],
-                set(Preference::Grade {
+                &["set-profile-lite-claude", "set-pick-1"],
+                set(Preference::ProfileModel {
                     grade: "lite".into(),
-                    spare: false,
-                    agent: Some("claude".into()),
+                    engine: "claude".into(),
                     model: Some("claude-sonnet-5".into()),
+                }),
+            ),
+            (
+                &[],
+                &["set-first-hard", "set-pick-1"],
+                set(Preference::ProfileEngine {
+                    grade: "hard".into(),
+                    spare: false,
+                    engine: Some("codex".into()),
                 }),
             ),
             (

@@ -4,7 +4,7 @@
 //! hears of by [`UiEffect::Preference`], or it would write its old value back. Who may send which command is the daemon's `policy`: the
 //! writes are for the host's own computer only (ADR 0049 section 7.12).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -74,10 +74,6 @@ impl Host {
     fn bot_views(&self) -> Vec<BotView> {
         let view = |b: Bot| BotView { id: b.id, name: b.name, avatar: b.avatar, agent: b.agent, account: b.profile_id, instructions: b.instructions, board: b.tools == BotTools::Board, builtin: b.builtin };
         bots::all(&self.bots).into_iter().map(view).collect()
-    }
-
-    fn first_models(&self) -> HashMap<AgentKind, String> {
-        AgentKind::ALL.into_iter().filter_map(|a| Some((a, self.models_for(a).into_iter().next()?.id))).collect()
     }
 
     fn edit_bot(&mut self, edit: BotEdit) -> Result<(), ProtoError> {
@@ -250,7 +246,7 @@ async fn preferences(h: &HostHandle) -> Result<Preferences, ProtoError> {
     let stored = crate::store::call("read the settings", |db| db.setting("app")).await.ok_or_else(closing)?;
     let saved = smol::unblock(move || stored.map_or_else(Settings::load, |t| Settings::from_json(&t))).await;
     let chose = saved.agent.is_some();
-    let (live, projects, default_agent, first) = on(h, move |h| {
+    let (live, projects) = on(h, move |h| {
         let agent = saved.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(AgentKind::Claude);
         let known = |v: Option<String>, all: &[&str]| v.filter(|v| all.contains(&v.as_str())).unwrap_or_else(|| all[0].into());
         let live = Preferences {
@@ -277,13 +273,23 @@ async fn preferences(h: &HostHandle) -> Result<Preferences, ProtoError> {
             bots: h.bot_views(),
             ..Preferences::default()
         };
-        Ok((live, h.projects.clone(), agent, h.first_models()))
+        // MOE-1587: what the screens say runs comes from what starts it.
+        let next = Host::next_of(h.role_runs(None, picks::Role::Orchestrator, agent));
+        let worker = orchestra::global_pick("worker_agent").as_deref().and_then(AgentKind::from_code);
+        let model_on = |grade: &str| AgentKind::ALL.into_iter().map(|a| (a.code().to_string(), picks::profile_model(grade, a).unwrap_or_default())).collect();
+        let live = Preferences {
+            next: std::iter::once(("orchestrator".to_string(), next)).chain(worker.map(|a| ("worker".to_string(), picks::engine_only(a)))).collect(),
+            profiles: GRADES.into_iter().map(|(g, _)| (g.to_string(), model_on(g))).collect(),
+            dropped_model: picks::dropped_model(None),
+            ..live
+        };
+        Ok((live, h.projects.clone()))
     })
     .await?;
     let (signature_commit, signature_pr) = attribution::global_texts();
     let of = |p: &PathBuf| p.display().to_string();
     Ok(Preferences {
-        roles: roles(default_agent, &first),
+        roles: roles(),
         signature: attribution::mode_of(None).into(),
         signature_commit,
         signature_pr,
@@ -297,18 +303,15 @@ async fn preferences(h: &HostHandle) -> Result<Preferences, ProtoError> {
     })
 }
 
-fn roles(default_agent: AgentKind, first: &HashMap<AgentKind, String>) -> BTreeMap<String, TeamPick> {
-    let [orch_agent, orch_model, worker_agent, worker_model] = ["orch_agent", "orch_model", "worker_agent", "worker_model"].map(orchestra::global_pick);
-    let raw = picks::RawPicks { orch_agent: orch_agent.as_deref(), orch_model: orch_model.as_deref(), worker_agent: worker_agent.as_deref(), worker_model: worker_model.as_deref() };
-    let now = picks::role_pick_state(raw, default_agent, first);
-    let orchestrator = TeamPick { agent: orch_agent, model: now.orch_model };
-    let worker = TeamPick { agent: now.worker_agent.map(|a| a.code().into()), model: now.worker_model };
-    let chose = |key: String| {
-        let of = |what| orchestra::global_pick(&format!("{key}_{what}"));
-        (key.clone(), TeamPick { agent: of("agent"), model: of("model") })
+fn roles() -> BTreeMap<String, TeamPick> {
+    let saved = |key: &str| TeamPick { agent: orchestra::global_pick(&format!("{key}_agent")), model: orchestra::global_pick(&format!("{key}_model")) };
+    let chose = |g: &str, key: String| {
+        let agent = orchestra::global_pick(&format!("{key}_agent"));
+        let model = agent.as_deref().and_then(AgentKind::from_code).and_then(|a| picks::profile_model(g, a));
+        (key, TeamPick { agent, model })
     };
-    let grades = GRADES.into_iter().flat_map(|(g, _)| [g.to_string(), spare_of(g)]).map(chose);
-    grades.chain([("orchestrator".to_string(), orchestrator), ("worker".to_string(), worker)]).collect()
+    let grades = GRADES.into_iter().flat_map(|(g, _)| [chose(g, g.to_string()), chose(g, spare_of(g))]);
+    grades.chain([("orchestrator".to_string(), saved("orch")), ("worker".to_string(), saved("worker"))]).collect()
 }
 
 fn level(code: &str) -> Option<Level> {
@@ -316,6 +319,10 @@ fn level(code: &str) -> Option<Level> {
 }
 
 /// The prefix of a role's settings. The reviewer has none that is global.
+fn known_grade(grade: &str) -> Result<&'static str, ProtoError> {
+    picks::grade_named(grade).filter(|g| *g == grade).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::RoleUnknown, format!("no grade {grade:?}")))
+}
+
 fn role_key(role: &str) -> Result<&'static str, ProtoError> {
     settings::TEAM.iter().filter(|(_, k)| *k != "reviewer").find(|(r, _)| *r == role).map(|(_, k)| *k).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::RoleUnknown, format!("no role {role:?} (orchestrator or worker)")))
 }
@@ -384,6 +391,10 @@ fn in_the_file(p: &Preference) -> Result<Option<(&'static str, Value, Apply)>, P
         }
         Preference::RoleAgent { .. }
         | Preference::RoleModel { .. }
+        | Preference::RoleGrade { .. }
+        | Preference::ProfileEngine { .. }
+        | Preference::ProfileModel { .. }
+        | Preference::ExecutorModelSeen { .. }
         | Preference::Grade { .. }
         | Preference::Signature { .. }
         | Preference::SignatureCommit(_)
@@ -419,8 +430,13 @@ async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError>
     match p {
         Preference::RoleAgent { ref role, ref agent } => {
             let (key, agent) = (role_key(role)?, agent.as_deref().map(engine).transpose()?);
-            let (saved, first) = default_engine(h).await?;
-            picks::set_role_agent(key, agent, saved, &first);
+            orchestra::set_global_pick(&format!("{key}_agent"), agent.map(AgentKind::code));
+            // A new engine takes the orchestrator's model back: it was of the other one. The executors' is read by nothing and stays.
+            if key != "worker" {
+                // The grade that model was is kept: it is what the screen had on.
+                picks::keep_grade(key);
+                orchestra::set_global_pick(&format!("{key}_model"), None);
+            }
             tell(h, p).await
         }
         Preference::RoleModel { ref role, ref model } => {
@@ -430,18 +446,48 @@ async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError>
                 return Err(refuse(ErrorCode::BadRequest, Reason::ModelNeedsEngine, "a model needs an engine"));
             }
             orchestra::set_global_pick(&format!("{key}_model"), model.as_deref().map(str::trim).filter(|m| !m.is_empty()));
+            // A model by its name, from an older screen, says more than the grade.
+            if key != "worker" {
+                orchestra::set_global_pick(&format!("{key}_grade"), None);
+            }
+            tell(h, p).await
+        }
+        Preference::RoleGrade { ref role, ref grade } => {
+            let key = role_key(role)?;
+            if key == "worker" {
+                return Err(refuse(ErrorCode::BadRequest, Reason::RoleUnknown, "the executors have no grade: each issue says its effort"));
+            }
+            let grade = grade.as_deref().filter(|g| !g.is_empty()).map(known_grade).transpose()?;
+            orchestra::set_global_pick(&format!("{key}_grade"), grade);
             tell(h, p).await
         }
         Preference::Grade { ref grade, spare, ref agent, ref model } => {
-            let name = GRADES.into_iter().find(|(g, _)| g == grade).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::RoleUnknown, format!("no grade {grade:?}")))?.0;
+            let grade = known_grade(grade)?;
             let agent = agent.as_deref().map(engine).transpose()?;
             let model = model.as_deref().map(str::trim).filter(|m| !m.is_empty());
             if model.is_some() && agent.is_none() {
                 return Err(refuse(ErrorCode::BadRequest, Reason::ModelNeedsEngine, "a model needs an engine"));
             }
-            let key = if spare { spare_of(name) } else { name.to_string() };
-            orchestra::set_global_pick(&format!("{key}_agent"), agent.map(AgentKind::code));
-            orchestra::set_global_pick(&format!("{key}_model"), model);
+            picks::set_grade(grade, spare, agent, model);
+            tell(h, p).await
+        }
+        Preference::ProfileEngine { ref grade, spare, engine: ref of } => {
+            let grade = known_grade(grade)?;
+            let of = of.as_deref().map(engine).transpose()?;
+            picks::set_grade_engine(grade, spare, of);
+            tell(h, p).await
+        }
+        Preference::ProfileModel { ref grade, engine: ref of, ref model } => {
+            let (grade, of) = (known_grade(grade)?, engine(of)?);
+            picks::set_profile_model(grade, of, model.as_deref().map(str::trim).filter(|m| !m.is_empty()));
+            tell(h, p).await
+        }
+        Preference::ExecutorModelSeen { ref project } => {
+            let project = match project.clone() {
+                Some(p) => Some(on(h, move |h| h.listed(&p)).await?),
+                None => None,
+            };
+            picks::dropped_model_seen(project.as_deref());
             tell(h, p).await
         }
         Preference::Signature { project, mode } => {
@@ -512,13 +558,6 @@ async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError>
         // Answered above: they are in the settings file.
         _ => Err(ProtoError::new(ErrorCode::Internal, "this setting is stored nowhere")),
     }
-}
-
-/// The engine of a new conversation as the settings say it, and the first model of each engine.
-async fn default_engine(h: &HostHandle) -> Result<(AgentKind, HashMap<AgentKind, String>), ProtoError> {
-    let stored = crate::store::call("read the settings", |db| db.setting("app")).await.ok_or_else(closing)?;
-    let agent = stored.and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| AgentKind::from_code(v["agent"].as_str()?)).unwrap_or(AgentKind::Claude);
-    on(h, move |h| Ok((agent, h.first_models()))).await
 }
 
 /// The window keeps this one in memory.

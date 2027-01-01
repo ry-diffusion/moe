@@ -423,13 +423,15 @@ fn f5_f6_f10_the_limits_and_the_team_are_set_and_checked() {
         r.refused(Command::SetGlobalWorkerLimit { limit: 65 }, ErrorCode::BadRequest, Reason::LimitInvalid);
         r.refused(Command::SetWorkerLimit { project: s("/nonexistent/1125"), limit: 3 }, ErrorCode::NotFound, Reason::ProjectNotFound);
 
-        let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetTeamPick { project: s(p), role: s(role), agent: agent.map(s), model: model.map(s) };
+        let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetTeamPick { project: s(p), role: s(role), agent: agent.map(s), model: model.map(s), grade: None };
         for (role, key) in [("orchestrator", "orch"), ("worker", "worker"), ("reviewer", "reviewer")] {
             r.ok(pick(role, Some("codex"), Some("some-model")));
             assert_eq!(settings(r, p).team[role], TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) });
             assert_eq!(moe_host::orchestra::project_pick(Path::new(p), &format!("{key}_agent")).as_deref(), Some("codex"), "the key the app writes");
             r.ok(pick(role, None, None));
-            assert_eq!(settings(r, p).team[role], TeamPick::default());
+            // The executors' saved model is read by nothing and is never taken away (MOE-1587).
+            let left = (role == "worker").then(|| s("some-model"));
+            assert_eq!(settings(r, p).team[role], TeamPick { agent: None, model: left });
         }
         r.refused(pick("boss", None, None), ErrorCode::BadRequest, Reason::RoleUnknown);
         r.refused(pick("worker", Some("nope"), None), ErrorCode::BadRequest, Reason::EngineUnknown);
@@ -511,7 +513,7 @@ fn i2_to_i5_the_switches_and_the_council_are_set_on_the_daemon_too() {
     assert_eq!(set(Command::SetFsd { project: p.clone(), on: true }).fsd, Some(true));
     assert_eq!(set(Command::SetGate { on: false }).gate, Some(false));
     assert_eq!(set(Command::SetGate { on: true }).gate, Some(true));
-    let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetCouncilPick { project: p.clone(), role: s(role), agent: agent.map(s), model: model.map(s) };
+    let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetCouncilPick { project: p.clone(), role: s(role), agent: agent.map(s), model: model.map(s), grade: None };
     assert_eq!(set(pick("risk", Some("codex"), None)).council["risk"], CouncilPick { agent: Some(s("codex")), model: None });
     let b = settings(&mut r, &p);
     assert!(b.fsd);
@@ -627,7 +629,7 @@ fn s27_the_sessions_of_a_project_migrate() {
             other => panic!("{other:?}"),
         };
         assert_eq!(moved(r, go(MigrateScope::Workers, "codex")), Vec::<String>::new(), "it is no worker");
-        assert_eq!(settings(r, p).team["worker"], TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) }, "new workers follow");
+        assert_eq!(settings(r, p).team["worker"], TeamPick { agent: Some(s("codex")), model: None }, "new workers follow the engine: each issue says its effort");
         assert_eq!(moved(r, go(MigrateScope::All, "claude")), all);
         r.refused(go(MigrateScope::All, "nope"), ErrorCode::BadRequest, Reason::EngineUnknown);
         r.refused(Command::MigrateSessions { project: s("/nonexistent/1125"), scope: MigrateScope::All, agent: s("codex"), model: None }, ErrorCode::NotFound, Reason::ProjectNotFound);

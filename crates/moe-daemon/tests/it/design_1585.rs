@@ -34,6 +34,9 @@ struct Pages {
     asked: Vec<Value>,
     /// The next question finds that the page lost the file.
     lost: bool,
+    /// The server takes nothing more, and the page says it when it is asked whether all is kept.
+    refuses: bool,
+    undid: bool,
     seq: u64,
 }
 
@@ -51,10 +54,15 @@ impl Pages {
         let (method, params) = (asked["method"].as_str().unwrap(), &asked["params"]);
         match (method, params["command"].as_str().unwrap_or_default()) {
             ("settled", _) if std::mem::take(&mut self.lost) => json!([false, "the live session of the design is failed"]),
+            ("settled", _) if std::mem::take(&mut self.undid) => json!([false, "Your change couldn't be applied: this file has reached the server's limit of 512 MiB: that change wasn't kept"]),
             ("settled", _) => json!([true, true]),
             ("commands", _) => json!([true, [{"id": "fill.set", "label": "Set fill", "params": "{ids}"}, {"id": "file.save", "label": "Save", "params": "{}"}]]),
             ("document.inspect", _) => json!([true, {"layers": layers.iter().map(|l| &l.1).collect::<Vec<_>>()}]),
             ("ui.render", _) => json!([true, {"data": base64::engine::general_purpose::STANDARD.encode(b"\x89PNG...")}]),
+            (_, "node.create") if self.refuses => {
+                self.undid = true;
+                json!([true, {"id": 99}])
+            }
             (_, "node.create") => {
                 layers.push((page, params["params"]["name"].as_str().unwrap().into()));
                 json!([true, {"id": layers.len()}])
@@ -65,7 +73,12 @@ impl Pages {
                 json!([true, {"undone": mine.is_some()}])
             }
             (_, "file.saveAs") => json!([true, {"data": base64::engine::general_purpose::STANDARD.encode(file(layers))}]),
-            (_, "select.none") => json!([true, null]),
+            (_, "select.none") | (_, "collab.cursor") => json!([true, null]),
+            (_, "node.get") => {
+                let id = &params["params"]["id"];
+                let at = id.as_u64().unwrap_or(0) * 100;
+                json!([true, {"id": id, "absoluteBounds": {"x": at, "y": 0, "width": 40, "height": 20}}])
+            }
             (_, other) => json!([false, format!("no command {other}")]),
         }
     }
@@ -212,7 +225,7 @@ fn an_agent_draws_reads_and_gets_a_picture_with_nobody_looking() {
     let png = PathBuf::from(told["path"].as_str().unwrap());
     assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG") && png.starts_with(std::env::temp_dir()));
     std::fs::remove_file(png).unwrap();
-    assert_eq!((desk.editor.opened(), desk.views.list().len()), (1, 0), "one page for all its calls, and it is no View");
+    assert_eq!((desk.editor.opened(), desk.views.list().len()), (1, 1), "one page for all its calls, and a View that waits for who looks");
     assert_eq!(desk.on_disk(), before, "drawing writes nothing in the project");
     let help = desk.call(&by, "design_run", json!({"path": FILE, "commands": [{"command": "help", "params": {"query": "s"}}]})).unwrap();
     assert!(help.contains("fill.set") && !help.contains("file.save"), "{help}");
@@ -385,6 +398,79 @@ fn a_file_that_changed_outside_refuses_the_save_from_any_page() {
     assert_eq!(desk.rig.save(token, false).unwrap_err().reason, Some(Reason::DesignChanged));
     assert!(desk.call(&a, "design_save", json!({"path": FILE})).unwrap_err().contains("changed on the disk"));
     assert_eq!(desk.on_disk(), "pulled again");
+}
+
+/// A call that comes while Moe closes starts no server: nobody would end it.
+#[test]
+fn nothing_starts_while_moe_closes() {
+    let desk = Desk::new("closing");
+    desk.draws(&desk.agent("a"), "um").unwrap();
+    let started = || desk.rig.calls().matches("serve --listen").count();
+    assert_eq!(started(), 1);
+    desk.rig.remote.stop();
+    assert!(desk.draws(&desk.agent("b"), "dois").unwrap_err().contains("closing"));
+    assert_eq!(started(), 1);
+}
+
+/// A design past the size of its server takes nothing more: the agent is told, and not that it drew.
+#[test]
+fn what_the_server_undoes_is_not_said_to_be_drawn() {
+    let desk = Desk::new("refused");
+    let by = desk.agent("a");
+    desk.draws(&by, "fica").unwrap();
+    desk.editor.pages().refuses = true;
+    let said = desk.draws(&by, "some").unwrap_err();
+    assert!(said.contains("did not keep") && said.contains("another file") && !said.contains("Drawn"), "{said}");
+    desk.editor.pages().refuses = false;
+    assert!(desk.layers(&by).contains("fica") && !desk.layers(&by).contains("some"));
+}
+
+/// Each agent is somebody of its own in the file: its arrow is where it draws, and to read moves nothing.
+#[test]
+fn the_arrow_of_each_agent_goes_where_it_draws() {
+    let desk = Desk::new("arrows");
+    let (a, b) = (desk.agent("a"), desk.agent("b"));
+    let arrows = || {
+        let pages = desk.editor.pages();
+        let all = pages.asked.iter().filter(|q| q["params"]["command"] == "collab.cursor");
+        all.map(|q| q["params"]["params"]["x"].as_f64().unwrap()).collect::<Vec<_>>()
+    };
+    desk.draws(&a, "um").unwrap();
+    desk.draws(&b, "dois").unwrap();
+    assert_eq!(arrows(), [120.0, 220.0], "the middle of the layer of each");
+    desk.layers(&a);
+    assert_eq!(arrows().len(), 2);
+    // Many at once: the first and the last, not one by one.
+    let many: Vec<Value> = (0..20).map(|n| json!({"command": "node.create", "params": {"type": "frame", "name": n.to_string()}})).collect();
+    desk.call(&a, "design_run", json!({"path": FILE, "commands": many})).unwrap();
+    let all = arrows();
+    assert!(all.len() < 12 && all.last() == Some(&2220.0), "{all:?}");
+}
+
+/// Nobody asks the person to open it: the View is there as soon as an agent draws, says who does, and does not come back once closed.
+#[test]
+fn what_an_agent_draws_is_a_view_by_itself_once() {
+    let desk = Desk::new("shown");
+    let (a, b) = (desk.agent("a"), desk.agent("b"));
+    desk.layers(&a);
+    assert!(desk.views.list().is_empty(), "to read is not to draw");
+    desk.draws(&a, "um").unwrap();
+    let all = desk.views.list();
+    assert_eq!((all.len(), all[0].design.as_deref(), all[0].drawn.as_deref()), (1, Some(FILE), Some("a")));
+    desk.draws(&b, "dois").unwrap();
+    let all = desk.views.list();
+    assert_eq!((all.len(), all[0].drawn.as_deref()), (1, Some("b")), "one View of a file, whoever draws");
+    desk.views.close(all[0].view);
+    desk.draws(&a, "três").unwrap();
+    desk.draws(&b, "quatro").unwrap();
+    assert!(desk.views.list().is_empty(), "closed, it stays so");
+    // The copy of a card is not the project's file.
+    let copy = desk.rig.tmp.path().join("copy/design");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(desk.rig.file(), copy.join("loja.figcraft")).unwrap();
+    let c = Caller { cwd: copy.parent().unwrap().into(), ..desk.agent("c") };
+    desk.call(&c, "design_run", json!({"path": "design/loja.figcraft", "commands": [{"command": "node.create", "params": {"type": "frame", "name": "x"}}]})).unwrap();
+    assert!(desk.views.list().is_empty());
 }
 
 #[test]
@@ -673,6 +759,8 @@ fn real_agents_draw_beside_the_person() {
     assert_eq!(newest("drawn"), [true, true], "both see it with nothing opened again");
     run(&wren, json!([{"command": "node.create", "params": {"type": "rectangle", "name": "do Wren", "x": 950, "y": -700, "width": 300, "height": 300}}]));
     run(&juno, json!([{"command": "fill.set", "params": {"ids": [id], "color": "#7C4DFF"}}, {"command": "node.create", "params": {"type": "text", "text": "Olá 10:06", "parent": id, "props": {"fontFamily": "Atkinson Hyperlegible Next", "fontSize": 80}}}]));
+    // The arrow of each, with its name, is where it drew last.
+    newest("arrows");
     let layers = json!([{"command": "document.inspect", "params": {"depth": 2, "outline": true}}]);
     let seen = run(&wren, layers.clone());
     assert!(seen.contains("do Juno") && seen.contains("do Wren") && seen.contains("10:06"));
@@ -695,6 +783,31 @@ fn real_agents_draw_beside_the_person() {
     let new = tool(&rig.remote, &juno, "design_run", &json!({"path": "design/new.figcraft", "create": true, "commands": [{"command": "node.create", "params": {"type": "frame", "name": "Novo"}}, {"command": "document.inspect"}]})).unwrap();
     println!("{new:.600}");
     tool(&rig.remote, &juno, "design_save", &json!({"path": "design/new.figcraft"})).unwrap();
+    views.shutdown();
+}
+
+/// An agent that draws for an hour: what it changed is far more than the design has, and it goes on being kept. By hand, as the test above.
+#[test]
+#[ignore = "needs the engine and FigCraft installed"]
+fn a_real_design_takes_far_more_changes_than_it_has() {
+    let rig = real("real-many");
+    let views = Views::new(Box::new(moe_daemon::views::Installed::new(&var("MOE_VIEW_OUT").join("data"), true)));
+    rig.remote.set_views(views.clone());
+    let project = PathBuf::from(rig.project());
+    let by = Caller { key: "a".into(), name: "a".into(), cwd: project.clone(), project, contract: None };
+    let run = |commands: Value| tool(&rig.remote, &by, "design_run", &json!({"path": FILE, "commands": commands}));
+    let made = run(json!([{"command": "node.create", "params": {"type": "rectangle", "name": "x", "width": 9, "height": 9}}])).unwrap();
+    let id: u64 = made.split("\"id\":").nth(1).unwrap().split('}').next().unwrap().parse().unwrap();
+    let mut sent = 0_usize;
+    while sent < 80 << 20 {
+        let name = |n: usize| format!("{}{}", sent + n, "abcdefgh".repeat(40_000));
+        let all: Vec<Value> = (0..3).map(|n| json!({"command": "node.set", "params": {"ids": [id], "props": {"name": name(n)}}})).collect();
+        sent += 3 * 320_000;
+        run(all.into()).unwrap_or_else(|why| panic!("after {} MiB: {why:.400}", sent >> 20));
+        println!("{} MiB", sent >> 20);
+    }
+    run(json!([{"command": "node.set", "params": {"ids": [id], "props": {"name": "o último"}}}])).unwrap();
+    assert!(run(json!([{"command": "document.inspect"}])).unwrap().contains("o último"));
     views.shutdown();
 }
 

@@ -164,6 +164,11 @@ pub fn follow(s: &mut State, asks: &mut Vec<Ask>) -> bool {
         changed = true;
     }
     let form = &s.inside.design;
+    // What an agent draws now is there live, and nothing is read for it.
+    let open = s.model.open.as_deref();
+    if form.large.is_none() && open.is_some_and(|key| crate::views::drawn_in(s, key).is_some()) {
+        return changed;
+    }
     asks.push(Ask::DesignFiles(project.clone()));
     asks.push(Ask::Design(project, form.doc.clone()));
     let Some(d) = design(s) else { return changed };

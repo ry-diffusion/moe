@@ -49,6 +49,8 @@ const MAX_TICKETS: usize = 64;
 /// How long the server stays with nobody using it.
 const IDLE: Duration = Duration::from_secs(60);
 const TOOL: Duration = Duration::from_secs(30);
+/// Which process the server is, in its folder.
+const PID: &str = "server.pid";
 const LOOK: Duration = Duration::from_millis(200);
 const EXTENSION: &str = "figcraft";
 const MOST_FILES: usize = 200;
@@ -96,12 +98,24 @@ const inside = (async () => {
   while ((await figcraft.execute("collab.peers", {})).status !== "live") await again();
   await figcraft.execute("file.close", { index: 0, force: true });
 })();
+// A change that the server refuses is undone, and nobody but the page's own list of notices is told.
+const undone = async () => {
+  const { notices } = await figcraft.request("ui.inspect", {});
+  return (notices?.items ?? []).map((n) => n.text).filter((t) => /couldn't (be (applied|kept)|undo|redo)/i.test(t));
+};
+let heard = 0;
 // What was drawn is the server's when it says so, and not before.
 const settled = async () => {
   for (let n = 0; n < 400; n++) {
     const { status, reason, upload } = await figcraft.execute("collab.peers", {});
     if (status !== "live") throw new Error(`the live session of the design is ${status}${reason ? `: ${reason}` : ""}`);
-    if (upload?.stage === "saved") return true;
+    if (upload?.stage === "saved") {
+      const all = await undone();
+      const news = all.length - heard;
+      heard = all.length;
+      if (news > 0) throw new Error(all[0]);
+      return true;
+    }
     await again();
   }
   throw new Error("the server did not take the last changes yet");
@@ -194,6 +208,8 @@ pub struct Designs {
     /// Where the installed app says its version.
     app: Mutex<PathBuf>,
     server: Mutex<Option<Running>>,
+    /// This Moe is closing: a server started now would be left behind, and the next Moe could not start its own.
+    ended: AtomicBool,
     tickets: Mutex<HashMap<String, Ticket>>,
     /// Sockets and commands using the server now, and when the last one let go.
     busy: AtomicUsize,
@@ -224,6 +240,7 @@ impl Designs {
             idle: Mutex::new(IDLE),
             app: Mutex::new("/Applications/FigCraft.app/Contents/Info.plist".into()),
             server: Mutex::new(None),
+            ended: AtomicBool::new(false),
             tickets: Mutex::default(),
             busy: AtomicUsize::new(0),
             used: Mutex::new(Instant::now()),
@@ -288,6 +305,10 @@ impl Designs {
             }
             *server = None;
         }
+        if self.ended.load(Ordering::Acquire) {
+            return Err(failed("Moe is closing"));
+        }
+        self.end_orphan();
         let port = match *hold(&self.port) {
             Some(port) => port,
             None => TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|l| l.local_addr()).map_err(failed)?.port(),
@@ -312,6 +333,9 @@ impl Designs {
             std::thread::sleep(Duration::from_millis(20));
         }
         let pid = child.id();
+        if let Err(e) = fs::write(self.root().join(PID), pid.to_string()) {
+            tracing::warn!(error = %e, "which process the design server is was not kept");
+        }
         *server = Some(Running { child, port });
         let weak = Arc::downgrade(self);
         std::thread::Builder::new().name("moe-design".into()).spawn(move || reap(&weak, pid)).map_err(failed)?;
@@ -319,8 +343,26 @@ impl Designs {
         Ok(port)
     }
 
-    /// Ends the server and every ticket.
+    /// The server of a Moe that crashed goes on holding the store, and no other starts beside it: it ends first.
+    fn end_orphan(&self) {
+        let Some(pid) = fs::read_to_string(self.root().join(PID)).ok().and_then(|t| t.trim().parse::<u32>().ok()) else { return };
+        let (pid, program) = (pid.to_string(), self.server_program().display().to_string());
+        // The number may be another program's by now.
+        let there = || Process::new("ps").args(["-o", "command=", "-p", &pid]).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&program));
+        if !there() {
+            return;
+        }
+        tracing::warn!(pid, "a design server was left behind: it ends");
+        let _ = Process::new("kill").args(["-TERM", &pid]).status();
+        let end = Instant::now() + TOOL;
+        while there() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Ends the server and every ticket, for good: what still comes is refused.
     pub(crate) fn stop(&self) {
+        self.ended.store(true, Ordering::Release);
         hold(&self.tickets).clear();
         if let Some(mut running) = hold(&self.server).take() {
             let _ = running.child.kill();
@@ -744,10 +786,13 @@ impl Drop for Scratch {
     }
 }
 
-/// A program of FigCraft, with none of the variables that would change what it serves.
+/// A program of FigCraft, with none of the variables that would change what it serves, and the sizes its server is to hold. It counts the
+/// changes it keeps for who reconnects as the file's: with its own 64 MiB of each, a design of 9 MB that an agent drew much in took nothing more
+/// (seen on 2027-01-01).
 fn tool(program: &Path) -> Process {
     let mut c = Process::new(program);
     c.env_clear().stdin(Stdio::null());
+    c.env("FIGCRAFT_SERVER_MAX_FILE_MB", "512").env("FIGCRAFT_SERVER_MAX_LOG_MB", "16");
     for name in ["PATH", "HOME", "TMPDIR"] {
         if let Some(value) = std::env::var_os(name) {
             c.env(name, value);

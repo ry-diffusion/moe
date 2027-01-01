@@ -192,8 +192,8 @@ impl Host {
         tracing::info!(count = ids.len(), ?scope, target = agent.code(), "batch migrating sessions");
         // New workers (Autopilot) must follow the migration instead of the old engine.
         if let BatchScope::ActiveWorkers { project } | BatchScope::ProjectSessions { project } = scope {
+            // Only the engine: each issue says the effort of its executor (ADR 0232).
             crate::orchestra::set_project_pick(Path::new(project), "worker_agent", Some(agent.code()));
-            crate::orchestra::set_project_pick(Path::new(project), "worker_model", model);
         }
         for id in &ids {
             self.migrate_session(*id, agent, None, model.map(str::to_string));
@@ -234,6 +234,8 @@ impl Host {
         if role == "coordinator" {
             crate::orchestra::set_project_pick(&cwd, "orch_agent", Some(target_agent.code()));
             crate::orchestra::set_project_pick(&cwd, "orch_model", target_model.as_deref());
+            // The model moved to says more than the profile that was picked.
+            crate::orchestra::set_project_pick(&cwd, "orch_grade", None);
         }
 
         // Same engine AND same profile, and the engine supports a live model switch: the model changes now.

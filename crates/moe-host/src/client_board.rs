@@ -10,11 +10,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use moe_acp::AgentKind;
+use moe_core::council::Engine as Seat;
 use moe_core::migrate::BatchScope;
 use moe_db::{Card, CardEdit};
 use moe_core::machines::ProjectLoad;
 use moe_core::tasks::view::OnMachine;
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, RequestId, SavedSteps, SavedViews, StartState, TeamPick, WatcherView, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, Next, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, RequestId, SavedSteps, SavedViews, StartState, TeamPick, WatcherView, Watchers};
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
@@ -30,10 +31,12 @@ use crate::orchestra::machine_wip::{LOCAL, MACHINE_WIP_MAX, machine_limit, machi
 use crate::orchestra::queue::{QueueMode, keep_brief, queue_enabled, set_queue_enabled, start_brief};
 use crate::orchestra::spawn::SpawnRequest;
 use crate::orchestra::integrate::IntegrateRefusal;
+use crate::orchestra::picks::{Role, dropped_model, engine_only, grade_behind, grade_named};
+use crate::orchestra::role_pick;
 use crate::orchestra::worktree::{git, parse_worktree_scripts};
 use crate::orchestra::{AdrCommit, Refusal, Shown, base_branch, gate_enabled, gate_plan, project_key, project_pick, set_base_branch, set_project_pick, set_wip_limit, wip_limit};
 use crate::projects::local_branches;
-use crate::settings::{TEAM, check_team_pick};
+use crate::settings::{TEAM, check_grade, check_team_pick};
 use crate::store;
 use crate::watchers::{Target, Trigger};
 
@@ -309,12 +312,23 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             })
             .await
         }
-        Command::SetTeamPick { project, role, agent, model } => {
+        Command::SetTeamPick { project, role, agent, model, grade } => {
             on(h, move |h| {
                 let p = h.listed(&project)?;
                 let key = check_team_pick(&role, agent.as_deref(), model.as_deref()).map_err(|e| said(ErrorCode::BadRequest, e))?;
+                let grade = check_grade(grade.as_deref()).map_err(|e| said(ErrorCode::BadRequest, e))?;
                 set_project_pick(&p, &format!("{key}_agent"), agent.as_deref());
-                set_project_pick(&p, &format!("{key}_model"), model.as_deref());
+                if key == "worker" {
+                    // The executors have no grade: each issue says its effort. A saved model is read by nothing and is never taken away.
+                    if model.is_some() {
+                        set_project_pick(&p, "worker_model", model.as_deref());
+                    }
+                } else if let Some(grade) = grade {
+                    set_project_pick(&p, &format!("{key}_grade"), grade);
+                } else {
+                    set_project_pick(&p, &format!("{key}_model"), model.as_deref());
+                    set_project_pick(&p, &format!("{key}_grade"), None);
+                }
                 Ok(h.settings_edited())
             })
             .await
@@ -590,7 +604,23 @@ impl Host {
 
     fn board_settings(&self, p: &Path) -> BoardSettings {
         let pick = |key: &str| TeamPick { agent: project_pick(p, &format!("{key}_agent")), model: project_pick(p, &format!("{key}_model")) };
+        let orch = self.coordinator(p).and_then(|c| self.session(c)).map_or(self.new_session.agent, |s| s.agent);
+        let roles = [("orchestrator", Role::Orchestrator, self.new_session.agent), ("reviewer", Role::Reviewer, orch)];
+        let team = roles.map(|(name, role, asks)| (name.to_string(), Host::next_of(self.role_runs(Some(p), role, asks))));
+        // The executors have no next one to name: only the engine picked for them, which may not be installed.
+        let worker = role_pick(p, "worker").0.map(|a| ("worker".to_string(), engine_only(a)));
+        let council = self.council_roster(p).into_iter().map(|m| {
+            let agent = match m.engine {
+                Seat::Claude => AgentKind::Claude,
+                Seat::Codex => AgentKind::Codex,
+            };
+            let model = Some(m.model).filter(|m| !m.is_empty());
+            let grade = project_pick(p, &format!("council_{}_grade", m.role)).as_deref().and_then(grade_named).or_else(|| grade_behind(agent, model.as_deref()));
+            (m.role.to_string(), Next { agent: agent.code().into(), model, grade: grade.map(str::to_string), missing: moe_acp::which(agent.code()).is_none(), ..Next::default() })
+        });
         BoardSettings {
+            next: team.into_iter().chain(worker).chain(council).collect(),
+            dropped_model: dropped_model(Some(p)),
             base: base_branch(p),
             queue: queue_enabled(p),
             worker_limit: u32::try_from(wip_limit(p)).unwrap_or(0),

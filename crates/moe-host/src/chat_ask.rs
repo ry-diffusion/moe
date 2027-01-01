@@ -132,14 +132,14 @@ impl Host {
             tracing::warn!(project = %project.display(), "no orchestrator for a worker's worktree");
             return None;
         }
-        let (agent, model) = crate::orchestra::role_pick(project, "orch");
+        let runs = self.role_runs(Some(project), crate::orchestra::picks::Role::Orchestrator, chat_agent);
         let key = crate::orchestra::project_key(project);
         let cards = crate::store::read("coordinator cards", move |db| db.cards(Some(&key))).unwrap_or_default();
         let board = crate::orchestra::cards_json(&cards, &self.sessions);
-        let id = self.insert_session(agent.unwrap_or(chat_agent), project.to_path_buf(), None, None, Level::Off, "default");
+        let id = self.insert_session(runs.agent, project.to_path_buf(), None, None, Level::Off, "default");
         let title = self.i18n.t("orchestrator");
         let brief = crate::orchestra::coordinator_prompt(project, &board);
-        self.edit(id, SessionEdit::Assign(Assign { role: Some("coordinator"), title: Some(title), level: Some(Level::Off), model, brief: Some(brief), ..Assign::default() }));
+        self.edit(id, SessionEdit::Assign(Assign { role: Some("coordinator"), title: Some(title), level: Some(Level::Off), model: runs.model, brief: Some(brief), ..Assign::default() }));
         self.save(id);
         tracing::info!(id, project = %project.display(), "orchestrator started for what the person asked");
         Some(id)

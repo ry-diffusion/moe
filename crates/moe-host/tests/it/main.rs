@@ -38,6 +38,7 @@ mod queue_737;
 mod reattach_565;
 mod restart_557;
 mod send_message_560;
+mod picks_1587;
 mod settings_1224;
 mod spawn_533;
 mod spawn_551;

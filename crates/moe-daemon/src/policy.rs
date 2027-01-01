@@ -483,7 +483,7 @@ mod tests {
         let host = [
             (Command::SetStartQueue { project: project(), on: true }, "project:/work/demo"),
             (Command::SetWorkerLimit { project: project(), limit: 3 }, "project:/work/demo"),
-            (Command::SetTeamPick { project: project(), role: "worker".into(), agent: None, model: None }, "project:/work/demo"),
+            (Command::SetTeamPick { project: project(), role: "worker".into(), agent: None, model: None, grade: None }, "project:/work/demo"),
             (Command::SetMachineWorkerLimit { machine: "devbox".into(), limit: 6 }, "machine:devbox"),
             (Command::IntegrateCard { card: 7 }, "card:7"),
             (Command::SetProjectRules { project: project(), text: "SECRET".into() }, "project:/work/demo"),

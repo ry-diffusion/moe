@@ -1,68 +1,84 @@
 {
-  "v": 1,
-  "seq": 42,
-  "ts": 1780000000000,
-  "type": "result",
   "data": {
-    "id": "c-1",
-    "kind": "preferences",
     "data": {
-      "language": "en",
       "appearance": "system",
-      "chat_style": "claude",
-      "group_column": false,
-      "keep_awake": "while_agents_run",
-      "thinking": false,
-      "thinking_display": "summarized",
-      "tasks_full": false,
-      "progress_in_header": true,
-      "orchestrator_level": "off",
       "auto_archive": true,
-      "notifications": true,
+      "auto_continue": false,
+      "blast_radius": true,
+      "bots": [
+        {
+          "account": "claude-2",
+          "agent": "claude",
+          "avatar": "A",
+          "board": true,
+          "id": "ana",
+          "instructions": "Be brief.",
+          "name": "Ana"
+        }
+      ],
+      "chat_style": "claude",
       "default_agent": "claude",
+      "dropped_model": "some-model",
+      "group_column": false,
+      "io_warning": false,
+      "keep_awake": "while_agents_run",
+      "language": "en",
+      "limit_mode": "sleep",
+      "next": {
+        "orchestrator": {
+          "agent": "claude",
+          "grade": "hard",
+          "missing": false,
+          "model": "opus",
+          "percent": 0
+        }
+      },
+      "notice_minutes": 30,
+      "notifications": true,
+      "orchestrator_level": "off",
+      "permissions": [
+        {
+          "pattern": "cargo test*",
+          "project": "/work/demo",
+          "tool": "Bash",
+          "verdict": "allow"
+        }
+      ],
+      "profiles": {
+        "normal": {
+          "claude": "sonnet",
+          "codex": ""
+        }
+      },
+      "progress_in_header": true,
+      "project_signatures": {
+        "/work/demo": "none"
+      },
+      "push": true,
       "roles": {
         "worker": {
           "agent": "codex",
           "model": "some-model"
         }
       },
-      "limit_mode": "sleep",
+      "run_task": true,
+      "script_only": false,
       "signature": "custom",
       "signature_commit": "Signed-off",
       "signature_pr": "Made with care",
-      "project_signatures": {
-        "/work/demo": "none"
-      },
-      "run_task": true,
-      "script_only": false,
-      "auto_continue": false,
-      "io_warning": false,
       "start_design_tool": false,
-      "blast_radius": true,
+      "tasks_full": false,
+      "thinking": false,
+      "thinking_display": "summarized",
       "unbatched_projects": [
         "/work/demo"
-      ],
-      "notice_minutes": 30,
-      "push": true,
-      "permissions": [
-        {
-          "verdict": "allow",
-          "tool": "Bash",
-          "pattern": "cargo test*",
-          "project": "/work/demo"
-        }
-      ],
-      "bots": [
-        {
-          "id": "ana",
-          "name": "Ana",
-          "avatar": "A",
-          "agent": "claude",
-          "account": "claude-2",
-          "instructions": "Be brief.",
-          "board": true
-        }
       ]
-    }
-  }
+    },
+    "id": "c-1",
+    "kind": "preferences"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
 }

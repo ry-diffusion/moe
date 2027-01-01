@@ -4,7 +4,7 @@
 //!
 //! The engine is not trusted: what it says is bounded on the way in (`moe_engine::host`) and a picture is checked before it goes out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -161,6 +161,8 @@ struct View {
     /// What draws it, when it is not a page.
     own: Option<Arc<dyn Engine>>,
     design: Option<Arc<Design>>,
+    /// The session of the agent that drew in it last.
+    drawn: Option<String>,
     /// The server's copy of the design that its page went into last.
     copy: String,
     /// Why it did not open for the last who looked.
@@ -194,6 +196,7 @@ impl View {
             kind: ViewKind::Page,
             own: None,
             design: None,
+            drawn: None,
             copy: String::new(),
             trouble: None,
             share: None,
@@ -228,6 +231,7 @@ impl View {
             size: self.fixed,
             project: design.map(|d| d.project.clone()),
             design: design.map(|d| d.path.clone()),
+            drawn: self.drawn.clone(),
             served: self.served.is_some(),
             blocked: false,
             trouble: self.trouble.clone(),
@@ -245,6 +249,8 @@ struct State {
     drawn: Vec<draw::Drawn>,
     /// The copy of a design each agent was last in, by agent and file: its page may be gone, and the next one in another copy.
     last: HashMap<(String, std::path::PathBuf), String>,
+    /// The designs the person was shown because an agent draws in them, by agent and file: one they closed stays closed.
+    shown: HashSet<(String, std::path::PathBuf)>,
 }
 
 impl State {
@@ -801,9 +807,14 @@ fn size_of(shape: ViewShape, fixed: Option<(u16, u16)>) -> Size {
     }
 }
 
+/// The largest room a page is given, in points: a wide screen whole. And the pixels of its longer side, past which each point gets fewer.
+const ROOM_MOST: u32 = 5120;
+const PIXELS_MOST: f32 = 7680.0;
+
 fn bounded(room: Size) -> Size {
+    let (width, height) = (room.width.clamp(200, ROOM_MOST), room.height.clamp(200, ROOM_MOST));
     let scale = if room.scale.is_finite() { room.scale.clamp(1.0, 3.0) } else { 1.0 };
-    Size { width: room.width.clamp(200, 2048), height: room.height.clamp(200, 2048), scale }
+    Size { width, height, scale: scale.min(PIXELS_MOST / width.max(height) as f32) }
 }
 
 impl Looking {
@@ -1298,6 +1309,17 @@ mod tests {
         fn shot(&self, _: u64, seen: u64) -> Option<(u64, Arc<str>)> {
             (seen < 1).then(|| (1, base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 9]).into()))
         }
+    }
+
+    /// A page was no wider than 2048 points, and half of an ultrawide screen stayed empty.
+    #[test]
+    fn a_wide_screen_is_filled_and_a_huge_one_gets_fewer_pixels() {
+        let room = |width, height, scale| bounded(Size { width, height, scale });
+        let is = |s: Size| (s.width, s.height, s.scale);
+        assert_eq!(is(room(3100, 1290, 1.0)), (3100, 1290, 1.0));
+        assert_eq!(is(room(1728, 1000, 2.0)), (1728, 1000, 2.0));
+        assert_eq!(is(room(5120, 1440, 2.0)), (5120, 1440, 1.5));
+        assert_eq!(is(room(90_000, 1, f32::NAN)), (5120, 200, 1.0));
     }
 
     /// Card MOE-1352: what an app or a simulator needs is only this.

@@ -191,7 +191,8 @@ pub fn segments<S: 'static>(
     off: bool,
     pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
 ) -> El {
-    let all = SegmentedControl::new(labels, Some(on));
+    // Out of range: none of them is on.
+    let all = SegmentedControl::new(labels, Some(on).filter(|n| *n < labels.len()));
     let all = keys
         .iter()
         .enumerate()

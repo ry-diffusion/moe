@@ -2032,6 +2032,7 @@ pub fn app(state: State) -> App<State> {
                 });
             }),
             ("view-design", fixture::beside::designs),
+            ("design-drawn", fixture::beside::draws),
             ("view-served", |s| {
                 fixture::beside::serves(s, |s, now| {
                     let title = "vitest".into();
@@ -2315,8 +2316,9 @@ pub fn app(state: State) -> App<State> {
                         Event::Write(moe_proto::Command::SetTeamPick {
                             project: "/exemplo/proj-a".into(),
                             role: "worker".into(),
-                            agent: Some("claude".into()),
-                            model: Some("claude-sonnet-5".into()),
+                            agent: Some("agy".into()),
+                            model: None,
+                            grade: None,
                         }),
                     );
                 });

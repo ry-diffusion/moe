@@ -33,6 +33,26 @@ Envelope {
                         model: None,
                     },
                 },
+                next: {
+                    "reviewer": Next {
+                        agent: "codex",
+                        model: None,
+                        grade: Some(
+                            "normal",
+                        ),
+                        reserve: Some(
+                            "claude",
+                        ),
+                        spent: Some(
+                            "claude",
+                        ),
+                        percent: 83,
+                        missing: true,
+                    },
+                },
+                dropped_model: Some(
+                    "some-model",
+                ),
             },
         ),
     },

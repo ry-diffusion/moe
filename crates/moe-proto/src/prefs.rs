@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use moe_core::permrules::PermRule;
 use serde::{Deserialize, Serialize};
 
-use crate::{PlanWindow, SecretText, TeamPick};
+use crate::{Next, PlanWindow, SecretText, TeamPick};
 
 /// One setting and its new value: what `SetPreference` writes. A choice is the code [`Preferences`] reads back; the Host refuses one it does
 /// not know and writes nothing.
@@ -57,6 +57,32 @@ pub enum Preference {
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+    },
+    /// The grade of a role, `orchestrator`, for every project without a pick of its own (MOE-1587).
+    RoleGrade {
+        role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grade: Option<String>,
+    },
+    /// Who comes first for a grade, or with `spare` who takes over near the end of that plan. No `engine`: Moe chooses.
+    ProfileEngine {
+        grade: String,
+        #[serde(default)]
+        spare: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        engine: Option<String>,
+    },
+    /// The model a grade is on an engine. No `model`: the usual one.
+    ProfileModel {
+        grade: String,
+        engine: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+    /// The person read that the model saved for the executors is not used any more, of one project or of every project.
+    ExecutorModelSeen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
     },
     /// `sleep` or `migrate`.
     LimitMode(String),
@@ -113,6 +139,15 @@ pub struct Preferences {
     pub default_agent: String,
     /// `orchestrator` and `worker`.
     pub roles: BTreeMap<String, TeamPick>,
+    /// What the next orchestrator of a project with no pick of its own runs on, by role.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub next: BTreeMap<String, Next>,
+    /// By grade, then by engine, the model it is; empty is the engine's own.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, BTreeMap<String, String>>,
+    /// As [`crate::BoardSettings::dropped_model`], of every project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dropped_model: Option<String>,
     pub limit_mode: String,
     pub signature: String,
     pub signature_commit: String,

@@ -1,6 +1,7 @@
 //! The sheets of the board and its tab of decisions. What they read and do is in [`crate::sheets`].
 
 use moe_core::code;
+use moe_core::text::model_label;
 use moe_kit::board::{chip, part};
 use moe_kit::button::{button, danger, quiet, small};
 use moe_kit::containers::{ListRow, card, list_row, sheet};
@@ -18,6 +19,7 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Switch, TextArea, TextInput};
 
 use super::project::{ago, of_read};
+use super::who;
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::board::Section;
@@ -241,12 +243,18 @@ fn team(s: &State, k: &Kit, of: &str) -> El {
     let settings = settings(s, k, of, |is| {
         let of = |role: &'static str, picks: &std::collections::BTreeMap<String, TeamPick>| {
             let pick = picks.get(role).cloned().unwrap_or_default();
-            member(s, k, role, &pick)
+            member(s, k, role, &pick, is)
         };
         let team = TEAM.map(|role| of(role, &is.team)).into();
         let council = COUNCIL.map(|role| of(role, &is.council)).into();
         whole([
-            look::group(k, "team-roles", i.t("ui-team-roles"), None, team),
+            look::group(
+                k,
+                "team-roles",
+                i.t("ui-team-roles"),
+                Some(i.t("ui-team-hint")),
+                team,
+            ),
             look::group(k, "team-council", i.t("council-members"), None, council),
         ])
     });
@@ -269,8 +277,8 @@ fn engines(s: &State, only: &[&'static str]) -> Vec<(String, String)> {
     )
 }
 
-/// Who does this role: the engine, and one of its models when one was picked.
-fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick) -> El {
+/// Who does this role: the engine, and its profile.
+fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick, of: &BoardSettings) -> El {
     let i = &s.i18n;
     let council = COUNCIL.contains(&role);
     let title = i.t(&match role {
@@ -279,27 +287,6 @@ fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick) -> El {
         "reviewer" => "orch-reviewers".to_string(),
         role => format!("council-role-{role}"),
     });
-    let default = match role {
-        "worker" => Some("orch-workers-auto"),
-        "reviewer" => Some("orch-reviewers-auto"),
-        _ => None,
-    };
-    let does = i.t(&format!("team-about-{role}"));
-    let does = match default.filter(|_| is.agent.is_none()) {
-        Some(id) => format!("{does} {}: {}.", i.t("ui-team-default"), i.t(id)),
-        None => does,
-    };
-    let all = engines(s, if council { &COUNCIL_ENGINES } else { &ENGINES });
-    let labels: Vec<String> = std::iter::once(i.t("ui-team-default"))
-        .chain(all.iter().map(|e| e.1.clone()))
-        .collect();
-    let at = all.iter().position(|e| Some(&e.0) == is.agent.as_ref());
-    let at = at.map_or(0, |at| at + 1);
-    let codes: Vec<String> = all.into_iter().map(|e| e.0).collect();
-    let keys: Vec<String> = std::iter::once("default")
-        .chain(codes.iter().map(String::as_str))
-        .map(|code| format!("team-{role}-{code}"))
-        .collect();
     let drawn = is.agent.as_deref().and_then(icons::engine);
     let role_of = match role {
         "orchestrator" => &icons::TREE_STRUCTURE,
@@ -309,41 +296,51 @@ fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick) -> El {
         "engineering" => &icons::WRENCH,
         _ => &icons::SHIELD,
     };
-    let mark = look::mark(k, drawn.unwrap_or(role_of));
-    let control = look::segments(
+    let next = of.next.get(role).cloned();
+    let profile = match role {
+        "worker" => who::Profile::Effort,
+        _ => who::Profile::Pick(next.as_ref().and_then(|n| n.grade.clone())),
+    };
+    let who = who::Role {
+        key: format!("team-{role}"),
+        mark: drawn.unwrap_or(role_of),
+        title,
+        does: i.t(&format!("team-about-{role}")),
+        engines: engines(s, if council { &COUNCIL_ENGINES } else { &ENGINES }),
+        engine: is.agent.clone(),
+        profile,
+        next,
+    };
+    let drawn = who::role(
+        s,
         k,
-        &format!("team-{role}"),
-        &title,
-        (&labels, &keys),
-        at,
-        !s.model.local,
-        move |s: &mut State, n: usize, tx: &mut Tx| {
-            if n != at {
-                let agent = n.checked_sub(1).map(|n| codes[n].as_str());
-                sheets::pick(s, tx.clock(), role, agent, None);
-            }
+        who,
+        move |s: &mut State, tx: &mut Tx, agent: Option<String>| {
+            sheets::pick_engine(s, tx.clock(), role, agent.as_deref());
+        },
+        move |s: &mut State, tx: &mut Tx, grade: String| {
+            sheets::pick_profile(s, tx.clock(), role, grade);
         },
     );
-    let models = is.agent.as_ref().map(|agent| {
-        let of = agent.clone();
-        let key = format!("pick-{role}");
-        let models = models(s, k, &key, agent, is.model.as_ref(), move |s, tx, model| {
-            sheets::pick(s, tx.clock(), role, Some(&of), model.as_deref());
-        });
-        look::line(k, i.t("pick-model"), None, Some(models))
+    let dropped = of.dropped_model.as_deref().filter(|_| role == "worker");
+    let dropped = dropped.map(|model| {
+        let said = i.ta("pick-dropped", &[("model", model_label(model).into())]);
+        let ok = Button::new(i.t("pick-dropped-ok"))
+            .disabled(!s.model.local)
+            .on_press(|s: &mut State, tx: &mut Tx| sheets::seen_dropped(s, tx.clock()));
+        col()
+            .key("team-dropped-model")
+            .w_full()
+            .gap(SP_2)
+            .child(faint(k, said))
+            .child(row().child(button(k, "team-dropped-ok", ok)))
     });
     col()
         .key(format!("member-of-{role}"))
         .w_full()
         .gap(SP_3)
-        .child(look::marked(
-            k,
-            Some(mark),
-            title,
-            Some(does),
-            Some(control),
-        ))
-        .children(models)
+        .child(drawn)
+        .children(dropped)
 }
 
 /// The models of an engine, the engine's own choice first: side by side, or wrapped when they are many.
@@ -357,7 +354,7 @@ fn models(
 ) -> El {
     let known = s.model.sheets.engines.shown();
     let engine: Option<&Engine> = known.and_then(|all| all.iter().find(|e| e.agent == agent));
-    let mut all = vec![(None, s.i18n.t("ui-model-default"))];
+    let mut all = vec![(None, s.i18n.t("pick-own"))];
     let of = engine.into_iter().flat_map(|e| &e.models);
     all.extend(of.map(|m| (Some(m.id.clone()), m.name.clone())));
     // One the list does not have is still the one in use.

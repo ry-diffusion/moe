@@ -320,12 +320,34 @@ pub fn designs(s: &mut State) {
     s.once_listed = Some(|s, now| {
         s.send(now, crate::model::Event::Focus(Some(PROJECTS[0].into())));
         (s.views.page, s.views.open) = (true, Some(7));
-        let page = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="1280" height="800" fill="#1e1e1e"/><rect width="280" height="800" fill="#2c2c2c"/><rect x="1040" width="240" height="800" fill="#2c2c2c"/><rect x="460" y="120" width="360" height="560" rx="8" fill="#f4f1ea"/></svg>"##;
-        if let Some(images) = &s.decoder {
-            let page = drawing(page).bytes.to_vec();
-            s.views.came(images, 7, page, (1280, 800));
-        }
+        editor(s);
     });
+}
+
+/// What the editor of a design shows, as it comes from the engine.
+fn editor(s: &mut State) {
+    let page = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="1280" height="800" fill="#1e1e1e"/><rect width="280" height="800" fill="#2c2c2c"/><rect x="1040" width="240" height="800" fill="#2c2c2c"/><rect x="460" y="120" width="360" height="560" rx="8" fill="#f4f1ea"/></svg>"##;
+    if let Some(images) = &s.decoder {
+        let page = drawing(page).bytes.to_vec();
+        s.views.came(images, 7, page, (1280, 800));
+    }
+}
+
+/// The same design while the agent of the session `by` draws in it.
+pub fn drawn(by: &str) -> ViewInfo {
+    ViewInfo {
+        driver: ViewDriver::Nobody,
+        drawn: Some(by.into()),
+        ..designed()
+    }
+}
+
+/// A helper draws in a design of the project, which comes beside the conversation it works for.
+pub fn draws(s: &mut State) {
+    let host = super::TestHost::new(super::Scenario::Helpers);
+    host.with(|h| h.beside.more.push(drawn("h1")));
+    super::scene_on(s, &host, true);
+    s.once_listed = Some(|s, _| editor(s));
 }
 
 /// A program makes a page on a computer without the engine of the browser.

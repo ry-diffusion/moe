@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use moe_core::Item;
 use moe_i18n::{I18n, Lang};
 use moe_proto::SessionsRead;
 
@@ -154,10 +155,21 @@ pub fn snapshot(all: &dyn SessionsRead, cards: &[moe_db::Card], lang: Lang) -> S
     Snapshot { lang, sessions, needs_you, wip_limit, wip, gates: moe_host::orchestra::gates_running(), holders: 0 }
 }
 
-/// The cards that wait for the person, each with the loaded session of its worker.
+/// How far back in a conversation the plan it shows is looked for.
+const PLANS: usize = 400;
+
+/// The cards that wait for the person, each with the loaded session of its worker. And the drafts that a conversation shows and nobody answered,
+/// each with that conversation: one that is still being written waits for nobody yet.
 pub(crate) fn needs_you(all: &dyn SessionsRead, cards: &[moe_db::Card]) -> Vec<CardRow> {
-    let session = |c: &moe_db::Card| c.session_key.as_deref().and_then(|k| all.by_key(k)).map(moe_proto::SessionRead::id);
-    cards.iter().filter(|c| c.lane == "needs_you").map(|c| CardRow { id: c.id, code: c.code(), title: c.title.clone(), session: session(c) }).collect()
+    let row = |c: &moe_db::Card, session| CardRow { id: c.id, code: c.code(), title: c.title.clone(), session };
+    let held = |c: &moe_db::Card| c.session_key.as_deref().and_then(|k| all.by_key(k)).map(moe_proto::SessionRead::id);
+    let shows = |id: i64| {
+        let asks = |i: &Item| matches!(i, Item::Artifact { plan: Some(p), .. } if p.issue == Some(id) && p.answer.is_none());
+        all.all().find(|s| !s.archived() && s.transcript().items.iter().rev().take(PLANS).any(asks)).map(moe_proto::SessionRead::id)
+    };
+    let waits = cards.iter().filter(|c| c.lane == "needs_you").map(|c| row(c, held(c)));
+    let drafts = cards.iter().filter(|c| c.draft && c.answer.is_none() && c.part_of.is_none());
+    waits.chain(drafts.filter_map(|c| Some(row(c, Some(shows(c.id)?))))).collect()
 }
 
 /// Ends the agents Moe has not loaded, by their sockets, and gives all of them a moment to leave. Blocking.

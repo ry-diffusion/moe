@@ -148,6 +148,7 @@ const EVERY_WAY: &[&str] = &[
     "view-shared-turns",
     "view-needs",
     "view-design",
+    "design-drawn",
     "view-own",
     "view-served",
     "project-views",
@@ -535,6 +536,11 @@ fn every_state_is_drawn(of: &str) {
             "view-design",
             "3",
             "view-screen + view-live-7 + design-save-design/loja.figcraft + bar-name + loja (Design)",
+        ),
+        (
+            "design-drawn",
+            "3",
+            "design-live + view-screen + design-whole + design-save-design/loja.figcraft + Yara desenha · loja.figcraft",
         ),
         (
             "view-served",
@@ -1074,9 +1080,9 @@ fn every_state_is_drawn(of: &str) {
         (
             "sheet-team",
             "3",
-            "team-orchestrator + pick-worker-claude-sonnet-5 + team-product",
+            "team-orchestrator-engine + team-worker-by-effort + team-product-profile",
         ),
-        ("sheet-team-remote", "3", "only-here + team-worker"),
+        ("sheet-team-remote", "3", "only-here + team-worker-engine"),
         (
             "sheet-team-failed",
             "3",

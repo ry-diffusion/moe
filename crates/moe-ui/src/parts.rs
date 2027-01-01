@@ -10,6 +10,7 @@ const OTHERS: &[Part] = &[
     Part::new("card-close"),
     Part::new("card-issues"),
     Part::new("card-state"),
+    Part::new("card-effort"),
     Part::new("board-pages"),
     Part::new("nav-home"),
     Part::new("computers"),
@@ -282,6 +283,8 @@ const MANY: &[Part] = &[
     Part::theirs("set-of-"),
     Part::theirs("set-page-"),
     Part::new("set-"),
+    // How strong the agent of an issue is, in its menu.
+    Part::new("card-effort-"),
     // The arrows on the row do the same.
     Part::small("fold-"),
     Part::new("project-more-"),
