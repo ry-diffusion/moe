@@ -1,5 +1,7 @@
 # Ver o que está acontecendo no projeto
 
+**O que mudou:** o desenho agora está no FigCraft, no lugar do que eu tinha feito à parte. O resto do plano é o mesmo.
+
 ## O que eu entendi
 Você quer bater o olho e saber o que cada agente está fazendo, sem abrir conversa por conversa, e se alguém precisa de você.
 
@@ -9,7 +11,7 @@ Você quer bater o olho e saber o que cada agente está fazendo, sem abrir conve
 - **Cada agente diz em uma frase o que está fazendo:** "Estou testando a tela em colunas", e há quanto tempo.
 - No ultrawide ela já começa aberta. No celular é uma página. Se você fechar, continua fechada.
 
-O desenho está em Artefatos, com o nome "Onde fica a Visão geral".
+O desenho está no FigCraft, ligado à MOE-1584: no Mac e no celular, no claro e no escuro. A letra ainda não é a do Moe, porque o FigCraft não a tem.
 
 ## Passos
 - [ ] **1. Cada agente diz o que está fazendo** (MOE-1583). Eu faço, e começo assim que você aprovar. Pronto quando um agente do Claude, um do Codex e um do Antigravity escreverem a frase deles.
