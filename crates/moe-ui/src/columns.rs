@@ -1120,10 +1120,6 @@ fn open_place_at(s: &mut State, tx: &mut Tx, place: Place, at: usize) {
         });
     }
     let place = match place {
-        Place::Talk(id) if s.phone.get() => {
-            s.send(now, Event::Open(id));
-            return;
-        }
         Place::Talk(id) => return open_at(s, tx, id, at),
         // What waits for the person is over the whole window.
         Place::Tool(Tool::Inbox, of) => return go_to(s, tx, Tool::Inbox, &of),
@@ -1143,7 +1139,7 @@ fn open_place_at(s: &mut State, tx: &mut Tx, place: Place, at: usize) {
     };
     uncover(s, now);
     s.model.is_under(crate::tabs::is_page(s));
-    let alone = s.phone.get() || has_nothing(s);
+    let alone = has_nothing(s);
     if !alone && !s.model.may_add() {
         return refuse(s, now);
     }
@@ -1234,7 +1230,7 @@ pub(crate) fn ask_new(s: &mut State, tx: &mut Tx) {
     let now = tx.clock();
     uncover(s, now);
     s.model.is_under(crate::tabs::is_page(s));
-    let alone = s.phone.get() || has_nothing(s);
+    let alone = has_nothing(s);
     if !alone && !s.asks {
         if !s.model.may_add() {
             return refuse(s, now);
@@ -1256,6 +1252,9 @@ pub(crate) fn ask_new(s: &mut State, tx: &mut Tx) {
 pub(crate) fn in_new(s: &mut State, tx: &mut Tx, opens: impl FnOnce(&mut State, &mut Tx)) {
     let no = s.model.columns.now;
     opens(s, tx);
+    // The field goes, and the keyboard would fall in the tab beside, which is the person going there.
+    tx.blur();
+    crate::view::composer::focus_box(s, tx);
     if s.model.columns.now == no {
         return;
     }

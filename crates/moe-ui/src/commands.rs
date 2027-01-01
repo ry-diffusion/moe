@@ -84,12 +84,7 @@ pub(crate) fn place_menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some((place, at, part)) = &s.place else {
         return;
     };
-    // On a phone, and with no room for one more, it says why not.
-    let off = match (s.phone.get(), s.model.may_add()) {
-        (true, _) => Some("act-columns-phone"),
-        (_, false) => Some("act-columns-full"),
-        _ => None,
-    };
+    let off = (!s.model.may_add()).then_some("act-columns-full");
     let choice = |key: &str, icon, off: Option<String>| Choice {
         key: key.into(),
         lead: Some(lead(k, icon)),

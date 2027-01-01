@@ -3883,3 +3883,4 @@ act-tab-new-help = Abre uma aba que pergunta o quê: uma página do projeto, uma
 act-tab-back = Reabrir a aba fechada
 act-tab-back-help = Traz de volta a última aba que você fechou, no lugar dela.
 act-tab-none-closed = Nenhuma aba foi fechada desde que o Moe abriu.
+tab-many = { $n } abas abertas

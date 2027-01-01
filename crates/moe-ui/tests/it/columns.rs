@@ -401,8 +401,9 @@ fn a_plan_does_not_cover_the_conversation_of_a_narrow_column_and_takes_no_keyboa
     assert!(host.wrote().is_empty());
 }
 
+/// Only the button with how many there are is more than with one conversation.
 #[test]
-fn a_phone_has_no_columns() {
+fn a_phone_shows_one_of_the_tabs() {
     let host = TestHost::new(Scenario::Columns);
     let mut rt = at(&host, (390.0, 844.0), |s| {
         s.back_to = Some(Place::Session("s0".into()));
@@ -419,12 +420,14 @@ fn a_phone_has_no_columns() {
         assert!(get(&rt, gone).is_none(), "{gone}");
     }
     let now = tree(&rt);
-    let differs: Vec<_> = now.iter().filter(|e| !before.contains(e)).collect();
-    assert!(
-        differs.is_empty(),
-        "it is as with one conversation: {differs:#?}"
-    );
-    assert_eq!(now.len(), before.len());
+    let names = |all: &[String]| -> Vec<String> {
+        let all = all.iter().filter_map(|e| e.split(' ').next());
+        all.map(String::from).collect()
+    };
+    let (before, now) = (names(&before), names(&now));
+    let more: Vec<_> = now.iter().filter(|e| !before.contains(e)).collect();
+    assert_eq!(more, ["tabs"]);
+    assert_eq!(now.len(), before.len() + 1);
 }
 
 /// What is on the screen of the phone, with its places.

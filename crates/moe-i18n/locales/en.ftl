@@ -3874,3 +3874,4 @@ act-tab-new-help = Opens a tab that asks what: a page of the project, a conversa
 act-tab-back = Reopen the closed tab
 act-tab-back-help = Brings back the last tab you closed, in its place.
 act-tab-none-closed = No tab was closed since Moe opened.
+tab-many = { $n } open tabs

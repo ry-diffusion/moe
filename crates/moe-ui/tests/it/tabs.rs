@@ -26,7 +26,11 @@ fn there(rt: &Runtime<State>, key: &str) -> bool {
 
 /// The project has its orchestrator.
 fn orchestrated() -> TestHost {
-    let host = TestHost::new(Scenario::Ready);
+    leads(Scenario::Ready)
+}
+
+fn leads(scenario: Scenario) -> TestHost {
+    let host = TestHost::new(scenario);
     host.write(&Command::PromoteOrchestrator {
         session_id: "s1".into(),
         replace: false,
@@ -149,7 +153,7 @@ fn a_new_tab_asks_what_to_open_and_a_closed_one_comes_back() {
 /// The menu of a row opens it in a new tab or in this one, and the page of an issue has a tab too.
 #[test]
 fn the_menu_of_a_row_asks_where_it_opens() {
-    let host = orchestrated();
+    let host = leads(Scenario::Board);
     let mut rt = project(&host, WIDE);
     let menu = |rt: &mut Runtime<State>, row: &str, pick: &str| {
         let (x, y) = middle(rect(rt, row));
@@ -168,7 +172,44 @@ fn the_menu_of_a_row_asks_where_it_opens() {
     press_with(&mut rt, "card-at-41", Mods::CMD);
     run(&mut rt, 0.5);
     assert_eq!(keys(&rt).len(), 3);
-    assert!(there(&rt, "card-main") && places(&rt).contains(&"issues"));
+    assert_eq!(moe_ui::board::page(&rt.state), Some(41));
+    assert!(places(&rt).contains(&"issues"), "the list is still beside");
+}
+
+/// MOE-1621: on a phone one tab shows at a time. A finger that stays on a line opens it in another, and a button has the list of them.
+#[test]
+fn a_phone_has_one_tab_at_a_time_and_a_button_with_all() {
+    let host = leads(Scenario::Board);
+    let mut rt = project(&host, WIDE);
+    let talk = open(&rt).to_string();
+    rt.set_viewport((390.0, 844.0), 1.0);
+    run(&mut rt, 0.5);
+    assert!(!there(&rt, "tabs"), "there is one");
+    let new = find("tab-new").expect("it is there");
+    rt.update(|s, tx| new.press(s, tx));
+    run(&mut rt, 0.5);
+    assert!(there(&rt, "tab-query") && there(&rt, "tabs"));
+    whole(&rt, "it asks");
+    press(&mut rt, "tab-page-board");
+    run(&mut rt, 0.5);
+    assert!(rt.state.model.board.is_some() && !there(&rt, "tab-query"));
+    press(&mut rt, "tabs");
+    run(&mut rt, 0.4);
+    whole(&rt, "the list of them");
+    press(&mut rt, "tab-go-0");
+    run(&mut rt, 0.5);
+    assert_eq!(
+        (open(&rt), rt.state.model.board.is_some()),
+        (talk.as_str(), false)
+    );
+    press(&mut rt, "tabs");
+    run(&mut rt, 0.4);
+    press(&mut rt, "tabs-column-close");
+    run(&mut rt, 0.5);
+    assert!(
+        rt.state.model.board.is_some() && !there(&rt, "tabs"),
+        "one is left"
+    );
 }
 
 /// Each frame of something that moves drew the pages beside again, whole: 20 times what a frame costs with one page (MOE-1573).

@@ -13,6 +13,9 @@ const OTHERS: &[Part] = &[
     Part::new("place-tab"),
     Part::new("place-here"),
     Part::new("tab-add"),
+    Part::new("tabs"),
+    Part::new("tabs-tab-new"),
+    Part::new("tabs-column-close"),
     Part::new("card-state"),
     Part::new("card-effort"),
     Part::new("board-pages"),
@@ -338,6 +341,7 @@ const MANY: &[Part] = &[
     Part::theirs("issue-part-"),
     Part::new("tab-page-"),
     Part::theirs("tab-waits-"),
+    Part::theirs("tab-go-"),
     // The name of the program that serves there.
     Part::theirs("web-port-"),
     // The names of these are of the plugin.

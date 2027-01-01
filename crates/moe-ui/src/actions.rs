@@ -877,7 +877,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Session,
         "",
         &["talk-more", "session-beside"],
-        &[WIDE, ANOTHER, COLUMN_ROOM],
+        &[ANOTHER, COLUMN_ROOM],
         |s, tx| {
             if let Some(id) = session::one(s) {
                 columns::beside(s, tx, id);
@@ -1167,7 +1167,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-beside"],
-        &[ON_PROJECT, WIDE, ORCHESTRATED, COLUMN_ROOM],
+        &[ON_PROJECT, ORCHESTRATED, COLUMN_ROOM],
         |s, tx| {
             if let Some(id) = project_talk(s) {
                 columns::beside(s, tx, id);
@@ -1369,7 +1369,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-more", "card-tab"],
-        &[CARD, WIDE, COLUMN_ROOM],
+        &[CARD, COLUMN_ROOM],
         |s, tx| {
             if let Some(id) = board::card(s).map(|c| c.id) {
                 board::open_in_tab(s, tx, id);
@@ -1394,7 +1394,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-more", "card-beside"],
-        &[CARD, WIDE, CARD_SESSION, COLUMN_ROOM],
+        &[CARD, CARD_SESSION, COLUMN_ROOM],
         |s, tx| {
             if let Some(id) = board::session(s) {
                 s.surface = None;
@@ -2404,7 +2404,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Window,
         "mod+t",
         &["new", "tab-new"],
-        &[WIDE, COLUMN_ROOM],
+        &[COLUMN_ROOM],
         columns::ask_new,
     ),
     act(
@@ -2412,7 +2412,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Window,
         "mod+shift+t",
         &["columns-menu", "tab-back"],
-        &[WIDE, CLOSED_TAB, COLUMN_ROOM],
+        &[CLOSED_TAB, COLUMN_ROOM],
         columns::open_closed,
     ),
     act(

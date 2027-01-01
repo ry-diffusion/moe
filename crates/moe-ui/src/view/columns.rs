@@ -5,6 +5,7 @@ use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::columns as look;
 use moe_kit::controls::Tone;
 use moe_kit::floating::{edge, toolbar};
+use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::nav::{Room, tight};
 use moe_kit::tree::project_mark;
 use moe_kit::{BAR_PROJECT_W, GLYPH_MD, SHEET_GAP, icons};
@@ -17,7 +18,6 @@ use crate::actions;
 use crate::app::{State, Surface};
 use crate::columns::{self, MOST};
 use crate::commands::{action_button, menu_button, to_the_side};
-use crate::model::Event;
 use crate::panel;
 use crate::tabs;
 use crate::tree::{Mark, in_chats, mark, project_name, project_of};
@@ -166,6 +166,61 @@ fn waiting(s: &State, k: &Kit, at: usize, key: &str) -> El {
         columns::shut(s, tx.clock(), closes.clone());
     })
     .on_press(move |s: &mut State, tx: &mut Tx| columns::go(s, tx, Some(at)))
+}
+
+/// On a phone one shows at a time: a button says how many there are, and has their list.
+fn many(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let all = &s.model.columns.all;
+    let n = (all.len() > 1).then_some(all.len())?;
+    let words = s.i18n.ta("tab-many", &[("n", (n as u64).into())]);
+    let button = Button::new(n.to_string()).on_press(|s: &mut State| s.toggle(Surface::Columns));
+    let button = quiet(k, "tabs", button).label(words.clone()).help(words);
+    let choice = |key: String, label: String, on: Option<bool>, part: u8| Choice {
+        key,
+        label,
+        on,
+        part,
+        ..Choice::default()
+    };
+    let now = s.model.columns.now;
+    let one = |(at, c): (usize, &columns::Column)| {
+        let name = match mark_of(s, &c.key).filter(|is| *is == Mark::Waiting) {
+            Some(is) => format!("{} · {}", tabs::name(s, &c.key), super::mark_name(s, is)),
+            None => tabs::name(s, &c.key),
+        };
+        choice(format!("tab-go-{at}"), name, Some(c.no == now), 0)
+    };
+    let mut choices: Vec<_> = all.iter().enumerate().map(one).collect();
+    for id in ["tab-new", "column-close"] {
+        let name = actions::find(id).map(|a| a.name(&s.i18n));
+        choices.push(choice(
+            format!("tabs-{id}"),
+            name.unwrap_or_default(),
+            None,
+            1,
+        ));
+    }
+    let menu = pick_one(
+        k,
+        layer,
+        "tabs-menu",
+        Anchor::Trigger(button),
+        0.0,
+        s.surface == Some(Surface::Columns),
+        choices,
+        move |s: &mut State, i, tx: &mut Tx| {
+            s.surface = None;
+            match i {
+                i if i < n => columns::go(s, tx, Some(i)),
+                i if i == n => columns::ask_new(s, tx),
+                _ => columns::close(s, tx),
+            }
+        },
+        |s: &mut State| {
+            s.surface.take_if(|open| *open == Surface::Columns);
+        },
+    );
+    Some(menu)
 }
 
 /// The way to one more tab, at the end of them.
@@ -320,6 +375,9 @@ fn closing(s: &State, k: &Kit, key: &str) -> El {
 
 /// At the end of the bar of the active one: the way to the ones that had no room, what is done to all of them, and its closing.
 pub(super) fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+    if s.phone.get() {
+        return many(s, k, layer).into_iter().collect();
+    }
     if !tabs::has_tabs(s) {
         return Vec::new();
     }

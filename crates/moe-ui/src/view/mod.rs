@@ -201,6 +201,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if !floats.is_empty() {
         apart = true;
         columns::columns(s, &k, &mut layer, floats, window)
+    } else if s.asks {
+        // Of several there is room for this one.
+        comes(fresh::page(s, &k, &mut layer))
     } else if let Some(page) = card::page(s, &k, &mut layer, window) {
         if by_hand { page } else { motion::opens(page) }
     } else if let Some(page) = tab::shelf(s, &k, &mut layer, float, window) {
