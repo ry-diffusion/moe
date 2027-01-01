@@ -669,7 +669,7 @@ fn the_digest_tells_the_connectors_and_the_last_version_of_each_artifact() {
         s.t.mcp = vec![moe_core::McpServer { name: "linear".into(), status: "needs-auth".into(), error: None }];
         for (id, version) in [("page", 1), ("notes", 1), ("page", 2)] {
             s.t.artifacts.push(Artifact { id: id.into(), kind: "html".into(), title: format!("{id} {version}"), content: String::new(), version });
-            s.t.items.push(Item::Artifact { id: id.into(), version });
+            s.t.items.push(Item::Artifact { id: id.into(), version, plan: None });
         }
     });
     let Ok(Reply::SessionDigest(d)) = r.ask(Command::GetSessionDigest { session_id: s("1220-dig-1") }) else { panic!("no digest") };

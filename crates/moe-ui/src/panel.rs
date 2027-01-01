@@ -365,5 +365,6 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= crate::inside::follow(s, now, tx);
+    changed |= crate::artifacts::follow(s);
     changed
 }

@@ -284,6 +284,85 @@ fn consequences_are_acknowledged_on_a_card_with_a_report_and_refused_without_one
     assert_eq!(code(r.ask(Command::AcknowledgeConsequences { card: 9_999_999, project: None })), ErrorCode::NotFound);
 }
 
+/// A card the gate holds: its report is high and nobody accepted it.
+fn held_card(r: &Rig, title: &str) -> i64 {
+    let id = add_card(title, "needs_you");
+    let card = moe_host::store::with("test: card", move |db| db.card(id)).unwrap();
+    let mut high = moe_core::consequences::Report::default();
+    high.axes[0].score = moe_core::consequences::GATE_AT;
+    let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card), serde_json::to_string(&high).unwrap());
+    moe_host::store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("report stored");
+    cache(r, id);
+    id
+}
+
+/// The plan as its orchestrator writes it, in the folder the session works in.
+fn write_plan(r: &Rig, words: &str) -> &'static str {
+    let folder = r.fake.dir.join("docs/plans");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("2027-01-01-pedidos.md"), format!("# Pedidos\n\n{words}")).unwrap();
+    "docs/plans/2027-01-01-pedidos.md"
+}
+
+fn publish(r: &Rig, args: serde_json::Value) -> Result<String, String> {
+    r.h().test_call("publish", move |host| host.publish_artifact(Some(1), &args)).unwrap()
+}
+
+fn answer_at(r: &Rig, index: usize) -> Option<moe_core::artifact::PlanAnswer> {
+    r.h().test_read("plan", move |host| match &host.sessions[0].t.items[index] {
+        Item::Artifact { plan: Some(p), .. } => p.answer.clone(),
+        other => panic!("{other:?}"),
+    }).unwrap()
+}
+
+/// MOE-1575: the person's yes accepts the cards of the plan and reaches the agent; the one of an older version does neither.
+#[test]
+fn a_plan_is_answered_once_and_its_yes_accepts_the_cards() {
+    let mut r = rig("moe-1575-plan");
+    let card = held_card(&r, "moves the orders");
+    let path = write_plan(&r, "v1");
+    let told = publish(&r, serde_json::json!({"plan": true, "path": path, "cards": [card]})).unwrap();
+    assert!(told.contains("Pedidos v1") && told.contains("end your turn now"), "{told}");
+    assert!(publish(&r, serde_json::json!({"id": "a1", "content": "v2"})).unwrap_err().contains("docs/plans"), "a plan is always its file");
+    write_plan(&r, "v2");
+    publish(&r, serde_json::json!({"id": "a1", "path": path})).unwrap();
+    let answer = |index, go| Command::AnswerPlan { session_id: "chat-634".into(), index, go, message: "Pode começar.".into() };
+    assert_eq!(code(r.ask(answer(0, true))), ErrorCode::Conflict, "a newer version took its place");
+    assert_eq!(lane_in_db(card), "needs_you");
+    assert!(matches!(r.ask(answer(1, false)), Ok(Reply::Ack)), "not now");
+    assert_eq!(lane_in_db(card), "needs_you");
+    assert!(matches!(r.ask(answer(1, true)), Ok(Reply::Ack)), "and then yes");
+    moe_host::store::flush();
+    assert_eq!(lane_in_db(card), "inbox", "it waits for the person no more");
+    let c = moe_host::store::with("test: card", move |db| db.card(card)).unwrap();
+    assert!(moe_host::orchestra::consequences::ack_stored(&c));
+    assert!(c.note.is_some_and(|n| n.contains("Pedidos")), "how it was accepted is on the card");
+    assert_eq!(answer_at(&r, 1).map(|a| (a.go, a.said)), Some((true, None)));
+    assert_eq!(code(r.ask(answer(1, false))), ErrorCode::Conflict, "a yes is final");
+}
+
+/// An agent says what the person answered only when the person wrote something, and those words stay with the answer.
+#[test]
+fn an_agent_cannot_answer_its_own_plan() {
+    let r = rig("moe-1575-words");
+    let card = held_card(&r, "moves the orders");
+    assert!(publish(&r, serde_json::json!({"approved": true})).is_err(), "there is no plan");
+    for path in [None, Some("../plan.md"), Some("docs/plans/nobody.md"), Some("agent.sh")] {
+        let e = publish(&r, serde_json::json!({"plan": true, "path": path})).unwrap_err();
+        assert!(e.contains("docs/plans/<YYYY-MM-DD>-<name>.md"), "{path:?}: {e}");
+    }
+    let path = write_plan(&r, "v1");
+    publish(&r, serde_json::json!({"plan": true, "path": path, "cards": [card]})).unwrap();
+    let refused = publish(&r, serde_json::json!({"approved": true})).unwrap_err();
+    assert!(refused.contains("only they can answer it"), "{refused}");
+    assert!(answer_at(&r, 0).is_none());
+    r.h().test_call("say", |host| host.sessions[0].t.push_user("pois pode ir".into(), vec![])).unwrap();
+    publish(&r, serde_json::json!({"approved": true})).unwrap();
+    assert_eq!(answer_at(&r, 0).and_then(|a| a.said).as_deref(), Some("pois pode ir"));
+    moe_host::store::flush();
+    assert_eq!(lane_in_db(card), "inbox");
+}
+
 #[test]
 fn a_council_decision_is_overturned_once_and_sends_its_card_back_to_needs_you() {
     let mut r = rig("moe-634-overturn");

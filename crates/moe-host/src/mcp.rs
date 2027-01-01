@@ -221,6 +221,8 @@ impl Host {
                 _ => {}
             }
         }
+        // A plan waits for the person once its agent stopped, as it was told to.
+        waiting |= !s.working() && s.t.shown_plan().is_some_and(|(_, p)| p.answer.is_none());
         moe_proto::SessionPlace {
             role: s.role.clone(),
             card: s.card_id,
@@ -330,15 +332,25 @@ impl Host {
     /// `artifact`: publishes (or updates) an artifact in the calling session's transcript. The shell saves and repaints.
     pub fn publish_artifact(&mut self, from: Option<u64>, a: &Value) -> Result<String, String> {
         let sid = from.ok_or("artifacts are published from inside a Moe session")?;
-        let content = a["content"].as_str().ok_or("content is required")?.to_string();
+        if let Some(go) = a["approved"].as_bool() {
+            return self.plan_said(sid, go);
+        }
+        let (plan, content) = match self.plan_asked(sid, a)? {
+            Some((plan, words)) => (Some(plan), words),
+            None => (None, a["content"].as_str().ok_or("content is required")?.to_string()),
+        };
+        // A plan is called what its file calls it.
+        let heading = plan.as_ref().and_then(|_| content.lines().find_map(|l| l.strip_prefix("# ")));
+        let title = a["title"].as_str().or(heading).unwrap_or("").trim().to_string();
         let kind = a["kind"].as_str().unwrap_or("");
         if !kind.is_empty() && !moe_core::artifact::KINDS.contains(&kind) {
             return Err(format!("kind must be one of {:?}", moe_core::artifact::KINDS));
         }
         let s = self.session_mut(sid).ok_or("calling session is gone")?;
-        let art = s.t.publish(a["id"].as_str(), kind, a["title"].as_str().unwrap_or(""), content);
+        let art = s.t.publish(a["id"].as_str(), kind, &title, content);
         tracing::info!(sid, id = %art.id, version = art.version, kind = %art.kind, "artifact published");
-        Ok(format!("Artifact {} v{} ({}) is shown in Moe as a card; update it with id \"{}\".", art.title, art.version, art.kind, art.id))
+        let waits = self.plan_published(sid, plan);
+        Ok(format!("Artifact {} v{} ({}) is shown in Moe as a card; update it with id \"{}\".{waits}", art.title, art.version, art.kind, art.id))
     }
 
     /// `present_files` (card #699, ADR 0098): shows files the agent made in the calling session's chat. Every path is checked against the session's

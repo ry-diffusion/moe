@@ -186,10 +186,4 @@ impl Host {
         store::log_card("decision", id, "decision", text);
         Ok(format!("decision logged on card {id_code}", id_code = store::code_of(id)))
     }
-
-    /// `AcknowledgeConsequences`: the same acknowledgement `spawn_worker acknowledged=true` writes.
-    pub fn acknowledge_card(&self, id: i64) -> Result<String, String> {
-        let c = self.cached_card(id).ok_or_else(|| "no such card".to_string())?;
-        crate::orchestra::acknowledge_consequences(&c)
-    }
 }

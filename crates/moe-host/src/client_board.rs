@@ -536,7 +536,7 @@ async fn start_card(h: &HostHandle, id: i64) -> Answer {
         if !full && base_branch(&project).is_none() {
             return Err(refuse(ErrorCode::Conflict, Reason::NoBaseBranch, "the project has no base branch yet: choose the branch the work starts from and merges into"));
         }
-        Ok(h.spawn_worker(SpawnRequest { project, card: id, brief: start_brief(&c), acknowledged: false, agent: None, model: None, from: None, free, queue: Some(QueueMode::Now), contract: crate::contract::last_of(id) }))
+        Ok(h.spawn_worker(SpawnRequest { project, card: id, brief: start_brief(&c), agent: None, model: None, from: None, free, queue: Some(QueueMode::Now), contract: crate::contract::last_of(id) }))
     })
     .await?;
     let text = reply.await.map_err(|_| closing())?.map_err(|e| refuse(ErrorCode::Conflict, Reason::Refused, e))?;

@@ -447,6 +447,8 @@ pub const CARD_H: f32 = z(120.0);
 /// Where work is asked for.
 pub const ASK_H: f32 = z(42.0);
 pub const ISSUE_H: f32 = z(40.0);
+/// The least the words of how a plan stands have beside its buttons, which go under them with less.
+pub const STANDS_W: f32 = z(200.0);
 /// What a card is set to, beside its page: the longest of its states fits.
 pub const ISSUE_SIDE: f32 = z(288.0);
 /// The least a field of the account has beside its buttons, which go under it with less.

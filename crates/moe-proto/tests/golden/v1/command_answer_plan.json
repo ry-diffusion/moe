@@ -1,0 +1,11 @@
+{
+  "data": {
+    "go": true,
+    "index": 14,
+    "message": "Pode começar.",
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "answer_plan",
+  "v": 1
+}

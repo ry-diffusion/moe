@@ -120,7 +120,7 @@ impl Drop for GatedAgent {
 
 
 #[test]
-fn spawning_an_acknowledged_needs_you_card_opens_the_turn_and_moves_it_to_building() {
+fn spawning_an_accepted_needs_you_card_opens_the_turn_and_moves_it_to_building() {
     let p = project("ack");
     let agent = GatedAgent::new("moe-551-agent");
     let card = inbox_card(&p, "held card");
@@ -136,12 +136,14 @@ fn spawning_an_acknowledged_needs_you_card_opens_the_turn_and_moves_it_to_buildi
     moe_host::store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("report stored");
     h.post(move |host| host.put_card_in_cache(&card));
     // First the plain spawn: the gate holds the card in needs_you.
-    let first = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), acknowledged: false, agent: None, model: None, from: None, free: None, queue: None, contract: None };
+    let first = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), agent: None, model: None, from: None, free: None, queue: None, contract: None };
     let held = h.test_call("spawn", move |host| host.spawn_worker(first)).unwrap();
     futures::executor::block_on(held).expect("answers").expect("held");
     moe_host::store::flush();
     assert_eq!(moe_host::store::with("test: card", move |db| db.card(id)).unwrap().lane, "needs_you");
-    let req = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), acknowledged: true, agent: None, model: None, from: None, free: None, queue: None, contract: None };
+    h.test_call("accept", move |host| host.acknowledge_card(id)).unwrap().expect("accepted");
+    moe_host::store::flush();
+    let req = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), agent: None, model: None, from: None, free: None, queue: None, contract: None };
     let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
     futures::executor::block_on(rx).expect("answers").expect("went through");
     let prompt = agent.wait_seen();

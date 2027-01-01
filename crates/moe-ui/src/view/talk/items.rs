@@ -54,7 +54,7 @@ pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
         Item::Plan(steps) => plan(t, at, steps),
         Item::Permission(p) => permission(t, p),
         Item::Orchestrator { decision, sent } => decided(t, at, decision, *sent),
-        Item::Artifact { id, version } => artifact::card(t, at, id, *version),
+        Item::Artifact { id, version, .. } => artifact::card(t, at, id, *version),
         Item::Files { caption, files } => delivered(t, at, caption, files),
         Item::View {
             title,

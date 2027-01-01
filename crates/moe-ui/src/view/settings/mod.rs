@@ -114,13 +114,13 @@ pub(super) fn frame(
     framed(s, k, "set-side", bar, look::column(k, key, body.collect()))
 }
 
-/// The top of the menu of the settings: the way back, and what is under it.
-pub(super) fn menu_head(k: &Kit, back: El, under: El) -> El {
+/// The top of the menu of the settings: the way back, and what is under it. `beside`: the column of the projects is beside it.
+pub(super) fn menu_head(k: &Kit, beside: bool, back: El, under: El) -> El {
     col()
         .w_full()
         .gap(SP_2)
         .pb(SP_2)
-        .child(look::nav_top(k))
+        .child(look::nav_top(k, beside))
         .child(row().px(SP_2).child(back))
         .child(under)
 }
@@ -165,7 +165,7 @@ fn nav(s: &State, k: &Kit, on: Page) -> El {
     let find = TextInput::new(&s.settings.find).on_edit(|s: &mut State| &mut s.settings.find);
     let find = moe_kit::controls::search(k, "set-find", i.t("set-search"), find);
     let find = row().key("set-search").w_full().px(SP_2).child(find);
-    let head = menu_head(k, quiet(k, "set-back", back), find);
+    let head = menu_head(k, false, quiet(k, "set-back", back), find);
     look::nav(k, i.t("set-title"), head, body)
 }
 

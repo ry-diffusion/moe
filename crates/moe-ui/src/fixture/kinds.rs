@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use moe_core::artifact::{Plan, PlanAnswer};
 use moe_core::slash::{own, with_builtin};
 use moe_core::tasks::Kind;
 use moe_core::tasks::record::{Progress, State, Why};
@@ -15,7 +16,7 @@ use serde_json::json;
 
 use crate::talk::drawing;
 
-const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#d97757"/><circle cx="160" cy="90" r="54" fill="#faf9f5"/></svg>"##;
+const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#d97757"/><circle cx="160" cy="90" r="54" fill="#faf9f5"/><text x="160" y="96" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#3d2117">Loja</text></svg>"##;
 
 pub fn tool(id: &str, kind: &str, title: &str, status: ToolStatus) -> Tool {
     Tool {
@@ -263,6 +264,26 @@ pub(super) fn pictures() -> Vec<Item> {
     ]
 }
 
+const PLAN: &str = "**O que mudou:** agora há uma cópia antes da troca.
+
+## O que eu entendi
+Os pedidos de antes de junho estão com o endereço velho da loja, e você quer o novo.
+
+## O que muda para você
+Os 214 pedidos antigos passam a mostrar o endereço novo. A tela é a mesma.
+
+## Passos
+1. **Guardar uma cópia** dos pedidos (LOJ-12). Eu faço. Pronto quando a cópia abrir.
+2. **Trocar o endereço** (LOJ-13). Um agente faz. Pronto quando nenhum pedido tiver o velho.
+
+## Impacto
+- **Quem sente:** quem atende os pedidos antigos, por um minuto.
+- **Dá para voltar atrás?** Sim, pela cópia, em dois minutos.
+- **O que pode dar errado:** um pedido ficar sem endereço. Confiro a conta antes e depois.
+
+## Fica de fora
+Os pedidos novos, que já estão certos.";
+
 /// The artifacts of the conversations of this Host, one of each kind and one whose chart cannot be read.
 pub(super) fn made() -> Vec<Artifact> {
     let one = |id: &str, kind: &str, title: &str, version, content: &str| Artifact {
@@ -318,6 +339,27 @@ pub(super) fn made() -> Vec<Artifact> {
             2,
             "fn frete() -> u32 {\n    9\n}",
         ),
+        one(
+            "plano-estoque",
+            "markdown",
+            "Estoque na vitrine",
+            1,
+            "Um passo só.",
+        ),
+        one(
+            "plano-pedidos",
+            "markdown",
+            "Endereço dos pedidos antigos",
+            1,
+            "Trocar tudo de uma vez.",
+        ),
+        one(
+            "plano-pedidos",
+            "markdown",
+            "Endereço dos pedidos antigos",
+            2,
+            PLAN,
+        ),
     ]
 }
 
@@ -325,14 +367,43 @@ pub(super) fn artifacts() -> Vec<Item> {
     let card = |a: Artifact| Item::Artifact {
         id: a.id,
         version: a.version,
+        plan: None,
     };
-    let all = made().into_iter().map(card);
+    // The plans have a conversation of their own.
+    let made = || made().into_iter().filter(|a| !a.id.starts_with("plano-"));
+    let all = made().map(card);
     let mut first = asked("Desenhe a loja");
     if let Item::User { images, .. } = &mut first {
         *images = vec![design(Some("Botão"), "120 × 40"), design(None, "")];
     }
     let end = Item::Tool(edit());
     [first].into_iter().chain(all).chain([end]).collect()
+}
+
+/// One the person approved in the conversation, and one that waits for them.
+pub(super) fn plans() -> Vec<Item> {
+    let plan = |id: &str, version, answer| Item::Artifact {
+        id: id.into(),
+        version,
+        plan: Some(Plan {
+            cards: vec![12, 13],
+            answer,
+        }),
+    };
+    let yes = PlanAnswer {
+        go: true,
+        at: 1_767_200_000,
+        said: Some("pode ir".into()),
+    };
+    vec![
+        asked("Mostre o estoque na vitrine"),
+        plan("plano-estoque", 1, Some(yes)),
+        said("O estoque já aparece na vitrine."),
+        asked("Agora troque o endereço dos pedidos antigos"),
+        plan("plano-pedidos", 1, None),
+        plan("plano-pedidos", 2, None),
+        said("O plano está ao lado. Nada começou ainda."),
+    ]
 }
 
 pub(super) fn blob() -> BlobData {
@@ -835,6 +906,7 @@ pub(super) fn things() -> Vec<Item> {
         Item::Artifact {
             id: "painel".into(),
             version: 2,
+            plan: None,
         },
         Item::Files {
             caption: "As telas".into(),

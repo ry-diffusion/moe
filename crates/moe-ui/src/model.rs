@@ -1640,10 +1640,12 @@ impl Model {
         all.any(|p| matches!(p.command, Command::ActOnQueued { message: m, .. } if m == message))
     }
 
-    /// The suggestion at this place is on its way to the agent.
+    /// The suggestion at this place, or the answer to the plan there, is on its way to the agent.
     pub fn sending(&self, at: usize) -> bool {
         let mut all = self.pending.iter();
-        all.any(|p| matches!(p.command, Command::SendSuggestion { index, .. } if index == at))
+        all.any(|p| {
+            matches!(p.command, Command::SendSuggestion { index, .. } | Command::AnswerPlan { index, .. } if index == at)
+        })
     }
 
     /// The runs came. They are asked for again only while one of this conversation goes on.

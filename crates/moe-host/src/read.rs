@@ -188,6 +188,7 @@ impl Host {
             | Command::EditMessage { session_id, .. }
             | Command::OpenArtifact { session_id, .. }
             | Command::SendSuggestion { session_id, .. }
+            | Command::AnswerPlan { session_id, .. }
             | Command::ClearSession { session_id }
             // Whether the agent ran already is in the conversation.
             | Command::SetSessionModel { session_id, .. }
@@ -218,7 +219,7 @@ fn page_extras(s: &crate::session::Session, items: &[IndexedItem]) -> Transcript
     for IndexedItem { index, item } in items {
         match item {
             moe_core::Item::User { system: None, .. } => mine.push(*index),
-            moe_core::Item::Artifact { id, version } => {
+            moe_core::Item::Artifact { id, version, .. } => {
                 out.artifacts.extend(s.t.artifacts.iter().find(|a| a.id == *id && a.version == *version).cloned());
             }
             _ => {}

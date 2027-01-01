@@ -835,7 +835,19 @@ fn walk(dir: &Path) -> Result<Vec<String>, String> {
     Ok(all)
 }
 
-/// A command until it ends: its lines to the script as they come, and the end of them to the person, once a second.
+/// How often the person is told of what a command that runs says, and how much of it: the end, which is what is in sight. All of it goes once
+/// the command ends.
+const TELLS: Duration = Duration::from_millis(250);
+const TELLS_OF: usize = 8 * 1024;
+
+/// The last `most` bytes of it, from the start of a line when there is one.
+pub(super) fn last_of(said: &str, most: usize) -> &str {
+    let from = said.len().saturating_sub(most);
+    let Some(from) = (from..=said.len()).find(|i| said.is_char_boundary(*i)).filter(|i| *i > 0) else { return said };
+    said[from..].split_once('\n').map_or(&said[from..], |(_, rest)| rest)
+}
+
+/// A command until it ends: its lines to the script as they come, and the end of them to the person.
 fn follow(world: &World, step: &str, id: u32, came: &Came, shell: &Shell, pipes: [Option<Box<dyn Read + Send>>; 2], until: Option<Instant>) {
     let seen = Arc::new(Mutex::new((String::new(), false)));
     let too_much = Arc::new(AtomicBool::new(false));
@@ -868,7 +880,7 @@ fn follow(world: &World, step: &str, id: u32, came: &Came, shell: &Shell, pipes:
             })
         })
         .collect();
-    let (mut told, mut why) = (Instant::now(), None);
+    let (mut told, mut why) = (None::<Instant>, None);
     let code = loop {
         let status = shell.child.lock().unwrap_or_else(PoisonError::into_inner).try_wait();
         match status {
@@ -880,11 +892,11 @@ fn follow(world: &World, step: &str, id: u32, came: &Came, shell: &Shell, pipes:
             why = Some(if too_much.load(Ordering::Relaxed) { "[stopped: more than 32 MB of output; send it to a file]" } else { "[stopped: its timeout passed]" });
             shell.kill();
         }
-        if told.elapsed() > Duration::from_secs(1) {
-            told = Instant::now();
+        if told.is_none_or(|at| at.elapsed() > TELLS) {
             let mut s = seen.lock().unwrap_or_else(PoisonError::into_inner);
             if std::mem::take(&mut s.1) {
-                (world.up)(json!({"sessionUpdate": "tool_call_update", "toolCallId": step, "content": content(&s.0)}));
+                told = Some(Instant::now());
+                (world.up)(json!({"sessionUpdate": "tool_call_update", "toolCallId": step, "content": content(last_of(&s.0, TELLS_OF))}));
             }
         }
         std::thread::sleep(Duration::from_millis(15));

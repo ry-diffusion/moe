@@ -273,6 +273,7 @@ fn commands() -> Vec<Command> {
         Command::RememberRule { session_id: s("a1b2c3"), rule: s("Use tabs.") },
         Command::SetTaskPlace { project: s("/work/demo"), machine: Some(s("builder")) },
         Command::SendSuggestion { session_id: s("a1b2c3"), index: 12 },
+        Command::AnswerPlan { session_id: s("a1b2c3"), index: 14, go: true, message: s("Pode começar.") },
         Command::WakeSession { session_id: s("a1b2c3") },
         Command::MigrateSession { session_id: s("a1b2c3"), agent: s("codex"), account: Some(s("codex-2")), model: Some(s("some-model")) },
         Command::GetGithubBoard { project: s("/work/demo") },

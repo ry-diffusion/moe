@@ -82,6 +82,8 @@ pub enum Scenario {
     ThinkingLong,
     /// An artifact of each kind.
     Artifacts,
+    /// A plan that was approved and one that waits.
+    Plan,
     /// A recording with a step that failed and one without a picture.
     Views,
     /// The agent failed, and the error is not in what is here of the conversation.
@@ -169,6 +171,7 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Things | Scenario::OldThings => kinds::things(),
         Scenario::Working => kinds::working(),
         Scenario::Artifacts => kinds::artifacts(),
+        Scenario::Plan => kinds::plans(),
         Scenario::Views => kinds::views(),
         Scenario::PicturesNoAnswer => kinds::pictures(),
         Scenario::Thinking => kinds::thinking_after_steps(),
@@ -979,6 +982,7 @@ fn is_write(cmd: &Command) -> bool {
                 | Command::ActNotice { .. }
                 | Command::SetGithubBoard { .. }
                 | Command::SendSuggestion { .. }
+                | Command::AnswerPlan { .. }
                 | Command::ActOnQueued { .. }
                 | Command::ForkSessionAt { .. }
                 | Command::RewindSession { .. }
@@ -1724,6 +1728,37 @@ impl Inner {
                 }
                 .into())
             }
+            Command::AnswerPlan {
+                session_id,
+                index,
+                go,
+                ..
+            } => {
+                let was = transcript(self.scenario).into_iter().nth(*index);
+                if let Some(Item::Artifact {
+                    id,
+                    version,
+                    plan: Some(plan),
+                }) = was
+                {
+                    let answer = Some(moe_core::artifact::PlanAnswer {
+                        go: *go,
+                        at: u64::try_from(ago(0)).unwrap_or(0),
+                        said: None,
+                    });
+                    let plan = Some(moe_core::artifact::Plan { answer, ..plan });
+                    let item = Item::Artifact { id, version, plan };
+                    self.push(
+                        1,
+                        Event::ItemUpdated {
+                            session_id: session_id.clone(),
+                            index: *index,
+                            item,
+                        },
+                    );
+                }
+                Ok(Reply::Ack)
+            }
             Command::SendSuggestion { session_id, index } => {
                 if let Some(Item::Orchestrator { decision, .. }) =
                     transcript(self.scenario).into_iter().nth(*index)
@@ -1799,6 +1834,7 @@ fn refusal(cmd: &Command) -> ProtoError {
         | Command::SetGithubBoard { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
         Command::ActOnQueued { .. } => (ErrorCode::Conflict, Reason::QueuedGone),
         Command::SendSuggestion { .. } => (ErrorCode::NotFound, Reason::SuggestionGone),
+        Command::AnswerPlan { .. } => (ErrorCode::Conflict, Reason::PlanGone),
         Command::NewSession { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
         Command::PromoteOrchestrator { .. } => (ErrorCode::Conflict, Reason::OrchestratorExists),
         Command::OpenFolder { .. } => (ErrorCode::NotFound, Reason::AppMissing),
@@ -2119,7 +2155,7 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
 fn details(items: &[IndexedItem]) -> TranscriptPage {
     let made = kinds::made();
     let of = |i: &IndexedItem| match &i.item {
-        Item::Artifact { id, version } => made
+        Item::Artifact { id, version, .. } => made
             .iter()
             .find(|a| a.id == *id && a.version == *version)
             .cloned(),

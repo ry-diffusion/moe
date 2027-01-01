@@ -188,7 +188,7 @@ impl Conversation {
     pub fn lacks(&self, index: usize, new: &Item) -> bool {
         let old = self.window().get(index);
         match new {
-            Item::Artifact { id, version } => {
+            Item::Artifact { id, version, .. } => {
                 old != Some(new) && self.artifact(id, *version).is_none()
             }
             _ => {
@@ -448,7 +448,7 @@ impl Conversation {
                     .map(|f| (Picture::file(session, &f.path), None))
                     .collect(),
                 // Drawn in what its card opens.
-                Item::Artifact { id, version } => {
+                Item::Artifact { id, version, .. } => {
                     let a = self.artifact(id, *version);
                     let a = a.filter(|a| a.kind == "svg");
                     a.map(|a| of(&drawing(&a.content))).into_iter().collect()

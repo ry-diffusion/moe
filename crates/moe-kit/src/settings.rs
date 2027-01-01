@@ -38,10 +38,14 @@ pub fn nav(k: &Kit, label: String, head: El, body: Vec<El>) -> El {
     whole.child(head).child(list)
 }
 
-/// The room over the menu for the window's own buttons, which a phone has not.
-pub fn nav_top(k: &Kit) -> El {
+/// The room over the menu for the window's own buttons, which a phone has not. `beside`: the column of the projects is there and has them.
+pub fn nav_top(k: &Kit, beside: bool) -> El {
     let phone = width(k) == Width::Compact;
-    let high = if phone { above(k) + SP_2 } else { BAR_H };
+    let high = match (phone, beside) {
+        (true, _) => above(k) + SP_2,
+        (_, true) => SP_2,
+        _ => BAR_H,
+    };
     row().w_full().h(high).pl(BAR_LEFT).window_drag()
 }
 

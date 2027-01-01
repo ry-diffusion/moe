@@ -57,6 +57,7 @@ pub(crate) fn is_talk_command(cmd: &Command) -> bool {
             | Command::RememberRule { .. }
             | Command::SetTaskPlace { .. }
             | Command::SendSuggestion { .. }
+            | Command::AnswerPlan { .. }
             | Command::WakeSession { .. }
             | Command::MigrateSession { .. }
     )
@@ -305,6 +306,10 @@ impl Host {
                     return Err(refuse(ErrorCode::NotFound, Reason::SuggestionGone, "there is no suggestion to send there"));
                 }
                 Ok(Reply::Ack)
+            }
+            Command::AnswerPlan { session_id, index, go, message } => {
+                let sid = self.sid(session_id)?;
+                self.answer_shown_plan(sid, session_id, *index, *go, message).map(|()| Reply::Ack)
             }
             Command::WakeSession { session_id } => {
                 let sid = self.sid(session_id)?;

@@ -378,7 +378,6 @@ async fn spawn_worker(h: &HostHandle, project: PathBuf, from: Option<u64>, role:
         project,
         card,
         brief,
-        acknowledged: a["acknowledged"].as_bool().unwrap_or(false),
         agent: a["agent"].as_str().and_then(moe_acp::AgentKind::from_code),
         model: a["model"].as_str().map(str::to_string),
         from,

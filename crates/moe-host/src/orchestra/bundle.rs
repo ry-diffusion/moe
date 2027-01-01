@@ -460,11 +460,11 @@ mod tests {
         store::flush();
         let merged = crate::orchestra::consequences::gate_report(&pack).expect("report");
         assert_eq!((merged.max_axis(), merged.irreversible), (5, true), "the max of the members, and irreversible when one is");
-        let GateStep::Hold { reply, council, .. } = h.gate_step(&pack, false, true) else { panic!("a high member holds the bundle") };
-        assert!(reply.contains("max friction 5/5") && reply.contains("acknowledged=true") && !council, "{reply}");
-        assert_eq!(h.gate_step(&pack, true, true), GateStep::Start, "the same acknowledged the highest member would need");
+        let GateStep::Hold { reply, council, .. } = h.gate_step(&pack, true) else { panic!("a high member holds the bundle") };
+        assert!(reply.contains("max friction 5/5") && reply.contains("only they can accept") && !council, "{reply}");
+        crate::orchestra::acknowledge_consequences(&pack).expect("the same yes the highest member would need");
         store::flush();
-        assert_eq!(h.gate_step(&pack, false, true), GateStep::Start, "and it is remembered on the bundle");
+        assert_eq!(h.gate_step(&pack, true), GateStep::Start, "and it is remembered on the bundle");
     }
 
     #[test]
@@ -480,13 +480,13 @@ mod tests {
             put(c, &report(1, false));
         }
         store::flush();
-        assert_eq!(h.gate_step(&pack, false, true), GateStep::Start);
+        assert_eq!(h.gate_step(&pack, true), GateStep::Start);
         // The single-card path: a card that is not a bundle reads its own report, whatever its neighbours say.
         let single = &members[0];
         assert_eq!(crate::orchestra::consequences::gate_report(single), crate::orchestra::consequences::spec_report(single));
         put(&members[1], &report(5, true));
         store::flush();
-        assert_eq!(h.gate_step(single, false, true), GateStep::Start, "a high sibling does not gate a low card");
-        assert!(matches!(h.gate_step(&pack, false, true), GateStep::Hold { .. }), "but it gates the bundle");
+        assert_eq!(h.gate_step(single, true), GateStep::Start, "a high sibling does not gate a low card");
+        assert!(matches!(h.gate_step(&pack, true), GateStep::Hold { .. }), "but it gates the bundle");
     }
 }

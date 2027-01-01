@@ -107,6 +107,9 @@ const OTHERS: &[Part] = &[
     Part::new("side-send"),
     Part::new("artifact-note-send"),
     Part::new("artifact-go"),
+    Part::new("artifact-start"),
+    Part::new("artifact-no"),
+    Part::new("artifact-newer"),
     Part::new("changed-review"),
     // The design.
     Part::new("design-less"),

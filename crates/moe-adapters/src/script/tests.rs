@@ -557,6 +557,21 @@ fn a_command_is_read_as_it_goes_and_leaving_the_loop_stops_it() {
     assert_eq!(t.steps().iter().map(|s| s.1.as_str()).collect::<Vec<_>>(), ["completed", "failed", "failed", "failed", "completed"], "one the script itself stopped did not fail");
 }
 
+/// The person sees it as it comes: it came once a second, and a short command all at once (2027-01-01).
+#[cfg(unix)]
+#[test]
+fn what_a_command_says_is_told_as_it_comes() {
+    let t = trial("bypassPermissions", "allow");
+    t.says("await $`for i in 1 2 3; do echo linha$i; sleep 0.5; done`");
+    let told = t.told.lock().unwrap();
+    let running = told.iter().filter(|u| u["sessionUpdate"] == "tool_call_update" && u["status"].is_null());
+    let said: Vec<&str> = running.filter_map(|u| u["content"][0]["content"]["text"].as_str()).map(str::trim_end).collect();
+    assert_eq!(said, ["linha1", "linha1\nlinha2", "linha1\nlinha2\nlinha3"]);
+    drop(told);
+    let long = "a\n".repeat(3) + &"é".repeat(6);
+    assert_eq!((super::hands::last_of(&long, 99), super::hands::last_of(&long, 14)), (long.as_str(), "éééééé"));
+}
+
 #[cfg(unix)]
 #[test]
 fn nothing_a_script_started_outlives_it() {

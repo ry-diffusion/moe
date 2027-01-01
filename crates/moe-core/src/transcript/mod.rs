@@ -120,8 +120,30 @@ impl Transcript {
             content,
         };
         self.artifacts.push(a.clone());
-        self.items.push(Item::Artifact { id: a.id.clone(), version: a.version });
+        // The new version of a plan is a plan that waits again.
+        let was = self.items.iter().rev().find_map(|i| match i {
+            Item::Artifact { id, plan, .. } if *id == a.id => Some(plan.clone()),
+            _ => None,
+        });
+        let plan = was.flatten().map(|p| crate::artifact::Plan { answer: None, ..p });
+        self.items.push(Item::Artifact { id: a.id.clone(), version: a.version, plan });
         a
+    }
+
+    /// The last plan and where it is. An older one waits for nobody: this one came after it.
+    pub fn shown_plan(&self) -> Option<(usize, &crate::artifact::Plan)> {
+        self.items.iter().enumerate().rev().find_map(|(at, i)| match i {
+            Item::Artifact { plan: Some(plan), .. } => Some((at, plan)),
+            _ => None,
+        })
+    }
+
+    /// The last thing the person wrote after the item at `index`.
+    pub fn said_after(&self, index: usize) -> Option<&str> {
+        self.items.iter().skip(index + 1).rev().find_map(|i| match i {
+            Item::User { text, system: None, .. } => Some(text.trim()).filter(|t| !t.is_empty()),
+            _ => None,
+        })
     }
 
     /// A given version of an artifact (latest when `version` is None).

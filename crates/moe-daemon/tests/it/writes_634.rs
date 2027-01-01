@@ -460,6 +460,7 @@ fn talk_control(session: &str) -> Vec<Command> {
         Command::SetPermMode { session_id: id(), mode: "plan".into() },
         Command::ClearSession { session_id: id() },
         Command::SendSuggestion { session_id: id(), index: 0 },
+        Command::AnswerPlan { session_id: id(), index: 0, go: true, message: "Go on.".into() },
         Command::WakeSession { session_id: id() },
         Command::MigrateSession { session_id: id(), agent: "codex".into(), account: None, model: None },
     ]

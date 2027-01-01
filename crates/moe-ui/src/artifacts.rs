@@ -1,8 +1,9 @@
 //! The artifacts of the open conversation, and the one its pane shows (`moe-ui`, `artifacts.rs`).
 
 use moe_core::Artifact;
+use moe_core::artifact::Plan;
 use moe_core::tiles::Pane;
-use moe_proto::Item;
+use moe_proto::{Command, Item};
 use rune::TextEdit;
 
 use crate::app::State;
@@ -15,7 +16,7 @@ pub fn all(s: &State) -> Vec<(usize, &Artifact)> {
     let Some(talk) = talk else { return Vec::new() };
     let window = talk.window();
     let items = (0..window.len()).filter_map(|at| match window.get(at)? {
-        Item::Artifact { id, version } => Some((at, talk.artifact(id, *version)?)),
+        Item::Artifact { id, version, .. } => Some((at, talk.artifact(id, *version)?)),
         _ => None,
     });
     items.collect()
@@ -55,6 +56,83 @@ pub fn versions(s: &State) -> Vec<u32> {
         }
     }
     out
+}
+
+/// The plan the artifact at this place is, when it is one.
+pub fn plan(s: &State, at: usize) -> Option<&Plan> {
+    let (_, f) = s.model.conversation()?;
+    match f.load.shown()?.window().get(at)? {
+        Item::Artifact { plan, .. } => plan.as_ref(),
+        _ => None,
+    }
+}
+
+/// The person answers the plan on screen. What they wrote goes with it, and stays in the field until the Host took the answer.
+pub fn settle(s: &mut State, now: f64, go: bool) {
+    let Some((index, id, title)) = shown(s).map(|(at, a)| (at, a.id.clone(), a.title.clone()))
+    else {
+        return;
+    };
+    let Some(session_id) = s.model.open.clone().filter(|_| !s.model.cut_off()) else {
+        return;
+    };
+    let words = note(s, &id).map(|n| n.text.trim().to_string());
+    let words = words.unwrap_or_default();
+    let said = match (go, words.is_empty()) {
+        (true, true) => "art-plan-start-said",
+        (true, false) => "art-plan-start-with",
+        (false, true) => "art-plan-no-said",
+        (false, false) => "art-plan-no-with",
+    };
+    let args = [("title", title.into()), ("note", words.into())];
+    let message = s.i18n.ta(said, &args);
+    s.inside.answering = Some(id);
+    let command = Command::AnswerPlan {
+        session_id,
+        index,
+        go,
+        message,
+    };
+    s.send(now, Event::Write(command));
+}
+
+/// Before each frame. A plan that waits comes beside the conversation by itself, once for each version: one that was closed stays closed, it
+/// does not take the place of another artifact that was opened to be read, and with no room beside the conversation it does not cover it.
+pub(crate) fn follow(s: &mut State) -> bool {
+    let Some(open) = s.model.open.clone() else {
+        return false;
+    };
+    let all = all(s);
+    let last = all.iter().rev().find_map(|(at, a)| {
+        let plan = plan(s, *at)?;
+        Some((a.id.clone(), a.version, plan.answer.is_some()))
+    });
+    let Some((id, version, answered)) = last else {
+        return false;
+    };
+    if answered {
+        let mine = s.inside.answering.take_if(|of| *of == id).is_some();
+        if mine && s.inside.note.0 == id {
+            s.inside.note = Default::default();
+        }
+        return mine;
+    }
+    let of = (open, id.clone(), version);
+    if s.inside.brought.contains(&of)
+        || !s.beside_fits.get()
+        || s.term.focused
+        || panel::layout(s).is_none() && (panel::covered(s) || panel::page(s).is_some())
+    {
+        return false;
+    }
+    s.inside.brought.insert(of);
+    let reading = |(other, _): &(String, Option<u32>)| *other != id;
+    let reads = panel::layout(s)
+        .is_some_and(|l| l.visible(Pane::Artifact) && l.artifact.as_ref().is_some_and(reading));
+    if !reads {
+        show(s, id, None);
+    }
+    !reads
 }
 
 /// The words that are being written of it.
