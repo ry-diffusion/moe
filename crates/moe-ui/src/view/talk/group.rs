@@ -43,9 +43,9 @@ fn quoted(t: Talk<'_>, q: &Quote) -> El {
 }
 
 /// What the message being written answers, over the box, with the × that drops it.
-pub(in crate::view) fn replying(s: &State, k: &Kit, quote: &Quote) -> El {
+pub(in crate::view) fn replying(s: &State, k: &Kit, key: &str, quote: &Quote) -> El {
     let i = &s.i18n;
-    let talk = s.model.conversation().and_then(|(_, f)| f.load.shown());
+    let talk = s.model.of(key).shown();
     let items = talk.into_iter().flat_map(|c| c.items.iter());
     let who = named(&quote.name, &i.t("sb-account-fallback"), items);
     let out = round(
@@ -103,7 +103,7 @@ pub(super) fn folded(t: Talk<'_>, at: usize) -> Option<El> {
     let to = (at + 1..t.c.end()).take_while(same).last().unwrap_or(at) + 1;
     let mark = Mark::Item(from + 1);
     let middle = at > from && at + 1 < to;
-    if to - from <= SHOWN || !middle || t.s.model.is_open(mark, None) {
+    if to - from <= SHOWN || !middle || t.of().is_open(mark, None) {
         return None;
     }
     if at > from + 1 {
@@ -221,7 +221,7 @@ pub(super) fn message(t: Talk<'_>, at: usize, item: &Item) -> El {
     }
     let key = format!("group-{at}");
     let hour = say::hour_now(when);
-    let new = t.s.model.hub_line == Some(at) && crate::hub::is_open(t.s);
+    let new = *t.of().hub_line() == Some(at);
     let about = match item {
         Item::BotReply {
             bot,

@@ -21,15 +21,16 @@ use crate::talk::Picture;
 
 /// The button of an action for one thing of the conversation. `which` makes its key its own.
 pub(super) fn act_on(
-    s: &State,
-    k: &Kit,
+    t: Talk<'_>,
     id: &str,
     which: &str,
     i: &'static Icon,
     thing: Thing,
 ) -> Option<El> {
     let a = actions::find(id)?;
-    let (off, name) = (a.blocked(s), a.name(&s.i18n));
+    // In a column that is not the active one a press makes it that first, and only then can the action say whether it can be done.
+    let (s, k, active) = (t.s, t.k, t.of().is_active());
+    let (off, name) = (active.then(|| a.blocked(s)).flatten(), a.name(&s.i18n));
     let look = IconButton::new(i)
         .label(name.clone())
         .disabled(off.is_some())
@@ -49,7 +50,7 @@ pub(super) fn of_message(t: Talk<'_>, at: usize) -> Vec<El> {
         ("message-retry", &icons::ARROW_CLOCKWISE),
         ("message-edit", &icons::PENCIL_SIMPLE),
     ];
-    let one = |(id, i)| act_on(t.s, t.k, id, &at.to_string(), i, Thing::Item(at));
+    let one = |(id, i)| act_on(t, id, &at.to_string(), i, Thing::Item(at));
     all.into_iter().filter_map(one).collect()
 }
 
@@ -63,9 +64,9 @@ pub(super) fn retry(t: Talk<'_>, at: usize) -> Option<El> {
     let which = at.to_string();
     let it = || {
         let i = &icons::ARROW_CLOCKWISE;
-        act_on(t.s, t.k, "message-retry", &which, i, Thing::Item(at))
+        act_on(t, "message-retry", &which, i, Thing::Item(at))
     };
-    (any && !t.is_group() && !t.s.model.running())
+    (any && !t.is_group() && !t.of().running())
         .then(it)
         .flatten()
 }
@@ -73,8 +74,8 @@ pub(super) fn retry(t: Talk<'_>, at: usize) -> Option<El> {
 /// The run in a tab of the terminal, and the way to stop it while it goes on.
 pub(super) fn of_run(t: Talk<'_>, at: usize, run: &str, live: bool) -> Vec<El> {
     let which = at.to_string();
-    let act = |id, i| act_on(t.s, t.k, id, &which, i, Thing::Item(at));
-    let output = acts::has_log(t.s, run).then(|| act("run-output", &icons::TERMINAL_WINDOW));
+    let act = |id, i| act_on(t, id, &which, i, Thing::Item(at));
+    let output = acts::has_log(t.of(), run).then(|| act("run-output", &icons::TERMINAL_WINDOW));
     // One press is enough: the Host takes a moment to stop it.
     let command = acts::cancel_command(t.key.to_string(), run.to_string());
     let cancel = (live && !t.s.model.is_sending(&command)).then(|| act("run-cancel", &icons::X));
@@ -82,20 +83,13 @@ pub(super) fn of_run(t: Talk<'_>, at: usize, run: &str, live: bool) -> Vec<El> {
 }
 
 pub(super) fn of_artifact(t: Talk<'_>, at: usize, i: &'static Icon) -> Option<El> {
-    act_on(
-        t.s,
-        t.k,
-        "artifact-open",
-        &at.to_string(),
-        i,
-        Thing::Item(at),
-    )
+    act_on(t, "artifact-open", &at.to_string(), i, Thing::Item(at))
 }
 
 /// What is done to a file the agent delivered.
 pub(super) fn of_file(t: Talk<'_>, which: &str, file: &moe_core::FileRef) -> Vec<El> {
     let thing = || Thing::Files(vec![File::of(file)]);
-    let act = |id, i| act_on(t.s, t.k, id, which, i, thing());
+    let act = |id, i| act_on(t, id, which, i, thing());
     let open = act("file-open", &icons::ARROW_SQUARE_OUT);
     let save = act("file-save", &icons::DOWNLOAD_SIMPLE);
     open.into_iter().chain(save).collect()
@@ -129,7 +123,7 @@ pub(super) fn awaited(t: Talk<'_>, w: &Watch) -> El {
         .ta("watch-waiting", &[("what", w.target.as_str().into())]);
     let i = look::small_icon(t.k, &icons::GIT_MERGE);
     let thing = Thing::Watch(w.id.clone());
-    let cancel = act_on(t.s, t.k, "watch-cancel", &w.id, &icons::X, thing);
+    let cancel = act_on(t, "watch-cancel", &w.id, &icons::X, thing);
     row()
         .w_full()
         .gap(SP_2)
@@ -209,8 +203,8 @@ pub(crate) fn typed(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// How this row is marked: `Some(true)` where the person is, `Some(false)` where the words are too.
-pub(super) fn is_found(s: &State, from: usize, to: usize) -> Option<bool> {
-    let f = s.model.found.as_ref()?;
+pub(super) fn is_found(t: Talk<'_>, from: usize, to: usize) -> Option<bool> {
+    let f = t.of().found().as_ref()?;
     let here = |at: &usize| (from..to).contains(at);
     let any = f.all().iter().any(here);
     any.then(|| f.all().get(f.place).is_some_and(here))
@@ -369,7 +363,7 @@ fn large(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32), reduced: b
         act("picture-save", &icons::DOWNLOAD_SIMPLE),
         act("picture-app", &icons::ARROW_SQUARE_OUT),
     ];
-    let failed = s.model.pictures.get(of).and_then(Load::error).is_some();
+    let failed = s.model.picture(of).and_then(Load::error).is_some();
     let image = s.shown_large(of);
     let failed = failed || image.is_some_and(|i| i.error().is_some());
     let why = i.t(if failed {

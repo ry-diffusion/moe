@@ -21,8 +21,10 @@ use rune_kit::{Button, ButtonVariant, Kit, TextArea};
 
 use super::talk::{Known, acts, ask, file_size, group, is_group};
 use super::{failure, talk_key, waiting};
+use crate::actions;
 use crate::app::{State, Surface};
 use crate::attach::{self, Piece, Source};
+use crate::columns;
 use crate::composer::Draft;
 use crate::load::Load;
 use crate::model::{Event, Read};
@@ -40,24 +42,41 @@ pub(super) fn composer(
 ) -> Option<El> {
     // Under the box there is no surface: those words keep their colours.
     let (ground, k) = (k, &on_glass(k));
-    let draft = s.model.draft()?;
+    let of = s.model.of(id);
+    let draft = of.draft()?;
+    // Each box is of its own conversation, whichever is the active one when something happens to it.
+    let own = |id: &str| id.to_string();
     let wide = s.model.session(id).is_some_and(is_group);
     let i = &s.i18n;
-    let running = s.model.running();
+    let running = of.running();
+    let (written, sent, keyed, pasted) = (own(id), own(id), own(id), own(id));
     let field = TextArea::new(&draft.text)
         .label(i.t("composer-label"))
         .placeholder(placeholder(s, id, (wide, width(k) == Width::Compact)))
-        .on_edit_opt(|s: &mut State| s.model.draft_mut().map(|d: &mut Draft| &mut d.text))
-        .on_submit(|s: &mut State, tx: &mut Tx| submit(s, tx, false))
-        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| typed(s, ev, tx))
-        .on_input_paste(|s: &mut State, copied: &ClipboardContent, tx: &mut Tx| {
-            attach::paste(s, copied, tx)
-        });
+        .on_edit_opt(move |s: &mut State| {
+            s.model.draft_in(&written).map(|d: &mut Draft| &mut d.text)
+        })
+        .on_submit(move |s: &mut State, tx: &mut Tx| {
+            columns::enter(s, tx.clock(), &sent);
+            submit(s, tx, false)
+        })
+        .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
+            columns::enter(s, tx.clock(), &keyed);
+            typed(s, ev, tx)
+        })
+        .on_input_paste(
+            move |s: &mut State, copied: &ClipboardContent, tx: &mut Tx| {
+                columns::enter(s, tx.clock(), &pasted);
+                attach::paste(s, copied, tx)
+            },
+        );
     // Each conversation has a box of its own: the caret and what can be undone stay with the words.
     let field = look::words(k, field).key(format!("{FIELD}-{id}"));
     let stop = running.then(|| {
         let name = i.t("m-stop");
-        let press = |s: &mut State, tx: &mut Tx| {
+        let id = own(id);
+        let press = move |s: &mut State, tx: &mut Tx| {
+            columns::enter(s, tx.clock(), &id);
             s.send(tx.clock(), Event::Halt);
         };
         look::tool(
@@ -76,7 +95,11 @@ pub(super) fn composer(
     let off = empty || !draft.reading.is_empty();
     let send = (!running || !empty).then(|| {
         let name = i.t(if running { "queue-send" } else { "u-send" });
-        let press = |s: &mut State, tx: &mut Tx| submit(s, tx, false);
+        let id = own(id);
+        let press = move |s: &mut State, tx: &mut Tx| {
+            columns::enter(s, tx.clock(), &id);
+            submit(s, tx, false)
+        };
         look::tool(
             k,
             "composer-send",
@@ -104,8 +127,8 @@ pub(super) fn composer(
     let attached = (!pieces.is_empty()).then(|| look::attached(pieces));
     let frame = look::frame(
         k,
-        s.over_box,
-        super::chin::going_on(s),
+        s.over_box.as_deref() == Some(id),
+        super::chin::going_on(of),
         many,
         attached,
         Some(add),
@@ -113,38 +136,47 @@ pub(super) fn composer(
         after,
     )
     .key("composer")
-    .on_drop_hover(|s: &mut State, over, _| s.over_box = over);
+    .on_drop_hover({
+        let id = own(id);
+        move |s: &mut State, over, _| s.over_box = over.then(|| id.clone())
+    });
+    let over = own(id);
     // A desktop gives paths, and a folder can be one of them.
     let frame = if s.handles {
-        frame.on_drop_file_handles(|s: &mut State, files: &[FileHandle], tx| {
-            s.over_box = false;
+        frame.on_drop_file_handles(move |s: &mut State, files: &[FileHandle], tx| {
+            s.over_box = None;
+            columns::enter(s, tx.clock(), &over);
             let all = files.iter().cloned().map(Source::Handle);
             attach::attach(s, tx.clock(), all.collect());
         })
     } else {
-        frame.on_drop_files(|s: &mut State, paths: &[PathBuf], tx| {
-            s.over_box = false;
+        frame.on_drop_files(move |s: &mut State, paths: &[PathBuf], tx| {
+            s.over_box = None;
+            columns::enter(s, tx.clock(), &over);
             let all = paths.iter().cloned().map(Source::Path);
             attach::attach(s, tx.clock(), all.collect());
         })
     };
-    let asked = ask::asked(s, k, &Known::new(s, id));
+    let asked = ask::asked(s, k, &Known::new(s, id), id);
     let asked = asked.map(|card| look::above(k, card));
-    let sleeps = super::chin::sleeps(s, k, id);
+    let sleeps = super::chin::sleeps(s, k, of);
     let chin = (!wide).then(|| {
         // A phone has no toolbar for them at the top.
         let small = width(k) == Width::Compact;
         let plugins = small.then(|| super::plugins::tools(s, ground, layer));
-        super::chin::chin(s, ground, layer, id, plugins.flatten())
+        super::chin::chin(s, ground, layer, of, plugins.flatten())
     });
     let replying = draft.quote.as_ref().filter(|_| wide);
-    let replying = replying.map(|quote| group::replying(s, k, quote));
-    let told = super::plugins::notices(s, k).into_iter();
+    let replying = replying.map(|quote| group::replying(s, k, id, quote));
+    let told = super::plugins::notices(s, k, id).into_iter();
     let contract = super::contract::lines(s, k, id);
     let lines: Vec<El> = told.chain(contract).chain(sleeps).chain(replying).collect();
     let strip = (!lines.is_empty()).then(|| look::strip(k, lines));
-    let over = asked.into_iter().chain(offered(s, k)).chain(strip);
-    let typing = super::group::typing(s, ground);
+    // What "/" and "@" list is for who is writing, which is only in the active one.
+    let offered = of.is_active().then(|| offered(s, k)).flatten();
+    let over = asked.into_iter().chain(offered).chain(strip);
+    let typing = of.is_active().then(|| super::group::typing(s, ground));
+    let typing = typing.flatten();
     let under = chin.flatten().into_iter().chain(typing).collect();
     Some(look::place(
         ground,
@@ -364,14 +396,21 @@ fn placeholder(s: &State, id: &str, (wide, phone): (bool, bool)) -> String {
     title.map_or_else(
         || {
             let example = s.i18n.t("suggest-example");
-            let said = s.model.suggested(&example).map(str::to_string);
+            let said = s.model.of(id).suggested(&example).map(str::to_string);
             // One line, on a phone too.
             let words = if phone {
                 "composer-placeholder-short"
             } else {
                 "composer-placeholder"
             };
-            said.unwrap_or_else(|| s.i18n.t(words))
+            // With others beside it, the box says whose it is.
+            let beside = !phone && s.model.columns.has(id);
+            let named = s.model.session(id).filter(|_| beside);
+            let named = named.map(|i| ("name", i.title.as_str().into()));
+            named.map_or_else(
+                || said.unwrap_or_else(|| s.i18n.t(words)),
+                |name| s.i18n.ta("column-placeholder", &[name]),
+            )
         },
         |i| {
             if i.place.as_ref().is_some_and(|p| p.hub.is_some()) {
@@ -387,6 +426,13 @@ fn placeholder(s: &State, id: &str, (wide, phone): (bool, bool)) -> String {
 pub(crate) fn focus_box(s: &State, tx: &mut Tx) {
     if let Some(id) = &s.model.open {
         tx.focus_when_shown(format!("{FIELD}-{id}"), false);
+    }
+}
+
+/// The same at once, when the box is there already.
+pub(super) fn focus_now(s: &State, tx: &mut Tx) {
+    if let Some(id) = &s.model.open {
+        tx.focus(format!("{FIELD}-{id}"), false);
     }
 }
 
@@ -417,8 +463,26 @@ fn takes_suggestion(s: &mut State) -> bool {
     true
 }
 
+/// The keys of the columns, which a field of words has other uses for. The ones that move a column select up to the end of the line while there
+/// are words, as everywhere on this system: with none there is nothing to select.
+fn moves_column(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let empty = s.model.draft().is_none_or(|d| d.text.text.is_empty());
+    let moves = ["column-move-left", "column-move-right"];
+    let goes = ["column-left", "column-right"];
+    let all = goes.iter().chain(moves.iter().filter(|_| empty));
+    let here = |a: &&actions::Action| a.keybind().matches_tx(ev, tx) && a.blocked(s).is_none();
+    let Some(a) = all.filter_map(|id| actions::find(id)).find(here) else {
+        return false;
+    };
+    a.press(s, tx);
+    true
+}
+
 /// The keys the box has before the words do.
 pub(crate) fn typed(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if moves_column(s, ev, tx) {
+        return true;
+    }
     if ev.mods == Mods::default()
         && let Some(of) = s.model.offered()
     {

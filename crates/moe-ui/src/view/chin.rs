@@ -25,6 +25,7 @@ use rune_kit::{ButtonVariant, Kit};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::chin::in_use;
+use crate::columns::Of;
 use crate::model::Event;
 use crate::panel;
 use crate::settings::{Page, form};
@@ -36,17 +37,17 @@ pub(super) fn chin(
     s: &State,
     k: &Kit,
     layer: &mut Vec<El>,
-    id: &str,
+    on: Of<'_>,
     last: Option<El>,
 ) -> Option<El> {
-    let info = s.model.session(id)?;
-    let of = s.model.offers();
+    let info = on.info()?;
+    let of = on.offers();
     let here = folder(&info.cwd).to_string();
-    let tasks = tasks(s, k);
+    let tasks = tasks(s, k, on);
     // With a pane beside, or with the whole line of the tasks, there is no room for these words and the ones of the tasks: the signs stay and
     // their tips say the names.
     let full = s.model.own().is_some_and(|p| p.tasks_full) && tasks.is_some();
-    let short = full || tight(k) || panel::layout(s).is_some_and(Layout::side_open);
+    let short = full || tight(k) || panel::layout_of(s, on.key()).is_some_and(Layout::side_open);
     let is = (false, short);
     let here = look::fact(k, "composer-folder", &icons::FOLDER_SIMPLE, here, is);
     let branch = of.as_ref().and_then(|of| of.branch.clone());
@@ -60,20 +61,30 @@ pub(super) fn chin(
     let here = elsewhere.then_some(here);
     let facts = here.into_iter().chain(branch);
     let facts = facts.filter(|_| there).collect();
-    let machine = there.then(|| machine(s, k, layer, short));
+    let machine = there.then(|| machine(s, k, layer, on, short));
     let buttons = machine.into_iter().chain(tasks);
     let buttons = buttons.chain(last).collect();
     // Until the Host says what it offers there is nothing to pick from.
     let right = of.as_ref().map(|of| {
-        let ring = of.context.as_ref().map(|c| context(s, k, layer, c));
-        let both = [model(s, k, layer, id, of), mode(s, k, layer, id, of)];
+        let ring = of.context.as_ref().map(|c| context(s, k, layer, on, c));
+        let both = [model(s, k, layer, on, of), mode(s, k, layer, on, of)];
         both.into_iter().chain(ring).collect()
     });
     Some(look::chin(facts, buttons, right.unwrap_or_default()))
 }
 
+/// The key of a button whose menu opens over it. A menu looks for its button in all of the window, so with columns each has a key of its own,
+/// the same whether its column is the active one or not: a press that makes it so goes on being a press on it.
+pub(super) fn button_key(s: &State, on: Of<'_>, name: &str) -> String {
+    if !s.phone.get() && s.model.columns.has(on.key()) {
+        format!("{name}-{}", on.key())
+    } else {
+        name.to_string()
+    }
+}
+
 /// How full the model's window is; more about it while the pointer or the keyboard is there, unless a menu is open.
-fn context(s: &State, k: &Kit, layer: &mut Vec<El>, c: &ContextUse) -> El {
+fn context(s: &State, k: &Kit, layer: &mut Vec<El>, on: Of<'_>, c: &ContextUse) -> El {
     let i = &s.i18n;
     let used = i.ta("ctx-used", &[("pct", c.percent().into())]);
     let ring = look::ring(k, used, c.share(), |s: &mut State, on, tx| {
@@ -82,7 +93,7 @@ fn context(s: &State, k: &Kit, layer: &mut Vec<El>, c: &ContextUse) -> El {
             s.send(tx.clock(), Event::Context);
         }
     });
-    if s.on_ring && s.surface.is_none() {
+    if s.on_ring && s.surface.is_none() && on.is_active() {
         look::usage(&on_glass(k), layer, usage(s, c), |s: &mut State| {
             s.on_ring = false
         });
@@ -158,6 +169,7 @@ fn menu(
     k: &Kit,
     layer: &mut Vec<El>,
     s: &State,
+    on: Of<'_>,
     (surface, key, wide): (Surface, &str, f32),
     (trigger, end): (El, bool),
     all: Vec<(Choice, Act)>,
@@ -169,7 +181,7 @@ fn menu(
         key,
         Anchor::Above { trigger, end },
         wide,
-        s.surface == Some(surface),
+        s.surface == Some(surface) && on.is_active(),
         choices,
         move |s: &mut State, i, tx: &mut Tx| {
             s.surface = None;
@@ -204,8 +216,8 @@ fn effort(s: &State, code: &str) -> String {
     }
 }
 
-fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El {
-    let i = &s.i18n;
+fn model(s: &State, k: &Kit, layer: &mut Vec<El>, on: Of<'_>, of: &Composer) -> El {
+    let (i, id) = (&s.i18n, on.key());
     let (engine, now) = in_use(of);
     let named = now.map(|m| m.name.clone());
     let named = named.or_else(|| engine.map(|e| e.name.clone()));
@@ -288,7 +300,7 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
         };
         all.push((choice, set(None, Some(&m.id), Some(e))));
     }
-    let leaving = s.model.is_leaving(|c| {
+    let leaving = on.is_leaving(|c| {
         matches!(
             c,
             Command::SetSessionModel { .. } | Command::MigrateSession { .. }
@@ -299,7 +311,7 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
     let press = toggle(Surface::Model);
     let button = look::picker(
         k,
-        "composer-model",
+        &button_key(s, on, "composer-model"),
         name,
         lead,
         words,
@@ -308,7 +320,7 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
     );
     let of = (Surface::Model, "model", MENU_MODEL_W);
     // The last of the row to give way.
-    menu(k, layer, s, of, (button, true), all)
+    menu(k, layer, s, on, of, (button, true), all)
         .min_w(moe_kit::GLYPH_LG)
         .shrink()
 }
@@ -330,8 +342,8 @@ fn mode_icon(mode: &str) -> &'static Icon {
     }
 }
 
-fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El {
-    let i = &s.i18n;
+fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, on: Of<'_>, of: &Composer) -> El {
+    let (i, id) = (&s.i18n, on.key());
     let name_of = |mode: &str| {
         let known = moe_core::permrules::MODES.contains(&mode);
         if known {
@@ -358,14 +370,12 @@ fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El 
     });
     let all = all.collect();
     let words = name_of(&of.perm_mode);
-    let leaving = s
-        .model
-        .is_leaving(|c| matches!(c, Command::SetPermMode { .. }));
+    let leaving = on.is_leaving(|c| matches!(c, Command::SetPermMode { .. }));
     let name = format!("{}: {words}", i.t("mode"));
     let press = toggle(Surface::Mode);
     let button = look::picker(
         k,
-        "composer-mode",
+        &button_key(s, on, "composer-mode"),
         name,
         Some((&icons::SHIELD, SP_3)),
         words,
@@ -373,19 +383,18 @@ fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El 
         |b| b.on_press(press),
     );
     let of = (Surface::Mode, "mode", MENU_MODE_W);
-    menu(k, layer, s, of, (button, true), all)
+    menu(k, layer, s, on, of, (button, true), all)
 }
 
 /// The two computers of a conversation (card MOE-1411): the one whose agent it is, and the one its project's builds and tests run on. The same
 /// computers are in both parts, each by its one name.
-fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
+fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, on: Of<'_>, short: bool) -> El {
     let i = &s.i18n;
     let names = crate::connection::names(s);
-    let on = s.model.connection;
-    let own = names.get(on).cloned().unwrap_or_default();
-    let mut all = owners(s, k, &names);
-    let picked = s.model.task_machine().map(str::to_string);
-    all.extend(task_places(s, k, &own, picked.as_deref()));
+    let own = names.get(s.model.connection).cloned().unwrap_or_default();
+    let mut all = owners(s, k, on, &names);
+    let picked = on.task_machine().map(str::to_string);
+    all.extend(task_places(s, k, on, &own, picked.as_deref()));
     let picked = picked.map(|to| crate::machines::called(s, &to));
     let set = Choice {
         key: "machine-set".into(),
@@ -411,7 +420,7 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
     let press = toggle(Surface::Machine);
     let button = look::picker(
         k,
-        "composer-machine",
+        &button_key(s, on, "composer-machine"),
         name,
         lead,
         if short { String::new() } else { brief.clone() },
@@ -425,14 +434,13 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
     };
     let of = (Surface::Machine, "machine", MENU_MACHINE_W);
     // In a narrow conversation it gives way to what is on the other side.
-    menu(k, layer, s, of, (button, false), all)
+    menu(k, layer, s, on, of, (button, false), all)
 }
 
 /// Whose the conversation is. It stays where it began: another computer opens its own.
-fn owners(s: &State, k: &Kit, names: &[String]) -> Vec<(Choice, Act)> {
+fn owners(s: &State, k: &Kit, on: Of<'_>, names: &[String]) -> Vec<(Choice, Act)> {
     let i = &s.i18n;
-    let of = s.model.open.as_deref().and_then(|id| s.model.session(id));
-    let agent = agent_name(of.map_or("", |of| &of.agent));
+    let agent = agent_name(on.info().map_or("", |of| &of.agent));
     let each = names.iter().enumerate().map(|(n, name)| {
         let now = n == s.model.connection;
         let about = match &s.model.link {
@@ -457,9 +465,15 @@ fn owners(s: &State, k: &Kit, names: &[String]) -> Vec<(Choice, Act)> {
 }
 
 /// Where the builds and the tests of its project run: all of it, not only what this conversation asks for. With one computer there is nothing to pick.
-fn task_places(s: &State, k: &Kit, own: &str, picked: Option<&str>) -> Vec<(Choice, Act)> {
+fn task_places(
+    s: &State,
+    k: &Kit,
+    on: Of<'_>,
+    own: &str,
+    picked: Option<&str>,
+) -> Vec<(Choice, Act)> {
     let i = &s.i18n;
-    let project = s.model.project_here();
+    let project = on.project();
     let known = project
         .as_ref()
         .and_then(|p| s.model.places.get(p)?.load.shown());
@@ -512,10 +526,10 @@ fn task_places(s: &State, k: &Kit, own: &str, picked: Option<&str>) -> Vec<(Choi
 }
 
 /// The run that goes on, waits or ended last, or the queue that is taken; a press opens the pane of the tasks. With nothing to tell it is not there.
-fn tasks(s: &State, k: &Kit) -> Option<El> {
+fn tasks(s: &State, k: &Kit, on: Of<'_>) -> Option<El> {
     let i = &s.i18n;
     let a = actions::find("panel-tasks")?;
-    let all = s.model.tasks.shown()?;
+    let all = on.tasks().shown()?;
     if s.model.own().is_some_and(|p| p.tasks_full) {
         return full_tasks(s, k, a, all);
     }
@@ -561,8 +575,8 @@ fn tasks(s: &State, k: &Kit) -> Option<El> {
 }
 
 /// What the ground of the box says of the run that goes on: how far it is, when its tool tells.
-pub(super) fn going_on(s: &State) -> Option<Option<f32>> {
-    let lead = s.model.tasks.shown()?.lead()?;
+pub(super) fn going_on(on: Of<'_>) -> Option<Option<f32>> {
+    let lead = on.tasks().shown()?.lead()?;
     let runs = lead.state == Stage::Running;
     runs.then(|| lead.progress.as_ref().and_then(|p| p.fraction()))
 }
@@ -591,15 +605,13 @@ fn full_tasks(s: &State, k: &Kit, a: &'static actions::Action, all: &SessionTask
 }
 
 /// Over the box while the agent's account sleeps.
-pub(super) fn sleeps(s: &State, k: &Kit, id: &str) -> Option<El> {
-    let until = s.model.about.as_ref()?.asleep_until?;
+pub(super) fn sleeps(s: &State, k: &Kit, on: Of<'_>) -> Option<El> {
+    let until = on.about().as_ref()?.asleep_until?;
     let i = &s.i18n;
     let at = sleep::clock(until, None);
     let words = i.ta("sleep-composer", &[("at", at.into())]);
-    let off = s
-        .model
-        .is_leaving(|c| matches!(c, Command::WakeSession { .. }));
-    let id = id.to_string();
+    let off = on.is_leaving(|c| matches!(c, Command::WakeSession { .. }));
+    let id = on.key().to_string();
     let wake = small(k, "composer-wake", i.t("sleep-wake-now"), |b| {
         let b = b.variant(ButtonVariant::GhostMuted).disabled(off);
         b.on_press(move |s: &mut State, tx: &mut Tx| {

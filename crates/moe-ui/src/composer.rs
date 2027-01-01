@@ -12,6 +12,7 @@ use rune::machine::Effects;
 
 use crate::ask::Form;
 use crate::attach::Held;
+use crate::columns::Of;
 use crate::complete::{Names, Pointed};
 use crate::model::{Effect, Fetch, Model, Read};
 use crate::talk::Conversation;
@@ -82,8 +83,7 @@ impl Boxes {
 impl Model {
     /// The box of the open conversation.
     pub fn draft(&self) -> Option<&Draft> {
-        let key = (self.connection, self.open.clone()?);
-        self.boxes.drafts.get(&key)
+        self.here()?.draft()
     }
 
     pub fn draft_mut(&mut self) -> Option<&mut Draft> {
@@ -242,8 +242,8 @@ impl Model {
             &c.items[from..]
         });
         let said = said.filter(|i| matches!(i, Item::User { text, .. } if text == words));
-        let open = self.open.as_deref() == Some(session);
-        let waits = self.queue.shown().filter(|_| open).into_iter().flatten();
+        let here = self.on_screen(session);
+        let waits = here.and_then(|c| c.queue().shown()).into_iter().flatten();
         said.count() + waits.filter(|m| m.text == words).count()
     }
 
@@ -265,8 +265,12 @@ impl Model {
     }
 
     /// The messages that left the box of this conversation and are nowhere else in it yet, with their pictures and how many files.
-    pub fn leaving(&self, session: &str) -> impl Iterator<Item = (u64, &str, &[ImageRef], usize)> {
-        let all = self.landing.iter().map(|(p, _)| p).chain(&self.pending);
+    pub fn leaving<'a>(
+        &'a self,
+        session: &'a str,
+    ) -> impl Iterator<Item = (u64, &'a str, &'a [ImageRef], usize)> {
+        let here = self.on_screen(session).map_or(&[][..], Of::landing);
+        let all = here.iter().map(|(p, _)| p).chain(&self.pending);
         all.filter_map(move |p| match &p.command {
             Command::Send {
                 session_id,

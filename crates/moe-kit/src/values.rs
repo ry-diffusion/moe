@@ -397,6 +397,13 @@ pub const SPLIT_HIT: f32 = 10.0;
 /// The share of the conversation a pane opens with.
 pub const PANE_SHARE: f32 = 0.8;
 
+// Conversations side by side: `columns.rs`.
+/// Narrower than this a conversation is not read: the lines of its words, the name of its model and the button that sends go under it. Two have
+/// room beside the list in a window of 1280.
+pub const COLUMN_MIN: f32 = z(340.0);
+/// The place at the edge of a column where what is carried opens.
+pub const LANDS_W: f32 = z(56.0);
+
 // The changes: `changes.rs`.
 /// The list of the files, beside the lines of the open one; and the least width that has both (list and detail of Material 3).
 pub const LIST_W: f32 = z(360.0);

@@ -531,7 +531,7 @@ fn a_plan_comes_beside_the_conversation_and_is_answered_there() {
     // What it leaves to choose is picked where it is written, and the recommended one is picked already.
     let on = |rt: &Runtime<State>| {
         let (at, a) = moe_ui::artifacts::shown(&rt.state).unwrap();
-        moe_ui::artifacts::picks(&rt.state, at, a)
+        moe_ui::artifacts::picks(&rt.state, "s1", at, a)
     };
     assert!(says(&rt, "Avisar quem comprou?") && says(&rt, "Recomendado"));
     assert_eq!(on(&rt), [Some(0)]);

@@ -50,6 +50,15 @@ pub(super) fn panels(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
 }
 
 fn places(p: &mut Person) {
+    for id in [
+        "panel-terminal-beside",
+        "panel-changes-beside",
+        "panel-tasks-beside",
+    ] {
+        p.starts(id);
+        assert!(moe_ui::panel::page(&p.w).is_none(), "{id} is no page");
+        p.starts(id);
+    }
     p.starts("panel-side");
     p.starts("panel-activity");
     for id in ["panel-tile", "panel-popup", "panel-dock", "panel-split"] {

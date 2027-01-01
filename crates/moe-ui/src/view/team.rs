@@ -36,7 +36,9 @@ impl KitExt for Fits {
 
 pub(super) fn fits(s: &State, window: (f32, f32)) -> bool {
     let side = crate::panel::layout(s).is_some_and(|l| l.side_open());
-    !side && !crate::panel::covered(s) && wide(s, window)
+    // Beside columns it would take the room of one.
+    let alone = s.model.columns.all.is_empty();
+    !side && alone && !crate::panel::covered(s) && wide(s, window)
 }
 
 /// Whether what is on screen is of one project, which has a team.

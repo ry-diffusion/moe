@@ -18,6 +18,7 @@ use rune::{El, Tx, col, el, memo, row, text};
 use rune_kit::Kit;
 
 use crate::app::State;
+use crate::columns::Of;
 use crate::model::Event;
 use crate::panel;
 use crate::talk::{Conversation, Mark, agent_name};
@@ -53,30 +54,21 @@ struct Talk<'a> {
 }
 
 impl<'a> Talk<'a> {
-    fn new(s: &'a State, k: &'a Kit, known: &'a Known) -> Option<Self> {
-        let (key, fetch) = s.model.conversation()?;
-        let c = fetch.load.shown()?;
-        let info = s.model.session(key);
+    fn new(s: &'a State, k: &'a Kit, known: &'a Known, key: &'a str) -> Option<Self> {
+        let of = s.model.of(key);
         Some(Self {
             s,
             k,
             known,
-            c,
+            c: of.shown()?,
             key,
-            info,
+            info: of.info(),
         })
     }
 
-    /// A conversation that is on screen beside the open one.
-    fn beside(s: &'a State, k: &'a Kit, known: &'a Known, key: &'a str) -> Option<Self> {
-        Some(Self {
-            s,
-            k,
-            known,
-            c: s.model.conversations.get(key)?.load.shown()?,
-            key,
-            info: s.model.session(key),
-        })
+    /// What the model knows of it.
+    fn of(&self) -> Of<'a> {
+        self.s.model.of(self.key)
     }
 
     fn i(&self) -> &'a I18n {
@@ -84,7 +76,7 @@ impl<'a> Talk<'a> {
     }
 
     fn is_open(&self, mark: Mark, item: Option<&Item>) -> bool {
-        self.s.model.is_open(mark, item)
+        self.of().is_open(mark, item)
     }
 
     fn is_group(&self) -> bool {
@@ -93,7 +85,7 @@ impl<'a> Talk<'a> {
 
     /// The agent works on the last row.
     fn is_live(&self, to: usize) -> bool {
-        self.s.model.running() && to == self.c.end()
+        self.of().running() && to == self.c.end()
     }
 
     /// The folder of the session, which is left out of the paths.
@@ -114,9 +106,9 @@ fn turn(mark: Mark) -> impl Fn(&mut State, &mut Tx) + 'static {
     }
 }
 
-/// Row `n` of the open conversation.
-pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
-    let Some(t) = Talk::new(s, k, known) else {
+/// Row `n` of this conversation.
+pub(super) fn row_of(s: &State, k: &Kit, known: &Known, key: &str, n: usize) -> El {
+    let Some(t) = Talk::new(s, k, known, key) else {
         return el();
     };
     let Some((from, to)) = t.c.rows().get(n).copied() else {
@@ -144,7 +136,7 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
         other => items::item(t, from, other),
     };
     // Only the start of the whole conversation has more room above: a row that was the first one held must not move when older ones come.
-    let body = match acts::is_found(s, from, to) {
+    let body = match acts::is_found(t, from, to) {
         Some(here) => talk::found(k, body, here),
         None => body,
     };
@@ -166,7 +158,7 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
         // In the last row, not under the list: rows that grow would pass over what is beside them.
         row = row.pb(SP_4).children(after(t));
     }
-    if s.model.running() && from + 2 >= t.c.end() {
+    if t.of().running() && from + 2 >= t.c.end() {
         talk::arrives(row)
     } else {
         row
@@ -178,7 +170,7 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
 fn failure(t: Talk<'_>) -> Option<El> {
     let place = t.info?.place.as_ref().filter(|p| p.failed)?;
     let why = place.failure.as_deref()?;
-    let works = t.s.model.running() || t.s.model.starts();
+    let works = t.of().running() || t.of().starts();
     let told = t.c.items.iter().any(|i| matches!(i, Item::Error { .. }));
     (!works && !told).then(|| items::trouble(t, t.c.end(), why))
 }
@@ -187,7 +179,7 @@ fn failure(t: Talk<'_>) -> Option<El> {
 fn after(t: Talk<'_>) -> Option<El> {
     let queue = queue::waiting(t);
     let thinking = thinking(t);
-    let awaited = t.s.model.watches().iter().map(|w| acts::awaited(t, w));
+    let awaited = t.of().watches().iter().map(|w| acts::awaited(t, w));
     let awaited: Vec<El> = awaited.collect();
     let failure = failure(t);
     let changed = changed(t);
@@ -205,7 +197,7 @@ fn after(t: Talk<'_>) -> Option<El> {
 
 /// What the last turn changed, once it ended.
 fn changed(t: Talk<'_>) -> Option<El> {
-    if t.s.model.running() || t.s.model.starts() || t.is_group() {
+    if t.of().running() || t.of().starts() || t.is_group() {
         return None;
     }
     let (k, i, all) = (t.k, t.i(), t.c.window());
@@ -239,27 +231,27 @@ fn changed(t: Talk<'_>) -> Option<El> {
 }
 
 /// A conversation nothing was said in yet may have messages that wait.
-pub(super) fn before_the_first(s: &State, k: &Kit, known: &Known) -> Option<El> {
-    after(Talk::new(s, k, known)?)
+pub(super) fn before_the_first(s: &State, k: &Kit, known: &Known, key: &str) -> Option<El> {
+    after(Talk::new(s, k, known, key)?)
 }
 
 /// Under the last item: the agent starts, or works and nothing else says so.
 fn thinking(t: Talk<'_>) -> Option<El> {
     let k = t.k;
-    let said = if t.s.model.starts() {
+    let said = if t.of().starts() {
         let agent = t.info.map_or("", |i| agent_name(&i.agent));
         t.i().ta("connecting", &[("name", agent.into())])
-    } else if t.s.model.works_in_silence() {
+    } else if t.of().works_in_silence() {
         text_of_verb(t)
     } else {
         return None;
     };
-    let time = t.s.model.turn_said().map(|secs| {
+    let time = t.of().turn_said().map(|secs| {
         text(say::secs_text(secs))
             .font(k.ty.ui)
             .color(k.c.text_faint)
     });
-    let step = step_before(t, t.c.end()).filter(|_| !t.s.model.starts());
+    let step = step_before(t, t.c.end()).filter(|_| !t.of().starts());
     let step = step.map(|s| text(s.to_string()).font(k.ty.ui).color(k.c.text_faint));
     let line = row()
         .key("thinking")
@@ -305,7 +297,7 @@ fn text_of_verb(t: Talk<'_>) -> String {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
     let session = BuildHasherDefault::<DefaultHasher>::default().hash_one(t.key);
     let seed = thinking_seed(t.c.window(), session);
-    format!("{}…", t.i().lang.thinking_verb(seed, t.s.model.verb))
+    format!("{}…", t.i().lang.thinking_verb(seed, *t.of().verb()))
 }
 
 fn going_of(state: RunState) -> Going {
@@ -321,7 +313,7 @@ fn going_of(state: RunState) -> Going {
 /// A thought: hidden when there is nothing in it, its last line while it is written, how long it took afterwards.
 fn thought(t: Talk<'_>, at: usize, item: &Item, said: &str, ms: u64) -> El {
     let (k, said) = (t.k, said.trim());
-    let live = t.s.model.is_thinking(at);
+    let live = t.of().is_thinking(at);
     if said.is_empty() && !live {
         return el();
     }

@@ -29,6 +29,7 @@ mod browser;
 mod card;
 mod chin;
 mod code;
+mod columns;
 pub(crate) mod composer;
 mod contract;
 mod conversation;
@@ -93,7 +94,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     k.set_ext(team::Fits(team::fits(s, window)));
     let room = crate::panel::area(s, window).0 - group::column_w(s, window);
     k.set_ext(Room(room));
-    s.beside_fits.set(moe_kit::panel::fits(room, 2));
     let [above, _, under, _] = cx.safe_area();
     // A finger is wider than a pointer, and a page goes up to the edge of the screen.
     if wide == Width::Compact {
@@ -123,12 +123,30 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         line if line <= HOME_LINE => line.min(HOME_LINE_LOW),
         buttons => buttons,
     };
+    let many = columns::shown(s, &k, window);
+    s.beside_fits.borrow_mut().clear();
+    if many.is_empty()
+        && let Some(open) = &s.model.open
+    {
+        columns::pane_fits(s, open, room);
+    }
     let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
     let float = conversation::Float {
         glass: s.glass.pick(cx.system_reduced_transparency()),
         high: high(conversation::OVER),
         under: high(moe_kit::composer::UNDER),
     };
+    let floats = many.into_iter().map(|key| {
+        let of = columns::key_of(&key);
+        let high = |part| cx.layout_size_in(&of, part).map_or(0.0, |[_, h]| h);
+        let float = conversation::Float {
+            glass: float.glass,
+            high: high(conversation::OVER),
+            under: high(moe_kit::composer::UNDER),
+        };
+        (key, float)
+    });
+    let floats: Vec<_> = floats.collect();
     k.set_ext(Over(float.glass));
     cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
     let mut layer = Vec::new();
@@ -158,6 +176,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             motion::page(&k, page)
         }
     };
+    // Columns are sheets of their own; any other page has the one of the window.
+    let mut apart = false;
     let inside = if let Some(page) = page {
         let page = settings::settings(s, &k, &mut layer, page);
         comes(page)
@@ -195,12 +215,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.model.conversation().is_none() {
         let page = home::page(s, &k, &mut layer);
         comes(page)
+    } else if !floats.is_empty() {
+        apart = true;
+        columns::columns(s, &k, &mut layer, floats, window)
     } else {
-        conversation::conversation(s, &k, &mut layer, float, cx.window_size())
+        let page = conversation::conversation(s, &k, &mut layer, float, cx.window_size());
+        columns::lone(s, &k, page)
     };
     // The settings have their own list beside their sheet.
     let sheet = if page.is_some() || set.is_some() {
         inside
+    } else if apart {
+        moe_kit::columns::spread(column.is_none() && side.is_none(), inside)
     } else {
         moe_kit::containers::sheet(&k, column.is_none() && side.is_none(), inside)
     };

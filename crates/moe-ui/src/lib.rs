@@ -20,6 +20,7 @@ pub mod cards;
 pub mod changes;
 mod chin;
 pub mod code;
+pub mod columns;
 mod commands;
 pub mod complete;
 pub mod composer;

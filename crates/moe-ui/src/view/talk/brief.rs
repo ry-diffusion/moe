@@ -19,7 +19,7 @@ pub(in crate::view) fn brief(
     key: &str,
     works: bool,
 ) -> Option<El> {
-    let t = Talk::beside(s, k, known, key)?;
+    let t = Talk::new(s, k, known, key)?;
     let last = t.c.window().len().checked_sub(1);
     let said = t.c.window().iter().enumerate();
     let said = said.filter_map(|(n, item)| {

@@ -3774,3 +3774,51 @@ result-why = Why it failed
 result-why-old = The reason was not kept in this result. The next tests keep it.
 result-why-none = Whoever saved it did not say why.
 result-copy = Copy the reason
+
+# Conversations side by side.
+bar-columns = Columns
+column-placeholder = Message { $name }
+column-close = Close this column
+column-pane-rests = Select this column to see it here
+columns-resize = Resize the columns
+columns-hidden = { $n ->
+    [one] 1 column waits for a wider window
+   *[other] { $n } columns wait for a wider window
+}
+write-column-failed = The column was not opened
+act-columns-phone = There are no columns in a window this narrow.
+act-columns-this = It is the conversation in front of you.
+act-columns-full = Four columns is the most. Close one first.
+act-columns-none = There is only this conversation.
+act-columns-left = There is no column at the left.
+act-columns-right = There is no column at the right.
+act-columns-shown = All the columns are in sight.
+act-session-beside = Open beside
+act-session-beside-help = Opens the conversation in a column of its own, beside the one you are in.
+act-project-beside = Open beside
+act-project-beside-help = Opens the project's orchestrator in a column of its own, beside the conversation you are in.
+act-card-beside = Open the session beside
+act-card-beside-help = Opens the conversation of who works on this issue in a column of its own.
+act-panel-terminal-beside = Terminal beside
+act-panel-terminal-beside-help = Keeps the terminal in a column beside the conversation. Again, it leaves.
+act-panel-changes-beside = Changes beside
+act-panel-changes-beside-help = Keeps the changes in a column beside the conversation. Again, they leave.
+act-panel-tasks-beside = Tasks beside
+act-panel-tasks-beside-help = Keeps the tasks in a column beside the conversation. Again, they leave.
+act-column-left = Go to the column at the left
+act-column-left-help = The conversation at the left is the active one, and has the keyboard.
+act-column-right = Go to the column at the right
+act-column-right-help = The conversation at the right is the active one, and has the keyboard.
+act-column-move-left = Move the column to the left
+act-column-move-left-help = Changes places with the column at the left.
+act-column-move-right = Move the column to the right
+act-column-move-right-help = Changes places with the column at the right.
+act-column-even = Equal columns
+act-column-even-help = Gives every column the same width.
+act-column-hidden = Show a column that waits
+act-column-hidden-help = Goes to a column that had no room in this window.
+act-column-only = Only this column
+act-column-only-help = Closes the other columns. Their conversations go on.
+act-column-close = Close the column
+act-column-close-help = Closes this column. Its conversation goes on, and is in the list.
+

@@ -1,6 +1,6 @@
 //! The window: its state, the turn that moves messages between the Host and the [`model`](crate::model), and the Rune app around them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -32,6 +32,7 @@ use crate::attach::{self, Brought};
 use crate::board;
 use crate::browser::Browser;
 use crate::changes;
+use crate::columns::Columns;
 use crate::commands::on_key;
 use crate::design;
 use crate::fixture::{self, Scenario};
@@ -170,6 +171,8 @@ pub enum Surface {
     /// The panes of the open conversation, and where one of them goes.
     Panels,
     PanelPlace(Pane),
+    /// What is done to the conversations side by side.
+    Columns,
     /// The questions before a commit goes to a base branch, before a task that asks for a yes runs, and before a live terminal is closed.
     CommitBase,
     RunTask,
@@ -208,6 +211,7 @@ impl Surface {
                 | Surface::Mode
                 | Surface::Map
                 | Surface::Panels
+                | Surface::Columns
                 | Surface::PanelPlace(_)
                 | Surface::Doubt
                 | Surface::Frame
@@ -266,8 +270,12 @@ pub struct State {
     pub(crate) form_seen: Option<(String, usize)>,
     /// What goes to the clipboard on the next turn.
     pub(crate) copying: Option<String>,
-    /// Files are being dragged over the box.
-    pub(crate) over_box: bool,
+    /// How many columns the window has room for, as it was last drawn.
+    pub(crate) columns_fit: std::cell::Cell<usize>,
+    /// A row of the list is carried over the edge of a column: its key, and whether it is the edge at the right.
+    pub(crate) lands: Option<(String, bool)>,
+    /// A file is carried over the box of this conversation.
+    pub(crate) over_box: Option<String>,
     /// What was read from the disk to be attached.
     pub(crate) brought: (Sender<Brought>, Receiver<Brought>),
     /// The session whose summary is shown, and the part it is beside.
@@ -337,8 +345,8 @@ pub struct State {
     pub within: Option<String>,
     /// The window is as narrow as a phone, as it was last drawn.
     pub phone: std::cell::Cell<bool>,
-    /// A pane has room beside the conversation, as it was last drawn.
-    pub beside_fits: std::cell::Cell<bool>,
+    /// The conversations on screen beside which a pane has room, as they were last drawn.
+    pub beside_fits: std::cell::RefCell<HashSet<String>>,
     /// How much of what is said to be keyboard is nothing: only of some phones ([`moe_kit::KEYBOARD_AIR`]).
     pub keyboard_air: f32,
     /// The page each project was left on, by its path.
@@ -354,6 +362,10 @@ pub struct State {
     pub contract_open: bool,
     /// What the last run left on the screen.
     pub back_to: Option<Place>,
+    /// The press that is going down is on the X of a column that is not the active one.
+    pub(crate) on_close: bool,
+    /// The columns it left, until the list is there.
+    pub(crate) split_left: Option<Columns>,
     /// Where the open conversation is being read, this run and the last.
     pub reading: Reading,
     /// While the store is slow: the slowest of it, each with its worst time in ms and how often it ran. The owner of the store tells it.
@@ -505,7 +517,9 @@ impl State {
             renaming: None,
             form_seen: None,
             copying: None,
-            over_box: false,
+            columns_fit: std::cell::Cell::new(1),
+            lands: None,
+            over_box: None,
             brought: channel(),
             peek: None,
             on_ring: false,
@@ -543,7 +557,7 @@ impl State {
             list: false,
             within: None,
             phone: std::cell::Cell::default(),
-            beside_fits: std::cell::Cell::default(),
+            beside_fits: Default::default(),
             keyboard_air: 0.0,
             pages: Default::default(),
             files: Default::default(),
@@ -553,6 +567,8 @@ impl State {
             unsaved_kept: None,
             contract_open: false,
             back_to: None,
+            on_close: false,
+            split_left: None,
             reading: Reading::default(),
             slowest: None,
             watch: None,
@@ -610,16 +626,23 @@ impl State {
             self.list = false;
             self.files.shelf = None;
         }
+        let by_itself = matches!(event, Event::Tick | Event::Arrived(_) | Event::Did(_));
+        let column = open
+            .clone()
+            .filter(|k| by_itself && self.model.columns.has(k));
         // Its items have other places now.
         let reset = matches!(&event, Event::Arrived(env) if matches!(&env.event,
             Wire::TranscriptReset { session_id, .. } if Some(session_id) == open.as_ref()));
         let effects = step(&mut self.model, now, event);
         if reset || self.model.open != open {
             self.surface.take_if(|s| s.is_of_talk());
+            self.at_end = self.model.at_end;
         }
         // Somebody asked for something else than the settings, from the search or a notice.
         let other = |now: &Option<String>, was: &Option<String>| now.is_some() && now != was;
-        if other(&self.model.open, &open) || other(&self.model.board, &board) || create {
+        // That a conversation left its column and the next one is active now is nobody's wish.
+        let left = column.is_some_and(|k| !self.model.columns.has(&k));
+        if !left && other(&self.model.open, &open) || other(&self.model.board, &board) || create {
             settings::form::close(self);
         }
         let open = &self.model.open;
@@ -633,9 +656,12 @@ impl State {
         // Another conversation, or another Host: its pictures go with it.
         let (held, logos) = (&self.model.pictures, &self.model.logos);
         let beside = &self.model.beside;
+        let columns: HashSet<&Picture> = self.model.pictures_beside().collect();
         self.images.retain(|picture, _| {
             let logo = matches!(picture, Picture::Content(sha) if logos.contains_key(sha));
-            logo || held.contains_key(picture) || beside.has_picture(picture)
+            logo || held.contains_key(picture)
+                || beside.has_picture(picture)
+                || columns.contains(picture)
         });
         redraw
     }
@@ -696,7 +722,7 @@ impl State {
 
     /// A drawing that came out larger than it is ever drawn, again at that size.
     fn fitted(&self, picture: &Picture, image: &Image) -> Option<Image> {
-        let img = self.model.pictures.get(picture)?.shown()?;
+        let img = self.model.picture(picture)?.shown()?;
         if !outgrows(image.size()?) || !is_drawing(img) || self.model.beside.has_picture(picture) {
             return None;
         }
@@ -707,7 +733,7 @@ impl State {
 
     /// The whole picture, as it was sent; on its way when it was not asked for before.
     pub(crate) fn original(&self, picture: &Picture) -> Option<Image> {
-        let img = self.model.pictures.get(picture)?.shown()?;
+        let img = self.model.picture(picture)?.shown()?;
         Some(self.decoder.as_ref()?.load(img.bytes.clone()))
     }
 
@@ -896,6 +922,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
         };
     }
+    s.model.columns.keep_in_sight(s.columns_fit.get());
     changed |= board::follow(s, now);
     changed |= panel::follow(s, now, tx);
     changed |= crate::account::follow(s, now);
@@ -1050,6 +1077,32 @@ pub fn app(state: State) -> App<State> {
             ("one-project", fixture::one_project),
             ("tasks-full", fixture::tasks_full),
             ("progress", fixture::progress),
+            ("columns", |s| {
+                fixture::columns(s, |s, now| fixture::beside_first(s, now, 3));
+            }),
+            ("columns-two", |s| {
+                fixture::columns(s, |s, now| fixture::beside_first(s, now, 2));
+            }),
+            ("columns-terminal", |s| {
+                fixture::columns(s, |s, now| {
+                    fixture::beside_first(s, now, 2);
+                    crate::panel::beside(s, Pane::Terminal);
+                });
+            }),
+            // A plan came in the one that is not active.
+            ("columns-plan", |s| {
+                fixture::columns(s, |s, now| {
+                    s.send(now, Event::Beside(fixture::session_key(1)));
+                    s.send(now, Event::Column(fixture::session_key(0)));
+                });
+            }),
+            // What is active is the last one, and the others wait for the room.
+            ("columns-narrow", |s| {
+                fixture::columns(s, |s, now| {
+                    fixture::beside_first(s, now, 3);
+                    s.send(now, Event::Column(fixture::session_key(9)));
+                });
+            }),
             ("antigravity", fixture::antigravity),
             ("antigravity-asks", fixture::antigravity_asks),
             ("moe-style", |s| fixture::in_sight(s, Scenario::InSight)),

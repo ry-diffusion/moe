@@ -26,6 +26,7 @@ use crate::ask;
 use crate::beside::{Ask, Beside};
 use crate::board::{self, Lanes, OpenCard};
 use crate::cards::{self, Cards};
+use crate::columns::{Aside, Columns, Of};
 use crate::complete::Names;
 use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
@@ -554,7 +555,7 @@ pub struct Model {
     /// The page above each of them, while it is on its way or when it did not come.
     pub older: HashMap<String, Load<()>>,
     /// What the person opened or closed in each of them.
-    marks: HashMap<String, HashSet<Mark>>,
+    pub(crate) marks: HashMap<String, HashSet<Mark>>,
     /// The pictures of the open conversation.
     pub pictures: HashMap<Picture, Load<Img>>,
     /// The logos of the projects, by SHA-256. They stay whatever conversation is open.
@@ -563,19 +564,19 @@ pub struct Model {
     clock_at: Option<f64>,
     pub tasks: Load<TasksReply>,
     /// When to ask for the runs. `None` while no run of the open conversation goes on.
-    tasks_at: Option<f64>,
+    pub(crate) tasks_at: Option<f64>,
     /// The person's messages that wait for the agent of the open conversation. No event tells of them, so they are read again when the session
     /// changes and, while there are some, every [`QUEUE_AFTER`].
     pub queue: Load<Vec<QueuedMessage>>,
-    queue_at: Option<f64>,
+    pub(crate) queue_at: Option<f64>,
     pub found: Option<Found>,
     /// The item somebody asked to see. The older pages come until it is here.
-    seek: Option<usize>,
+    pub(crate) seek: Option<usize>,
     /// The end of the log of the run whose id is here.
     pub output: Option<(String, Fetch<TaskOutput>)>,
     pub panes: Panes,
     /// When to read it again, while the run goes on.
-    output_at: Option<f64>,
+    pub(crate) output_at: Option<f64>,
     /// For every conversation, until the window closes, as in the current interface.
     pub view: TranscriptView,
     /// What the box of the open conversation offers (engines, modes, commands), read together with the queue.
@@ -584,9 +585,9 @@ pub struct Model {
     pub boxes: Boxes,
     /// How many words for "thinking" were shown, and when the next one is due while nothing else says that the agent works.
     pub verb: u64,
-    verb_at: Option<f64>,
+    pub(crate) verb_at: Option<f64>,
     /// When the time of the turn is looked at again. `None` while no line has room for it.
-    turn_at: Option<f64>,
+    pub(crate) turn_at: Option<f64>,
     /// The rows on screen, and whether the first one is about to be. The window tells; [`Event::Tick`] asks for what they need.
     pub seen: Range<usize>,
     pub near_top: bool,
@@ -629,6 +630,10 @@ pub struct Model {
     /// What the pages of the settings read.
     pub set: settings::Known,
     pub open: Option<String>,
+    /// The conversations beside it, and its place among them.
+    pub columns: Columns,
+    /// What is kept of each of the others.
+    pub(crate) asides: HashMap<String, Aside>,
     /// The session that was started from here and is not in the list yet: it is shown there when it comes.
     started: Option<String>,
     /// What a folder was opened in last: `None` is the file manager. shortcut: only until the window closes; the settings screen keeps it.
@@ -740,6 +745,8 @@ impl Default for Model {
             ports: Vec::new(),
             set: settings::Known::default(),
             open: None,
+            columns: Columns::default(),
+            asides: HashMap::new(),
             started: None,
             folder_app: None,
             back: Vec::new(),
@@ -771,6 +778,18 @@ pub enum Event {
     /// Start the Host of this connection, which is not running.
     OpenHost,
     Open(String),
+    /// This conversation in a column of its own, beside the open one.
+    Beside(String),
+    /// The same, at this place among the columns.
+    PutAt(String, usize),
+    /// The column of this conversation is the active one from now on.
+    Column(String),
+    CloseColumn(String),
+    OnlyColumn,
+    /// The active column goes one place to the right, or to the left.
+    MoveColumn(bool),
+    /// The columns the last run ended with.
+    BringColumns(Columns),
     /// To the conversation open before this one, and to the one that was left that way.
     Back,
     Forward,
@@ -921,32 +940,12 @@ impl Model {
 
     /// The agent of the open conversation is at work.
     pub fn running(&self) -> bool {
-        self.open_is(SessionStatus::Running)
+        self.here().is_some_and(Of::running)
     }
 
-    fn open_is(&self, status: SessionStatus) -> bool {
-        let open = self.open.as_deref().and_then(|id| self.session(id));
-        open.is_some_and(|s| s.status == status)
-    }
-
-    /// The thought at `at` is still being written.
-    pub fn is_thinking(&self, at: usize) -> bool {
-        let end = self.conversation().and_then(|(_, f)| f.load.shown());
-        self.running() && end.is_some_and(|c| c.end() == at + 1)
-    }
-
-    /// The agent works and nothing else on screen says so. A conversation with nothing in it says that instead.
+    /// The agent works and nothing else on screen says so ([`Of::works_in_silence`]).
     pub fn works_in_silence(&self) -> bool {
-        let c = self.conversation().and_then(|(_, f)| f.load.shown());
-        self.running() && c.and_then(|c| c.items.last()).is_some_and(talk::is_silent)
-    }
-
-    /// The agent of the open conversation is starting, which only this says: nothing in the conversation is being written yet.
-    pub fn starts(&self) -> bool {
-        let c = self.conversation().and_then(|(_, f)| f.load.shown());
-        let last = c.map(|c| c.items.last());
-        self.open_is(SessionStatus::Connecting)
-            && last.is_some_and(|last| last.is_none_or(talk::is_past))
+        self.here().is_some_and(Of::works_in_silence)
     }
 
     /// True when the word for "thinking" changed.
@@ -963,35 +962,26 @@ impl Model {
         due
     }
 
-    /// For how long the agent of the open conversation has been in its turn, in seconds, while a line has room for it, as in the current
-    /// interface: the one that says that the agent starts or thinks, and the last row when it is several steps together. The Host tells when
-    /// the turn started, so it is right for who connects in the middle of it.
+    /// For how long the agent of the open conversation has been in its turn ([`Of::turn_secs`]).
     pub fn turn_secs(&self) -> Option<u64> {
-        let (key, fetch) = self.conversation()?;
-        let c = fetch.load.shown()?;
-        let at_steps = || {
-            let last = c.rows().last();
-            self.running()
-                && last.is_some_and(|&(from, to)| {
-                    let Some(Item::Tool(step)) = c.window().get(from) else {
-                        return false;
-                    };
-                    // With a row for each step, the one that runs says it.
-                    let many = to - from > 1 || self.steps_apart() && step.status.is_live();
-                    many && to == c.end()
-                })
-        };
-        if !(self.starts() || self.works_in_silence() || at_steps()) {
-            return None;
-        }
-        let since = self.session(key)?.place.as_ref()?.turn_started?;
-        // The clock of another computer may be ahead of this one.
-        Some(u64::try_from(crate::tree::unix_now() - since).unwrap_or(0))
+        self.here()?.turn_secs()
     }
 
     /// The same when it is long enough to be said.
     pub fn turn_said(&self) -> Option<u64> {
         self.turn_secs().filter(|secs| *secs >= TURN_SAID)
+    }
+
+    /// The clock, for what is only of the conversation that is open. True when the screen changes.
+    pub(crate) fn tick_talk(&mut self, now: f64) -> bool {
+        let open = self.open.as_ref();
+        let open = open.and_then(|k| self.conversations.get_mut(k));
+        open.is_some_and(|f| f.tick(now))
+            | self.found.as_mut().is_some_and(|f| f.hits.tick(now))
+            | self.output.as_mut().is_some_and(|(_, o)| o.tick(now))
+            | self.panes.tick(now)
+            | self.next_verb(now)
+            | self.next_turn_time(now)
     }
 
     /// True when the line that says the time of the turn has another one to say.
@@ -1021,17 +1011,9 @@ impl Model {
         }
     }
 
-    /// Whether this part of the open conversation is open. A thought is while it is written, unless the person closed it.
+    /// Whether this part of the open conversation is open ([`Of::is_open`]).
     pub fn is_open(&self, mark: Mark, item: Option<&Item>) -> bool {
-        let marks = self.open.as_ref().and_then(|key| self.marks.get(key));
-        let turned = marks.is_some_and(|m| m.contains(&mark));
-        match (mark, item) {
-            (Mark::Item(at), Some(Item::Thought { .. })) => {
-                self.view.thought_is_open(self.is_thinking(at), turned)
-            }
-            (Mark::Group(_), _) => self.view.steps_are_open(turned),
-            _ => turned,
-        }
+        self.here().is_some_and(|c| c.is_open(mark, item))
     }
 
     /// Every session, in the order it is shown in.
@@ -1087,20 +1069,27 @@ impl Model {
     }
 
     /// That style has a row for each step.
-    fn steps_apart(&self) -> bool {
+    pub(crate) fn steps_apart(&self) -> bool {
         self.own()
             .is_some_and(|p| moe_kit::steps_apart(&p.chat_style))
     }
 
     /// The tabs of the Terminal whose steps are on screen, in the style that shows them.
     pub(crate) fn tabs_seen(&self) -> Vec<String> {
-        let open = self.conversation().filter(|_| self.steps_apart());
-        let Some(c) = open.and_then(|(_, f)| f.load.shown()) else {
+        if !self.steps_apart() {
             return Vec::new();
+        }
+        let of = |key: &String| {
+            let here = self.of(key);
+            let Some(c) = here.shown() else {
+                return Vec::new();
+            };
+            let rows = c.rows().get(here.seen().clone()).unwrap_or_default();
+            let items = rows.iter().flat_map(|(from, to)| *from..*to);
+            items.filter_map(|at| c.tab_at(at)).collect()
         };
-        let rows = c.rows().get(self.seen.clone()).unwrap_or_default();
-        let items = rows.iter().flat_map(|(from, to)| *from..*to);
-        items.filter_map(|at| c.tab_at(at)).collect()
+        let all = self.open.iter().chain(self.asides.keys());
+        all.flat_map(of).collect()
     }
 
     /// The conversations are cut in the rows of the style, whatever it was that changed: the settings, a page, a write that was refused.
@@ -1303,6 +1292,7 @@ impl Model {
             self.turn_at,
             self.clock_at,
             self.beside_due(),
+            self.columns_due(),
             self.set.due(),
         ];
         let branches = self.branches.values().map(Fetch::due);
@@ -1483,6 +1473,8 @@ impl Model {
         self.link = None;
         self.opening = None;
         self.open = None;
+        self.columns = Columns::default();
+        self.asides.clear();
         self.started = None;
         self.chat = group::Chat::default();
         self.create = create::Create::default();
@@ -1649,10 +1641,10 @@ impl Model {
     }
 
     /// The suggestion at this place, or the answer to the plan there, is on its way to the agent.
-    pub fn sending(&self, at: usize) -> bool {
+    pub fn sending(&self, key: &str, at: usize) -> bool {
         let mut all = self.pending.iter();
         all.any(|p| {
-            matches!(p.command, Command::SendSuggestion { index, .. } | Command::AnswerPlan { index, .. } if index == at)
+            matches!(p.command, Command::SendSuggestion { ref session_id, index, .. } | Command::AnswerPlan { ref session_id, index, .. } if index == at && session_id == key)
         })
     }
 
@@ -1699,7 +1691,7 @@ impl Model {
 
     /// The pull requests the open session waits for.
     pub fn watches(&self) -> &[Watch] {
-        self.about.as_ref().map_or(&[], |a| &a.watches)
+        self.here().map_or(&[], Of::watches)
     }
 
     /// This command is on its way.
@@ -1737,7 +1729,7 @@ impl Model {
     }
 
     /// What the rows on screen need and nobody asked for yet.
-    fn ask_for_seen(&mut self, now: f64) -> Effects<Effect> {
+    pub(crate) fn ask_for_seen(&mut self, now: f64) -> Effects<Effect> {
         let mut effects = Effects::none();
         if self.cut_off() {
             return effects;
@@ -1828,6 +1820,37 @@ impl Model {
         }
     }
 
+    /// The connection is back: what the open conversation lost with it is asked for again, or by the next tick when what needs it is still on
+    /// screen.
+    fn relink_talk(&mut self, now: f64) -> Effects<Effect> {
+        let mut effects = Effects::none();
+        if let Some((key, fetch)) = self.conversation()
+            && fetch.load.is_offline()
+        {
+            let read = Read::Conversation(key.to_string());
+            effects.extend(self.ask(now, read));
+        }
+        self.pictures.retain(|_, p| !p.is_offline());
+        if self.tasks.is_offline() {
+            self.tasks = Load::default();
+            self.look_at_tasks(now);
+        }
+        if self.queue.is_offline() {
+            self.look_at_queue(now);
+        }
+        if let Some(f) = self.found.as_mut().filter(|f| f.hits.load.is_offline()) {
+            f.at = Some(now);
+        }
+        if self
+            .output
+            .as_ref()
+            .is_some_and(|(_, o)| o.load.is_offline())
+        {
+            self.output_at = Some(now);
+        }
+        effects
+    }
+
     fn forget_github(&mut self) {
         (self.github, self.dry_run, self.dry_of) = (Fetch::default(), Fetch::default(), None);
     }
@@ -1896,40 +1919,24 @@ impl Model {
             let read = Read::Search(s.words.clone());
             effects.extend(self.ask(now, read));
         }
-        if let Some((key, fetch)) = self.conversation()
-            && fetch.load.is_offline()
-        {
-            let read = Read::Conversation(key.to_string());
-            effects.extend(self.ask(now, read));
+        effects.extend(self.relink_talk(now));
+        for key in self.beside_open() {
+            effects.extend(
+                self.as_open(&key, |m| m.relink_talk(now))
+                    .into_iter()
+                    .flatten(),
+            );
         }
         for ask in self.set.lost() {
             effects.extend(self.ask(now, Read::Settings(ask)));
         }
         // These are asked for by the next tick, when what needs them is still on screen.
         self.older.retain(|_, o| !o.is_offline());
-        self.pictures.retain(|_, p| !p.is_offline());
         let lost = self.logos.iter().filter(|(_, l)| l.is_offline());
         for sha in lost.map(|(s, _)| s.clone()).collect::<Vec<_>>() {
             effects.extend(self.ask(now, Read::Logo(sha)));
         }
-        if self.tasks.is_offline() {
-            self.tasks = Load::default();
-            self.look_at_tasks(now);
-        }
-        if self.queue.is_offline() {
-            self.look_at_queue(now);
-        }
-        if let Some(f) = self.found.as_mut().filter(|f| f.hits.load.is_offline()) {
-            f.at = Some(now);
-        }
         effects.extend(self.relink_group_and_create(now));
-        if self
-            .output
-            .as_ref()
-            .is_some_and(|(_, o)| o.load.is_offline())
-        {
-            self.output_at = Some(now);
-        }
         effects
     }
 
@@ -1951,7 +1958,24 @@ impl Model {
             None => return Effects::none(),
         };
         let answer = answer.map_err(|e| refused(seq, e));
-        let taken = match &read {
+        match self.asker(&read, attempt) {
+            Some(key) => self
+                .as_open(&key, |m| m.taken(now, id, &read, attempt, answer))
+                .unwrap_or_else(Effects::none),
+            None => self.taken(now, id, &read, attempt, answer),
+        }
+    }
+
+    /// The answer to a question, as the one of the open conversation when it is about a conversation.
+    fn taken(
+        &mut self,
+        now: f64,
+        id: RequestId,
+        read: &Read,
+        attempt: Attempt,
+        answer: Result<Reply, LoadError>,
+    ) -> Effects<Effect> {
+        let taken = match read {
             Read::Beside(ask) => return self.beside_came(now, ask, attempt, answer),
             Read::Group(key) => {
                 self.group_came(now, key, attempt, answer.and_then(decode::<Group>))
@@ -2259,9 +2283,9 @@ impl Model {
             | Read::Rules(_)
             | Read::Diary(_)
             | Read::Machines
-            | Read::Engines => self.sheets.finish(&read, attempt, answer),
+            | Read::Engines => self.sheets.finish(read, attempt, answer),
             Read::CodeMap(..) => {
-                let came = self.sheets.finish(&read, attempt, answer);
+                let came = self.sheets.finish(read, attempt, answer);
                 self.sheets.map_came(now);
                 came
             }
@@ -2285,18 +2309,19 @@ impl Model {
             return Effects::none();
         }
         let mut effects = Effects::one(Effect::Redraw);
-        if read == Read::Projects {
+        if *read == Read::Projects {
             effects.extend(self.ask_for_logos(now));
         }
         // The cards come after the list, the first thing a person waits for, and again whenever it is read again.
-        if read == Read::Sessions && matches!(self.sessions.load, Load::Ready(_)) {
+        if *read == Read::Sessions && matches!(self.sessions.load, Load::Ready(_)) {
+            self.gone_columns();
             effects.extend(self.ask(now, Read::Cards));
         }
         effects
     }
 
     /// What the panes in sight lack.
-    fn ask_for_panes(&mut self, now: f64) -> Effects<Effect> {
+    pub(crate) fn ask_for_panes(&mut self, now: f64) -> Effects<Effect> {
         let mut effects = Effects::none();
         if self.cut_off() {
             return effects;
@@ -2496,6 +2521,22 @@ impl Model {
         }
     }
 
+    /// Where what left the box of this conversation waits to be seen, while it is on screen.
+    fn landing_in(&mut self, session: &str) -> Option<&mut Vec<(Pending, Option<Attempt>)>> {
+        if self.open.as_deref() == Some(session) {
+            return Some(&mut self.landing);
+        }
+        self.asides.get_mut(session).map(|a| &mut a.landing)
+    }
+
+    /// Does this to the conversation the command was about, which may be in a column that is not the active one by now.
+    pub(crate) fn about(&mut self, command: &Command, does: impl Fn(&mut Self)) {
+        let of = writes::about(command).first().cloned();
+        if of.and_then(|key| self.as_open(&key, &does)).is_none() {
+            does(self);
+        }
+    }
+
     /// The answer to a write. Refused or lost, its layer goes and the lists are again as the Host confirmed them.
     fn written(
         &mut self,
@@ -2511,9 +2552,9 @@ impl Model {
         // Taken, it is on the screen as it was until the queue or the conversation shows it, which comes a moment later.
         if let Command::Send { session_id, .. } = &pending.command
             && answer.is_ok()
-            && self.open.as_ref() == Some(session_id)
+            && let Some(landing) = self.landing_in(session_id)
         {
-            self.landing.push((pending.clone(), None));
+            landing.push((pending.clone(), None));
         }
         // A mark of what was read is not news, taken or refused (a device that only reads).
         if matches!(pending.command, Command::MarkHubSeen { .. }) {
@@ -2535,8 +2576,8 @@ impl Model {
             | Command::MigrateSession { .. }
             | Command::WakeSession { .. }
             | Command::ClearSession { .. }
-            | Command::CancelWatch { .. } => self.look_at_queue(now),
-            Command::CancelTask { .. } => self.look_at_tasks(now),
+            | Command::CancelWatch { .. } => self.about(&command, |m| m.look_at_queue(now)),
+            Command::CancelTask { .. } => self.about(&command, |m| m.look_at_tasks(now)),
             _ => {}
         }
         let error = match answer {
@@ -2829,6 +2870,7 @@ impl Model {
     /// Nothing leads to these sessions any more.
     fn forget(&mut self, ids: &[String]) {
         let stays = |id: &String| !ids.contains(id);
+        self.forget_columns(ids);
         self.open.take_if(|id| !stays(id));
         self.back.retain(stays);
         self.forward.retain(stays);
@@ -2959,17 +3001,27 @@ impl Model {
         self.leave_talk();
         self.board = None;
         self.leave_create();
-        if let Some(s) = self.session(&id) {
-            let of = (!tree::in_chats(s)).then(|| tree::project_of(s, self.grouped()));
-            self.follow(of);
-        }
         self.open = Some(id.clone());
+        // It takes the place of the one that was in the active column.
+        if let Some(column) = self.columns.all.get_mut(self.columns.at) {
+            column.key.clone_from(&id);
+        }
+        self.follow_open();
         self.hub_opened();
         // Its box is there from now on, empty or as it was left.
         self.draft_mut();
         let mut effects = self.ask(now, Read::Conversation(id));
         effects.extend(self.look_at_places(now, false));
         effects
+    }
+
+    /// The list is of the project of what is open.
+    pub(crate) fn follow_open(&mut self) {
+        let open = self.open.as_deref().and_then(|id| self.session(id));
+        if let Some(s) = open {
+            let of = (!tree::in_chats(s)).then(|| tree::project_of(s, self.grouped()));
+            self.follow(of);
+        }
     }
 
     fn status(&mut self, id: &str, was: SessionStatus, is: SessionStatus) {
@@ -3087,6 +3139,18 @@ impl Model {
         self.ask(now, Read::Projects)
     }
 
+    /// The same about a column that is not the active one. One that ends its work there is told of as the ones of the list are: it is in sight,
+    /// and the person was looking at another.
+    fn arrived_beside(&mut self, now: f64, key: &str, env: Envelope) -> Effects<Effect> {
+        let works = |m: &Self| m.of(key).running();
+        let worked = works(self);
+        let effects = self.as_open(key, |m| m.arrived(now, env));
+        if worked && !works(self) {
+            self.finished.insert(key.to_string());
+        }
+        effects.unwrap_or_else(Effects::none)
+    }
+
     fn arrived(&mut self, now: f64, env: Envelope) -> Effects<Effect> {
         let redraw = |changed: bool| {
             if changed {
@@ -3097,6 +3161,17 @@ impl Model {
         };
         if !matches!(env.event, Wire::Reply { .. } | Wire::Error { .. }) {
             self.progress_news = true;
+        }
+        let about = match &env.event {
+            Wire::SessionUpserted { session } => Some(&session.session_id),
+            Wire::StatusChanged { session_id, .. }
+            | Wire::ItemAppended { session_id, .. }
+            | Wire::ItemUpdated { session_id, .. }
+            | Wire::TranscriptReset { session_id, .. } => Some(session_id),
+            _ => None,
+        };
+        if let Some(key) = about.filter(|k| self.asides.contains_key(*k)).cloned() {
+            return self.arrived_beside(now, &key, env);
         }
         match env.event {
             Wire::Reply { id, reply } => self.answered(now, id, env.seq, Ok(reply)),
@@ -3183,10 +3258,11 @@ impl Model {
             }
             Wire::Resync { .. } => {
                 // Events were lost for good. Conversations that are not on screen are forgotten; opening one asks for it again.
-                let open = self.open.clone();
-                self.conversations.retain(|k, _| Some(k) == open.as_ref());
+                let open = self.open.clone().into_iter().chain(self.beside_open());
+                let open: Vec<String> = open.collect();
+                self.conversations.retain(|k, _| open.contains(k));
                 let mut effects = self.ask_lists(now);
-                if let Some(key) = open {
+                for key in open {
                     effects.extend(self.ask(now, Read::Conversation(key)));
                 }
                 effects
@@ -3275,10 +3351,22 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             if m.open.as_deref() == Some(key.as_str()) {
                 return Effects::none();
             }
+            if m.columns.has(&key) {
+                return m.enter_column(now, &key);
+            }
             m.back.extend(m.open.take());
             m.forward.clear();
             m.show(now, key)
         }
+        Event::Beside(key) if m.open.is_none() => turn(m, now, Event::Open(key)),
+        Event::Beside(key) => m.open_beside(now, key),
+        Event::PutAt(key, at) => m.open_at(now, key, at),
+        Event::Column(key) if m.open.as_ref() == Some(&key) => Effects::none(),
+        Event::Column(key) => m.enter_column(now, &key),
+        Event::CloseColumn(key) => m.close_column(&key),
+        Event::OnlyColumn => m.only_column(),
+        Event::MoveColumn(right) => m.move_column(right),
+        Event::BringColumns(kept) => m.bring_columns(now, kept),
         Event::Back | Event::Forward => {
             let back = matches!(event, Event::Back);
             let (from, to) = if back {
@@ -3289,7 +3377,11 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             let Some(key) = from.pop() else {
                 return Effects::none();
             };
-            to.extend(m.open.take());
+            to.extend(m.open.clone());
+            if m.columns.has(&key) {
+                return m.enter_column(now, &key);
+            }
+            m.open = None;
             m.show(now, key)
         }
         Event::Filter(filter) => {
@@ -3557,11 +3649,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         }
         Event::Arrived(env) => m.arrived(now, env),
         Event::Tick => {
-            let open = m
-                .open
-                .clone()
-                .and_then(|k| m.conversations.get_mut(&k))
-                .is_some_and(|f| f.tick(now));
+            let open = m.tick_talk(now);
             let gave_up = m
                 .opening
                 .is_some_and(|since| now >= since + OPEN_AGAIN_AFTER);
@@ -3599,19 +3687,18 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 changed |= s.hits.tick(now);
                 words = s.at.filter(|at| now >= *at).map(|_| s.words.clone());
             }
-            changed |= m.found.as_mut().is_some_and(|f| f.hits.tick(now));
-            changed |= m.output.as_mut().is_some_and(|(_, o)| o.tick(now));
             changed |= m.tick_beside(now);
-            changed |= m.next_verb(now);
-            changed |= m.next_turn_time(now);
             for (key, f) in &mut m.conversations {
                 let folded = f.load.shown_mut().is_some_and(|c| c.tick(now));
-                changed |= folded && m.open.as_ref() == Some(key);
+                changed |= folded && (m.open.as_ref() == Some(key) || m.asides.contains_key(key));
             }
             let due = m.clock(now);
-            changed |= due | m.panes.tick(now);
+            changed |= due;
+            let (moved, asked) = m.tick_columns(now);
+            changed |= moved;
             let machines = due && m.focused().is_some();
-            let mut effects = m.ask_for_seen(now);
+            let mut effects = asked;
+            effects.extend(m.ask_for_seen(now));
             effects.extend(m.ask_for_panes(now));
             effects.extend(m.look_beside(now));
             // The conversation may have opened before the projects were known.

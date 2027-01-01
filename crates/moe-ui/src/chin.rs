@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use moe_proto::{Command, Composer, Engine, ModelOpt};
 use rune::machine::Effects;
 
+use crate::columns::Of;
 use crate::model::{Effect, Model, Read};
 use crate::tree::project_of;
 
@@ -51,18 +52,17 @@ pub(crate) fn in_use(of: &Composer) -> (Option<&Engine>, Option<&ModelOpt>) {
     (engine, picked.or(models.first()))
 }
 
-impl Model {
-    /// The writes to the open conversation that were not answered yet.
-    fn leaving_here(&self) -> impl Iterator<Item = &Command> {
-        let open = self.open.as_ref();
-        let all = self.pending.iter().map(|p| &p.command);
-        all.filter(move |c| crate::writes::about(c).first() == open && open.is_some())
+impl<'a> Of<'a> {
+    /// The writes to it that were not answered yet.
+    fn on_its_way(self) -> impl Iterator<Item = &'a Command> {
+        let all = self.model().pending.iter().map(|p| &p.command);
+        all.filter(move |c| crate::writes::about(c).first().map(String::as_str) == Some(self.key()))
     }
 
-    /// What the box of the open conversation offers, with what was picked meanwhile.
-    pub(crate) fn offers(&self) -> Option<Cow<'_, Composer>> {
-        let mut of = Cow::Borrowed(self.about.as_ref()?);
-        for command in self.leaving_here() {
+    /// What its box offers, with what was picked meanwhile.
+    pub(crate) fn offers(self) -> Option<Cow<'a, Composer>> {
+        let mut of = Cow::Borrowed(self.about().as_ref()?);
+        for command in self.on_its_way() {
             if matches!(
                 command,
                 Command::SetSessionModel { .. } | Command::SetPermMode { .. }
@@ -73,9 +73,40 @@ impl Model {
         Some(of)
     }
 
+    /// Something like this is on its way for it.
+    pub(crate) fn is_leaving(self, like: fn(&Command) -> bool) -> bool {
+        self.on_its_way().any(like)
+    }
+
+    /// Its project, when it is one of the list.
+    pub(crate) fn project(self) -> Option<String> {
+        let all = self.model().grouped()?;
+        Some(project_of(self.info()?, Some(all))).filter(|p| all.projects.contains(p))
+    }
+
+    /// The machine the tasks of its project run on, with what was picked meanwhile. `None`: the Host's own.
+    pub(crate) fn task_machine(self) -> Option<&'a str> {
+        let (m, here) = (self.model(), self.project()?);
+        let picked = m.pending.iter().rev().find_map(|p| match &p.command {
+            Command::SetTaskPlace { project, machine } if *project == here => Some(machine),
+            _ => None,
+        });
+        match picked {
+            Some(machine) => machine.as_deref(),
+            None => m.places.get(&here)?.load.shown()?.task_machine.as_deref(),
+        }
+    }
+}
+
+impl Model {
+    /// What the box of the open conversation offers ([`Of::offers`]).
+    pub(crate) fn offers(&self) -> Option<Cow<'_, Composer>> {
+        self.here()?.offers()
+    }
+
     /// Something like this is on its way for the open conversation.
     pub(crate) fn is_leaving(&self, like: fn(&Command) -> bool) -> bool {
-        self.leaving_here().any(like)
+        self.here().is_some_and(|c| c.is_leaving(like))
     }
 
     /// The Host did it. What it will say of itself comes with the next read.
@@ -90,34 +121,20 @@ impl Model {
         {
             known.task_machine.clone_from(machine);
         }
-        let here = crate::writes::about(command).first() == self.open.as_ref();
-        if let Some(of) = self.about.as_mut().filter(|_| here) {
-            choose(command, of);
-            if matches!(command, Command::WakeSession { .. }) {
-                of.asleep_until = None;
+        self.about(command, |m| {
+            let here = crate::writes::about(command).first() == m.open.as_ref();
+            if let Some(of) = m.about.as_mut().filter(|_| here) {
+                choose(command, of);
+                if matches!(command, Command::WakeSession { .. }) {
+                    of.asleep_until = None;
+                }
             }
-        }
+        });
     }
 
     /// The project of the open conversation, when it is one of the list.
     pub(crate) fn project_here(&self) -> Option<String> {
-        let open = self.session(self.open.as_deref()?)?;
-        let all = self.grouped()?;
-        Some(project_of(open, Some(all))).filter(|p| all.projects.contains(p))
-    }
-
-    /// The machine the tasks of the open conversation's project run on, with what was picked meanwhile. `None`: the Host's own.
-    pub(crate) fn task_machine(&self) -> Option<&str> {
-        let here = self.project_here()?;
-        let picked = self.pending.iter().rev().find_map(|p| match &p.command {
-            Command::SetTaskPlace { project, machine } if *project == here => Some(machine),
-            _ => None,
-        });
-        let known = || self.places.get(&here)?.load.shown();
-        match picked {
-            Some(machine) => machine.as_deref(),
-            None => known()?.task_machine.as_deref(),
-        }
+        self.here()?.project()
     }
 
     pub(crate) fn look_at_places(&mut self, now: f64, again: bool) -> Effects<Effect> {

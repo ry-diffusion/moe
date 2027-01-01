@@ -10,6 +10,7 @@ pub mod board;
 pub mod button;
 pub mod check;
 pub mod code;
+pub mod columns;
 pub mod commands;
 pub mod composer;
 pub mod containers;

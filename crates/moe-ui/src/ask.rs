@@ -6,6 +6,7 @@ use moe_proto::{Command, Remember};
 use rune::TextEdit;
 use rune::machine::Effects;
 
+use crate::columns::Of;
 use crate::model::{Effect, Model};
 
 /// A form of questions that is being filled.
@@ -34,20 +35,40 @@ pub enum Reply {
     Go(usize),
 }
 
-impl Model {
-    /// The oldest thing the agent of the open conversation still waits for: its place in the conversation, and how far its answer is.
-    pub fn asks(&self) -> Option<(usize, &Permission)> {
-        let (session, fetch) = self.conversation()?;
-        let c = fetch.load.shown()?;
+impl<'a> Of<'a> {
+    /// The oldest thing its agent still waits for: its place in the conversation, and how far its answer is.
+    pub fn asks(self) -> Option<(usize, &'a Permission)> {
+        let c = self.shown()?;
         let open = (c.base..).zip(&c.items).find_map(|(at, item)| match item {
             Item::Permission(p) if p.answer.is_none() => Some((at, p)),
             _ => None,
         });
         let (at, asked) = open?;
-        let form = self.form(session, at);
         // Another transcript may have another question in the same place.
+        let form = self.model().form(self.key(), at);
         let form = form.filter(|f| f.filled.rpc_id == asked.rpc_id);
         Some((at, form.map_or(asked, |f| &f.filled)))
+    }
+
+    pub fn other(self) -> Option<&'a TextEdit> {
+        let (at, _) = self.asks()?;
+        Some(&self.model().form(self.key(), at)?.other)
+    }
+
+    pub fn answering(self) -> bool {
+        let Some((at, _)) = self.asks() else {
+            return false;
+        };
+        self.model().pending.iter().any(|p| {
+            matches!(&p.command, Command::AnswerPermission { session_id, index, .. } if session_id == self.key() && *index == at)
+        })
+    }
+}
+
+impl Model {
+    /// The oldest thing the agent of the open conversation still waits for ([`Of::asks`]).
+    pub fn asks(&self) -> Option<(usize, &Permission)> {
+        self.here()?.asks()
     }
 
     fn form(&self, session: &str, at: usize) -> Option<&Form> {
@@ -57,8 +78,7 @@ impl Model {
 
     /// The field of "Other", once something was done to the form.
     pub fn other(&self) -> Option<&TextEdit> {
-        let (at, _) = self.asks()?;
-        Some(&self.form(self.open.as_deref()?, at)?.other)
+        self.here()?.other()
     }
 
     pub fn other_mut(&mut self) -> Option<&mut TextEdit> {
@@ -84,12 +104,7 @@ impl Model {
 
     /// The answer left and the Host did not take it yet.
     pub fn answering(&self) -> bool {
-        let Some(((at, _), open)) = self.asks().zip(self.open.as_deref()) else {
-            return false;
-        };
-        self.pending.iter().any(|p| {
-            matches!(&p.command, Command::AnswerPermission { session_id, index, .. } if session_id == open && *index == at)
-        })
+        self.here().is_some_and(Of::answering)
     }
 
     pub(crate) fn reply(&mut self, now: f64, reply: Reply) -> Effects<Effect> {
