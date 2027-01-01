@@ -318,14 +318,16 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
                 let key = check_team_pick(&role, agent.as_deref(), model.as_deref()).map_err(|e| said(ErrorCode::BadRequest, e))?;
                 let grade = check_grade(grade.as_deref()).map_err(|e| said(ErrorCode::BadRequest, e))?;
                 set_project_pick(&p, &format!("{key}_agent"), agent.as_deref());
-                // The executors have no grade: each issue says its effort. Their saved model is read by nothing and stays.
-                match grade.filter(|_| key != "worker") {
-                    Some(grade) => set_project_pick(&p, &format!("{key}_grade"), grade),
-                    None if key != "worker" => {
-                        set_project_pick(&p, &format!("{key}_model"), model.as_deref());
-                        set_project_pick(&p, &format!("{key}_grade"), None);
+                if key == "worker" {
+                    // The executors have no grade: each issue says its effort. A saved model is read by nothing and is never taken away.
+                    if model.is_some() {
+                        set_project_pick(&p, "worker_model", model.as_deref());
                     }
-                    None => {}
+                } else if let Some(grade) = grade {
+                    set_project_pick(&p, &format!("{key}_grade"), grade);
+                } else {
+                    set_project_pick(&p, &format!("{key}_model"), model.as_deref());
+                    set_project_pick(&p, &format!("{key}_grade"), None);
                 }
                 Ok(h.settings_edited())
             })

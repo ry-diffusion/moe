@@ -166,6 +166,9 @@ const EVERY_WAY: &[&str] = &[
     "settings-empty-devices",
     "board-held",
     "board-drafts",
+    "card-draft",
+    "card-draft-later",
+    "card-draft-approved",
     "board",
     "board-columns",
 ];
@@ -780,6 +783,17 @@ fn every_state_is_drawn(of: &str) {
             "board-drafts",
             "3",
             "Rascunho + Vitrine nova, com o estoque à vista + Parte de EXA-81 + Ficou para depois",
+        ),
+        (
+            "card-draft",
+            "3",
+            "issue-answers + issue-pick-0-0 + issue-start + issue-no + card-parts + issue-part-82 + issue-part-84",
+        ),
+        ("card-draft-later", "3", "issue-answers + issue-start"),
+        (
+            "card-draft-approved",
+            "3",
+            "issue-answers + Você aprovou às",
         ),
         ("board-empty", "3", "Nenhuma issue ainda"),
         ("board-no-answer", "1", "board-loading"),

@@ -19,7 +19,7 @@ Sim. A issue já tem texto, impacto, partes e histórico. Com duas coisas, uma f
 
 ## Passos
 - [x] **1. O rascunho e a aprovação, na base** (MOE-1588). Um agente Forte faz, porque mexe no que está salvo. Pronto quando nenhum caminho consegue começar um rascunho sem você.
-- [ ] **2. As telas** (MOE-1589). Um agente Normal faz, depois das colunas do Wren. Pronto quando o plano de hoje e a issue em rascunho fizerem as mesmas coisas.
+- [x] **2. As telas** (MOE-1589). Um agente Normal faz, depois das colunas do Wren. Pronto quando o plano de hoje e a issue em rascunho fizerem as mesmas coisas.
 - [ ] **3. Comentários e o conselho pelo nome** (MOE-1590). Um agente Normal faz, depois do passo 1. Pronto quando um agente perguntar ao `@Conselho/UX`, a resposta ficar na issue e chegar a ele.
 
 ## Impacto

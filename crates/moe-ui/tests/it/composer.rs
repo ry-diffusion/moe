@@ -557,6 +557,21 @@ fn a_plan_comes_beside_the_conversation_and_is_answered_there() {
     assert!(!says(&rt, "só os de maio"), "the Host has the words");
 }
 
+/// MOE-1589: the plan beside a conversation says which issue it is, and takes to its page.
+#[test]
+fn a_plan_says_which_issue_it_is_and_takes_to_its_page() {
+    let host = TestHost::new(Scenario::Plan);
+    let state = window(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1200.0, 2000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.1);
+    rt.click("session-s1");
+    run(&mut rt, 1.8);
+    assert!(says(&rt, "É a issue "));
+    rt.click("artifact-issue");
+    run(&mut rt, 1.0);
+    assert_eq!(moe_ui::board::page(&rt.state), Some(40));
+}
+
 #[test]
 fn a_plan_that_was_closed_stays_closed() {
     let host = TestHost::new(Scenario::Plan);

@@ -429,7 +429,9 @@ fn f5_f6_f10_the_limits_and_the_team_are_set_and_checked() {
             assert_eq!(settings(r, p).team[role], TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) });
             assert_eq!(moe_host::orchestra::project_pick(Path::new(p), &format!("{key}_agent")).as_deref(), Some("codex"), "the key the app writes");
             r.ok(pick(role, None, None));
-            assert_eq!(settings(r, p).team[role], TeamPick::default());
+            // The executors' saved model is read by nothing and is never taken away (MOE-1587).
+            let left = (role == "worker").then(|| s("some-model"));
+            assert_eq!(settings(r, p).team[role], TeamPick { agent: None, model: left });
         }
         r.refused(pick("boss", None, None), ErrorCode::BadRequest, Reason::RoleUnknown);
         r.refused(pick("worker", Some("nope"), None), ErrorCode::BadRequest, Reason::EngineUnknown);
@@ -627,7 +629,7 @@ fn s27_the_sessions_of_a_project_migrate() {
             other => panic!("{other:?}"),
         };
         assert_eq!(moved(r, go(MigrateScope::Workers, "codex")), Vec::<String>::new(), "it is no worker");
-        assert_eq!(settings(r, p).team["worker"], TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) }, "new workers follow");
+        assert_eq!(settings(r, p).team["worker"], TeamPick { agent: Some(s("codex")), model: None }, "new workers follow the engine: each issue says its effort");
         assert_eq!(moved(r, go(MigrateScope::All, "claude")), all);
         r.refused(go(MigrateScope::All, "nope"), ErrorCode::BadRequest, Reason::EngineUnknown);
         r.refused(Command::MigrateSessions { project: s("/nonexistent/1125"), scope: MigrateScope::All, agent: s("codex"), model: None }, ErrorCode::NotFound, Reason::ProjectNotFound);

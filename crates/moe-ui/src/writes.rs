@@ -146,7 +146,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::DismissNotice { .. } | Command::ActNotice { .. } => "write-notice",
         Command::SetGithubBoard { .. } => "write-github",
         Command::SendSuggestion { .. } => "write-suggestion",
-        Command::AnswerPlan { .. } => "write-plan",
+        Command::AnswerPlan { .. } | Command::AnswerDraft { .. } => "write-plan",
         Command::Send { .. } => "write-send",
         Command::StartChat { .. } => "write-start-chat",
         Command::CreateProject { .. } => "write-create-project",
@@ -569,6 +569,7 @@ pub fn card_of(cmd: &Command) -> Option<i64> {
         | Command::EditCard { card, .. }
         | Command::DecideCard { card, .. }
         | Command::AcknowledgeConsequences { card, .. }
+        | Command::AnswerDraft { card, .. }
         | Command::StartCard { card }
         | Command::QueueCard { card, .. }
         | Command::StopCard { card, .. }

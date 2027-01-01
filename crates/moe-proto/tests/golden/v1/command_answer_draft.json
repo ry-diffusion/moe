@@ -1,0 +1,15 @@
+{
+  "data": {
+    "card": 7,
+    "go": true,
+    "message": "You may start.",
+    "picks": [
+      "Blue"
+    ],
+    "project": "/work/demo",
+    "read": "What changes for you: a blue button."
+  },
+  "id": "c-1",
+  "type": "answer_draft",
+  "v": 1
+}

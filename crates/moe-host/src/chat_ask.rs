@@ -127,7 +127,7 @@ impl Host {
 
     /// The project's orchestrator, made as the Orchestrator screen makes it: a coordinator session in the project's folder with the
     /// instructions as its brief (they ride on the first message). `None` for a worker's worktree, which has no orchestrator.
-    fn ensure_coordinator(&mut self, project: &Path, chat_agent: moe_acp::AgentKind) -> Option<u64> {
+    pub(crate) fn ensure_coordinator(&mut self, project: &Path, chat_agent: moe_acp::AgentKind) -> Option<u64> {
         if crate::orchestra::is_worker_worktree(project) {
             tracing::warn!(project = %project.display(), "no orchestrator for a worker's worktree");
             return None;
@@ -141,7 +141,7 @@ impl Host {
         let brief = crate::orchestra::coordinator_prompt(project, &board);
         self.edit(id, SessionEdit::Assign(Assign { role: Some("coordinator"), title: Some(title), level: Some(Level::Off), model: runs.model, brief: Some(brief), ..Assign::default() }));
         self.save(id);
-        tracing::info!(id, project = %project.display(), "orchestrator started for a group chat request");
+        tracing::info!(id, project = %project.display(), "orchestrator started for what the person asked");
         Some(id)
     }
 

@@ -131,16 +131,53 @@ pub fn drafts() -> Vec<CardView> {
         said: None,
         picks: vec![],
     };
+    let approved = moe_core::artifact::PlanAnswer {
+        go: true,
+        picks: vec!["No topo da página".into()],
+        ..later.clone()
+    };
     vec![
         CardView {
-            answer: Some(later),
+            draft: false,
+            answer: Some(approved),
+            spec: VITRINE.into(),
+            ..card(79, "Busca na primeira página", None)
+        },
+        CardView {
+            answer: Some(later.clone()),
+            spec: VITRINE.into(),
             ..card(80, "Trocar quem cobra os cartões", None)
         },
-        card(81, "Vitrine nova, com o estoque à vista", None),
+        CardView {
+            spec: VITRINE.into(),
+            ..card(81, "Vitrine nova, com o estoque à vista", None)
+        },
         card(82, "Mostrar o estoque de cada produto", Some(81)),
-        card(83, "Avisar quando um produto volta", Some(81)),
+        CardView {
+            answer: Some(later),
+            orchestrator: true,
+            ..card(83, "Avisar quando um produto volta", Some(81))
+        },
+        CardView {
+            draft: false,
+            lane: Lane::Done,
+            persona: Some(PersonaRef {
+                name: "Lia".into(),
+                character: "cuidadosa".into(),
+                lessons: 2,
+            }),
+            ..card(84, "Medir quanto a vitrine demora a abrir", Some(81))
+        },
     ]
 }
+
+/// The text of an issue that leaves something to be chosen.
+const VITRINE: &str = "**O que eu entendi:** a primeira página mostra o que há no estoque.\n\n\
+    **O que muda para você:** cada produto diz quantos restam, antes do pagamento.\n\n\
+    - **Onde fica o aviso de estoque?** No topo se vê antes; no produto ocupa menos.\n  \
+    - (x) No topo da página\n  \
+    - ( ) Em cada produto\n\n\
+    **De fora:** o pagamento continua como está.";
 
 /// The board of the first project; the other cards are of the second.
 pub fn all(long: bool) -> Vec<CardView> {
@@ -247,6 +284,9 @@ pub(super) fn answer(cmd: &Command, all: &[CardView]) -> Result<Reply, ProtoErro
                 ("move", 120, "inbox → building"),
                 ("decision", 90, "Fica com a cor que já existe."),
             ];
+            if c.draft {
+                entries = vec![("draft", 120, "waits for the user's yes")];
+            }
             if c.attempts > 1 {
                 entries.push((
                     "gate",
@@ -944,6 +984,26 @@ pub(super) fn write(
                 c.lane = Lane::Inbox;
             }
         }
+        Command::AnswerDraft {
+            card,
+            go: Some(go),
+            picks,
+            ..
+        } => {
+            let answer = moe_core::artifact::PlanAnswer {
+                go: *go,
+                at: 1_767_200_000,
+                said: None,
+                picks: picks.clone(),
+            };
+            let of = |c: &&mut CardView| c.id == *card || c.part_of == Some(*card);
+            for c in cards.values_mut().filter(of) {
+                if c.id == *card {
+                    c.answer = Some(answer.clone());
+                }
+                c.draft &= !go;
+            }
+        }
         Command::IntegrateCard { card } => {
             if let Some(c) = cards.get_mut(card) {
                 c.lane = Lane::Validating;
@@ -960,6 +1020,12 @@ pub(super) fn write(
 /// The board of the first project is on the screen.
 pub(crate) fn opens(s: &mut crate::app::State, now: f64) {
     crate::board::open(s, now, PROJECTS[0].into());
+}
+
+/// The page of an issue of the board.
+pub(crate) fn issue(s: &mut crate::app::State, now: f64, card: i64) {
+    opens(s, now);
+    crate::board::go_to(s, card);
 }
 
 /// A question or the form of a card is open over it.

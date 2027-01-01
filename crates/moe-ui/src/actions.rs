@@ -1414,7 +1414,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-more", "card-next"],
-        &[CARD, CARD_IN_LINE, CARD_ALONE, QUEUE_ON],
+        &[CARD, CARD_APPROVED, CARD_IN_LINE, CARD_ALONE, QUEUE_ON],
         |s, tx| {
             board::write_one(s, tx.clock(), |c| Command::QueueCard {
                 card: c.id,
@@ -1428,7 +1428,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-more", "card-last"],
-        &[CARD, CARD_INBOX, CARD_ALONE, QUEUE_ON],
+        &[CARD, CARD_APPROVED, CARD_INBOX, CARD_ALONE, QUEUE_ON],
         |s, tx| {
             board::write_one(s, tx.clock(), |c| Command::QueueCard {
                 card: c.id,
@@ -1535,7 +1535,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-more", "card-bundle"],
-        &[CARD, CARD_JOINS, CARDS_FIT],
+        &[CARD, CARD_APPROVED, CARD_JOINS, CARDS_FIT],
         |s, tx| board::bundle(s, tx.clock()),
     )
     .part(2),

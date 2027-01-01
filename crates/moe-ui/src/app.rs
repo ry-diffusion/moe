@@ -2268,6 +2268,21 @@ pub fn app(state: State) -> App<State> {
             ("board-drafts", |s| {
                 fixture::talk(s, Scenario::Drafts, fixture::board::opens);
             }),
+            ("card-draft", |s| {
+                fixture::talk(s, Scenario::Drafts, |s, now| {
+                    fixture::board::issue(s, now, 81);
+                });
+            }),
+            ("card-draft-later", |s| {
+                fixture::talk(s, Scenario::Drafts, |s, now| {
+                    fixture::board::issue(s, now, 80);
+                });
+            }),
+            ("card-draft-approved", |s| {
+                fixture::talk(s, Scenario::Drafts, |s, now| {
+                    fixture::board::issue(s, now, 79);
+                });
+            }),
             ("board-held", |s| {
                 fixture::talk(s, Scenario::MachinesFull, fixture::board::opens);
             }),
