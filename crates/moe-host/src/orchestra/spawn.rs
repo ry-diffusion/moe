@@ -277,7 +277,9 @@ impl Host {
         }
         self.board_dirty();
         tracing::info!(card = id, sid, %branch, epoch, resumed, "worker spawned");
-        let mut reply = json!({"session_id": skey, "card": id, "branch": branch, "worktree": dir, "epoch": epoch});
+        // The engine the person picked for workers goes before the one that was asked for: who asked reads here which it got.
+        let (agent, model) = self.session(sid).map(|s| (s.agent.code(), s.model.clone())).unzip();
+        let mut reply = json!({"session_id": skey, "card": id, "branch": branch, "worktree": dir, "epoch": epoch, "agent": agent, "model": model.flatten()});
         if resumed {
             reply["resumed"] = json!(true);
         }
