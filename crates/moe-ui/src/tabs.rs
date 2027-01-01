@@ -10,6 +10,7 @@ use rune::{El, ScrollPos, Tx};
 
 use crate::app::{State, Surface};
 use crate::code::Code;
+use crate::columns::Column;
 use crate::files::Files;
 use crate::model::Event;
 use crate::sheets::Sheets;
@@ -45,6 +46,10 @@ pub(crate) struct Tabs {
     pub(crate) seen: RefCell<Vec<u32>>,
     /// The room of the tab whose page is being drawn. A page that is no tab has the one of the window.
     pub(crate) room: Cell<Option<(f32, f32)>>,
+    /// That one is the first at the left.
+    pub(crate) first: Cell<bool>,
+    /// The window has room for its list beside the page, however narrow a tab is.
+    pub(crate) wide: Cell<bool>,
 }
 
 fn trade(s: &mut State, desk: &mut Desk) {
@@ -63,6 +68,10 @@ pub(crate) fn follow(s: &mut State) {
         return;
     }
     let (now, was) = (s.model.columns.now, s.tabs.no);
+    if s.tabs.desks.is_empty() && !s.model.columns.all.is_empty() {
+        // The one that had the window for itself is in a tab, and its parts are drawn anew.
+        s.tabs.goes_back(was);
+    }
     if now != was {
         let new = s.tabs.desks.remove(&now).unwrap_or_else(|| {
             let mut desk = Box::new(Desk::default());
@@ -93,6 +102,17 @@ impl Tabs {
     fn goes_back(&mut self, no: u32) {
         let all = self.scrolls.keys().filter(|at| at.0 == no);
         self.returns.extend(all.copied());
+    }
+
+    /// The ones that are in this frame.
+    pub(crate) fn sees<T>(&self, now: u32, all: &[Column], drawn: &[(String, T)]) {
+        let mut seen = self.seen.borrow_mut();
+        seen.clear();
+        let shown = all.iter().filter(|c| drawn.iter().any(|d| d.0 == c.key));
+        seen.extend(shown.map(|c| c.no));
+        if seen.is_empty() {
+            seen.push(now);
+        }
     }
 
     pub(crate) fn desk(&self, no: u32) -> Option<&Desk> {
@@ -177,6 +197,58 @@ pub(crate) fn shows_page(s: &State, key: &str) -> bool {
         d.files.shelf.is_some() || d.views.page || d.page.is_some() || d.board.has_page()
     });
     aside.board.is_some() || desk || crate::columns::is_page(key)
+}
+
+/// What is on the screen is in a tab: there is more than one, and nothing is over all of them.
+pub(crate) fn has_tabs(s: &State) -> bool {
+    !s.model.columns.all.is_empty() && !s.phone.get() && !panel::covers_all(s)
+}
+
+/// The page of this tab is inside of something, which an arrow goes back to: its X closes the tab, and not the page.
+pub(crate) fn has_up(s: &State) -> bool {
+    let page = is_page(s);
+    let inside = board::page(s).is_some() || s.files.path.is_some();
+    let inside = inside || s.views.page && s.views.inside();
+    let key = s.model.tab_key();
+    page && (inside || !s.model.back.is_empty() || key.is_some_and(|k| !crate::columns::is_page(k)))
+}
+
+/// The project of what is in the tab, when it is of one.
+pub(crate) fn project(s: &State) -> Option<String> {
+    if is_page(s) {
+        return s.model.focused().map(String::from);
+    }
+    project_of_talk(s, s.model.open.as_deref()?)
+}
+
+pub(crate) fn project_of_talk(s: &State, key: &str) -> Option<String> {
+    let info = s.model.session(key).filter(|i| !crate::tree::in_chats(i))?;
+    Some(crate::tree::project_of(info, s.model.grouped()))
+}
+
+/// What is in this tab, in words.
+pub(crate) fn name(s: &State, key: &str) -> String {
+    let aside = s.model.asides.get(key);
+    let no = s.model.columns.all.iter().find(|c| c.key == key);
+    let desk = no.and_then(|c| s.tabs.desk(c.no)).filter(|_| aside.is_some());
+    let shelf = desk.map_or(s.files.shelf, |d| d.files.shelf);
+    let views = desk.map_or(s.views.page, |d| d.views.page);
+    let pane = desk.map_or(panel::page(s), |d| d.page);
+    let board = aside.map_or(s.model.board.is_some(), |a| a.board.is_some());
+    if let Some(shelf) = shelf {
+        return s.i18n.t(&format!("shelf-{}", shelf.slug()));
+    }
+    if views {
+        return s.i18n.t("view-title");
+    }
+    if board {
+        return s.i18n.t("board-title");
+    }
+    if let Some((pane, _)) = pane.and_then(panel::about_pane) {
+        return pane.name(&s.i18n);
+    }
+    let info = s.model.of(key).info();
+    info.map_or_else(String::new, |i| i.title.clone())
 }
 
 /// The name of a part of the page on the screen that scrolls: with tabs two of them may have one.

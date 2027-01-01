@@ -5,18 +5,21 @@ use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::columns as look;
 use moe_kit::controls::Tone;
 use moe_kit::floating::{edge, toolbar};
-use moe_kit::nav::Room;
-use moe_kit::{BAR_PROJECT_W, SHEET_GAP, chat_kit, icons};
+use moe_kit::nav::{Room, tight};
+use moe_kit::tree::project_mark;
+use moe_kit::{BAR_PROJECT_W, GLYPH_MD, SHEET_GAP, icons};
 use rune::{El, PointerButton, PointerEvent, Tx, el, text};
 use rune_kit::{Button, IconButton, Kit};
 
 use super::conversation::{Float, one};
+use super::tab;
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::columns::{self, MOST};
 use crate::commands::{action_button, menu_button};
 use crate::model::Event;
 use crate::panel;
+use crate::tabs;
 use crate::tree::{Mark, in_chats, mark, project_name, project_of};
 
 /// The element a column is in, which is what the sizes of its parts are asked by.
@@ -25,17 +28,31 @@ pub(super) fn key_of(key: &str) -> String {
 }
 
 /// The keys of the ones that show in a window of this size, when they are more than one.
-pub(super) fn shown(s: &State, k: &Kit, window: (f32, f32)) -> Vec<String> {
+pub(super) fn shown(s: &State, window: (f32, f32)) -> Vec<String> {
     let room = look::fits(
-        look::inside(super::alone(s, k), panel::area(s, window).0),
+        look::inside(super::alone(s), panel::area(s, window).0),
         MOST,
     );
     s.columns_fit.set(room);
     let all = &s.model.columns;
-    let here = s.model.conversation().is_some() && panel::page(s).is_none();
+    let here = crate::tabs::has_tabs(s);
     let shown = all.all.get(all.shown(room)).filter(|c| here && c.len() > 1);
     let shown = shown.unwrap_or_default().iter();
     shown.map(|c| c.key.clone()).collect()
+}
+
+/// Each tab that shows with the room it has, in a window of this size.
+pub(super) fn rooms(s: &State, window: (f32, f32)) -> Vec<(String, (f32, f32))> {
+    let (wide, high) = panel::area(s, window);
+    let wide = look::inside(super::alone(s), wide);
+    let keys = shown(s, window);
+    let all = s.model.columns.all.iter();
+    let all: Vec<_> = all.filter(|c| keys.contains(&c.key)).collect();
+    let total: f32 = all.iter().map(|c| c.share).sum();
+    let gaps = all.iter().skip(1).fold(0.0, |w, _| w + SHEET_GAP);
+    let rooms = all.into_iter();
+    let rooms = rooms.map(|c| (c.key.clone(), ((wide - gaps) * c.share / total, high)));
+    rooms.collect()
 }
 
 /// Takes note of whether a pane has room beside this conversation, which has this width.
@@ -53,7 +70,7 @@ pub(super) fn columns(
     window: (f32, f32),
 ) -> El {
     let (wide, high) = panel::area(s, window);
-    let wide = look::inside(super::alone(s, k), wide);
+    let wide = look::inside(super::alone(s), wide);
     let all = &s.model.columns;
     let share = |key: &str| {
         all.all
@@ -70,7 +87,18 @@ pub(super) fn columns(
         pane_fits(s, key, room);
         let mut k = k.clone();
         k.set_ext(Room(room));
-        let page = one(s, &k, layer, key, *float, (room, high), n == 0);
+        let room = (room, high);
+        let page = if s.model.of(key).is_active() {
+            let page = tab::page_in(s, &k, layer, *float, (room, n == 0), window);
+            page.unwrap_or_else(|| {
+                let open = s.model.open.as_deref().unwrap_or(key);
+                one(s, &k, layer, open, *float, room, n == 0)
+            })
+        } else if tabs::shows_page(s, key) {
+            tab::beside(s, &k, key, room)
+        } else {
+            one(s, &k, layer, key, *float, room, n == 0)
+        };
         parts.push((key.clone(), share(key), column(s, &k, key, page)));
     }
     let (mut rest, mut after, mut many) = (None::<El>, 0.0, 0);
@@ -122,7 +150,7 @@ pub(super) fn lone(s: &State, k: &Kit, page: El) -> El {
 /// One of them. A press anywhere in it, or the keyboard that enters it, makes it the active one before it does what it was for.
 fn column(s: &State, k: &Kit, key: &str, page: El) -> El {
     let of = s.model.of(key);
-    let name = of.info().map_or_else(String::new, |i| i.title.clone());
+    let name = tabs::name(s, key);
     let lands = s.lands.as_ref().filter(|l| l.0 == key).map(|l| l.1);
     let how = (of.is_active(), mark_of(s, key) == Some(Mark::Waiting));
     let look = look::column(k, (key_of(key), name), how, lands, page);
@@ -176,6 +204,8 @@ pub(super) fn head(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, first: bo
             words("/".into(), k.c.text_faint),
         ]
     });
+    let logo = tabs::project_of_talk(s, key).map(|of| logo(s, k, &of));
+    let project = project.filter(|_| !tight(k));
     let title = info.map(|i| words(i.title.clone(), k.c.text_base).key("title").shrink());
     let state = mark_of(s, key).filter(|is| *is != Mark::Quiet).map(|is| {
         let tone = match is {
@@ -185,7 +215,30 @@ pub(super) fn head(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, first: bo
         };
         look::state(k, tone, super::mark_name(s, is))
     });
-    let said = project.into_iter().flatten().chain(title).chain(state);
+    let said = logo.into_iter().chain(project.into_iter().flatten());
+    let said = said.chain(title).chain(state);
+    let name = s.i18n.t("column-close");
+    let close = toolbar(k, "column-tools", name, vec![closing(s, k, key)]);
+    let named = s.i18n.t("bar-name");
+    let head = look::head(k, named, said.collect(), Some(close));
+    let controls = (first && super::alone(s)).then(|| super::sidebar::controls(s, k, layer));
+    let head = rune::row()
+        .w_full()
+        .items_center()
+        .children(controls)
+        .child(head);
+    edge(tab::ground(s, k), head)
+}
+
+/// The mark of the project of what is in a tab, before its name.
+pub(super) fn logo(s: &State, k: &Kit, project: &str) -> El {
+    let name = crate::project::name(s, project);
+    let logo = super::sidebar::logo_of(s, project);
+    project_mark(k, &name, logo, GLYPH_MD)
+}
+
+/// The X of a tab that is not the active one.
+fn closing(s: &State, k: &Kit, key: &str) -> El {
     let name = s.i18n.t("column-close");
     let closes = key.to_string();
     let close = IconButton::new(&icons::X).label(name.clone()).on_press(
@@ -194,30 +247,24 @@ pub(super) fn head(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, first: bo
             super::composer::focus_now(s, tx);
         },
     );
-    let close = quiet_icon(k, &format!("column-close-{key}"), close).help(name.clone());
+    let close = quiet_icon(k, &format!("column-close-{key}"), close).help(name);
     // What is further inside hears of a press first, so its column knows that this one is not for it. The keyboard has Cmd+W: if it stopped here
     // the column would be the active one, and this would be gone from under it.
-    let close = close.focusable(false).on_any_press(
+    close.focusable(false).on_any_press(
         |s: &mut State, _: PointerButton, at: PointerEvent, _: &mut Tx| {
             s.on_close = is_inside(at);
         },
-    );
-    let close = toolbar(k, "column-tools", name, vec![close]);
-    let named = s.i18n.t("bar-name");
-    let head = look::head(k, named, said.collect(), Some(close));
-    let controls = (first && super::alone(s, k)).then(|| super::sidebar::controls(s, k, layer));
-    let head = rune::row()
-        .w_full()
-        .items_center()
-        .children(controls)
-        .child(head);
-    edge(chat_kit(k, &s.model.chat_style()).c.bg_base, head)
+    )
 }
 
 /// At the end of the bar of the active one: the way to the ones that had no room, what is done to all of them, and its closing.
 pub(super) fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
-    if s.model.columns.all.is_empty() || s.phone.get() {
+    if !tabs::has_tabs(s) {
         return Vec::new();
+    }
+    if s.model.parked {
+        let key = s.model.tab_key().unwrap_or_default();
+        return vec![closing(s, k, key)];
     }
     let hidden = columns::hidden(s);
     let waits = actions::find("column-hidden").filter(|_| hidden > 0);

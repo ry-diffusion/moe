@@ -16,7 +16,6 @@ use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
 
 use crate::app::State;
 use crate::commands::{dialogs, row_menu};
-use crate::files::Shelf;
 use crate::load::LoadError;
 use crate::model::{Event, Model, Patience, Read};
 use crate::panes::Ask;
@@ -54,6 +53,7 @@ mod sheets;
 mod sidebar;
 mod slow_io;
 mod symbols;
+pub(crate) mod tab;
 mod talk;
 mod team;
 mod views;
@@ -67,14 +67,14 @@ pub(crate) use talk::{is_group, typed};
 
 /// What is wrong with the connection, under the bar of a page with no list to say it. On a phone it is over every page.
 fn trouble_under(s: &State, k: &Kit) -> Option<El> {
-    let here = alone(s, k) && width(k) != Width::Compact;
+    let here = alone(s) && width(k) != Width::Compact && !s.model.parked;
     let trouble = here.then(|| crate::connection::trouble(s, k)).flatten()?;
     Some(trouble.pt(SP_2).fill(k.c.bg_base))
 }
 
-/// Whether the page has no list beside it.
-fn alone(s: &State, k: &Kit) -> bool {
-    crate::hub::no_list(s) || width(k) != Width::Expanded
+/// Whether the window has no list beside its page. A tab may be narrow in a window that has one.
+fn alone(s: &State) -> bool {
+    crate::hub::no_list(s) || !s.tabs.wide.get()
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -89,6 +89,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let wide = Width::of(cx.window_size().0);
     k.set_ext(wide);
     s.phone.set(wide == Width::Compact);
+    s.tabs.wide.set(wide == Width::Expanded);
     if let Some(tell) = &s.around {
         tell(k.dark, wide != Width::Compact);
     }
@@ -125,12 +126,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         line if line <= HOME_LINE => line.min(HOME_LINE_LOW),
         buttons => buttons,
     };
-    let many = columns::shown(s, &k, window);
+    let many = columns::shown(s, window);
     s.beside_fits.borrow_mut().clear();
-    if many.is_empty()
-        && let Some(open) = &s.model.open
+    let active = s.model.tab_key().filter(|_| many.is_empty());
+    if let Some(open) = active
     {
-        columns::pane_fits(s, open, room);
+        let open = open.to_string();
+        columns::pane_fits(s, &open, room);
     }
     let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
     let float = conversation::Float {
@@ -149,14 +151,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         (key, float)
     });
     let floats: Vec<_> = floats.collect();
+    s.tabs.sees(s.model.columns.now, &s.model.columns.all, &floats);
     k.set_ext(Over(float.glass));
+    s.tabs.last.replace(Some(tab::Last {
+        kit: k.clone(),
+        window,
+        floats: floats.iter().cloned().collect(),
+    }));
     cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
     let mut layer = Vec::new();
     let page = s.settings.page;
     let set = s.model.board.as_deref().zip(s.board.settings);
     let set = set.filter(|_| page.is_none() && crate::board::page(s).is_none());
     let list = s.list && wide != Width::Expanded;
-    let side = (!alone(s, &k) && page.is_none() && set.is_none())
+    let side = (!alone(s) && page.is_none() && set.is_none())
         .then(|| sidebar::sidebar(s, &k, &mut layer));
     let column = page
         .is_none()
@@ -186,13 +194,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if let Some((of, on)) = set {
         let page = sheets::project_settings(s, &k, &mut layer, of, on);
         comes(page)
-    } else if let Some(page) = card::page(s, &k, &mut layer, cx.window_size()) {
+    } else if !floats.is_empty() {
+        apart = true;
+        columns::columns(s, &k, &mut layer, floats, window)
+    } else if let Some(page) = card::page(s, &k, &mut layer, window) {
         if by_hand { page } else { motion::opens(page) }
-    } else if let Some(at) = s.model.focused().zip(s.files.shelf) {
-        let page = match at {
-            (of, Shelf::Source) => code::page(s, &k, &mut layer, of, float, cx.window_size()),
-            at => files::page(s, &k, &mut layer, at, cx.window_size()),
-        };
+    } else if let Some(page) = tab::shelf(s, &k, &mut layer, float, window) {
         comes(page)
     } else if let Some(of) = s.model.focused().filter(|_| s.inbox) {
         let page = inbox::page(s, &k, &mut layer, of);
@@ -217,9 +224,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.model.conversation().is_none() {
         let page = home::page(s, &k, &mut layer);
         comes(page)
-    } else if !floats.is_empty() {
-        apart = true;
-        columns::columns(s, &k, &mut layer, floats, window)
     } else {
         let page = conversation::conversation(s, &k, &mut layer, float, cx.window_size());
         columns::lone(s, &k, page)

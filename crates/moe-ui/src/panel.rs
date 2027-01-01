@@ -129,10 +129,11 @@ pub fn layout(s: &State) -> Option<&Layout> {
 
 /// The same of any conversation on screen.
 pub(crate) fn layout_of<'a>(s: &'a State, key: &str) -> Option<&'a Layout> {
-    if s.model.open.as_deref() == Some(key) {
+    if s.model.of(key).is_active() {
         return layout(s);
     }
-    s.panels.of.get(key).filter(|_| !covered(s))
+    let there = !covers_all(s) && !crate::tabs::shows_page(s, key);
+    s.panels.of.get(key).filter(|_| there)
 }
 
 pub fn layout_mut(s: &mut State) -> Option<&mut Layout> {
@@ -247,6 +248,9 @@ pub(crate) fn side_width(s: &State, window: f32) -> f32 {
 
 /// The room for the conversation and its panes in a window of this size.
 pub(crate) fn area(s: &State, (w, h): (f32, f32)) -> (f32, f32) {
+    if let Some(room) = s.tabs.room.get() {
+        return room;
+    }
     let gap = match Width::of(w) {
         Width::Compact => 0.0,
         _ => SHEET_GAP,
@@ -321,6 +325,27 @@ pub(crate) fn dragged(
     }
 }
 
+/// What the page of a pane needs, in a tab that is not the active one.
+fn need_beside(s: &State, key: &str) -> Need {
+    let of = s.model.of(key);
+    let session = Some(of.key()).filter(|id| !crate::columns::is_page(id));
+    let tab = s.model.columns.all.iter().find(|c| c.key == key);
+    let page = tab.and_then(|c| s.tabs.desk(c.no)).and_then(|d| d.page);
+    let project = || {
+        let info = s.model.session(session?)?;
+        Some(crate::tree::project_of(info, s.model.grouped()))
+    };
+    let beside = layout_of(s, key).is_some_and(|l| l.visible(Pane::Terminal));
+    Need {
+        session: session.map(String::from),
+        terminal: page == Some(Pane::Terminal) || beside,
+        changes: page == Some(Pane::Changes),
+        runs: page == Some(Pane::Tasks),
+        tasks: project().filter(|_| page == Some(Pane::Tasks)),
+        ..Need::default()
+    }
+}
+
 /// Before each frame: what the panes on screen need, and what the ones that closed leave behind.
 pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(pane) = s.panels.fresh.take() {
@@ -344,12 +369,8 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     };
     let was = std::mem::replace(&mut s.model.panes.need, need);
     for key in s.model.beside_open() {
-        let terminal = layout_of(s, &key).is_some_and(|l| l.visible(Pane::Terminal));
-        s.model.panes_in(&key).need = Need {
-            session: Some(key.clone()),
-            terminal,
-            ..Need::default()
-        };
+        let need = need_beside(s, &key);
+        s.model.panes_in(&key).need = need;
     }
     let mut changed = false;
     if s.panels.was != s.model.open {

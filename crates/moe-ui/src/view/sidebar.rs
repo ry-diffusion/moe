@@ -49,7 +49,7 @@ const TREE: &str = "sessions";
 /// ones of `moe-ui` (`chrome.rs`, `sidebar.rs`, `sidebar_footer.rs`).
 pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     // In the place of the page there is nothing to hide or to go back to.
-    let bar = if super::alone(s, k) {
+    let bar = if super::alone(s) {
         let name = text(s.i18n.t("nav-list")).font(k.ty.ui_medium);
         row()
             .h(bar_h(k))
@@ -89,7 +89,7 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .items_center()
         .child(row().grow(1.0).min_w(0.0).child(account(s, k, layer)));
     let whole = col();
-    let whole = if super::alone(s, k) {
+    let whole = if super::alone(s) {
         whole.grow(1.0).min_w(0.0)
     } else {
         whole.w(SIDEBAR_W)
@@ -115,7 +115,7 @@ pub(super) const fn lights_stand(alone: bool) -> bool {
 /// The start of the window's bar: over the sidebar, or before the title when that is hidden. Then the search, which is in the sidebar, has a
 /// button here.
 pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let hidden = super::alone(s, k);
+    let hidden = super::alone(s);
     let search = hidden.then(|| action_button(s, k, "search", &icons::MAGNIFYING_GLASS));
     let new = hidden.then(|| new_button(s, k, layer)).flatten();
     let space = (!hidden).then(|| el().grow(1.0));

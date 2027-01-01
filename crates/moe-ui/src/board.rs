@@ -184,6 +184,10 @@ impl Form {
 }
 
 impl Form {
+    pub(crate) fn has_page(&self) -> bool {
+        self.page.is_some()
+    }
+
     /// How the issues are shown is of the window, whichever machine they are of.
     pub(crate) fn shown_as(&mut self, was: &Self) {
         (self.details, self.columns, self.only) = (was.details, was.columns, was.only);

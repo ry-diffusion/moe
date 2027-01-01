@@ -64,7 +64,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         i.t("home-looking")
     };
     // With a list beside it, that says it.
-    let lost = lost.filter(|_| super::alone(s, k)).map(|why| {
+    let lost = lost.filter(|_| super::alone(s)).map(|why| {
         let words = "ui-failed-sessions";
         super::failure(s, k, "home-failed", words, why, Read::Sessions)
     });
@@ -74,7 +74,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let gear = gear.then(|| action_button(s, k, "settings", &icons::GEAR_SIX));
     let gear = gear.flatten();
     // The list beside it says it by the name of each.
-    let missing = super::alone(s, k).then(|| crate::connection::missing(s, k));
+    let missing = super::alone(s).then(|| crate::connection::missing(s, k));
     // With no project there is nothing to work on: the ways to the first one are here, and not only in a menu.
     let none = known
         && !s
@@ -108,7 +108,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .px(SP_5)
         .pt(if width(k) == Width::Compact {
             above(k)
-        } else if super::alone(s, k) {
+        } else if super::alone(s) {
             BAR_H
         } else {
             // Nothing is at the start of the bar while the list is there.
