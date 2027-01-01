@@ -1,4 +1,4 @@
-//! The conversations that share the window, side by side (docs/specs/2027-01-01-split-view.md and docs/state-machines/columns.md). One of them is
+//! The conversations that share the window, side by side (MOE-1614 and docs/state-machines/columns.md). One of them is
 //! the active one, which is [`Model::open`]: what every action, key and question is about. What the window keeps of the others while they are on
 //! screen waits in an [`Aside`], and is put in the place of the active one's for as long as something happens to them.
 
