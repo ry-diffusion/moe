@@ -3,8 +3,9 @@
 
 use moe_core::grade::GRADES;
 use moe_core::text::model_label;
+use moe_kit::beside::pick;
 use moe_kit::settings as look;
-use moe_kit::{SP_1, SP_3};
+use moe_kit::{SP_1, SP_3, Width, width};
 use moe_proto::Next;
 use rune::{El, Tx, col, row, text};
 use rune_kit::Kit;
@@ -63,6 +64,36 @@ fn today(s: &State, next: &Next, chose: bool) -> String {
     i.ta("pick-today", &[("what", what.into())])
 }
 
+/// One of a few. Where there is room they are one control; on a phone they wrap, so none is out of sight, and one that cannot be changed
+/// from there only says which is on.
+fn choose(
+    k: &Kit,
+    key: &str,
+    name: &str,
+    (labels, keys): (&[String], &[String]),
+    at: usize,
+    off: bool,
+    to: impl Fn(&mut State, usize, &mut Tx) + Clone + 'static,
+) -> El {
+    if width(k) != Width::Compact {
+        return look::segments(k, key, name, (labels, keys), at, off, to);
+    }
+    if off {
+        let on = labels.get(at).cloned().unwrap_or_default();
+        let on = text(on).font(k.ty.ui).color(k.c.text_base);
+        return on.key(key.to_string()).label(name.to_string());
+    }
+    let all = labels.iter().zip(keys).enumerate().map(|(n, (said, key))| {
+        let to = to.clone();
+        let one = pick(k, key.clone(), said.clone(), n == at);
+        one.on_press(move |s: &mut State, tx: &mut Tx| to(s, n, tx))
+    });
+    let all = row().w_full().flex_wrap().gap(SP_1).children(all);
+    all.key(key.to_string())
+        .role("group")
+        .label(name.to_string())
+}
+
 /// The lines of one role. `on_engine` and `on_profile` are only called for another than the one that is on.
 pub(super) fn role(
     s: &State,
@@ -102,7 +133,7 @@ pub(super) fn role(
             .map_or(labels.len(), |n| n + 1),
     };
     let named = format!("{title}: {}", i.t("pick-engine"));
-    let engines = look::segments(
+    let engines = choose(
         k,
         &format!("{key}-engine"),
         &named,
@@ -137,7 +168,7 @@ pub(super) fn role(
                 .position(|(g, _)| grade.as_deref() == Some(*g));
             let at = at.unwrap_or(GRADES.len());
             let named = format!("{title}: {}", i.t("pick-profile"));
-            look::segments(
+            choose(
                 k,
                 &format!("{key}-profile"),
                 &named,
