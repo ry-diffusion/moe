@@ -23,6 +23,7 @@ use crate::app::State;
 use crate::files::{self, Line, Shelf};
 use crate::model::{Event, Read};
 use crate::project;
+use crate::tabs;
 
 /// More lines than this of one file are not drawn.
 const LINES: usize = 2_000;
@@ -59,7 +60,8 @@ pub(super) fn page(
             files::leave(s);
         });
     let close = quiet_icon(k, "files-close", close).help(shut);
-    let close = (width(k) != Width::Compact).then_some(close);
+    // In a tab the X is the one of the tab, and an arrow goes back.
+    let close = (width(k) != Width::Compact && !tabs::has_tabs(s)).then_some(close);
     let bar = bar_of(s, k, layer, said, close.into_iter().collect());
     let alone = match shelf {
         Shelf::Servers => Some(servers(s, k, of)),
@@ -76,8 +78,8 @@ pub(super) fn page(
             .pb(SP_4)
             .items_center()
             .child(column);
-        let page = page.key("files-alone").grow(1.0).min_h(0.0);
-        return framed(s, k, "files", bar, page.scroll(ScrollSpec::default()));
+        let page = page.grow(1.0).min_h(0.0).scroll(ScrollSpec::default());
+        return framed(s, k, "files", bar, tabs::scrolls(s, "files-alone", page));
     }
     let names = shelf == Shelf::Symbols;
     let both = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
@@ -97,8 +99,8 @@ pub(super) fn page(
         })
     };
     let scrolls = |key: &str, e: El| {
-        let e = e.key(key.to_string()).h_full().min_h(0.0);
-        e.scroll(ScrollSpec::default())
+        let e = e.h_full().min_h(0.0).scroll(ScrollSpec::default());
+        tabs::scrolls(s, key, e)
     };
     let list = scrolls(
         "files-list",
@@ -289,7 +291,7 @@ fn line(s: &State, k: &Kit, l: &Line, whole: bool) -> El {
                 icon: Some(&icons::FOLDER_SIMPLE),
                 ..ListRow::default()
             };
-            let to = format!("{}{name}/", s.files.folder);
+            let to = format!("{}{name}/", s.tab(k).files.folder);
             list_row(k, "files", &key(l), look)
                 .on_press(move |s: &mut State| files::enter(s, to.clone()))
         }
@@ -298,7 +300,7 @@ fn line(s: &State, k: &Kit, l: &Line, whole: bool) -> El {
                 title: files::title(path),
                 detail: whole.then(|| path.clone()),
                 icon: Some(&icons::FILE_TEXT),
-                selected: s.files.path.as_ref() == Some(path),
+                selected: s.tab(k).files.path.as_ref() == Some(path),
                 ..ListRow::default()
             };
             let path = path.clone();

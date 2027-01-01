@@ -275,6 +275,14 @@ fn a_result_opens_where_it_broke_and_is_walked_with_the_arrows() {
         e.is_some_and(|e| e.visible[3] > 0.0)
     };
     assert!(seen(&rt, "step-29"), "the list is at the step");
+    // In a small window the list is under the picture, and the page does not go there by itself.
+    rt.set_viewport((390.0, 844.0), 1.0);
+    run(&mut rt, 0.5);
+    rt.update(|s, tx| moe_ui::views::show(s, tx.clock(), moe_ui::tree::ViewId::Saved(1)));
+    run(&mut rt, 1.0);
+    assert!(says(&rt, "Falhou no passo 29 de 29") && !seen(&rt, "step-29"));
+    rt.set_viewport((1400.0, 800.0), 1.0);
+    run(&mut rt, 0.5);
     rt.update(|_, tx| tx.focus("step-29", true));
     run(&mut rt, 0.2);
     let to = |rt: &mut Runtime<State>, key| {

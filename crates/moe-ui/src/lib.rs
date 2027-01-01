@@ -53,6 +53,7 @@ pub mod settings;
 pub mod sheets;
 mod side;
 pub mod swipe;
+mod tabs;
 pub mod talk;
 pub mod tasks;
 pub mod term;

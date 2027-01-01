@@ -3776,52 +3776,53 @@ result-why-old = O motivo não foi guardado neste resultado. Os próximos testes
 result-why-none = Quem salvou não disse o motivo.
 result-copy = Copiar o motivo
 
-# Conversations side by side.
-bar-columns = Colunas
+# A tab holds a conversation or any other place of a project (ADR 0234).
+bar-columns = Abas
 column-placeholder = Mensagem para { $name }
-column-close = Fechar esta coluna
-column-pane-rests = Selecione esta coluna para ver aqui
-columns-resize = Mudar a largura das colunas
+column-close = Fechar esta aba
+column-pane-rests = Selecione esta aba para ver aqui
+view-rests = Ao vivo só na aba em que você está. Selecione esta para ver aqui
+columns-resize = Mudar a largura das abas
 columns-hidden = { $n ->
-    [one] 1 coluna espera uma janela mais larga
-   *[other] { $n } colunas esperam uma janela mais larga
+    [one] 1 aba espera uma janela mais larga
+   *[other] { $n } abas esperam uma janela mais larga
 }
-write-column-failed = A coluna não foi aberta
-act-columns-phone = Não há colunas em uma janela tão estreita.
+write-column-failed = A aba não foi aberta
+act-columns-phone = Não há abas em uma janela tão estreita.
 act-columns-this = É a conversa em que você está.
-act-columns-full = O máximo são quatro colunas. Feche uma antes.
-act-columns-none = Só há esta conversa.
-act-columns-left = Não há coluna à esquerda.
-act-columns-right = Não há coluna à direita.
-act-columns-shown = Todas as colunas estão à vista.
-act-session-beside = Abrir ao lado
-act-session-beside-help = Abre a conversa em uma coluna só dela, ao lado da que você está.
-act-project-beside = Abrir ao lado
-act-project-beside-help = Abre o orquestrador do projeto em uma coluna só dele, ao lado da conversa em que você está.
-act-card-beside = Abrir a sessão ao lado
-act-card-beside-help = Abre a conversa de quem trabalha nesta issue em uma coluna só dela.
-act-panel-terminal-beside = Terminal ao lado
-act-panel-terminal-beside-help = Deixa o terminal em uma coluna ao lado da conversa. De novo, ele sai.
-act-panel-changes-beside = Mudanças ao lado
-act-panel-changes-beside-help = Deixa as mudanças em uma coluna ao lado da conversa. De novo, elas saem.
-act-panel-tasks-beside = Tarefas ao lado
-act-panel-tasks-beside-help = Deixa as tarefas em uma coluna ao lado da conversa. De novo, elas saem.
-act-column-left = Ir para a coluna da esquerda
-act-column-left-help = A conversa da esquerda passa a ser a ativa, com o teclado.
-act-column-right = Ir para a coluna da direita
-act-column-right-help = A conversa da direita passa a ser a ativa, com o teclado.
-act-column-move-left = Mover a coluna para a esquerda
-act-column-move-left-help = Troca de lugar com a coluna da esquerda.
-act-column-move-right = Mover a coluna para a direita
-act-column-move-right-help = Troca de lugar com a coluna da direita.
-act-column-even = Colunas iguais
-act-column-even-help = Dá a mesma largura a todas as colunas.
-act-column-hidden = Mostrar uma coluna que espera
-act-column-hidden-help = Vai para uma coluna que não coube nesta janela.
-act-column-only = Só esta coluna
-act-column-only-help = Fecha as outras colunas. As conversas delas continuam.
-act-column-close = Fechar a coluna
-act-column-close-help = Fecha esta coluna. A conversa dela continua, e está na lista.
+act-columns-full = O máximo são oito abas. Feche uma antes.
+act-columns-none = Só há esta aba.
+act-columns-left = Não há aba à esquerda.
+act-columns-right = Não há aba à direita.
+act-columns-shown = Todas as abas estão à vista.
+act-session-beside = Abrir em nova aba
+act-session-beside-help = Abre a conversa em uma aba só dela, e mantém a que você está.
+act-project-beside = Abrir em nova aba
+act-project-beside-help = Abre o orquestrador do projeto em uma aba só dele, e mantém a que você está.
+act-card-beside = Abrir a sessão em nova aba
+act-card-beside-help = Abre a conversa de quem trabalha nesta issue em uma aba só dela.
+act-panel-terminal-beside = Terminal em nova aba
+act-panel-terminal-beside-help = Abre o terminal desta conversa em uma aba só dele.
+act-panel-changes-beside = Alterações em nova aba
+act-panel-changes-beside-help = Abre as alterações desta conversa em uma aba só delas.
+act-panel-tasks-beside = Tarefas em nova aba
+act-panel-tasks-beside-help = Abre as tarefas desta conversa em uma aba só delas.
+act-column-left = Ir para a aba da esquerda
+act-column-left-help = A aba da esquerda passa a ser a ativa, com o teclado.
+act-column-right = Ir para a aba da direita
+act-column-right-help = A aba da direita passa a ser a ativa, com o teclado.
+act-column-move-left = Mover a aba para a esquerda
+act-column-move-left-help = Troca de lugar com a aba da esquerda.
+act-column-move-right = Mover a aba para a direita
+act-column-move-right-help = Troca de lugar com a aba da direita.
+act-column-even = Abas iguais
+act-column-even-help = Dá a mesma largura a todas as abas.
+act-column-hidden = Mostrar uma aba que espera
+act-column-hidden-help = Vai para uma aba que não coube nesta janela.
+act-column-only = Só esta aba
+act-column-only-help = Fecha as outras abas. As conversas delas continuam.
+act-column-close = Fechar a aba
+act-column-close-help = Fecha esta aba. Nada do que há nela termina, e está na lista.
 
 ## Quem faz o trabalho (MOE-1587)
 

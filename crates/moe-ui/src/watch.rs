@@ -149,18 +149,51 @@ impl State {
                 return false;
             }
         }
-        let place = self.back_to.take().filter(|_| nowhere(&self.model));
+        // Who went somewhere meanwhile stays there.
+        let free = nowhere(&self.model);
+        let place = self.back_to.take().filter(|_| free);
         let went = place.is_some_and(|place| self.go(now, place));
         let Some(split) = self.split_left.take() else {
             return went;
         };
         // What it ended on is gone, and the ones beside it are not.
-        if went || !nowhere(&self.model) {
-            self.send(now, Event::BringColumns(split)) || went
-        } else {
+        let goes_to = split.all.get(split.at).map(|c| c.key.clone());
+        let paged = goes_to.as_deref().is_some_and(crate::columns::is_page);
+        let other = |open: &String| !split.has(open);
+        if !free && paged && self.model.open.as_ref().is_some_and(other) {
+            self.pages_left.clear();
+            return went;
+        }
+        let found = went || !nowhere(&self.model) || {
             let left = split.all.iter().map(|c| Place::Session(c.key.clone()));
-            let found = left.into_iter().any(|place| self.go(now, place));
-            self.send(now, Event::BringColumns(split)) || found
+            left.into_iter().any(|place| self.go(now, place))
+        };
+        let brought = self.send(now, Event::BringColumns(split));
+        self.fill_tabs(now, goes_to.filter(|_| free));
+        brought || found
+    }
+
+    /// The tabs that are no conversation came back empty: each has what it showed again, and the one that was the active one is.
+    fn fill_tabs(&mut self, now: f64, goes_to: Option<String>) {
+        let left = std::mem::take(&mut self.pages_left);
+        let all = self.model.columns.all.iter();
+        let all: Vec<_> = all.map(|c| (c.no, c.key.clone())).collect();
+        let no = goes_to.and_then(|key| all.iter().find(|c| c.1 == key).map(|c| c.0));
+        for (_, key) in all {
+            let Some(page) = left.get(&key).cloned() else {
+                continue;
+            };
+            let other = page.clone();
+            if self
+                .as_tab(&key, |s| crate::kept::bring(s, now, other))
+                .is_none()
+            {
+                crate::kept::bring(self, now, page);
+            }
+        }
+        let tab = self.model.columns.all.iter().find(|c| Some(c.no) == no);
+        if let Some(key) = tab.map(|c| c.key.clone()) {
+            crate::columns::enter(self, now, &key);
         }
     }
 }

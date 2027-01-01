@@ -138,13 +138,14 @@ pub(super) fn lead(s: &State, k: &Kit) -> Option<El> {
             .on_press(|s: &mut State| (s.home, s.list, s.views.page) = (false, true, false));
         quiet_icon(k, "nav-talks", look).help(name)
     };
-    let list = || (width(k) == Width::Medium).then(list);
+    let list = || (!s.phone.get() && !s.tabs.wide.get()).then(list);
     up(s, k).or_else(list)
 }
 
 /// The arrow of a page that is inside of another.
 pub(super) fn up(s: &State, k: &Kit) -> Option<El> {
-    if here(s).is_some() || is_beneath(k) {
+    let here = here(s).is_some() || is_beneath(k);
+    if here || s.tabs.room.get().is_some() && !crate::tabs::has_up(s) {
         return None;
     }
     let name = s.i18n.t("nav-up");
@@ -256,6 +257,11 @@ fn leave(s: &mut State, tx: &mut Tx) {
         board::turn_settings(s, tx.clock(), None);
     } else if std::mem::take(&mut s.inbox) || s.model.create.shown {
         s.home = true;
+    } else if crate::tabs::has_tabs(s) {
+        // What was there before in this tab, or the conversation its page is about.
+        if !crate::panel::leave_page(s) {
+            s.send(tx.clock(), Event::LeavePane);
+        }
     } else {
         // From a project to all of them, or into the project of what was on screen.
         s.within = if s.list { None } else { project(s) };

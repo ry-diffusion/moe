@@ -54,7 +54,7 @@ pub(super) fn page(s: &State, k: &Kit, key: &str, wide: f32) -> El {
     let detail = match &s.model.panes.file {
         Some(path) => {
             let count = 1 + s.model.panes.lines.len();
-            let lines = rows(k, format!("diff-{path}"), count, |_, n| {
+            let lines = rows(k, format!("diff-{path}"), count, |_, _, n| {
                 n.checked_sub(1).map_or(Row::Head(true), Row::Line)
             });
             look::body("detail-lines".into(), vec![lines])
@@ -104,7 +104,7 @@ fn all(s: &State, k: &Kit, key: &str, beside: bool) -> Vec<El> {
     };
     let under = format!("change-rows-{key}");
     all.push(if beside {
-        rows(k, under, count, |_, n| Row::File(n))
+        rows(k, under, count, |_, _, n| Row::File(n))
     } else {
         rows(k, under, count, at)
     });
@@ -175,11 +175,17 @@ enum Row {
     Line(usize),
 }
 
+/// The ones of the tab that this is drawn in.
+fn files_of<'a>(s: &'a State, k: &Kit) -> &'a [ChangedFile] {
+    let all = s.tab(k).panes.changes.shown();
+    all.map_or(&[], |c| &c.files)
+}
+
 /// The files, and right under the open one its lines.
-fn at(s: &State, n: usize) -> Row {
-    let panes = &s.model.panes;
+fn at(s: &State, k: &Kit, n: usize) -> Row {
+    let panes = s.tab(k).panes;
     let open = panes.file.as_ref();
-    let open = open.and_then(|p| does::files(s).iter().position(|f| f.path == *p));
+    let open = open.and_then(|p| files_of(s, k).iter().position(|f| f.path == *p));
     let lines = 1 + panes.lines.len();
     match open {
         Some(open) if n > open + lines => Row::File(n - lines),
@@ -190,8 +196,8 @@ fn at(s: &State, n: usize) -> Row {
 }
 
 /// Only what is in sight is drawn: a diff may have thousands of lines.
-fn rows(k: &Kit, key: String, count: usize, at: fn(&State, usize) -> Row) -> El {
-    let kit = k.clone();
+fn rows(k: &Kit, key: String, count: usize, at: fn(&State, &Kit, usize) -> Row) -> El {
+    let (kit, named) = (k.clone(), k.clone());
     col()
         .w_full()
         .growth(GrowthSpec::default())
@@ -199,8 +205,8 @@ fn rows(k: &Kit, key: String, count: usize, at: fn(&State, usize) -> Row) -> El 
             count,
             LEAD_SM,
             move |s: &State, n| {
-                Cow::Owned(match at(s, n) {
-                    Row::File(n) => match does::files(s).get(n) {
+                Cow::Owned(match at(s, &named, n) {
+                    Row::File(n) => match files_of(s, &named).get(n) {
                         Some(f) => format!("change-{}", f.path),
                         None => format!("change-{n}"),
                     },
@@ -208,8 +214,10 @@ fn rows(k: &Kit, key: String, count: usize, at: fn(&State, usize) -> Row) -> El 
                     Row::Line(n) => format!("diff-row-{n}"),
                 })
             },
-            move |s: &State, n| match at(s, n) {
-                Row::File(n) => does::files(s).get(n).map_or_else(col, |f| file(s, &kit, f)),
+            move |s: &State, n| match at(s, &kit, n) {
+                Row::File(n) => files_of(s, &kit)
+                    .get(n)
+                    .map_or_else(col, |f| file(s, &kit, f)),
                 Row::Head(named) => diff_head(s, &kit, named),
                 Row::Line(n) => line(s, &kit, n),
             },
@@ -219,7 +227,7 @@ fn rows(k: &Kit, key: String, count: usize, at: fn(&State, usize) -> Row) -> El 
 
 fn file(s: &State, k: &Kit, f: &ChangedFile) -> El {
     let i = &s.i18n;
-    let on = s.model.panes.file.as_ref() == Some(&f.path);
+    let on = s.tab(k).panes.file.as_ref() == Some(&f.path);
     let staged = does::staged(s, f);
     let (path, of) = (f.path.clone(), [("path", f.path.as_str().into())]);
     let check = look::check(
@@ -249,8 +257,9 @@ fn file(s: &State, k: &Kit, f: &ChangedFile) -> El {
 }
 
 fn diff_head(s: &State, k: &Kit, named: bool) -> El {
-    let panes = &s.model.panes;
-    let session = s.model.open.clone().unwrap_or_default();
+    let here = s.tab(k);
+    let panes = here.panes;
+    let session = here.open.unwrap_or_default().to_string();
     let path = panes.file.clone().unwrap_or_default();
     let name = path.rsplit('/').next().unwrap_or_default().to_string();
     let read = Read::Panel(Ask::Diff(session, path));
@@ -274,7 +283,7 @@ const INKED: usize = 64;
 
 /// A line, with the box or the comment under it.
 fn line(s: &State, k: &Kit, n: usize) -> El {
-    let panes = &s.model.panes;
+    let panes = s.tab(k).panes;
     let (Some(l), Some(file)) = (panes.lines.get(n), &panes.file) else {
         return col();
     };
@@ -332,7 +341,8 @@ fn written(s: &State, k: &Kit, n: usize, file: &str, l: &DLine) -> Option<El> {
     if editing.is_some_and(|c| c.at(file, l)) {
         return Some(editor(s, k));
     }
-    let c: Comment = does::comment_at(s, file, l)?.clone();
+    let draft = s.changes.of.get(s.tab(k).open?)?;
+    let c: Comment = draft.comments.iter().find(|c| c.at(file, l))?.clone();
     let (gone, of) = (c.clone(), (file.to_string(), l.clone()));
     let name = s.i18n.t("changes-comment-remove");
     let b = IconButton::new(&icons::X)

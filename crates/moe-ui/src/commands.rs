@@ -698,6 +698,14 @@ pub(crate) fn typed(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+/// The keys from one tab to the one at its side. A field would take them as steps of its caret, so they are heard before it.
+pub(crate) fn to_the_side(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let sides = ["column-left", "column-right"];
+    let mut sides = sides.iter().filter_map(|id| actions::find(id));
+    let is = sides.any(|a| a.keybind().matches_tx(ev, tx));
+    is && on_key(s, ev, tx)
+}
+
 /// The shortcuts, for the keys nothing in focus wanted.
 pub(crate) fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(a) = ACTIONS.iter().find(|a| a.keybind().matches_tx(ev, tx)) else {

@@ -16,6 +16,7 @@ use rune_kit::{ButtonVariant, IconButton, Kit};
 use crate::app::State;
 use crate::inside::Doubt;
 use crate::model::Event;
+use crate::tabs;
 use crate::talk::Picture;
 use crate::views as act;
 
@@ -35,7 +36,7 @@ pub(super) fn saved(s: &State, k: &Kit, view: &SavedView) -> El {
                 .enumerate()
                 .map(|(n, step)| line(s, k, n, step, n == at));
             let all = col()
-                .key("result-steps")
+                .key(tabs::part(s, "result-steps"))
                 .role("listbox")
                 .label(i.t("result-steps"))
                 .children(all);

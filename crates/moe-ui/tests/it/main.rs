@@ -30,6 +30,7 @@ mod sheets;
 mod sidebar;
 mod swipe;
 mod symbols;
+mod tabs;
 mod talk;
 mod ui;
 mod values;

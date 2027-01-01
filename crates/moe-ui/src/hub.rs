@@ -12,6 +12,10 @@ fn mark_of(info: &SessionInfo) -> Option<HubMark> {
     info.place.as_ref().and_then(|p| p.hub)
 }
 
+pub(crate) fn is(info: &SessionInfo) -> bool {
+    mark_of(info).is_some()
+}
+
 /// The Hub of a machine, by the key of its conversation.
 pub(crate) fn of(m: &Model) -> Option<(&str, HubMark)> {
     let mut all = m.listed().iter();

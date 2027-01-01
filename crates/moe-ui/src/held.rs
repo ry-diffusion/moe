@@ -30,6 +30,7 @@ pub(crate) struct Machine {
     sheets: sheets::Form,
     files: files::Files,
     code: code::Code,
+    tabs: crate::tabs::Tabs,
     pub(crate) unsaved: code::AllUnsaved,
     pub(crate) pages: BTreeMap<String, crate::kept::Page>,
     /// What it asked of the screen meanwhile.
@@ -169,6 +170,7 @@ impl State {
         swap(&mut self.sheets, &mut m.sheets);
         swap(&mut self.files, &mut m.files);
         swap(&mut self.code, &mut m.code);
+        swap(&mut self.tabs, &mut m.tabs);
         swap(&mut self.unsaved, &mut m.unsaved);
         swap(&mut self.pages, &mut m.pages);
     }
@@ -230,6 +232,7 @@ impl State {
         let of_screen =
             |e: &Effect| matches!(e, Effect::Plugin(_) | Effect::Stops(..) | Effect::Reach(_));
         let effects = step(&mut self.model, now, event);
+        crate::tabs::follow(self);
         let (waits, goes): (Vec<_>, Vec<_>) = effects.into_iter().partition(of_screen);
         later.extend(waits);
         self.run(now, goes)
@@ -436,6 +439,7 @@ fn hears(s: &mut State, now: f64, later: &mut Vec<Effect>) -> bool {
     let mut changed = false;
     for env in arrived {
         s.views.heard(&env);
+        s.tabs.heard(&env);
         s.views.made = None;
         changed |= s.quietly(now, Event::Arrived(env), later);
     }

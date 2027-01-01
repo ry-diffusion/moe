@@ -219,19 +219,6 @@ impl Panes {
         }
     }
 
-    pub(crate) fn waits_for(&self, ask: &Ask, attempt: Attempt) -> bool {
-        let waits = match ask {
-            Ask::Tabs(_) => self.tabs.load.waiting_for(),
-            Ask::Screen(..) => self.screen.load.waiting_for(),
-            Ask::Changes(_) => self.changes.load.waiting_for(),
-            Ask::Diff(..) => self.diff.load.waiting_for(),
-            Ask::Blast(_) => self.blast.load.waiting_for(),
-            Ask::Tasks(_) => self.tasks.load.waiting_for(),
-            Ask::Digest(_) => self.digest.load.waiting_for(),
-        };
-        waits == Some(attempt)
-    }
-
     /// What the panes in sight lack now.
     pub(crate) fn next(&mut self, now: f64, pending: &[Pending]) -> (Vec<Ask>, Vec<Command>) {
         let (mut asks, mut does) = (Vec::new(), Vec::new());

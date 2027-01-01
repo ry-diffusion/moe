@@ -47,6 +47,7 @@ use crate::reading::{self, Reading};
 use crate::settings::{self, Page};
 use crate::sheets;
 use crate::swipe;
+use crate::tabs;
 use crate::talk::Picture;
 use crate::tasks;
 use crate::term;
@@ -357,6 +358,8 @@ pub struct State {
     pub pages: std::collections::BTreeMap<String, crate::kept::Page>,
     pub files: crate::files::Files,
     pub code: crate::code::Code,
+    /// What the window keeps of the tabs that are not the active one.
+    pub(crate) tabs: tabs::Tabs,
     /// What was written in files and not saved, and how it is kept for the next run.
     pub unsaved: crate::code::AllUnsaved,
     /// How to begin, on a Moe nobody used yet.
@@ -374,6 +377,8 @@ pub struct State {
     pub(crate) on_close: bool,
     /// The columns it left, until the list is there.
     pub(crate) split_left: Option<Columns>,
+    /// What the ones of them that are no conversation showed, by the key each has until then.
+    pub(crate) pages_left: HashMap<String, crate::kept::Kept>,
     /// Where the open conversation is being read, this run and the last.
     pub reading: Reading,
     /// While the store is slow: the slowest of it, each with its worst time in ms and how often it ran. The owner of the store tells it.
@@ -571,6 +576,7 @@ impl State {
             pages: Default::default(),
             files: Default::default(),
             code: Default::default(),
+            tabs: Default::default(),
             unsaved: Default::default(),
             welcome: Default::default(),
             unsaved_kept: None,
@@ -580,6 +586,7 @@ impl State {
             back_until: None,
             on_close: false,
             split_left: None,
+            pages_left: HashMap::new(),
             reading: Reading::default(),
             slowest: None,
             watch: None,
@@ -638,33 +645,38 @@ impl State {
         let open = self.model.open.clone();
         let board = self.model.board.clone();
         let create = matches!(event, Event::Create);
-        if create || matches!(event, Event::Open(_) | Event::Board(_)) {
-            crate::panel::leave_page(self);
+        let mut leaves = false;
+        if create || matches!(event, Event::Open(_) | Event::Board(_) | Event::PutAt(..)) {
+            leaves = true;
         }
-        if create || matches!(event, Event::Open(_) | Event::Board(_) | Event::Focus(_)) {
-            board::leave(self);
-            self.inbox = false;
-            self.home = false;
-            self.views.page = false;
-            self.list = false;
-            self.files.shelf = None;
+        let clears = leaves || matches!(event, Event::Focus(_));
+        if clears || matches!(event, Event::Column(_) | Event::PageAt(..)) {
+            (self.inbox, self.home, self.list) = (false, false, false);
         }
         let by_itself = matches!(event, Event::Tick | Event::Arrived(_) | Event::Did(_));
-        let column = open
-            .clone()
-            .filter(|k| by_itself && self.model.columns.has(k));
+        let tab = self.model.columns.now;
         // Its items have other places now.
         let reset = matches!(&event, Event::Arrived(env) if matches!(&env.event,
             Wire::TranscriptReset { session_id, .. } if Some(session_id) == open.as_ref()));
         let effects = step(&mut self.model, now, event);
+        tabs::follow(self);
+        // The page of the tab that is the active one by now: what was opened may be in another.
+        if leaves {
+            panel::leave_page(self);
+        }
+        if clears {
+            board::leave(self);
+            self.views.page = false;
+            self.files.shelf = None;
+        }
         if reset || self.model.open != open {
             self.surface.take_if(|s| s.is_of_talk());
             self.at_end = self.model.at_end;
         }
         // Somebody asked for something else than the settings, from the search or a notice.
         let other = |now: &Option<String>, was: &Option<String>| now.is_some() && now != was;
-        // That a conversation left its column and the next one is active now is nobody's wish.
-        let left = column.is_some_and(|k| !self.model.columns.has(&k));
+        // That a tab left by itself and the next one is active now is nobody's wish.
+        let left = by_itself && self.model.columns.now != tab;
         if !left && other(&self.model.open, &open) || other(&self.model.board, &board) || create {
             settings::form::close(self);
         }
@@ -676,7 +688,10 @@ impl State {
             self.github.fill(&st.board);
         }
         let redraw = self.run(now, effects);
-        // Another conversation, or another Host: its pictures go with it.
+        // Another conversation, or another Host: its pictures go with it. While a tab is in the place of the active one that is not known.
+        if self.model.parked {
+            return redraw;
+        }
         let others = self.held.all.values().map(|m| &m.model);
         let all: Vec<&Model> = others.chain([&self.model]).collect();
         self.images.retain(|p, _| all.iter().any(|m| m.keeps(p)));
@@ -870,6 +885,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.decoded() | attach::arrived(s, now);
     for env in arrived {
         s.views.heard(&env);
+        s.tabs.heard(&env);
         changed |= crate::views::tells(s, now);
         if let Some((view, title)) = s.views.made.take() {
             changed |= s.send(now, Event::ViewServed { view, title });
@@ -914,6 +930,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
         };
     }
+    changed |= tabs::settle(s, now, tx);
     s.model.columns.keep_in_sight(s.columns_fit.get());
     changed |= board::follow(s, now);
     changed |= panel::follow(s, now, tx);
@@ -944,6 +961,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         meet(s, tx);
     }
     changed |= swipe::lands(s, now, tx);
+    changed |= crate::view::tab::draw(s, now, tx, changed);
     s.tell();
     crate::menu_bar::follow(s);
     swipe::follow(s, tx);
@@ -1073,13 +1091,14 @@ pub fn app(state: State) -> App<State> {
             ("columns", |s| {
                 fixture::columns(s, |s, now| fixture::beside_first(s, now, 3));
             }),
+            ("tabs", fixture::tabs),
             ("columns-two", |s| {
                 fixture::columns(s, |s, now| fixture::beside_first(s, now, 2));
             }),
             ("columns-terminal", |s| {
                 fixture::columns(s, |s, now| {
                     fixture::beside_first(s, now, 2);
-                    crate::panel::beside(s, Pane::Terminal);
+                    crate::panel::place(s, Pane::Terminal, moe_core::tiles::Placement::Tile);
                 });
             }),
             // A plan came in the one that is not active.

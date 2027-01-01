@@ -13,7 +13,7 @@ use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
 const WIDE: (f32, f32) = (2560.0, 1440.0);
-const SIDE: Mods = Mods {
+pub(super) const SIDE: Mods = Mods {
     alt: true,
     ..Mods::CMD
 };
@@ -22,13 +22,17 @@ const MOVE: Mods = Mods {
     ..Mods::CMD
 };
 
-fn run(rt: &mut Runtime<State>, secs: f64) {
+pub(super) fn run(rt: &mut Runtime<State>, secs: f64) {
     for _ in 0..(secs / FRAME).ceil() as usize {
         rt.frame(FRAME);
     }
 }
 
-fn at(host: &TestHost, size: (f32, f32), set: impl FnOnce(&mut State)) -> Runtime<State> {
+pub(super) fn at(
+    host: &TestHost,
+    size: (f32, f32),
+    set: impl FnOnce(&mut State),
+) -> Runtime<State> {
     let mut state = window(vec![host.named("a")]);
     set(&mut state);
     let mut rt = app(state).headless_runtime(size, Env::new(true, 1.0));
@@ -48,13 +52,13 @@ fn three(host: &TestHost) -> Runtime<State> {
     rt
 }
 
-fn keys(rt: &Runtime<State>) -> Vec<&str> {
+pub(super) fn keys(rt: &Runtime<State>) -> Vec<&str> {
     let all = rt.state.model.columns.all.iter();
     all.map(|c| c.key.as_str()).collect()
 }
 
 /// The ones that are drawn, from the left.
-fn drawn(rt: &Runtime<State>) -> Vec<String> {
+pub(super) fn drawn(rt: &Runtime<State>) -> Vec<String> {
     let mut all: Vec<_> = rt.elements();
     all.retain(|e| !e.exiting && e.role == "group");
     let of = |e: &ElementInfo| Some((e.rect[0], e.key.as_deref()?.strip_prefix("column-")?.into()));
@@ -66,27 +70,27 @@ fn drawn(rt: &Runtime<State>) -> Vec<String> {
         .collect()
 }
 
-fn open(rt: &Runtime<State>) -> &str {
+pub(super) fn open(rt: &Runtime<State>) -> &str {
     rt.state.model.open.as_deref().unwrap_or_default()
 }
 
-fn get(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
+pub(super) fn get(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
     let is = |e: &ElementInfo| !e.exiting && e.key.as_deref() == Some(key);
     rt.elements().into_iter().find(is)
 }
 
-fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+pub(super) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     get(rt, key).unwrap_or_else(|| panic!("no {key}")).rect
 }
 
-fn says(rt: &Runtime<State>, words: &str) -> bool {
+pub(super) fn says(rt: &Runtime<State>, words: &str) -> bool {
     let seen = |e: &ElementInfo| !e.exiting && e.visible[3] > 1.0;
     let said = |e: &ElementInfo| seen(e) && e.text.as_deref().is_some_and(|t| t.contains(words));
     rt.elements().iter().any(said)
 }
 
 /// As a hand does it: frames go by while the button is down, and what the press began on has to be there when it ends.
-fn press_at(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
+pub(super) fn press_at(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     run(rt, 0.1);
@@ -94,27 +98,27 @@ fn press_at(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
     run(rt, 0.4);
 }
 
-fn middle([x, y, w, h]: [f32; 4]) -> (f32, f32) {
+pub(super) fn middle([x, y, w, h]: [f32; 4]) -> (f32, f32) {
     (x + w / 2.0, y + h / 2.0)
 }
 
-fn press(rt: &mut Runtime<State>, key: &str) {
+pub(super) fn press(rt: &mut Runtime<State>, key: &str) {
     press_at(rt, middle(rect(rt, key)));
 }
 
-fn press_with(rt: &mut Runtime<State>, key: &str, mods: Mods) {
+pub(super) fn press_with(rt: &mut Runtime<State>, key: &str, mods: Mods) {
     rt.physical_input(PhysicalInput::Modifiers(mods));
     press(rt, key);
     rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
     run(rt, 0.3);
 }
 
-fn key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+pub(super) fn key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     rt.key(KeyEvent { key, mods });
     run(rt, 0.4);
 }
 
-fn types(rt: &mut Runtime<State>, words: &str) {
+pub(super) fn types(rt: &mut Runtime<State>, words: &str) {
     for c in words.chars() {
         rt.key(KeyEvent::from(Key::Text(c.into())));
         rt.frame(FRAME);
@@ -123,7 +127,7 @@ fn types(rt: &mut Runtime<State>, words: &str) {
 }
 
 /// What is written and not sent to this one.
-fn draft(rt: &Runtime<State>, id: &str) -> String {
+pub(super) fn draft(rt: &Runtime<State>, id: &str) -> String {
     let draft = rt.state.model.of(id).draft();
     draft.map_or_else(String::new, |d| d.text.text.clone())
 }
@@ -531,14 +535,17 @@ fn the_agent_a_step_started_opens_beside_by_its_menu_and_by_a_press_with_cmd() {
 }
 
 #[test]
-fn a_fifth_is_refused_and_says_so() {
+fn a_ninth_is_refused_and_says_so() {
     let host = TestHost::new(Scenario::Columns);
     let mut rt = three(&host);
-    press_with(&mut rt, "session-s1", Mods::CMD);
-    assert_eq!((keys(&rt).len(), open(&rt)), (4, "s1"));
+    for n in 4..=8 {
+        press_with(&mut rt, "board-in-/exemplo/proj-a", Mods::NONE);
+        press_with(&mut rt, "session-s1", Mods::CMD);
+        assert_eq!((keys(&rt).len(), open(&rt)), (n, "s1"));
+    }
     press_with(&mut rt, "session-s8", Mods::CMD);
-    assert_eq!((keys(&rt).len(), open(&rt)), (4, "s1"));
-    assert!(says(&rt, "O máximo são quatro colunas"));
+    assert_eq!((keys(&rt).len(), open(&rt)), (8, "s1"));
+    assert!(says(&rt, "O máximo são oito abas"));
 }
 
 #[test]
@@ -555,7 +562,7 @@ fn opening_takes_the_place_of_the_active_one_and_goes_to_one_that_is_there() {
 fn a_page_over_them_changes_none_and_opening_beside_gives_them_back() {
     let host = TestHost::new(Scenario::Columns);
     let mut rt = three(&host);
-    press(&mut rt, "board-in-/exemplo/proj-a");
+    rt.update(|s, _| s.inbox = true);
     run(&mut rt, 0.5);
     assert!(drawn(&rt).is_empty());
     press_with(&mut rt, "session-s1", Mods::CMD);
@@ -631,9 +638,9 @@ fn archives(rt: &mut Runtime<State>, host: &TestHost, i: usize) {
 }
 
 #[test]
-fn the_active_one_that_is_archived_under_a_board_opens_nobody_until_the_person_does() {
-    // From the list, by the way back, and beside another.
-    for way in ["list", "back", "beside"] {
+fn a_board_keeps_its_tab_when_the_conversation_it_took_the_place_of_is_archived() {
+    // By one that is in another tab, and in a new one.
+    for way in ["list", "beside"] {
         for many in [3, 2] {
             let host = TestHost::new(Scenario::Columns);
             let mut rt = three(&host);
@@ -645,23 +652,17 @@ fn the_active_one_that_is_archived_under_a_board_opens_nobody_until_the_person_d
             run(&mut rt, 0.5);
             archives(&mut rt, &host, 2);
             assert!(rt.state.model.board.is_some() && rt.state.model.open.is_none());
-            let left = if many == 3 { vec!["s0", "s9"] } else { vec![] };
-            assert_eq!(keys(&rt), left, "{way}, {many}");
+            assert_eq!(keys(&rt).len(), many, "{way}, {many}");
             match way {
                 "list" => press(&mut rt, "session-s9"),
-                "back" => press(&mut rt, "back"),
                 _ => press_with(&mut rt, "session-s1", Mods::CMD),
             }
             run(&mut rt, 0.5);
-            assert!(rt.state.model.board.is_none(), "{way}, {many}");
             let now = if way == "beside" { "s1" } else { "s9" };
             assert_eq!(open(&rt), now, "{way}, {many}");
             assert!(get(&rt, &format!("talk-{now}")).is_some(), "{way}, {many}");
-            let mut shown = left.clone();
-            if way == "beside" {
-                shown = [&left[..many - 2], &["s9", "s1"]].concat();
-            }
-            assert_eq!(keys(&rt), shown, "{way}, {many}");
+            let more = usize::from(way == "beside");
+            assert_eq!(keys(&rt).len(), many + more, "{way}, {many}");
             press(&mut rt, &format!("composer-text-{now}"));
             types(&mut rt, "aqui");
             assert_eq!(draft(&rt, now), "aqui", "{way}, {many}");
@@ -672,17 +673,17 @@ fn the_active_one_that_is_archived_under_a_board_opens_nobody_until_the_person_d
 #[test]
 fn the_active_one_that_is_archived_under_a_page_leaves_the_page_there() {
     let host = TestHost::new(Scenario::Columns);
-    for page in ["settings", "create-app", "views"] {
+    for page in ["settings", "create-app"] {
         let mut rt = three(&host);
         rt.update(|s, tx| find(page).expect("it is there").press(s, tx));
         run(&mut rt, 0.5);
         let covers = |rt: &Runtime<State>| {
             let s = &rt.state;
             let set = s.settings.page.is_some();
-            (set, s.model.create.shown, s.views.page)
+            (set, s.model.create.shown)
         };
         let was = covers(&rt);
-        assert!(drawn(&rt).is_empty() && was != (false, false, false));
+        assert!(drawn(&rt).is_empty() && was != (false, false));
         archives(&mut rt, &host, 9);
         assert_eq!(keys(&rt), ["s0", "s2"]);
         assert!(drawn(&rt).is_empty());

@@ -21,6 +21,7 @@ use crate::cards::Card;
 use crate::model::{Event, Fetch, Model, Read};
 use crate::project;
 use crate::sheets;
+use crate::tabs;
 use crate::writes::{self, End};
 
 /// What the box where work is asked for says before anything is typed: whole, on a phone too.
@@ -187,6 +188,20 @@ impl Form {
 }
 
 impl Form {
+    /// The page of this issue is over the list, and the keyboard would be on it.
+    pub(crate) fn goes_to(&mut self, id: i64) {
+        (self.page, self.at) = (Some(id), Some(id));
+    }
+
+    /// The issue whose page is open.
+    pub(crate) fn issue(&self) -> Option<i64> {
+        self.page
+    }
+
+    pub(crate) fn has_page(&self) -> bool {
+        self.page.is_some()
+    }
+
     /// How the issues are shown is of the window, whichever machine they are of.
     pub(crate) fn shown_as(&mut self, was: &Self) {
         (self.details, self.columns, self.only) = (was.details, was.columns, was.only);
@@ -410,14 +425,14 @@ pub(crate) fn keyed(s: &mut State, tx: &mut Tx, id: i64, ev: &KeyEvent) -> bool 
     match c.to_lowercase().as_str() {
         "j" | "k" => {
             if let Some(to) = next(s, id, c.eq_ignore_ascii_case("j")) {
-                tx.scroll_into_view(key(to));
-                tx.focus(key(to), true);
+                tabs::scroll_into_view(s, tx, key(to));
+                tabs::focus(s, tx, key(to), true);
             }
         }
         "x" => pick(s, id),
         "u" => does(s, tx, "card-urgent"),
         "s" => state_menu(s, id),
-        "c" => tx.focus(ASK, true),
+        "c" => tabs::focus(s, tx, ASK, true),
         _ => return false,
     }
     true
@@ -743,7 +758,7 @@ pub(crate) fn decide(s: &mut State, tx: &mut Tx) {
     if !open || text.is_empty() {
         s.surface = Some(Surface::Card(id));
         s.board.deciding = true;
-        tx.focus(DECISION, true);
+        tabs::focus(s, tx, DECISION, true);
         return;
     }
     if s.board.decided.is_none() {
@@ -765,7 +780,7 @@ pub(crate) const ASK: &str = "ask-text";
 pub(crate) fn ask_orchestrator(s: &mut State, tx: &mut Tx) {
     let message = s.board.ask.text.trim().to_string();
     if message.is_empty() {
-        tx.focus(ASK, true);
+        tabs::focus(s, tx, ASK, true);
         return;
     }
     let project = s.model.board.clone().unwrap_or_default();

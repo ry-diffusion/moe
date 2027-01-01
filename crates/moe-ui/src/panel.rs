@@ -12,6 +12,7 @@ use rune::{Icon, Tx};
 use crate::actions::{self, Action};
 use crate::app::{State, Surface};
 use crate::changes;
+use crate::columns;
 use crate::model::Event;
 use crate::panes::Need;
 use crate::{tasks, term};
@@ -61,6 +62,12 @@ pub(crate) fn leave_page(s: &mut State) -> bool {
     was
 }
 
+/// The one with this slug, when it is a page.
+pub(crate) fn page_of(slug: &str) -> Option<Pane> {
+    let all = MENU.iter().map(|m| m.0).filter(|p| is_page(*p));
+    all.into_iter().find(|p| self::slug(*p) == slug)
+}
+
 fn entry(pane: Pane) -> Option<&'static (Pane, &'static str, &'static Icon)> {
     MENU.iter().find(|m| m.0 == pane)
 }
@@ -97,6 +104,29 @@ pub(crate) fn covered(s: &State) -> bool {
         || crate::board::page(s).is_some()
 }
 
+/// Something is over the whole window, and not only over what is in a tab.
+pub(crate) fn covers_all(s: &State) -> bool {
+    let set = s.model.board.is_some() && s.board.settings.is_some();
+    s.inbox
+        || s.home
+        || s.list
+        || s.settings.page.is_some()
+        || s.model.create.shown
+        || s.model.columns.away
+        || set && crate::board::page(s).is_none()
+}
+
+impl Panels {
+    /// The page of a pane is of its tab.
+    pub(crate) fn trade(&mut self, page: &mut Option<Pane>) {
+        std::mem::swap(&mut self.page, page);
+    }
+
+    pub(crate) fn has_page(&self) -> bool {
+        self.page.is_some()
+    }
+}
+
 /// The panes of the conversation on screen, when it is there.
 pub fn layout(s: &State) -> Option<&Layout> {
     let covered = covered(s) || page(s).is_some();
@@ -106,10 +136,11 @@ pub fn layout(s: &State) -> Option<&Layout> {
 
 /// The same of any conversation on screen.
 pub(crate) fn layout_of<'a>(s: &'a State, key: &str) -> Option<&'a Layout> {
-    if s.model.open.as_deref() == Some(key) {
+    if s.model.of(key).is_active() {
         return layout(s);
     }
-    s.panels.of.get(key).filter(|_| !covered(s))
+    let there = !covers_all(s) && !crate::tabs::shows_page(s, key);
+    s.panels.of.get(key).filter(|_| there)
 }
 
 pub fn layout_mut(s: &mut State) -> Option<&mut Layout> {
@@ -153,18 +184,11 @@ pub fn toggle(s: &mut State, pane: Pane) {
     }
 }
 
-/// Puts a page of the project in a column beside the conversation, or takes it from there.
-pub(crate) fn beside(s: &mut State, pane: Pane) {
-    if is_beside(s, pane) {
-        return close(s, pane);
+/// Opens the page of this pane in a tab of its own, about the open conversation.
+pub(crate) fn beside(s: &mut State, tx: &mut Tx, pane: Pane) {
+    if let Some(open) = s.model.open.clone() {
+        columns::open_place(s, tx, columns::Place::Pane(pane, open));
     }
-    s.panels.page = None;
-    place(s, pane, Placement::Tile);
-    s.panels.fresh = Some(pane);
-}
-
-pub(crate) fn is_beside(s: &State, pane: Pane) -> bool {
-    layout(s).is_some_and(|l| l.visible(pane))
 }
 
 pub fn close(s: &mut State, pane: Pane) {
@@ -224,6 +248,9 @@ pub(crate) fn side_width(s: &State, window: f32) -> f32 {
 
 /// The room for the conversation and its panes in a window of this size.
 pub(crate) fn area(s: &State, (w, h): (f32, f32)) -> (f32, f32) {
+    if let Some(room) = s.tabs.room.get() {
+        return room;
+    }
     let gap = match Width::of(w) {
         Width::Compact => 0.0,
         _ => SHEET_GAP,
@@ -298,6 +325,27 @@ pub(crate) fn dragged(
     }
 }
 
+/// What the page of a pane needs, in a tab that is not the active one.
+fn need_beside(s: &State, key: &str) -> Need {
+    let of = s.model.of(key);
+    let session = Some(of.key()).filter(|id| !crate::columns::is_page(id));
+    let tab = s.model.columns.all.iter().find(|c| c.key == key);
+    let page = tab.and_then(|c| s.tabs.desk(c.no)).and_then(|d| d.page);
+    let project = || {
+        let info = s.model.session(session?)?;
+        Some(crate::tree::project_of(info, s.model.grouped()))
+    };
+    let beside = layout_of(s, key).is_some_and(|l| l.visible(Pane::Terminal));
+    Need {
+        session: session.map(String::from),
+        terminal: page == Some(Pane::Terminal) || beside,
+        changes: page == Some(Pane::Changes),
+        runs: page == Some(Pane::Tasks),
+        tasks: project().filter(|_| page == Some(Pane::Tasks)),
+        ..Need::default()
+    }
+}
+
 /// Before each frame: what the panes on screen need, and what the ones that closed leave behind.
 pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(pane) = s.panels.fresh.take() {
@@ -321,12 +369,8 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     };
     let was = std::mem::replace(&mut s.model.panes.need, need);
     for key in s.model.beside_open() {
-        let terminal = layout_of(s, &key).is_some_and(|l| l.visible(Pane::Terminal));
-        s.model.panes_in(&key).need = Need {
-            session: Some(key.clone()),
-            terminal,
-            ..Need::default()
-        };
+        let need = need_beside(s, &key);
+        s.model.panes_in(&key).need = need;
     }
     let mut changed = false;
     if s.panels.was != s.model.open {
