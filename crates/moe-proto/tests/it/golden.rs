@@ -210,12 +210,6 @@ fn commands() -> Vec<Command> {
         Command::GrantScope { device_id: s("dev-1"), scope: s("control") },
         Command::Ping,
         Command::GetCardLog { card: 7 },
-        Command::GetCardTalk { card: 7 },
-        Command::CommentCard { card: 7, text: s("@Conselho/UX does it fit?"), reply_to: Some(1) },
-        Command::RetryComment { card: 7, comment: Some(2) },
-        Command::MarkCardMember { card: 7, member: s("ux"), on: true },
-        Command::SetMemberSkill { project: s("/work/demo"), member: s("ux"), skill: s("gud-ux") },
-        Command::SetMemberAsk { project: s("/work/demo"), on: false },
         Command::EditCard { card: 7, title: Some(s("Add the thing")), spec: Some(s("Done when it works.")), urgent: Some(true), depends_on: Some(vec![3]), model: Some(s("some-model")), agent: Some(s("claude")) },
         Command::CreateBundle { project: s("/work/demo"), title: s("Small fixes"), spec: s("Do them together."), cards: vec![7, 8] },
         Command::EditBundle { bundle: 9, add: vec![10], remove: vec![7], note: Some(s("On its own.")) },
@@ -362,6 +356,12 @@ fn commands() -> Vec<Command> {
         Command::PlanProject { idea: s("a site for my bakery"), parent: Some(s("/work")) },
         Command::CreateProject { idea: s("a site for my bakery"), parent: s("/work"), name: s("my-bakery") },
         Command::GetProjectSetup { project: s("/work/my-bakery") },
+        Command::GetCardTalk { card: 7 },
+        Command::CommentCard { card: 7, text: s("@Conselho/UX does it fit?"), reply_to: Some(1) },
+        Command::RetryComment { card: 7, comment: Some(2) },
+        Command::MarkCardMember { card: 7, member: s("ux"), on: true },
+        Command::SetMemberSkill { project: s("/work/demo"), member: s("ux"), skill: s("gud-ux") },
+        Command::SetMemberAsk { project: s("/work/demo"), on: false },
     ]
 }
 
