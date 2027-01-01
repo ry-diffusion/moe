@@ -1063,6 +1063,7 @@ pub fn app(state: State) -> App<State> {
                 fixture::in_sight(s, Scenario::Permission);
             }),
             ("moe-style-steps", |s| fixture::in_sight(s, Scenario::Steps)),
+            ("moe-style-cards", |s| fixture::in_sight(s, Scenario::Cards)),
             ("more", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.surface = Some(Surface::More);

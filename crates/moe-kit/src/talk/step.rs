@@ -1,13 +1,12 @@
-//! The parts of the style that has every step in sight (`ChatLook::apart`, `ChatLook::named`): the line that says who speaks, and the box of a
-//! step with its line, its code and the last lines of its command.
+//! The parts of the style that has every step in sight (`ChatLook::apart`): the box of a step with its line, its code and the
+//! last lines of its command.
 
-use rune::{Color, El, Icon, TextStyle, col, el, icon, row, text};
+use rune::{Color, El, Icon, TextStyle, col, icon, row, text};
 use rune_kit::Kit;
 
-use super::{caret, shimmer};
+use super::{Going, caret, shimmer};
 use crate::check::CUT;
 use crate::icons;
-use crate::nav::{Width, width};
 use crate::values::*;
 
 /// How a step is. Only [`How::Live`] moves, and each has words of its own beside its colour.
@@ -83,6 +82,31 @@ pub fn framed(k: &Kit, how: How, is_command: bool, head: El, body: Option<El>) -
         .children(body)
 }
 
+/// What is no step, in the same box: a run, something done to a card. Its line has all its parts already.
+pub fn card(k: &Kit, is: Going, head: El, body: Option<El>) -> El {
+    let how = match is {
+        Going::Running => How::Live,
+        Going::Failed => How::Failed,
+        _ => How::Done,
+    };
+    // Chips that take a second line on a phone do not touch the edge.
+    let head = head
+        .min_h(GLYPH_LG)
+        .px(SP_2)
+        .py(LINE * 2.0)
+        .fill(roles(k).container);
+    let body = body.map(|b| col().w_full().min_w(0.0).px(SP_3).py(SP_2).child(b));
+    framed(k, how, true, head, body)
+}
+
+/// The letters of what a line is about first.
+pub(super) fn strong(k: &Kit) -> TextStyle {
+    TextStyle {
+        weight: 600.0,
+        ..k.ty.small
+    }
+}
+
 fn about(k: &Kit, what: String, place: bool) -> El {
     let what = text(what).font(super::mono_small(k));
     let what = what.color(k.c.text_muted);
@@ -95,10 +119,7 @@ fn about(k: &Kit, what: String, place: bool) -> El {
 
 /// The caller adds `on_press` when it opens.
 pub fn head(k: &Kit, h: Head) -> El {
-    let strong = TextStyle {
-        weight: 600.0,
-        ..k.ty.small
-    };
+    let strong = strong(k);
     let (mark, ink) = match h.how {
         How::Failed => (&icons::WARNING_CIRCLE, k.c.danger.fg),
         How::Waits => (&icons::CLOCK, k.c.warning.fg),
@@ -211,75 +232,4 @@ pub fn rest(k: &Kit, key: String, said: String) -> El {
         .press_on_return()
         .child(text(said).font(k.ty.small).color(k.c.text_muted));
     k.focus_ring(link, FOCUS_IN, -FOCUS_IN)
-}
-
-/// A step that failed, told again where the conversation ends. The caller adds `on_press`.
-/// `what` says too whether it is a place, as in [`Head`].
-pub fn failed(
-    k: &Kit,
-    key: String,
-    verb: Option<String>,
-    what: (String, bool),
-    said: String,
-) -> El {
-    let ink = k.c.danger.fg;
-    let what = about(k, what.0, what.1);
-    let line = row()
-        .key(key)
-        .w_full()
-        .min_w(0.0)
-        .min_h(SMALL_H)
-        .px(SP_2)
-        .gap(SP_2)
-        .items_center()
-        .radius(RAD_BASE)
-        .hover_fill(k.c.hover)
-        .role("button")
-        .label(said)
-        .focusable(true)
-        .press_on_return()
-        .child(icon(&icons::WARNING_CIRCLE, IC_SM).color(ink).a11y_hidden())
-        .children(verb.map(|v| text(v).font(k.ty.small_medium).color(ink).nowrap()))
-        .child(what.min_w(0.0).shrink())
-        .child(
-            icon(&icons::ARROW_UP, IC_XS)
-                .color(k.c.icon_muted)
-                .a11y_hidden(),
-        );
-    k.focus_ring(line, LINE, 0.0)
-}
-
-/// How wide the mark of who speaks is.
-pub const MARK: f32 = SP_5;
-
-/// Where the words under a name start. On a phone they have the whole width.
-pub fn indent(k: &Kit) -> f32 {
-    match width(k) {
-        Width::Compact => 0.0,
-        _ => MARK + SP_2,
-    }
-}
-
-/// Who speaks from here on: the mark, the name, when, and what can be done to what they said. Without `who` it is the same one as before, and
-/// only the rest is there.
-pub fn speaker(k: &Kit, who: Option<(El, String)>, when: Option<String>, acts: Vec<El>) -> El {
-    let strong = TextStyle {
-        weight: 600.0,
-        ..k.ty.ui
-    };
-    let (mark, name) = who.unzip();
-    row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(MARK)
-        .gap(SP_2)
-        .items_center()
-        .children(mark)
-        .children(name.map(|n| {
-            let name = text(n).font(strong).color(k.c.text_base);
-            name.truncate().min_w(0.0).shrink()
-        }))
-        .children(when.map(|w| text(w).font(k.ty.small).color(k.c.text_faint).nowrap()))
-        .child(el().grow(1.0))
-        .children(acts)
 }

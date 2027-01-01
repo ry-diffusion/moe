@@ -263,11 +263,12 @@ pub fn going(k: &Kit, is: Going, size: f32) -> El {
 
 /// The same for a run, whose end is a bare mark (`task_card.rs`).
 pub fn run_mark(k: &Kit, is: Going) -> El {
-    let drawn = |i, ink| icon(i, GLYPH).color(ink).a11y_hidden();
+    let size = if chat_look(k).apart { IC_SM } else { GLYPH };
+    let drawn = |i, ink| icon(i, size).color(ink).a11y_hidden();
     match is {
         Going::Done => drawn(&icons::CHECK, k.c.success.fg),
         Going::Failed => drawn(&icons::X, k.c.danger.fg),
-        _ => going(k, is, GLYPH),
+        _ => going(k, is, size),
     }
 }
 
@@ -658,10 +659,6 @@ pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
         said
     };
     let look = chat_look(k);
-    if look.named {
-        // Under the name, as the agent's: who said it is over it, and a ground would say it twice.
-        return col().max_w_full().gap(SP_1).child(said).children(more);
-    }
     col()
         .max_w(BUBBLE_W)
         .px(look.bubble_px)
@@ -859,10 +856,15 @@ pub fn done_line(k: &Kit, key: String, d: Done) -> El {
     } else {
         k.c.text_base
     };
-    let headline = if d.live {
-        shimmer(k, d.headline, k.ty.ui, k.c.text_muted)
+    let (first, rest) = if chat_look(k).apart {
+        (step::strong(k), k.ty.small)
     } else {
-        text(d.headline).font(k.ty.ui).color(ink)
+        (k.ty.ui, k.ty.ui)
+    };
+    let headline = if d.live {
+        shimmer(k, d.headline, first, k.c.text_muted)
+    } else {
+        text(d.headline).font(first).color(ink)
     };
     let arrow = |n| (n > 0).then(|| small_icon(k, &icons::CARET_RIGHT));
     let chips = d
@@ -892,7 +894,7 @@ pub fn done_line(k: &Kit, key: String, d: Done) -> El {
         .child(headline)
         .children(d.title.map(|t| {
             text(t)
-                .font(k.ty.ui)
+                .font(rest)
                 .color(k.c.text_muted)
                 .truncate()
                 .shrink_by(TITLE_FIRST)
@@ -917,6 +919,15 @@ pub fn fold(k: &Kit, key: String, open: bool, label: String) -> El {
     k.focus_ring(arrow, LINE, 0.0)
 }
 
+/// Where the words under the head of a card start: under its name, or at the edge in the box of a step.
+fn lead(k: &Kit) -> f32 {
+    if chat_look(k).apart {
+        0.0
+    } else {
+        GLYPH + SP_2
+    }
+}
+
 /// A line under the head of a card, where its words start.
 pub fn card_note(k: &Kit, said: String, lines: Option<usize>) -> El {
     let note = text(said)
@@ -931,7 +942,7 @@ pub fn card_note(k: &Kit, said: String, lines: Option<usize>) -> El {
         Some(n) => note.max_lines(n),
         None => note,
     };
-    note.pl(GLYPH + SP_2)
+    note.pl(lead(k))
 }
 
 /// Where the head of a run that ended is, with nothing around it.
@@ -952,16 +963,21 @@ pub fn run_head(
     } else {
         k.c.text_base
     };
+    let (named, asked) = if chat_look(k).apart {
+        (step::strong(k), mono_small(k))
+    } else {
+        (k.ty.ui_medium, k.ty.mono)
+    };
     row()
         .w_full()
         .min_w(0.0)
         .gap(SP_2)
         .items_center()
         .child(run_mark(k, is))
-        .child(text(name).font(k.ty.ui_medium).color(ink))
+        .child(text(name).font(named).color(ink))
         .child(
             text(args.unwrap_or_default())
-                .font(k.ty.mono)
+                .font(asked)
                 .color(k.c.text_muted)
                 .truncate()
                 .grow(1.0)
@@ -1007,7 +1023,7 @@ pub fn run_progress(k: &Kit, phase: String, count: Option<String>, done: Option<
                 .shrink(),
         )
         .children(count.map(|n| text(n).font(k.ty.small).color(k.c.text_faint)));
-    col().w_full().gap(SP_1).pl(GLYPH + SP_2).child(head).child(
+    col().w_full().gap(SP_1).pl(lead(k)).child(head).child(
         row()
             .w_full()
             .h(BAR)
@@ -1055,7 +1071,7 @@ pub fn run_waits(k: &Kit, why: String, queues: Vec<El>) -> El {
         .w_full()
         .gap(SP_2)
         .items_center()
-        .pl(GLYPH + SP_2)
+        .pl(lead(k))
         .child(
             text(why)
                 .font(k.ty.text_small)
@@ -1084,7 +1100,7 @@ pub fn run_errors(k: &Kit, lines: Vec<String>, more: Option<String>) -> El {
     col()
         .w_full()
         .min_w(0.0)
-        .pl(GLYPH + SP_2)
+        .pl(lead(k))
         .children(lines.into_iter().map(|l| line(l, k.c.text_muted)))
         .children(more.map(|m| line(m, k.c.text_faint)))
 }
@@ -1604,16 +1620,6 @@ pub fn suggestion(k: &Kit, i: &'static Icon, said: String, ink: Color, send: Opt
 /// or the keyboard; `label` always.
 pub fn queued(k: &Kit, key: String, bubble: El, acts: Vec<El>, label: String) -> El {
     let label = text(label).font(k.ty.small).color(k.c.text_muted).pl(SP_1);
-    if chat_look(k).named {
-        // In the column of what was said, with its buttons in sight: under a finger nothing is ever under a pointer.
-        let line = row().w_full().gap(SP_1).items_center().flex_wrap();
-        return col()
-            .key(key)
-            .w_full()
-            .gap(SP_1)
-            .child(bubble.items_start().opacity(QUEUED_INK))
-            .child(line.child(label).children(acts));
-    }
     let line = row()
         .gap(SP_1)
         .items_center()

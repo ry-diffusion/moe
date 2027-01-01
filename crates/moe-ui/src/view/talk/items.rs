@@ -48,8 +48,7 @@ pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
         ),
         Item::BotReply { name, text, .. } => {
             let words = markdown(t, k, format!("answer-{at}"), text, false);
-            let name = (!t.is_named()).then(|| plain(k, name));
-            col().w_full().gap(SP_1).children(name).child(words)
+            col().w_full().gap(SP_1).child(plain(k, name)).child(words)
         }
         Item::Thought { text, ms, .. } => thought(t, at, item, text, *ms),
         Item::Plan(steps) => plan(t, at, steps),

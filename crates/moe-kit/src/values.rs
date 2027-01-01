@@ -718,8 +718,6 @@ pub struct ChatLook {
     pub composer_fill: Option<Color>,
     /// The box's own shadow: its drop, its blur and the opacity of black.
     pub composer_shadow: Option<(f32, f32, f32)>,
-    /// Who speaks is said over the words, and the person's words are in the same column as the agent's, with no bubble.
-    pub named: bool,
     /// Each step is a row of its own, in a box that shows what came of it. None is folded with others.
     pub apart: bool,
 }
@@ -744,7 +742,6 @@ impl Default for ChatLook {
             composer_out: 0.0,
             composer_fill: None,
             composer_shadow: None,
-            named: false,
             apart: false,
         }
     }
@@ -771,16 +768,12 @@ pub fn steps_apart(style: &str) -> bool {
     style == MOE
 }
 
-/// The colours and the letters are the app's; what it changes is the order of things and how near they are.
+/// The usual one, with each step in sight.
 fn moe_chat(k: &Kit) -> Kit {
     let mut chat = k.clone();
     chat.ty.mono = crate::talk::mono_small(k);
     chat.set_ext(ChatLook {
-        row_gap: SP_3,
-        bubble_px: 0.0,
-        bubble_py: 0.0,
         composer_radius: RAD_MD,
-        named: true,
         apart: true,
         ..chat_look(k)
     });
@@ -1125,13 +1118,13 @@ mod tests {
                 assert_eq!(chat_look(&chat_kit(&k, unknown)), chat_look(&k));
                 assert!(!steps_apart(unknown));
             }
-            // Its colours are the app's: only the order and the room change.
+            // Its colours are the app's.
             let moe = chat_kit(&k, "moe");
             assert_eq!(moe.c.bg_base, k.c.bg_base);
-            assert!(chat_look(&moe).named && chat_look(&moe).apart);
+            assert!(chat_look(&moe).apart);
             for style in ["claude", "antigravity"] {
                 let look = chat_look(&chat_kit(&k, style));
-                assert!(!look.named && !look.apart && !steps_apart(style));
+                assert!(!look.apart && !steps_apart(style));
             }
             let chat = chat_kit(&k, "antigravity");
             for surface in [

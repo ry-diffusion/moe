@@ -362,7 +362,6 @@ step-lost = No answer
 step-lost-hint = It stopped answering before its end. Nobody knows how it ended.
 step-interrupted = Interrupted
 step-waits = Waits for you
-step-go-failed = Go to the step that failed
 step-turn = Turn: { $time }
 verb-ran = Ran
 verb-ran-live = Running

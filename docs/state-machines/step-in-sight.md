@@ -2,7 +2,7 @@
 
 Card MOE-1556. In the code: `moe_kit::talk::step::How`, `how` in `crates/moe-ui/src/view/talk/boxes.rs`, and the rest after an end in `moe_ui::talk::Conversation` (`is_end`, `rest`, `tick`).
 
-Only the style "moe" draws these. The words are the ones of Brazilian Portuguese. No state is told by its colour alone: each has its icon and its words.
+Only the style "moe" draws these. A run of `run_task` and what Moe did to a card are in the same box (`moe_kit::talk::step::card`), with the states they have in every style. The words are the ones of Brazilian Portuguese. No state is told by its colour alone: each has its icon and its words.
 
 | State | Event | Goes to | Condition | What else happens |
 |---|---|---|---|---|
@@ -13,11 +13,11 @@ Only the style "moe" draws these. The words are the ones of Brazilian Portuguese
 | runs, waits for the person | it ends well | rests | it is a command, and this window saw it end | "Executou" and how many lines; the box keeps its height |
 | runs, waits for the person | it ends well | done | it is no command | what came of it |
 | rests | 8 seconds pass | done | | a long output folds to its last 3 lines |
-| runs, waits for the person | it fails | failed | | "Falha ao executar" and its last 9 lines; it is told again at the end of the conversation until the person's next message |
+| runs, waits for the person | it fails | failed | | "Falha ao executar" and its last 9 lines |
 | runs, waits for the person | the agent is not at work any more, or the computer does not answer | lost | nobody told how it ended | "Começou" and "Sem resposta", and nothing moves: it says neither that it runs nor that it ended |
 | lost | the computer answers again and the agent is at work | runs | | |
 | lost | the end comes late | done, failed | | |
-| runs, waits for the person | the person stops the turn before the step ends | interrupted | | `cut` on the step, status `Failed`: "Interrompido", quiet, not told again at the end |
+| runs, waits for the person | the person stops the turn before the step ends | interrupted | | `cut` on the step, status `Failed`: "Interrompido", quiet |
 | runs, waits for the person | the turn ends any other way before the step does | unanswered | | `cut` on the step, status `Done`: "Sem resposta", quiet |
 | interrupted, unanswered | the end comes late | done, failed | | `cut` goes away and the status it brought is the real one |
 

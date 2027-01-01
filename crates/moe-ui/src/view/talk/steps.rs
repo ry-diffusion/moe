@@ -486,6 +486,14 @@ pub(super) fn moe_card(t: Talk<'_>, key: String, mark: Mark, open: bool, c: MoeC
     let detail = c
         .detail
         .map(|d| look::card_note(k, d, (!open).then_some(2)));
+    if chat_look(k).apart {
+        let is = match (c.live, c.failed) {
+            (true, _) => Going::Running,
+            (_, true) => Going::Failed,
+            _ => Going::Done,
+        };
+        return look::step::card(k, is, head, detail);
+    }
     look::card_box(k).child(head).children(detail)
 }
 
@@ -548,9 +556,6 @@ pub(in crate::view) fn run_body(
     let time = [result, run.time].into_iter().flatten();
     let time = Some(time.collect::<Vec<_>>().join(" · ")).filter(|t| !t.is_empty());
     let head = look::run_head(k, is, run.name, run.args, time).children(ends);
-    if ended {
-        return look::run_line().key(key).child(head);
-    }
     let queue = |s: Option<Slots>| slots_of(k, &s?);
     let body = match run.body {
         Body::Running {
@@ -572,5 +577,11 @@ pub(in crate::view) fn run_body(
             look::run_errors(k, errors, more)
         }),
     };
+    if chat_look(k).apart {
+        return look::step::card(k, is, head, body).key(key);
+    }
+    if ended {
+        return look::run_line().key(key).child(head);
+    }
     look::card_box(k).key(key).child(head).children(body)
 }

@@ -120,7 +120,7 @@ restart. A value that is absent or that this build does not know is the default.
 |---|---|---|
 | Claude (default) | nothing (the key is absent) | Everything above, unchanged: the golden test `style_756` holds its layout |
 | Antigravity | `"antigravity"` | The proposal of card #770 (`design/propostas/antigravity.figcraft`, frame "tokens"): rounder, roomier |
-| Moe | `"moe"` | MOE-1556: who speaks is said over the words, and each step is a row of its own in a box, with its code or the end of its command in sight (the ADR that amends 0112; `docs/state-machines/step-in-sight.md`) |
+| Moe | `"moe"` | MOE-1556: each step is a row of its own in a box, with its code or the end of its command in sight (the ADRs that amend 0112; `docs/state-machines/step-in-sight.md`) |
 
 One place says what a style changes: `chat_look::Style::look` returns a `Look`, and the rows read the `Look`. A new style is one more
 `Look`; there is no second renderer. The colours of a style apply to the chat column only (the transcript, what is pinned over the
