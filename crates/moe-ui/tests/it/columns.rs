@@ -84,9 +84,11 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(said)
 }
 
+/// As a hand does it: frames go by while the button is down, and what the press began on has to be there when it ends.
 fn press_at(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
+    run(rt, 0.1);
     rt.pointer_up(x, y);
     run(rt, 0.4);
 }
@@ -153,6 +155,43 @@ fn one_press_in_another_column_makes_it_active_and_does_what_it_was_for() {
     assert!(wrote.contains("\"s2\""), "one press is enough: {wrote}");
     assert!(!wrote.contains("\"s9\"") && !wrote.contains("\"s0\""));
     assert_eq!(drawn(&rt), ["s0", "s2", "s9"], "and nothing moved");
+}
+
+#[test]
+fn the_x_of_a_column_that_is_not_active_closes_it_at_the_first_press() {
+    let host = TestHost::new(Scenario::Columns);
+    let mut rt = three(&host);
+    types(&mut rt, "nove");
+    press(&mut rt, "column-close-s0");
+    assert_eq!((keys(&rt), open(&rt)), (vec!["s2", "s9"], "s9"));
+    types(&mut rt, " e mais");
+    assert_eq!(draft(&rt, "s9"), "nove e mais", "the keyboard stayed");
+    // A hand that leaves the X before it lets go closes nothing.
+    let (x, y) = middle(rect(&rt, "column-close-s2"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    run(&mut rt, 0.1);
+    rt.pointer_move(x, y + 300.0);
+    rt.pointer_up(x, y + 300.0);
+    run(&mut rt, 0.3);
+    assert_eq!(keys(&rt), ["s2", "s9"]);
+    press(&mut rt, "column-close-s2");
+    assert!(keys(&rt).is_empty() && open(&rt) == "s9");
+}
+
+#[test]
+fn the_keyboard_that_enters_a_column_is_never_lost() {
+    let host = TestHost::new(Scenario::Columns);
+    let mut rt = three(&host);
+    let mut been = std::collections::HashSet::new();
+    for _ in 0..200 {
+        rt.key(KeyEvent::from(Key::Tab));
+        run(&mut rt, 0.05);
+        let focused = rt.elements().iter().any(|e| e.focused);
+        assert!(focused, "in {}", open(&rt));
+        been.insert(open(&rt).to_string());
+    }
+    assert_eq!(been.len(), 3, "it goes through all of them: {been:?}");
 }
 
 #[test]

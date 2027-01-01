@@ -133,9 +133,10 @@ fn column(s: &State, k: &Kit, key: &str, page: El) -> El {
     let (pressed, entered) = (key.to_string(), key.to_string());
     look.on_any_press(
         move |s: &mut State, _: PointerButton, at: PointerEvent, tx: &mut Tx| {
-            let inside = (0.0..=at.w).contains(&at.x) && (0.0..=at.h).contains(&at.y);
+            // Its X is only there while it is not the active one: the press has to find it when it ends.
+            let closes = std::mem::take(&mut s.on_close);
             // What is open over the window takes the press, and closes with it.
-            if inside && s.surface.is_none() {
+            if is_inside(at) && !closes && s.surface.is_none() {
                 columns::enter(s, tx.clock(), &pressed);
                 // Without this the next letter would go to the box of the column that was left. What the press is on has the last word.
                 super::composer::focus_now(s, tx);
@@ -147,6 +148,10 @@ fn column(s: &State, k: &Kit, key: &str, page: El) -> El {
             columns::enter(s, tx.clock(), &entered);
         }
     })
+}
+
+fn is_inside(at: PointerEvent) -> bool {
+    (0.0..=at.w).contains(&at.x) && (0.0..=at.h).contains(&at.y)
 }
 
 /// How the one of a column is. A plan that has no answer waits for the person too.
@@ -186,9 +191,17 @@ pub(super) fn head(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, first: bo
     let close = IconButton::new(&icons::X).label(name.clone()).on_press(
         move |s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::CloseColumn(closes.clone()));
+            super::composer::focus_now(s, tx);
         },
     );
     let close = quiet_icon(k, &format!("column-close-{key}"), close).help(name.clone());
+    // What is further inside hears of a press first, so its column knows that this one is not for it. The keyboard has Cmd+W: if it stopped here
+    // the column would be the active one, and this would be gone from under it.
+    let close = close.focusable(false).on_any_press(
+        |s: &mut State, _: PointerButton, at: PointerEvent, _: &mut Tx| {
+            s.on_close = is_inside(at);
+        },
+    );
     let close = toolbar(k, "column-tools", name, vec![close]);
     let named = s.i18n.t("bar-name");
     let head = look::head(k, named, said.collect(), Some(close));

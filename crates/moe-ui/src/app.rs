@@ -363,6 +363,8 @@ pub struct State {
     pub contract_open: bool,
     /// What the last run left on the screen.
     pub back_to: Option<Place>,
+    /// The press that is going down is on the X of a column that is not the active one.
+    pub(crate) on_close: bool,
     /// The columns it left, until the list is there.
     pub(crate) split_left: Option<Columns>,
     /// Where the open conversation is being read, this run and the last.
@@ -566,6 +568,7 @@ impl State {
             unsaved_kept: None,
             contract_open: false,
             back_to: None,
+            on_close: false,
             split_left: None,
             reading: Reading::default(),
             slowest: None,
