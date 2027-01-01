@@ -22,11 +22,14 @@ pub(crate) fn why(s: &State, error: &LoadError) -> String {
     }
 }
 
-/// Whether this one was on the line of the first connection and is not now: it cannot be opened.
+/// What the first connection said of this one, when it is reached through that one.
+pub(crate) fn peer(s: &State, n: usize) -> Option<&moe_proto::Peer> {
+    s.connections.get(n)?.peer.as_ref()
+}
+
+/// It is not reached now, and the one in use says so by itself.
 pub(crate) fn away(s: &State, n: usize) -> bool {
-    let peers = s.model.peers.shown();
-    let peer = n.checked_sub(1).and_then(|n| peers?.get(n));
-    peer.is_some_and(|p| p.away) && n != s.model.connection
+    n != s.in_use() && s.health(n) == crate::held::Health::Off
 }
 
 /// The mark of what a computer runs on, by the code it said ([`moe_proto::Peer::kind`]).
@@ -42,18 +45,16 @@ pub(crate) fn mark_of(kind: &str) -> Option<&'static Icon> {
 
 /// The same by the list of the machines, of a Host that did not say it with the mesh.
 fn runs_on(s: &State) -> Option<&'static str> {
-    let all = &s.model.set.workers.shown()?.machines;
+    let all = &s.first().set.workers.shown()?.machines;
     let here = all.iter().find(|m| m.machine == crate::machines::HERE)?;
     (here.system.as_deref() == Some("macos")).then_some("mac")
 }
 
 /// What the computer this window opens first runs on, or another one, by the code it said.
 fn kind(s: &State, n: usize) -> Option<&str> {
-    let peers = s.model.peers.shown();
-    let peer = n.checked_sub(1).and_then(|n| peers?.get(n));
     match n {
-        0 => s.model.runs_on.as_deref().or_else(|| runs_on(s)),
-        _ => peer.and_then(|p| p.kind.as_deref()),
+        0 => s.first().runs_on.as_deref().or_else(|| runs_on(s)),
+        _ => peer(s, n).and_then(|p| p.kind.as_deref()),
     }
 }
 
@@ -68,7 +69,7 @@ pub(crate) fn mark(s: &State, n: usize) -> &'static Icon {
 
 /// The mark of another computer by its name, wherever this window knows it from.
 pub(crate) fn mark_by_name(s: &State, name: &str) -> &'static Icon {
-    let mut peers = s.model.peers.shown().into_iter().flatten();
+    let mut peers = s.first().peers.shown().into_iter().flatten();
     let kind = peers
         .find(|p| p.name == name)
         .and_then(|p| p.kind.as_deref());

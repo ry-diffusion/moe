@@ -565,6 +565,7 @@ fn what_is_only_for_this_computer_is_off_on_a_remote_one_and_says_why() {
     prepare(&host);
     let far = Connection {
         open_host: None,
+        peer: None,
         ..host.named("a")
     };
     let mut rt = open_in(far);

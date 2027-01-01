@@ -183,6 +183,14 @@ impl Form {
     }
 }
 
+impl Form {
+    /// How the issues are shown is of the window, whichever machine they are of.
+    pub(crate) fn shown_as(&mut self, was: &Self) {
+        (self.details, self.columns, self.only) = (was.details, was.columns, was.only);
+        self.turned.clone_from(&was.turned);
+    }
+}
+
 /// Where a card that is dragged would go if it were let go now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Over {

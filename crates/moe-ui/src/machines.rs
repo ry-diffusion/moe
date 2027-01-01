@@ -34,7 +34,7 @@ pub(crate) fn called(s: &State, name: &str) -> String {
         (HERE, Some("macos")) => s.i18n.t("machine-this-mac"),
         (HERE, _) => s.i18n.t("machine-this-computer"),
         (name, _) => {
-            let given = s.model.machine_names.get(name);
+            let given = s.first().machine_names.get(name);
             given.cloned().unwrap_or_else(|| name.to_string())
         }
     }

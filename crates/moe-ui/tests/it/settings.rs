@@ -43,6 +43,7 @@ fn open_in(connection: Connection) -> Runtime<State> {
 fn remote(host: &TestHost) -> Connection {
     Connection {
         open_host: None,
+        peer: None,
         ..host.named("a")
     }
 }

@@ -505,6 +505,7 @@ fn from_another_computer_rows_close_here_and_the_order_stays() {
     let host = TestHost::new(Scenario::Ready);
     let far = Connection {
         open_host: None,
+        peer: None,
         ..host.named("a")
     };
     let mut w = Bare::new(window(vec![far]));

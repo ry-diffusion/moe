@@ -36,6 +36,7 @@ use crate::columns::Columns;
 use crate::commands::on_key;
 use crate::design;
 use crate::fixture::{self, Scenario};
+use crate::held::{self, Held};
 use crate::inside::Inside;
 use crate::machines;
 use crate::model::{Effect, Event, Model, Read, step};
@@ -67,9 +68,12 @@ pub struct Connection {
     pub connect: Connect,
     /// Starts the Host when it is not running, for a connection to this computer. It must return at once.
     pub open_host: Option<Box<dyn Fn()>>,
+    /// What the first connection said of it, for one reached through that one.
+    pub peer: Option<moe_proto::Peer>,
 }
 
-/// The client in use. Closing one may wait for its thread, 10 s in the middle of a connect, so it is closed on a thread of its own.
+/// The client of a machine. Closing one may wait for its thread, 10 s in the middle of a connect, so it is closed on a thread of its own.
+#[derive(Default)]
 pub(crate) struct InUse(pub(crate) Option<Box<dyn Client + Send>>);
 
 impl Drop for InUse {
@@ -192,7 +196,7 @@ pub enum Surface {
 
 impl Surface {
     /// It goes with the conversation it was opened over.
-    fn is_of_talk(self) -> bool {
+    pub(crate) fn is_of_talk(self) -> bool {
         matches!(
             self,
             Surface::Step(_)
@@ -221,7 +225,10 @@ impl Surface {
 }
 
 pub struct State {
+    /// The machine in use. What is of one machine (ADR 0232) changes places with the one in [`Held`].
     pub model: Model,
+    /// The other machines this window is on.
+    pub held: Held,
     pub i18n: I18n,
     pub surface: Option<Surface>,
     /// What is typed in the search of commands.
@@ -311,7 +318,7 @@ pub struct State {
     /// The surface of what floats over the conversation (ADR 0176). `Solid` here takes the glass out of the whole app.
     pub glass: Glass,
     pub(crate) connections: Vec<Connection>,
-    through: Option<Through>,
+    pub(crate) through: Option<Through>,
     /// The origin of the page this runs in, and how to leave for another of its pages; `None` in a window.
     pub(crate) web: Option<(String, Box<dyn Fn(&str)>)>,
     /// Who paints what is around the canvas.
@@ -358,6 +365,8 @@ pub struct State {
     /// How to begin, on a Moe nobody used yet.
     pub welcome: crate::welcome::Welcome,
     pub(crate) unsaved_kept: Option<Arc<str>>,
+    /// How the last run left the machines that are not here yet, by the id of each.
+    pub(crate) left: std::collections::BTreeMap<String, crate::held::Left>,
     /// The contract of the agent on the screen is open.
     pub contract_open: bool,
     /// What the last run left on the screen.
@@ -486,6 +495,7 @@ impl State {
     pub fn new(lang: Lang, connections: Vec<Connection>) -> Self {
         Self {
             model: Model::default(),
+            held: Held::default(),
             i18n: speaks(lang),
             surface: None,
             query: TextEdit::default(),
@@ -565,6 +575,7 @@ impl State {
             unsaved: Default::default(),
             welcome: Default::default(),
             unsaved_kept: None,
+            left: Default::default(),
             contract_open: false,
             back_to: None,
             on_close: false,
@@ -612,6 +623,18 @@ impl State {
 
     /// Steps the model and carries out what it asks for. True when the screen changed.
     pub(crate) fn send(&mut self, now: f64, event: Event) -> bool {
+        match &event {
+            // One that is held is there already: it is put in use, and nothing of it is read again.
+            Event::Connect(n) if self.held.all.contains_key(n) => return self.take_up(now, *n),
+            // These are of the window: what is looked for, and which conversations are listed.
+            Event::Filter(filter) => {
+                let filter = *filter;
+                self.tell_held(now, || Event::Filter(filter));
+            }
+            Event::Find(words) => self.tell_held(now, || Event::Find(words.clone())),
+            Event::Open(_) | Event::Board(_) | Event::Create => self.went(),
+            _ => {}
+        }
         let open = self.model.open.clone();
         let board = self.model.board.clone();
         let create = matches!(event, Event::Create);
@@ -654,15 +677,9 @@ impl State {
         }
         let redraw = self.run(now, effects);
         // Another conversation, or another Host: its pictures go with it.
-        let (held, logos) = (&self.model.pictures, &self.model.logos);
-        let beside = &self.model.beside;
-        let columns: HashSet<&Picture> = self.model.pictures_beside().collect();
-        self.images.retain(|picture, _| {
-            let logo = matches!(picture, Picture::Content(sha) if logos.contains_key(sha));
-            logo || held.contains_key(picture)
-                || beside.has_picture(picture)
-                || columns.contains(picture)
-        });
+        let others = self.held.all.values().map(|m| &m.model);
+        let all: Vec<&Model> = others.chain([&self.model]).collect();
+        self.images.retain(|p, _| all.iter().any(|m| m.keeps(p)));
         redraw
     }
 
@@ -722,8 +739,9 @@ impl State {
 
     /// A drawing that came out larger than it is ever drawn, again at that size.
     fn fitted(&self, picture: &Picture, image: &Image) -> Option<Image> {
-        let img = self.model.picture(picture)?.shown()?;
-        if !outgrows(image.size()?) || !is_drawing(img) || self.model.beside.has_picture(picture) {
+        let mut all = self.machines().into_iter();
+        let (m, img) = all.find_map(|(_, m)| Some((m, m.picture(picture)?.shown()?)))?;
+        if !outgrows(image.size()?) || !is_drawing(img) || m.beside.has_picture(picture) {
             return None;
         }
         // Rounding may leave it a pixel over: once is enough.
@@ -760,7 +778,7 @@ impl State {
         whole.or_else(|| self.images.get(picture))
     }
 
-    fn run(&mut self, now: f64, effects: Effects<Effect>) -> bool {
+    pub(crate) fn run(&mut self, now: f64, effects: impl IntoIterator<Item = Effect>) -> bool {
         let mut redraw = false;
         for effect in effects {
             match effect {
@@ -768,34 +786,17 @@ impl State {
                 Effect::Connect(to) => {
                     self.client = InUse(None);
                     self.views.forget();
-                    self.at_row = None;
-                    self.peek = None;
-                    self.picked.clear();
-                    self.anchor = None;
-                    self.renaming = None;
-                    self.saving.clear();
-                    // A question about the sessions of the other one is not for this one.
-                    self.over = None;
+                    if !self.model.aside {
+                        self.leave_screen();
+                        self.saving.clear();
+                        board::leave(self);
+                    }
                     self.board = self.board.of_another();
                     self.panels = panel::Panels::default();
                     self.changes = changes::Form::default();
                     self.tasks = tasks::Form::default();
                     self.inside = Inside::default();
-                    // What was typed is for the other Host; the page stays, and is read again.
-                    let page = self.settings.page;
-                    self.settings = settings::form::Form::default();
-                    self.settings.page = page;
                     self.sheets = sheets::Form::default();
-                    self.surface.take_if(|open| {
-                        let about =
-                            matches!(open, Surface::Row | Surface::Delete | Surface::Replace);
-                        about
-                            || open.is_of_talk()
-                            || project::is_about(*open)
-                            || board::is_about(*open)
-                            || settings::form::is_about(*open)
-                    });
-                    board::leave(self);
                     // Only a connection to this computer can open its Host.
                     let here = self.connections.get(to);
                     self.model.local = here.is_some_and(|c| c.open_host.is_some());
@@ -805,19 +806,8 @@ impl State {
                         tracing::error!(to, "there is no such connection");
                     }
                 }
-                Effect::Peers => {
-                    let Some(through) = &self.through else {
-                        continue;
-                    };
-                    // They are asked for while the first one is in use, so nobody is on one of those that go.
-                    self.connections.truncate(1);
-                    let peers = self.model.peers.shown().into_iter().flatten();
-                    self.connections.extend(peers.map(|p| Connection {
-                        name: p.name.clone(),
-                        connect: through(&p.id),
-                        open_host: None,
-                    }));
-                }
+                // They join between two turns: this may be of a machine that is held.
+                Effect::Peers => self.held.news = true,
                 Effect::Decode(picture, img) => {
                     if let Some(image) = self.decode(&picture, &img) {
                         self.images.insert(picture.clone(), image);
@@ -889,6 +879,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::follow(s, now) | crate::views::tells(s, now);
     if !std::mem::replace(&mut s.started, true) {
         changed |= s.send(now, Event::Connect(0));
+        held::start(s, now);
         if let Some(key) = s.open_first.take() {
             changed |= s.send(now, Event::Open(key));
         }
@@ -896,6 +887,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(link) = link {
         changed |= s.send(now, Event::Link(link));
     }
+    changed |= held::follow(s, now);
     changed |= s.come_back(now);
     changed |= reading::follow(s, now, tx);
     crate::views::settle(s, tx);
@@ -955,8 +947,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.tell();
     crate::menu_bar::follow(s);
     swipe::follow(s, tx);
-    // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.
-    tx.wake_at_key(PATIENCE, s.model.due().unwrap_or(f64::INFINITY));
+    held::wake(s, tx, PATIENCE);
     changed
 }
 

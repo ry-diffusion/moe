@@ -746,9 +746,22 @@ pub(crate) fn keep(s: &mut State, now: f64, tx: &mut Tx) {
         tx.wake_at_key(KEEP, at);
         return;
     }
-    s.code.typed_at = None;
-    let one = |((of, copy, path), u): (&(String, Option<String>, String), &Unsaved)| serde_json::json!({"of": of, "copy": copy, "path": path, "base": u.base, "text": u.text});
-    let all: Vec<_> = s.unsaved.iter().map(one).collect();
+    keep_now(s);
+}
+
+/// The same, without the wait: another machine is put in use.
+pub(crate) fn keep_now(s: &mut State) {
+    if s.code.typed_at.take().is_none() {
+        return;
+    }
+    let one = |on: Option<&str>, of: &AllUnsaved| {
+        let one = |((of, copy, path), u): (&(String, Option<String>, String), &Unsaved)| serde_json::json!({"on": on, "of": of, "copy": copy, "path": path, "base": u.base, "text": u.text});
+        of.iter().map(one).collect::<Vec<_>>()
+    };
+    let here = s.left_of().into_iter().map(|m| one(m.0, m.3));
+    // The ones that did not come yet are kept as they were.
+    let others = s.left.iter().map(|(on, left)| one(Some(on), &left.unsaved));
+    let all: Vec<_> = here.chain(others).flatten().collect();
     s.unsaved_kept = Some(serde_json::Value::from(all).to_string().into());
 }
 
@@ -758,12 +771,17 @@ pub fn read_unsaved(s: &mut State, kept: &str) {
     let one = |v: &serde_json::Value| {
         let said = |key: &str| v[key].as_str().map(String::from);
         let (base, text) = (said("base")?, said("text")?);
-        Some((
-            (said("of")?, said("copy"), said("path")?),
-            Unsaved { base, text },
-        ))
+        let of = (said("of")?, said("copy"), said("path")?);
+        Some((said("on"), of, Unsaved { base, text }))
     };
-    s.unsaved = all.iter().filter_map(one).collect();
+    s.unsaved.clear();
+    for (on, of, text) in all.iter().filter_map(one) {
+        let there = match on {
+            None => &mut s.unsaved,
+            Some(on) => &mut s.left.entry(on).or_default().unsaved,
+        };
+        there.insert(of, text);
+    }
 }
 
 /// The blocks of a text: a line, and all after it that is further in. It goes by the spaces before the words, so it is the same for every

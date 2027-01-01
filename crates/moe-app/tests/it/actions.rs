@@ -119,6 +119,7 @@ impl Moe {
                 Box::new(Wire { client, link, sent })
             }),
             open_host: Some(Box::new(move || *opens.lock().unwrap() = UP)),
+            peer: None,
         }
     }
 

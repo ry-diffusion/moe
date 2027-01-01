@@ -1165,6 +1165,23 @@ impl Model {
         self.focus = project.or(self.focus.take());
     }
 
+    /// The window lists one project, or all of them: this one does the same when it is put in use.
+    pub(crate) fn narrow_as(&mut self, one: bool) {
+        if !one {
+            self.focus = None;
+        }
+        self.narrow |= one;
+        self.narrowed = !one || self.focus.is_some();
+    }
+
+    /// Whether a picture that was decoded is still of something here.
+    pub(crate) fn keeps(&self, picture: &Picture) -> bool {
+        matches!(picture, Picture::Content(sha) if self.logos.contains_key(sha))
+            || self.pictures.contains_key(picture)
+            || self.beside.has_picture(picture)
+            || self.pictures_beside().any(|p| p == picture)
+    }
+
     /// Once, when the projects came: the list is of the one on screen, or of the first.
     fn start_narrow(&mut self) {
         if !self.narrow || self.narrowed || self.aside {

@@ -1198,6 +1198,7 @@ impl TestHost {
                 })
             }),
             open_host: Some(Box::new(move || closed.with(|h| h.opened += 1))),
+            peer: None,
         }
     }
 

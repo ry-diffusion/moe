@@ -90,7 +90,7 @@ impl State {
     /// The notices of the Host that are open now, for the window of the program that owns it. They show in the corner, and the last ones first
     /// when they are many.
     pub fn shows(&mut self, open: Vec<moe_proto::Notice>) {
-        self.model.of_host = open;
+        self.first_mut().of_host = open;
     }
 
     /// The store got slow, or stopped being: the title bar warns of it while its setting is on.
