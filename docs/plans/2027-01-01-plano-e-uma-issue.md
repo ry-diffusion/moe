@@ -1,6 +1,6 @@
 # O plano vira a própria issue, em rascunho
 
-Aprovado em 2027-01-01: os passos 1 e 2. **O passo 3 espera o seu sim:** é a sua ideia dos comentários e do conselho, que entrou depois.
+Aprovado em 2027-01-01, os três passos.
 
 ## O que eu entendi
 Hoje o plano é uma coisa e a issue é outra, e as duas falam do mesmo trabalho. Você quer uma só: o plano **é** a issue em **rascunho**, ela abre ao lado, e aprovar é o que a põe para rodar.
@@ -39,10 +39,7 @@ Sim. A issue já tem texto, impacto, partes e histórico. Com duas coisas, uma f
 - As Especificações saem da lista junto com os Planos, e o que elas dizem passa para a issue.
 - Os planos que existem viram issues, e os arquivos são apagados. Os que já terminaram viram issues terminadas, para a história não se perder.
 
-## Você decide
-- **Quando o conselho de UX comenta?** Cada comentário é um agente trabalhando.
-  - (x) Quando alguém chama, ou quando a issue está marcada com ele
-  - ( ) Também em toda issue que muda uma tela, sem marcar
+- O conselho comenta quando alguém chama, ou quando a issue está marcada com ele.
 
 ## Para os agentes
 - `moe-db` (campo aditivo e migração), `moe-host/src/{plan,mcp_board}.rs`, `orchestra/{spawn,queue,autopilot,cards,prompts}.rs`, `moe_core::docs::RULES`; depois `moe-ui/src/{artifacts,files,tree}.rs`, `view/{card,board}.rs`, `view/talk/artifact.rs`.
