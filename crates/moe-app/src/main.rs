@@ -8,7 +8,8 @@ use moe_app::{connection, disk, open, pages, pair_to_read, this_computer};
 use moe_host::orchestra::autopilot::in_app_bundle;
 use moe_host::ws_client::WsConfig;
 use moe_i18n::{I18n, Lang};
-use moe_ui::app::{State, app, limit_pictures, see_through};
+use moe_ui::app::{State, limit_pictures, see_through};
+use moe_ui::menu_bar::app_with_bar;
 
 const USAGE: &str = "usage: moe-app [<listener address> <pairing address> <pairing code>]...
        moe-app --owner
@@ -62,6 +63,6 @@ fn main() -> Result<()> {
     let mut state = State::new(lang, connections);
     state.disk = disk(open);
     state.browser.opens = pages();
-    see_through(limit_pictures(app(state))).run();
+    see_through(limit_pictures(app_with_bar(state))).run();
     Ok(())
 }

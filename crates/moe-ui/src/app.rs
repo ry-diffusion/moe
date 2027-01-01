@@ -310,6 +310,8 @@ pub struct State {
     pub(crate) around: Option<Box<dyn Fn(bool, bool)>>,
     /// Told whether the window's own buttons stand in the column of the projects, which only a Mac has.
     pub lights: Option<Box<dyn Fn(bool)>>,
+    /// The menu bar of the system.
+    pub bar: crate::menu_bar::Bar,
     pub(crate) open_first: Option<String>,
     /// The column of who works on the project was turned away.
     pub team_hidden: bool,
@@ -403,7 +405,7 @@ fn fit(decoder: &ImageCache, img: &Img, most: [f32; 2]) -> Image {
 }
 
 /// The words of the interface in this language, and the ones Rune has of its own, which are English until it is told: the menu over a text that was
-/// picked, and over a field.
+/// picked, and over a field, and the system's own items of the menu bar.
 pub(crate) fn speaks(lang: Lang) -> I18n {
     use rune::Label;
     let i = I18n::new(lang);
@@ -416,12 +418,27 @@ pub(crate) fn speaks(lang: Lang) -> I18n {
         (Label::Redo, "edit-redo"),
         (Label::OpenLink, "edit-open-link"),
         (Label::CopyLink, "edit-copy-link"),
+        (Label::Services, "bar-services"),
+        (Label::HideOthers, "bar-hide-others"),
+        (Label::ShowAll, "bar-show-all"),
+        (Label::Minimize, "bar-minimize"),
+        (Label::Zoom, "bar-zoom"),
+        (Label::Close, "bar-close"),
+        (Label::BringAllToFront, "bar-to-front"),
+        (Label::StartDictation, "bar-dictation"),
+        (Label::EmojiAndSymbols, "bar-emoji"),
     ];
     let own = own.map(|(label, id)| (label, i.t(id)));
     let [open, shut] = ["code-fold-open", "code-fold-shut"].map(|id| i.t(id));
+    let [about, hide, quit] = ["bar-about", "bar-hide", "bar-quit"].map(|id| i.t(id));
+    let menus = I18n::new(lang);
     rune::set_labels(move |label| match label {
         Label::ExpandFold(line) => Some(format!("{open} {line}")),
         Label::CollapseFold(line) => Some(format!("{shut} {line}")),
+        Label::About(app) => Some(format!("{about} {app}")),
+        Label::Hide(app) => Some(format!("{hide} {app}")),
+        Label::Quit(app) => Some(format!("{quit} {app}")),
+        Label::Menu(menu) => crate::menu_bar::name_of(menu).map(|id| menus.t(id)),
         _ => {
             let mut own = own.iter();
             own.find(|(of, _)| *of == label)
@@ -510,6 +527,7 @@ impl State {
             web: None,
             around: None,
             lights: None,
+            bar: Default::default(),
             open_first: None,
             team_hidden: false,
             inbox: false,
@@ -905,6 +923,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= swipe::lands(s, now, tx);
     s.tell();
+    crate::menu_bar::follow(s);
     swipe::follow(s, tx);
     // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.
     tx.wake_at_key(PATIENCE, s.model.due().unwrap_or(f64::INFINITY));

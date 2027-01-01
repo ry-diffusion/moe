@@ -19,7 +19,8 @@ use moe_host::orchestra::state::WindowQuiet;
 use moe_host::store;
 use moe_host::ws_client::{Secret, WsClient, WsConfig};
 use moe_i18n::{I18n, Lang};
-use moe_ui::app::{Connect, Connection, State, app, limit_pictures, see_through};
+use moe_ui::app::{Connect, Connection, State, limit_pictures, see_through};
+use moe_ui::menu_bar::app_with_bar;
 use moe_ui::watch::{Place, Seen};
 
 /// Owns the store and shows it.
@@ -322,7 +323,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let looks = Arc::new(Looks::default());
     accompany(&mut state, host.clone(), looks.clone());
     let mut typed = typed(host);
-    let app = see_through(limit_pictures(app(state)))
+    let app = see_through(limit_pictures(app_with_bar(state)))
         .args([])
         .on_window_key(move |_| typed())
         .on_window_focus({

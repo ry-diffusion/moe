@@ -16,6 +16,7 @@ mod hub;
 mod kept;
 mod loads;
 mod machines;
+mod menu_bar;
 mod pacing;
 mod panel;
 mod panes;

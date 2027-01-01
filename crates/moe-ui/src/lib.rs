@@ -37,6 +37,7 @@ pub mod kept;
 pub mod load;
 mod machines;
 pub mod manager;
+pub mod menu_bar;
 pub mod model;
 pub mod panel;
 pub mod panes;
