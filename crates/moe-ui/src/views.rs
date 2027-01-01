@@ -793,7 +793,8 @@ pub(crate) fn step(s: &State, steps: &[SavedStep]) -> usize {
 pub(crate) fn go_to_step(s: &mut State, tx: &mut Tx, n: usize) {
     s.views.step = Some(n);
     // Only where the list has a place of its own: in a small window it is under the picture, which would leave.
-    tabs::scroll_into_view(s, tx, format!("step-{}", n + 1));
+    let list = tabs::part(s, "result-steps");
+    tx.scroll_into_view_in(list, format!("step-{}", n + 1));
 }
 
 /// The arrows on the list of steps. The keyboard goes with the step.
