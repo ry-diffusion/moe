@@ -1,4 +1,4 @@
-//! The shell of an agent that has a contract (MOE-1537, docs/specs/2026-12-31-executors-and-mates.md): the same command, started by the
+//! The shell of an agent that has a contract (MOE-1537, MOE-1603): the same command, started by the
 //! system's own sandbox, so what it may write does not depend on reading it. Reading stays free. Never an open shell in its place.
 
 use std::path::{Component, Path, PathBuf};

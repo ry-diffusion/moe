@@ -1,7 +1,7 @@
 //! `moe browser <anything>`: the project's own Playwright, with its arguments untouched, on the Chromium of Moe's version (MOE-1318).
 //!
 //! Tests run on `chrome-headless-shell`, what Playwright itself runs, and not on CEF: that one has no PDF and makes contexts far slower
-//! (docs/plans/2026-12-26-playwright-on-moes-chromium.md). Playwright finds it by `PLAYWRIGHT_BROWSERS_PATH`: a folder of Moe that
+//! (MOE-1597). Playwright finds it by `PLAYWRIGHT_BROWSERS_PATH`: a folder of Moe that
 //! answers for the revisions the project asks for and links to the real browsers for the rest.
 
 use std::ffi::OsString;

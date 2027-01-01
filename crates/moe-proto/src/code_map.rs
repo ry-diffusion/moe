@@ -1,4 +1,4 @@
-//! The map of the symbols of a project: what there is, and who uses it (card MOE-1444, `docs/specs/2026-12-29-a-map-of-symbols.md`).
+//! The map of the symbols of a project: what there is, and who uses it (card MOE-1444, MOE-1601).
 
 use serde::{Deserialize, Serialize};
 

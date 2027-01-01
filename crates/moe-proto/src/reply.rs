@@ -749,7 +749,7 @@ pub enum ViewDriver {
     Person,
 }
 
-/// What makes the picture of a view (`docs/specs/2026-12-27-views-are-made-by-what-runs.md`).
+/// What makes the picture of a view (MOE-1596).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewKind {

@@ -1,4 +1,4 @@
-//! The pages that programs under Moe serve are views (card MOE-1352, `docs/specs/2026-12-27-views-are-made-by-what-runs.md`): `vitest --ui`,
+//! The pages that programs under Moe serve are views (card MOE-1352, MOE-1596): `vitest --ui`,
 //! Vite, Storybook. Nobody asks for one: it is there while its program listens, and it is drawn only when somebody looks.
 
 use std::collections::HashMap;

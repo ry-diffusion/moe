@@ -334,7 +334,7 @@ pub enum Item {
         caption: String,
         files: Vec<FileRef>,
     },
-    /// A recording of what was tried (the `view_save` tool, `docs/plans/2026-12-26-views.md`). The agent reports it: Moe did not run it.
+    /// A recording of what was tried (the `view_save` tool, MOE-1596). The agent reports it: Moe did not run it.
     /// The pictures are named here by hash, which is what keeps the blob GC from deleting them.
     View {
         title: String,

@@ -7,7 +7,7 @@ Card: MOE-1522
 ## Context
 
 ADR 0218 made what an agent hands to another a session of Moe with a name, which was its task. ADR 0046 gave the worker of a card a persona, out of five. Two things were missing. A person could not tell who is who at a glance, nor call them. And "change only what you were asked to" was a sentence in a brief: the agent had all the permissions of who started it, in a folder it shares.
-The whole of it is in docs/specs/2026-12-31-executors-and-mates.md.
+The whole of it is in MOE-1603.
 
 ## Decision
 

@@ -7,7 +7,7 @@ Card: MOE-1312
 ## Context
 
 The person wants a View called "Design" that runs FigCraft as WebAssembly, also from a phone or a tablet. Plan and proof:
-`docs/plans/2026-12-26-figcraft-as-a-view.md`.
+MOE-1598.
 
 ## Decision
 

@@ -6,7 +6,7 @@ Card: MOE-1466
 
 ## Context
 
-A shell line can do anything in a thousand ways, so Moe shows it as text. The person wants to see each thing an agent does, and asked for a conversation whose only tool is a script of ours, with no Bash beside it ([spec](../specs/2026-12-30-a-script-tool.md), [trials](../logbook/2026-12-30-a-code-mode-of-our-own.md)).
+A shell line can do anything in a thousand ways, so Moe shows it as text. The person wants to see each thing an agent does, and asked for a conversation whose only tool is a script of ours, with no Bash beside it (spec (MOE-1602), [trials](../logbook/2026-12-30-a-code-mode-of-our-own.md)).
 
 What makes a step of the conversation, asks for permission and hears the Stop is `moe-adapters`, the process of one conversation. Claude Code takes away its own tools with `--tools ""`, and lets its host serve tools without another process: a server of type `sdk`, whose MCP messages come in a `control_request` (`mcp_message`).
 

@@ -1,4 +1,4 @@
-//! A view that others see and touch by a link (card MOE-1379, `docs/specs/2026-12-27-a-central-server.md`). This Moe keeps the share and
+//! A view that others see and touch by a link (card MOE-1379, MOE-1599). This Moe keeps the share and
 //! rules it; the central server of the account only carries what is said. It is in memory alone, so it ends with Moe.
 //!
 //! A guest is a viewer of one view and of nothing else. What they say is not the protocol of Moe but the few words of [`Said`], so there is

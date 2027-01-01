@@ -1,4 +1,4 @@
-//! What an agent that another one made may change, and what it never does (MOE-1522, docs/specs/2026-12-31-executors-and-mates.md). Pure:
+//! What an agent that another one made may change, and what it never does (MOE-1522, MOE-1603). Pure:
 //! who asks has followed the links.
 
 use std::path::{Component, Path};

@@ -1,6 +1,6 @@
 # A view that is shared by a link
 
-Cards MOE-1379, MOE-1390, MOE-1392, MOE-1406, MOE-1407, MOE-1408, MOE-1412, MOE-1413 and MOE-1414, spec [A central server](../specs/2026-12-27-a-central-server.md). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
+Cards MOE-1379, MOE-1390, MOE-1392, MOE-1406, MOE-1407, MOE-1408, MOE-1412, MOE-1413 and MOE-1414, spec A central server (MOE-1599). The code is `Views::share`, `Views::enter`, `Share::lets` and `shares::follow` in `crates/moe-daemon/src/views/shares.rs`; the central server carries it in `Server.view` (`central/mesh.go`), and the page of a guest is `central/page/v/`.
 
 It is kept in the memory of the Moe that has the view, and nowhere else.
 

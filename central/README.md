@@ -1,6 +1,6 @@
 # The central server
 
-One account for a person's Moes: signing in, their devices, and the owner's panel. What it is for, and what it does not do: [the spec](../docs/specs/2026-12-27-a-central-server.md).
+One account for a person's Moes: signing in, their devices, and the owner's panel. What it is for, and what it does not do: the spec (MOE-1599).
 
 It is one Go program with its store in one SQLite file. The page (`page/`) is inside it.
 

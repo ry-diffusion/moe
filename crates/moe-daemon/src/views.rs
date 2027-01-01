@@ -533,7 +533,7 @@ return JSON.stringify([said.moeSaved?.length ?? 0, said.moeFailed ?? ""]);"#;
     }
 
     /// An app or a device shows its screen: it is a view until [`Views::close`], which is called when it ends. Nothing brings one yet: the
-    /// socket of `moe view run` and the simulators come here (card MOE-1352, `docs/specs/2026-12-27-views-are-made-by-what-runs.md`).
+    /// socket of `moe view run` and the simulators come here (card MOE-1352, MOE-1596).
     pub fn show(&self, kind: ViewKind, screen: Arc<dyn Engine>, title: String, size: Size, session: Option<String>) -> u16 {
         let mut state = lock(&self.state);
         state.next = state.next.wrapping_add(1).max(1);

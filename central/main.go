@@ -1,5 +1,5 @@
 // The central server of a person's Moes: who they are, and which of their devices are in.
-// What it is for and what it does not do: docs/specs/2026-12-27-a-central-server.md.
+// What it is for and what it does not do: MOE-1599.
 package main
 
 import (

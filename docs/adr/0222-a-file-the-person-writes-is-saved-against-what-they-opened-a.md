@@ -6,7 +6,7 @@ Card: MOE-1509
 
 ## Context
 
-The person writes in the source while agents write in the same files with their own tools. There is no shared document between them: agents write files, and a CRDT would only hold for who takes part in it (spec 2026-12-31-one-place-for-the-code).
+The person writes in the source while agents write in the same files with their own tools. There is no shared document between them: agents write files, and a CRDT would only hold for who takes part in it (spec MOE-1604).
 
 ## Decision
 

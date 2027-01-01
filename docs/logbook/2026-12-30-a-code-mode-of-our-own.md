@@ -1,6 +1,6 @@
 # A code mode of our own, tried against Bash
 
-Cards: MOE-1466 (the trial), MOE-1467 (the guard that came out of it). Spec that follows from it: [a script tool](../specs/2026-12-30-a-script-tool.md).
+Cards: MOE-1466 (the trial), MOE-1467 (the guard that came out of it). Spec that follows from it: a script tool (MOE-1602).
 
 ## Why
 

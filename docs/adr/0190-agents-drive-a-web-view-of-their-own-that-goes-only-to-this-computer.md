@@ -4,7 +4,7 @@ Status: accepted (2026-12-26). Card MOE-1289. The engine changes with 0194; the 
 
 ## Context
 
-An agent that changes a web page had no way to look at it from Moe. The browser pane serves the person only. The spec is `docs/specs/2026-12-26-browser-for-agents.md`.
+An agent that changes a web page had no way to look at it from Moe. The browser pane serves the person only. The spec is MOE-1594.
 
 ## Decision
 
