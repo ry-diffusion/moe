@@ -8,7 +8,7 @@ No monitor largo, cabem umas três coisas ao mesmo tempo: conversas de qualquer 
 
 ## Passos
 
-- [ ] **1. Conversas de qualquer projeto em colunas, com o terminal ao lado** (MOE-1572). O Wren está fazendo. Pronto quando três conversas ficam lado a lado e voltam iguais depois de fechar o Moe.
+- [x] **1. Conversas de qualquer projeto em colunas, com o terminal ao lado** (MOE-1572). O Wren está fazendo. Pronto quando três conversas ficam lado a lado e voltam iguais depois de fechar o Moe.
 - [ ] **2. Issues, código, Views e diário também em coluna** (MOE-1573). Depois da primeira.
 
 ## Impacto
