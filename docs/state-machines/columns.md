@@ -48,7 +48,7 @@ A window has one tab, which is all of it and has no head of its own, or from two
 - A dropped row in the middle of a tab changes nothing: only its edges open beside.
 - What was kept and cannot be read is thrown away, and nothing else of the window goes with it. What was kept by a Moe that had only conversations side by side is read as tabs of conversations.
 - A plan that comes in a tab that is not active opens beside its own conversation when that tab has room for both, and neither makes it the active one nor takes the keyboard.
-- In a tab that is not active the Terminal and the artifact of a conversation are live. Its other panes (MOE-1580) keep their place and come back when the tab is the active one.
+- In a tab that is not the active one the panes beside its conversation are live (MOE-1580): what is written in them is of that tab, and a press in one is for its own conversation. Of a tab that waits for room nothing is read but what its shell says.
 - What was written in a file and not saved is of the file: another tab with the same file shows it, and saving or dropping it in one does so in both.
 - After Moe opens again, a tab that was on one live View or on one saved result shows the list it was in.
 - The Host sends the picture of one View at a time. It is the one of the active tab, or of the first tab in sight that has one; any other shows its last picture and says why.

@@ -174,6 +174,31 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= browser::follow(s, tx);
     changed |= agent_browser::follow(s, tx);
     plugins::follow(s, now, &mut asks);
+    // What is beside the conversation of another tab is read too, while that is on the screen.
+    for key in crate::tabs::talks_seen(s) {
+        let more = s.as_tab(&key, |s| {
+            let (mut asks, mut changed) = (Vec::new(), false);
+            if is_visible(s, Pane::Resources) {
+                asks.push(Ask::Use);
+            }
+            if is_visible(s, Pane::Side) {
+                changed |= side::follow(s, &mut asks);
+            }
+            if is_visible(s, Pane::Design) {
+                changed |= design::follow(s, &mut asks);
+            }
+            if is_visible(s, Pane::Plugin) {
+                plugins::follow(s, now, &mut asks);
+            }
+            (asks, changed)
+        });
+        if let Some((more, new)) = more {
+            changed |= new;
+            let new = more.into_iter().filter(|a| !asks.contains(a));
+            let new: Vec<_> = new.collect();
+            asks.extend(new);
+        }
+    }
     asks.extend(s.model.tabs_seen().into_iter().map(Ask::Tab));
     s.model.beside.show(now, asks);
     changed

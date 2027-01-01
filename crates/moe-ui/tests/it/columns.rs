@@ -1,12 +1,14 @@
 //! Conversations side by side (MOE-1572), by the keys and the presses of a person: which one is active, where the words go, what has no room and
 //! what comes back. The rules are in docs/state-machines/columns.md.
 
+use moe_core::tiles::Pane;
 use moe_kit::check::broken;
 use moe_proto::{Command, Event, Item};
 use moe_ui::actions::find;
 use moe_ui::app::{State, app};
 use moe_ui::fixture::{Scenario, TestHost, session, window};
 use moe_ui::kept;
+use moe_ui::panel::slug;
 use moe_ui::parts::part;
 use moe_ui::watch::Place;
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
@@ -322,6 +324,72 @@ fn what_has_no_room_waits_and_comes_back_with_its_words() {
     run(&mut rt, 0.5);
     assert_eq!(drawn(&rt), ["s0", "s2", "s9"]);
     assert_eq!([draft(&rt, "s0"), draft(&rt, "s9")], ["fica", "aqui"]);
+}
+
+/// What is read in the pane of this conversation.
+fn in_pane(rt: &Runtime<State>, pane: Pane, id: &str) -> Vec<String> {
+    let [x, y, w, h] = rect(rt, &format!("panel-{}-{id}", slug(pane)));
+    let inside = |e: &ElementInfo| {
+        let [a, b, c, d] = e.visible;
+        !e.exiting && a >= x && b >= y && a + c <= x + w + 1.0 && b + d <= y + h + 1.0
+    };
+    let all = rt.elements().into_iter().filter(inside);
+    let mut all: Vec<String> = all.filter_map(|e| e.text).collect();
+    all.sort_unstable();
+    all
+}
+
+/// MOE-1580: what is beside a conversation goes on in a tab that is not the active one, and no frame that only goes by draws it.
+#[test]
+fn a_pane_is_the_same_when_another_tab_is_the_active_one() {
+    for (action, pane) in [
+        ("panel-activity", Pane::Activity),
+        ("panel-side", Pane::Side),
+        ("panel-manager", Pane::Resources),
+        ("panel-design", Pane::Design),
+    ] {
+        let host = TestHost::new(Scenario::Columns);
+        let mut rt = three(&host);
+        let show = find(action).expect("it is there");
+        rt.update(|s, tx| show.press(s, tx));
+        run(&mut rt, 1.0);
+        let active = in_pane(&rt, pane, "s9");
+        assert!(!active.is_empty(), "{action}");
+        press(&mut rt, "composer-text-s0");
+        run(&mut rt, 1.0);
+        assert_eq!(open(&rt), "s0");
+        assert_eq!(in_pane(&rt, pane, "s9"), active, "{action}");
+        let found = broken(&rt, part);
+        assert!(found.is_empty(), "{action}: {found:#?}");
+        let before = moe_ui::columns::pages_drawn(&rt.state);
+        run(&mut rt, 1.0);
+        let drawn = moe_ui::columns::pages_drawn(&rt.state) - before;
+        assert!(drawn <= 4, "{action}: {drawn} in 60 frames of nothing");
+    }
+}
+
+/// A press in the pane of a tab that is not the active one is for the conversation of that tab.
+#[test]
+fn a_press_in_a_pane_is_for_its_own_conversation() {
+    let host = TestHost::new(Scenario::Columns);
+    let mut rt = three(&host);
+    let show = find("panel-activity").expect("it is there");
+    rt.update(|s, tx| show.press(s, tx));
+    run(&mut rt, 0.5);
+    press(&mut rt, "composer-text-s0");
+    rt.update(|s, tx| show.press(s, tx));
+    run(&mut rt, 1.0);
+    let [s0, s9] = ["panel-activity-s0", "panel-activity-s9"];
+    assert!(get(&rt, s0).is_some() && get(&rt, s9).is_some());
+    let [x, _, w, _] = rect(&rt, s9);
+    let close = |e: &ElementInfo| {
+        e.key.as_deref() == Some("panel-close-activity") && (x..x + w).contains(&e.rect[0])
+    };
+    let close = rt.elements().into_iter().find(close).expect("it closes");
+    press_at(&mut rt, middle(close.rect));
+    run(&mut rt, 0.5);
+    assert_eq!(open(&rt), "s9");
+    assert!(get(&rt, s0).is_some() && get(&rt, s9).is_none());
 }
 
 /// The one that works, active, and beside it one that was never the active one, where a plan waits.
