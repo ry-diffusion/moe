@@ -196,6 +196,42 @@ fn a_step_that_lost_its_agent_says_neither_that_it_runs_nor_that_it_ended() {
     }
 }
 
+/// MOE-1561.
+#[test]
+fn a_step_the_person_stopped_says_so_in_every_style_and_not_that_it_failed() {
+    let host = TestHost::new(Scenario::InSightEnded);
+    let mut rt = whole(&host);
+    let output = "linha 1\n".into();
+    for (status, said, caption) in [
+        (ToolStatus::Failed, "Interrompido", "1 interrompido"),
+        (ToolStatus::Done, "Sem resposta", "1 sem resposta"),
+    ] {
+        let tool = Tool {
+            command: Some("cargo build".into()),
+            output: String::clone(&output),
+            cut: true,
+            ..tool("s2/1", "execute", "cargo build", status)
+        };
+        host.emit(Event::ItemUpdated {
+            session_id: "s0".into(),
+            index: BUILD,
+            item: Item::Tool(tool),
+        });
+        for name in ["moe", "claude", "antigravity"] {
+            style(&mut rt, name);
+            let told = match name {
+                "moe" => said,
+                // The steps are folded in one line, which counts it.
+                _ => caption,
+            };
+            assert!(says(&rt, told), "{name}: {told}\n{}", dump(&rt));
+            for lie in ["Falha ao executar", "Falhou", "com falha", "failed-step-8"] {
+                assert!(!says(&rt, lie), "{name}: {lie}\n{}", dump(&rt));
+            }
+        }
+    }
+}
+
 #[test]
 fn what_failed_is_told_at_the_end_and_a_press_goes_there() {
     let host = TestHost::new(Scenario::InSightFailed);

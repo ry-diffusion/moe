@@ -77,7 +77,39 @@ fn a_tool_started_before_a_steer_is_closed_with_the_turn() {
     t.apply(&json!({"update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "sleep", "status": "in_progress"}}));
     t.push_user("steer".into(), vec![]);
     t.end_turn(&json!({"stopReason": "cancelled"}), 1);
-    assert_eq!(t.tools().next().unwrap().status, ToolStatus::Failed);
+    let cut = t.tools().next().unwrap();
+    assert_eq!((cut.status, cut.cut), (ToolStatus::Failed, true), "the status an older window shows, and cut");
+    assert!(!cut.failed() && !cut.succeeded(), "nobody saw its end");
+}
+
+#[test]
+fn an_end_that_comes_late_takes_the_cut_away() {
+    for (stop, said, status) in [("cancelled", "completed", ToolStatus::Done), ("end_turn", "failed", ToolStatus::Failed)] {
+        let mut t = Transcript::default();
+        t.push_user("go".into(), vec![]);
+        t.apply(&up(json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "sleep", "status": "in_progress"})));
+        t.end_turn(&json!({"stopReason": stop}), 1);
+        // News of it that is not its end changes nothing.
+        t.apply(&up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "sleep 5"})));
+        assert!(t.tools().next().unwrap().cut);
+        t.apply(&up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": said})));
+        let tool = t.tools().next().unwrap();
+        assert_eq!((tool.status, tool.cut), (status, false));
+    }
+}
+
+#[test]
+fn a_saved_step_reads_without_the_cut_and_with_a_status_of_later() {
+    let saved = json!({"id": "t", "title": "ls", "kind": "execute", "status": "Done", "command": null, "output": "", "diffs": [], "images": []});
+    let read: Tool = serde_json::from_value(saved.clone()).unwrap();
+    assert!(read.succeeded() && !read.cut);
+    assert!(serde_json::to_value(&read).unwrap().get("cut").is_none(), "a step that was not cut is saved as before");
+    let mut later = saved;
+    later["status"] = "Paused".into();
+    assert_eq!(serde_json::from_value::<Tool>(later).unwrap().status, ToolStatus::Pending);
+    for status in [ToolStatus::Pending, ToolStatus::Running, ToolStatus::Done, ToolStatus::Failed] {
+        assert_eq!(serde_json::from_value::<ToolStatus>(serde_json::to_value(status).unwrap()).unwrap(), status);
+    }
 }
 
 #[test]
@@ -114,7 +146,7 @@ fn a_turn_is_awaited_only_while_a_prompt_has_no_end() {
 }
 
 fn tool(kind: &str, title: &str, status: ToolStatus) -> Tool {
-    Tool { id: String::new(), title: title.into(), kind: kind.into(), status, command: None, output: String::new(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] }
+    Tool { id: String::new(), title: title.into(), kind: kind.into(), status, command: None, output: String::new(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![], cut: false }
 }
 
 #[test]

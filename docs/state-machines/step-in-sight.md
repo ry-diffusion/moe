@@ -17,5 +17,10 @@ Only the style "moe" draws these. The words are the ones of Brazilian Portuguese
 | runs, waits for the person | the agent is not at work any more, or the computer does not answer | lost | nobody told how it ended | "Começou" and "Sem resposta", and nothing moves: it says neither that it runs nor that it ended |
 | lost | the computer answers again and the agent is at work | runs | | |
 | lost | the end comes late | done, failed | | |
+| runs, waits for the person | the person stops the turn before the step ends | interrupted | | `cut` on the step, status `Failed`: "Interrompido", quiet, not told again at the end |
+| runs, waits for the person | the turn ends any other way before the step does | unanswered | | `cut` on the step, status `Done`: "Sem resposta", quiet |
+| interrupted, unanswered | the end comes late | done, failed | | `cut` goes away and the status it brought is the real one |
 
-A step that was already over when the conversation was read begins in done or failed: it has nothing to rest from.
+A step that was already over when the conversation was read begins in done or failed, or in interrupted or unanswered when it is `cut`: it has nothing to rest from.
+
+Interrupted and unanswered are the same in the three styles of the chat (MOE-1561): a word beside the step, never the colour of an error, and "1 interrompido" or "1 sem resposta" in the line that folds several steps. Neither is a failure nor a success for the orchestrator (`orchestrator::decide`), and a call to one of Moe's tools that is cut is drawn as any other tool, with no card of its own.

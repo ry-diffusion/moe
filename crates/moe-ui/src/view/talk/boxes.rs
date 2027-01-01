@@ -37,6 +37,10 @@ fn has_own_part(item: &Item, tool: &Tool) -> bool {
 }
 
 fn how(t: Talk<'_>, at: usize, tool: &Tool) -> How {
+    // Nobody saw its end: it is drawn as a lost one, with its own words.
+    if tool.cut {
+        return How::Lost;
+    }
     match tool.status {
         ToolStatus::Done => How::Done,
         ToolStatus::Failed => How::Failed,
@@ -174,6 +178,8 @@ fn came(t: Talk<'_>, at: usize, tool: &Tool, how: How) -> Option<Came> {
     let (gone, come) =
         (tool.diffs.iter().map(Diff::stats)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     match how {
+        // Its verb says already why nobody knows how it ended.
+        How::Lost if tool.cut => (gone + come > 0).then_some(Came::Changed(come, gone)),
         How::Lost => Some(Came::Said(i.t("step-lost"))),
         How::Waits => Some(Came::Said(i.t("step-waits"))),
         _ if gone + come > 0 => Some(Came::Changed(come, gone)),
@@ -196,7 +202,7 @@ pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> Option<El> {
     let StepLabel { verb, what } = said::step_line(i, tool, &t.folder());
     let verb = match how {
         // "Running" would be said of what may have ended long ago.
-        How::Lost => Some(i.t("step-began")),
+        How::Lost if !tool.cut => Some(i.t("step-began")),
         _ => verb,
     };
     let came = came(t, at, tool, how);
@@ -233,7 +239,7 @@ pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> Option<El> {
         false => head,
     };
     let help = match how {
-        How::Lost => Some(i.t("step-lost-hint")),
+        How::Lost if !tool.cut || tool.status == ToolStatus::Done => Some(i.t("step-lost-hint")),
         _ => purpose.map(Into::into),
     };
     let head = match help {
@@ -276,7 +282,7 @@ pub(super) fn failed(t: Talk<'_>) -> Option<El> {
         !matches!(item, Some(Item::User { system: None, .. }))
     });
     let failed = turn.filter_map(|at| match all.get(at) {
-        Some(Item::Tool(tool)) if tool.status == ToolStatus::Failed => Some((at, tool)),
+        Some(Item::Tool(tool)) if tool.failed() => Some((at, tool)),
         _ => None,
     });
     let end = t.c.end();

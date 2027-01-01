@@ -29,7 +29,9 @@ impl ToolInput {
     }
 }
 
+/// A name this build does not know, saved or sent by a later one, is read as `Pending`: it says neither that the step ran well nor that it failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String")]
 pub enum ToolStatus {
     Pending,
     Running,
@@ -41,6 +43,17 @@ impl ToolStatus {
     /// It has not ended: its line shimmers.
     pub const fn is_live(self) -> bool {
         matches!(self, Self::Pending | Self::Running)
+    }
+}
+
+impl From<String> for ToolStatus {
+    fn from(saved: String) -> Self {
+        match saved.as_str() {
+            "Running" => Self::Running,
+            "Done" => Self::Done,
+            "Failed" => Self::Failed,
+            _ => Self::Pending,
+        }
     }
 }
 
@@ -128,9 +141,23 @@ pub struct Tool {
     /// Ordered list of tool calls executed by this subagent (card #36).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagent_steps: Vec<SubagentStep>,
+    /// The turn ended before the step did: nobody saw how it ended. `status` is still `Failed` when the person stopped the turn and `Done`
+    /// otherwise, which is what a build without this field shows (MOE-1561).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 impl Tool {
+    /// Its end was seen, and it failed.
+    pub fn failed(&self) -> bool {
+        !self.cut && self.status == ToolStatus::Failed
+    }
+
+    /// Its end was seen, and it ran well.
+    pub fn succeeded(&self) -> bool {
+        !self.cut && self.status == ToolStatus::Done
+    }
+
     /// Its `command` is the code of a script (MOE-1466), and not a line of a shell.
     pub fn is_script(&self) -> bool {
         self.server.is_none() && self.name.as_deref() == Some("script")
@@ -178,7 +205,7 @@ pub fn step_counts(tools: &[&Tool]) -> (Vec<StepCount>, Option<StepCount>) {
     let mut parts: Vec<(StepCount, std::collections::HashSet<String>)> = vec![];
     for (i, t) in tools.iter().enumerate() {
         let mut steps = tools[i + 1..].iter().take_while(|s| s.id.strip_prefix(t.id.as_str()).is_some_and(|r| r.starts_with('/'))).peekable();
-        if steps.peek().is_some() && (t.status != ToolStatus::Failed || steps.any(|s| s.status == ToolStatus::Failed)) {
+        if steps.peek().is_some() && (!t.failed() || steps.any(|s| s.failed())) {
             continue;
         }
         let created = !t.diffs.is_empty() && t.diffs.iter().all(|d| d.old.is_none());
@@ -193,7 +220,7 @@ pub fn step_counts(tools: &[&Tool]) -> (Vec<StepCount>, Option<StepCount>) {
             "fetch" => StepWork::Fetches,
             _ => StepWork::Tools,
         };
-        let failed = usize::from(t.status == ToolStatus::Failed);
+        let failed = usize::from(t.failed());
         let idx = parts.iter().position(|(p, _)| p.work == work).unwrap_or_else(|| {
             parts.push((StepCount { work: work.clone(), n: 0, failed: 0 }, std::collections::HashSet::default()));
             parts.len() - 1

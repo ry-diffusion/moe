@@ -318,6 +318,11 @@ sum-more = { $n ->
    *[other] e mais { $n } etapas
     }
 sum-failed = { $n } com falha
+sum-interrupted = { $n ->
+    [one] 1 interrompido
+   *[other] { $n } interrompidos
+}
+sum-unanswered = { $n } sem resposta
 perm-default = Manual
 perm-acceptEdits = Aceitar edições
 perm-plan = Planejamento
@@ -358,6 +363,7 @@ step-more-lines = { $n ->
 step-began = Começou
 step-lost = Sem resposta
 step-lost-hint = Parou de responder antes de terminar. Não se sabe como acabou.
+step-interrupted = Interrompido
 step-waits = Espera você
 step-go-failed = Ir até o passo que falhou
 step-turn = Turno: { $time }

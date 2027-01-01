@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::transcript::{Item, StepStatus, ToolStatus, Transcript};
+use crate::transcript::{Item, StepStatus, Transcript};
 
 /// How much the orchestrator may do on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -152,10 +152,11 @@ fn decide_inner(t: &Transcript, stop: &str) -> Decision {
     }
 
     // Loop: one command keeps failing across the session. A later success of the same command clears its failures.
+    // A step cut by the end of its turn is neither, here and below.
     let mut fails: Vec<(String, usize)> = vec![];
-    for tool in t.tools().filter(|x| matches!(x.status, ToolStatus::Failed | ToolStatus::Done)) {
+    for tool in t.tools().filter(|x| x.failed() || x.succeeded()) {
         let k = key(tool.command.as_deref().unwrap_or(&tool.title));
-        if tool.status == ToolStatus::Done {
+        if tool.succeeded() {
             fails.retain(|(f, _)| *f != k);
             continue;
         }
@@ -171,9 +172,9 @@ fn decide_inner(t: &Transcript, stop: &str) -> Decision {
     let turn: Vec<_> = t.turn_items().filter_map(|i| if let Item::Tool(x) = i { Some(x) } else { None }).collect();
     // A failure counts as fixed when the same command later succeeded in the turn.
     let unfixed = turn.iter().enumerate().rev().find(|(i, x)| {
-        x.status == ToolStatus::Failed && x.kind == "execute" && {
+        x.failed() && x.kind == "execute" && {
             let k = key(x.command.as_deref().unwrap_or(&x.title));
-            !turn[i + 1..].iter().any(|y| y.status == ToolStatus::Done && key(y.command.as_deref().unwrap_or(&y.title)) == k)
+            !turn[i + 1..].iter().any(|y| y.succeeded() && key(y.command.as_deref().unwrap_or(&y.title)) == k)
         }
     });
     if let Some((_, x)) = unfixed {
@@ -187,7 +188,7 @@ fn decide_inner(t: &Transcript, stop: &str) -> Decision {
     if let Some(last_edit) = turn.iter().rposition(|x| x.edits()) {
         let verified = turn[last_edit + 1..]
             .iter()
-            .any(|x| x.status == ToolStatus::Done && (x.kind == "execute" || x.command.is_some()) && is_verification(x.command.as_deref().unwrap_or(&x.title)));
+            .any(|x| x.succeeded() && (x.kind == "execute" || x.command.is_some()) && is_verification(x.command.as_deref().unwrap_or(&x.title)));
         if !verified {
             return Decision::Continue(Next::Verify);
         }
@@ -243,6 +244,33 @@ mod tests {
             tool(&mut t, &i.to_string(), "execute", "npm test -- --watch=false", "failed");
         }
         assert!(matches!(decide(&t, "end_turn", Level::Full, 0), Decision::Stop { reason: StopWhy::Loop { times: 3, .. } }));
+    }
+
+    /// MOE-1561: what the person stopped, and what lost its end, did not fail and did not run well.
+    #[test]
+    fn a_stopped_command_is_not_counted_as_a_failure() {
+        let mut t = turn();
+        for i in 0..LOOP_AT {
+            tool(&mut t, &i.to_string(), "execute", "cargo test", "in_progress");
+            t.end_turn(&json!({"stopReason": "cancelled"}), 1);
+        }
+        tool(&mut t, "last", "execute", "cargo test", "in_progress");
+        t.end_turn(&json!({"stopReason": "cancelled"}), 1);
+        assert_eq!(decide(&t, "end_turn", Level::Full, 0), Decision::Done, "no loop, and nothing to fix");
+    }
+
+    #[test]
+    fn a_cut_command_verifies_nothing_and_clears_no_failure() {
+        let mut t = turn();
+        tool(&mut t, "1", "execute", "cargo test", "failed");
+        tool(&mut t, "2", "execute", "cargo test", "in_progress");
+        t.end_turn(&json!({"stopReason": "end_turn"}), 1);
+        assert!(matches!(decide(&t, "end_turn", Level::Full, 0), Decision::Continue(Next::FixNow { .. })));
+        let mut t = turn();
+        tool(&mut t, "1", "edit", "src/main.rs", "completed");
+        tool(&mut t, "2", "execute", "cargo test", "in_progress");
+        t.end_turn(&json!({"stopReason": "end_turn"}), 1);
+        assert_eq!(decide(&t, "end_turn", Level::Full, 0), Decision::Continue(Next::Verify));
     }
 
     #[test]

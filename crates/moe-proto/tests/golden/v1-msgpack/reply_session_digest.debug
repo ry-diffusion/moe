@@ -28,6 +28,7 @@ Envelope {
                             input: None,
                             activity: None,
                             subagent_steps: [],
+                            cut: false,
                         },
                     },
                 ],
