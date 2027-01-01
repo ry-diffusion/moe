@@ -34,6 +34,17 @@ pub struct Form {
     pub(crate) missing: Option<&'static str>,
 }
 
+impl Form {
+    /// What is being written about a line is of the tab it is written in. What is of a conversation is the same in all of them.
+    pub(crate) fn trade(&mut self, other: &mut Self) {
+        use std::mem::swap;
+        swap(&mut self.editing, &mut other.editing);
+        swap(&mut self.words, &mut other.words);
+        swap(&mut self.plain, &mut other.plain);
+        swap(&mut self.missing, &mut other.missing);
+    }
+}
+
 pub(crate) fn draft(s: &State) -> Option<&Draft> {
     s.changes.of.get(s.model.open.as_ref()?)
 }

@@ -34,6 +34,11 @@ pub(crate) struct Desk {
     pub(crate) page: Option<Pane>,
     /// It has nothing in it, and asks what to open.
     pub(crate) asks: bool,
+    had: panel::Had,
+    changes: crate::changes::Form,
+    tasks: crate::tasks::Form,
+    design: crate::design::Form,
+    plugins: crate::plugins::Form,
 }
 
 /// The fields that are of a tab.
@@ -83,6 +88,9 @@ pub(crate) struct Tabs {
     pub(crate) draws: u64,
     /// Whether they are as the screen has them.
     pub(crate) pages: Cell<Drawn>,
+    /// The panes beside the conversations of the ones that are beside, drawn the same way, and the ones the last screen had.
+    pub(crate) panes: HashMap<(String, Pane), (Look, El)>,
+    pub(crate) rests: RefCell<Vec<(String, Pane, Kit)>>,
     /// What the last frame was drawn with.
     pub(crate) last: RefCell<Option<Last>>,
     /// The numbers of the tabs that were in the last frame.
@@ -105,7 +113,11 @@ fn trade(s: &mut State, desk: &mut Desk) {
     swap(&mut s.sheets, &mut desk.sheets);
     swap(&mut s.asks, &mut desk.asks);
     s.views.trade(&mut desk.views);
-    s.panels.trade(&mut desk.page);
+    s.panels.trade(&mut desk.page, &mut desk.had);
+    s.changes.trade(&mut desk.changes);
+    s.tasks.trade(&mut desk.tasks);
+    swap(&mut s.inside.design, &mut desk.design);
+    swap(&mut s.inside.plugins, &mut desk.plugins);
 }
 
 /// The model has another tab in hand, or there are fewer of them: what the window has goes with it.
@@ -524,6 +536,20 @@ pub(crate) fn settle(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let blank = s.model.tab_key().is_some_and(crate::columns::is_page);
     blank && s.send(now, Event::LeavePane)
+}
+
+/// This tab has room on the screen.
+pub(crate) fn is_seen(s: &State, key: &str) -> bool {
+    let all = &s.model.columns;
+    let shown = all.all.get(all.shown(s.columns_fit.get()));
+    has_tabs(s) && shown.is_some_and(|all| all.iter().any(|c| c.key == key))
+}
+
+/// The keys of the conversations that are on the screen beside the active tab.
+pub(crate) fn talks_seen(s: &State) -> Vec<String> {
+    let mut all = s.model.talks_beside();
+    all.retain(|key| is_seen(s, key) && !shows_page(s, key));
+    all
 }
 
 /// The keys of the tabs that are on the screen with a page and are not the active one.

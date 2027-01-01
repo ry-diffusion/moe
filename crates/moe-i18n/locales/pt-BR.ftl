@@ -3820,7 +3820,6 @@ result-copy = Copiar o motivo
 bar-columns = Abas
 column-placeholder = Mensagem para { $name }
 column-close = Fechar esta aba
-column-pane-rests = Selecione esta aba para ver aqui
 view-rests = Ao vivo só na aba em que você está. Selecione esta para ver aqui
 columns-resize = Mudar a largura das abas
 columns-hidden = { $n ->

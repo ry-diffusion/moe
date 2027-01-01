@@ -44,6 +44,10 @@ pub struct Panels {
     was: Option<String>,
 }
 
+/// What a tab keeps of its panes while another is the active one: the one touched last, and the conversation of the last frame.
+#[derive(Default)]
+pub(crate) struct Had(Option<Pane>, Option<String>);
+
 /// These are about the project as a whole, so each is a page and not a pane.
 fn is_page(pane: Pane) -> bool {
     matches!(pane, Pane::Changes | Pane::Tasks | Pane::Terminal)
@@ -89,7 +93,7 @@ pub(crate) fn icon_of(id: &str) -> Option<&'static Icon> {
 }
 
 /// What the keys of its parts end with.
-pub(crate) fn slug(pane: Pane) -> &'static str {
+pub fn slug(pane: Pane) -> &'static str {
     entry(pane).map_or("", |m| m.1.trim_start_matches("panel-"))
 }
 
@@ -117,9 +121,11 @@ pub(crate) fn covers_all(s: &State) -> bool {
 }
 
 impl Panels {
-    /// The page of a pane is of its tab.
-    pub(crate) fn trade(&mut self, page: &mut Option<Pane>) {
+    /// The page of a pane is of its tab, and so are the one touched last and the conversation that was there.
+    pub(crate) fn trade(&mut self, page: &mut Option<Pane>, had: &mut Had) {
         std::mem::swap(&mut self.page, page);
+        std::mem::swap(&mut self.at, &mut had.0);
+        std::mem::swap(&mut self.was, &mut had.1);
     }
 
     pub(crate) fn has_page(&self) -> bool {
@@ -339,14 +345,23 @@ fn need_beside(s: &State, key: &str) -> Need {
         let info = s.model.session(session?)?;
         Some(crate::tree::project_of(info, s.model.grouped()))
     };
-    let beside = layout_of(s, key).is_some_and(|l| l.visible(Pane::Terminal));
+    let beside = |pane| layout_of(s, key).is_some_and(|l| l.visible(pane));
+    // Of one that has no room nothing is read but what its shell says.
+    let seen = crate::tabs::is_seen(s, key);
+    let there = |pane| page == Some(pane) || seen && beside(pane);
+    let activity = seen && beside(Pane::Activity);
     Need {
         session: session.map(String::from),
-        terminal: page == Some(Pane::Terminal) || beside,
-        changes: page == Some(Pane::Changes),
-        runs: page == Some(Pane::Tasks),
-        tasks: project().filter(|_| page == Some(Pane::Tasks)),
-        ..Need::default()
+        terminal: page == Some(Pane::Terminal) || beside(Pane::Terminal),
+        changes: there(Pane::Changes) || activity,
+        runs: there(Pane::Tasks),
+        tasks: project().filter(|_| there(Pane::Tasks)),
+        digest: session.filter(|_| activity).map(|id| {
+            let talk = s.model.conversations.get(id);
+            let end = talk.and_then(|f| f.load.shown()).map_or(0, |c| c.end());
+            let works = s.model.session(id).is_some_and(crate::tree::running);
+            (end, works)
+        }),
     }
 }
 
@@ -372,11 +387,16 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }),
     };
     let was = std::mem::replace(&mut s.model.panes.need, need);
+    let mut changed = false;
     for key in s.model.beside_open() {
         let need = need_beside(s, &key);
-        s.model.panes_in(&key).need = need;
+        let new = need.digest.is_some();
+        let was = std::mem::replace(&mut s.model.panes_in(&key).need, need);
+        if new && was.digest.is_none() {
+            let asked = s.as_tab(&key, |s| s.send(now, Event::Context));
+            changed |= asked.unwrap_or_default();
+        }
     }
-    let mut changed = false;
     if s.panels.was != s.model.open {
         s.panels.was.clone_from(&s.model.open);
         // What is being written about the lines of another folder does not go to this one.

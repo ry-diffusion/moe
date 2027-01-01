@@ -3811,7 +3811,6 @@ result-copy = Copy the reason
 bar-columns = Tabs
 column-placeholder = Message { $name }
 column-close = Close this tab
-column-pane-rests = Select this tab to see it here
 view-rests = Live only in the tab you are in. Select this one to see it here
 columns-resize = Resize the tabs
 columns-hidden = { $n ->
