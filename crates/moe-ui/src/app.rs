@@ -961,7 +961,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         meet(s, tx);
     }
     changed |= swipe::lands(s, now, tx);
-    changed |= crate::view::tab::draw(s, now, tx);
+    changed |= crate::view::tab::draw(s, now, tx, changed);
     s.tell();
     crate::menu_bar::follow(s);
     swipe::follow(s, tx);

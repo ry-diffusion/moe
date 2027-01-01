@@ -1177,6 +1177,11 @@ pub(crate) fn close(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// How many times the page of a tab that is not the active one was drawn since the app opened, for what tells that a still window draws none.
+pub fn pages_drawn(s: &State) -> u64 {
+    s.tabs.draws
+}
+
 /// How many wait for a wider window.
 pub(crate) fn hidden(s: &State) -> usize {
     let all = &s.model.columns;

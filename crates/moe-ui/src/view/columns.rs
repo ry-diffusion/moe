@@ -95,7 +95,7 @@ pub(super) fn columns(
                 one(s, &k, layer, open, *float, room, n == 0)
             })
         } else if tabs::shows_page(s, key) {
-            tab::beside(s, &k, key, room)
+            tab::beside(s, &k, key, room, *float)
         } else {
             one(s, &k, layer, key, *float, room, n == 0)
         };

@@ -96,6 +96,36 @@ fn places(rt: &Runtime<State>) -> Vec<&'static str> {
     drawn(rt).iter().map(|c| of(c)).collect()
 }
 
+/// Each frame of something that moves drew the pages beside again, whole: 20 times what a frame costs with one page (MOE-1573).
+#[test]
+fn a_tab_beside_is_drawn_again_when_something_changed_and_by_no_other_frame() {
+    let host = orchestrated();
+    let mut rt = three(&host);
+    run(&mut rt, 1.0);
+    let drawn = |rt: &Runtime<State>| moe_ui::columns::pages_drawn(&rt.state);
+    let before = drawn(&rt);
+    run(&mut rt, 2.0);
+    let still = drawn(&rt) - before;
+    assert!(still <= 4, "{still} pages in 120 frames of nothing");
+
+    // What the Host says of an issue is seen in the tab of the issues, which is not the active one.
+    let mut all = moe_ui::fixture::board::all(false).into_iter();
+    let mut card = all.find(|c| c.id == 41).expect("it is there");
+    card.title = "Outro nome para ela".into();
+    assert!(!says(&rt, &card.title));
+    let title = card.title.clone();
+    host.emit(moe_proto::Event::CardChanged { card });
+    run(&mut rt, 0.5);
+    assert!(says(&rt, &title));
+    assert_eq!(
+        rt.state.files.shelf,
+        Some(Shelf::Source),
+        "the code is the active one"
+    );
+    let after = drawn(&rt) - before - still;
+    assert!((1..=8).contains(&after), "{after} pages for one change");
+}
+
 fn open_talk(rt: &Runtime<State>) -> String {
     let all = keys(rt);
     let talk = all.iter().find(|k| !k.starts_with("page-"));

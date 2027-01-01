@@ -154,6 +154,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.tabs
         .sees(s.model.columns.now, &s.model.columns.all, &floats);
     k.set_ext(Over(float.glass));
+    tab::screen(s);
     s.tabs.last.replace(Some(tab::Last {
         kit: k.clone(),
         window,

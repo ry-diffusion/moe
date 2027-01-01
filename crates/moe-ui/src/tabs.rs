@@ -18,7 +18,7 @@ use crate::files::Files;
 use crate::model::Event;
 use crate::panes::Panes;
 use crate::sheets::Sheets;
-use crate::view::tab::{Last, Look};
+use crate::view::tab::{Drawn, Last, Look};
 use crate::{board, panel, sheets, views};
 
 /// What is of one tab while another is the active one. Each of these has the place of the same name in [`State`].
@@ -76,6 +76,10 @@ pub(crate) struct Tabs {
     returns: HashSet<(u32, String)>,
     /// The pages of the ones that are beside, as they are drawn before each frame.
     pub(crate) drawn: HashMap<u32, (Look, El)>,
+    /// How many of them were drawn since the app opened.
+    pub(crate) draws: u64,
+    /// Whether they are as the screen has them.
+    pub(crate) pages: Cell<Drawn>,
     /// What the last frame was drawn with.
     pub(crate) last: RefCell<Option<Last>>,
     /// The numbers of the tabs that were in the last frame.

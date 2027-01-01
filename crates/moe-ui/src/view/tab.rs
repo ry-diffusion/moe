@@ -25,7 +25,22 @@ pub(crate) struct Last {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Look {
     dark: bool,
+    words: f32,
     room: (f32, f32),
+    /// What floats over its ends.
+    ends: (f32, f32),
+}
+
+/// What is known of the pages that are drawn before the screen is.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Drawn {
+    /// The screen was drawn since, so what they show may have changed: a press changes it after they were drawn.
+    #[default]
+    Old,
+    /// They were drawn for the next screen, which is drawn because of them and says nothing new.
+    ForNext,
+    /// As the screen has them.
+    Same,
 }
 
 /// The page of the active tab, or of the whole window when there are no tabs. `None`: its conversation is there, or nothing is.
@@ -88,11 +103,13 @@ pub(super) fn page_in(
 }
 
 /// The page of a tab that is not the active one, as it was drawn before this frame.
-pub(super) fn beside(s: &State, k: &Kit, key: &str, room: (f32, f32)) -> El {
+pub(super) fn beside(s: &State, k: &Kit, key: &str, room: (f32, f32), float: Float) -> El {
     let all = &s.model.columns.all;
     let no = all.iter().find(|c| c.key == key).map(|c| c.no);
     let drawn = no.and_then(|no| s.tabs.drawn.get(&no));
-    if drawn.is_none_or(|(look, _)| *look != look_of(k, room))
+    let other = drawn.is_none_or(|(look, _)| *look != look_of(k, room, float));
+    let old = s.tabs.pages.get() == Drawn::Old;
+    if (other || old)
         && let Some(wake) = &s.waker
     {
         wake();
@@ -100,12 +117,26 @@ pub(super) fn beside(s: &State, k: &Kit, key: &str, room: (f32, f32)) -> El {
     drawn.map_or_else(el, |(_, page)| page.clone())
 }
 
-fn look_of(k: &Kit, room: (f32, f32)) -> Look {
-    Look { dark: k.dark, room }
+fn look_of(k: &Kit, room: (f32, f32), float: Float) -> Look {
+    Look {
+        dark: k.dark,
+        words: k.ty.ui.size,
+        room,
+        ends: (float.high, float.under),
+    }
 }
 
-/// Before each frame: the pages of the tabs that are on the screen beside the active one. Whether one was not there, or is of another size.
-pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+/// The screen is being drawn, with the pages as they are.
+pub(super) fn screen(s: &State) {
+    s.tabs.pages.set(match s.tabs.pages.get() {
+        Drawn::ForNext => Drawn::Same,
+        _ => Drawn::Old,
+    });
+}
+
+/// Before each frame: the pages of the tabs that are on the screen beside the active one. Each hears what came for it in every frame, and is drawn
+/// again only when something `changed`, there or in the window: a frame that only moves something draws none. Whether one was drawn.
+pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx, changed: bool) -> bool {
     let keys = tabs::pages_beside(s);
     if keys.is_empty() {
         s.tabs.drawn.clear();
@@ -115,6 +146,7 @@ pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let Some(last) = s.tabs.last.take() else {
         return false;
     };
+    let old = s.tabs.pages.get() == Drawn::Old;
     let mut new = false;
     let rooms = columns::rooms(s, last.window);
     for key in keys {
@@ -127,22 +159,32 @@ pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             high: 0.0,
             under: 0.0,
         });
+        let look = look_of(&last.kit, room, float);
         let drawn = s.as_tab(&key, |s| {
-            crate::board::follow(s, now);
-            crate::sheets::follow(s);
-            crate::files::follow_map(s, now);
-            crate::code::follow(s, now, tx);
+            let mut came = crate::board::follow(s, now);
+            came |= crate::sheets::follow(s);
+            came |= crate::files::follow_map(s, now);
+            came |= crate::code::follow(s, now, tx);
+            let is = s.tabs.drawn.get(&s.tabs.no);
+            if !(came || changed || old) && is.is_some_and(|is| is.0 == look) {
+                return None;
+            }
             // A menu is of the active one, so nothing of this goes over the window.
             let mut layer = Vec::new();
             let at = (room, place == 0);
             let page = page_in(s, &last.kit, &mut layer, float, at, last.window);
-            (s.tabs.no, page)
+            Some((s.tabs.no, page))
         });
-        if let Some((no, page)) = drawn {
-            let look = look_of(&last.kit, room);
-            let was = s.tabs.drawn.insert(no, (look, page.unwrap_or_else(el)));
-            new |= was.is_none_or(|was| was.0 != look);
+        if let Some((no, page)) = drawn.flatten() {
+            s.tabs.drawn.insert(no, (look, page.unwrap_or_else(el)));
+            s.tabs.draws += 1;
+            new = true;
         }
+    }
+    if new {
+        // With a change in this same frame the screen may be drawn with more than these knew: they are drawn once more after it.
+        let next = if changed { Drawn::Old } else { Drawn::ForNext };
+        s.tabs.pages.set(next);
     }
     s.tabs.last.replace(Some(last));
     new
