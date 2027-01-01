@@ -597,8 +597,14 @@ fn stops(held: Option<Contract>) {
         std::fs::read_to_string(t.dir.join("pid")).ok().filter(|p| p.ends_with('\n'))
     });
     s.stop();
-    let state = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid.expect("the command began").trim()]).output().unwrap().stdout;
-    let state = String::from_utf8_lossy(&state);
+    let from = Instant::now();
+    let pid = pid.expect("the command began");
+    let state = || String::from_utf8(std::process::Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().unwrap().stdout).unwrap();
+    // One the system is still taking apart (D) was ended: only it says so a moment later.
+    while state().starts_with('D') && from.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let state = state();
     assert!(state.trim().is_empty() || state.starts_with('Z'), "it still runs: {state}");
 }
 

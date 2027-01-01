@@ -104,7 +104,7 @@ impl Host {
         let now = moe_db::now();
         let used = self.used(&first, now);
         let here = |on: &On| self.limits_for(on.0, None).is_some() || moe_acp::which(on.0.code()).is_some();
-        let spare = spare.filter(|s| used > NEARLY && self.used(s, now) < used && here(s));
+        let spare = spare.filter(|s| used * 100. > f32::from(NEARLY) && self.used(s, now) < used && here(s));
         let why = spare.is_some().then(|| format!("{} is at {:.0}% of its plan", first.0.name(), used * 100.));
         if let Some(why) = &why {
             tracing::info!(asked, why, "the spare engine of the grade takes it");
