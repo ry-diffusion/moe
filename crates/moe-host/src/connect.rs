@@ -247,6 +247,8 @@ impl Host {
         // The signature setting (card #496): the card's project when there is one, else the session's own folder.
         let signature_project = worktree_project.clone().unwrap_or_else(|| cwd.clone());
         let attribution = crate::attribution::effective(Some(&signature_project)).to_meta();
+        // It reads and comments, and no server of the person's lets it do more (MOE-1590).
+        let member = self.session(sid).is_some_and(|s| s.role == moe_core::MEMBER);
         let Some(Edited::Meta(m)) = self.edit(sid, SessionEdit::ConnectMeta) else { return };
         // Only the script holds a contract.
         let held = m.contract.is_some() && (m.resume.is_none() || crate::script_only::changes(agent));
@@ -254,7 +256,7 @@ impl Host {
         if script {
             crate::script_only::keep(&m.key, true);
         }
-        let meta = serde_json::json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution, "script": script, "talks": m.talks, "contract": m.contract, "commits": m.commits});
+        let meta = serde_json::json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "alone": member, "attribution": attribution, "script": script, "talks": m.talks, "contract": m.contract, "commits": m.commits});
         let key = m.key;
         let (tx, rx) = futures::channel::mpsc::unbounded::<Event>();
         let runtime = self.runtime.executor();

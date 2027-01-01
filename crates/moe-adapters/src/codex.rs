@@ -124,13 +124,19 @@ impl Codex {
 
     /// Opens the scripts of the conversation, and gives the thread's config with them.
     fn open_scripts(&self, acp: &Acp, sid: &str, cwd: &Path, mcp: &[Entry], choice: &Choice) -> Result<Value> {
-        let own = self.rpc.call("config/read", json!({"cwd": cwd, "includeLayers": false})).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "codex config/read failed; the person's servers stay with codex");
-            Value::Null
-        });
+        let own = match self.rpc.call("config/read", json!({"cwd": cwd, "includeLayers": false})) {
+            Ok(own) => own,
+            // What is not known cannot be turned off.
+            Err(e) if choice.alone => return Err(e),
+            Err(e) => {
+                tracing::warn!(error = %e, "codex config/read failed; the person's servers stay with codex");
+                Value::Null
+            }
+        };
         let theirs = handed(&own["config"], mcp);
         let exe = moe_acp::app_exe::current().map_err(|e| AdapterError::Backend(e.to_string()))?;
-        let servers = mcp.iter().map(|m| (m.clone(), true)).chain(theirs.iter().map(|e| (e.clone(), false))).collect();
+        let reached = theirs.iter().filter(|_| !choice.alone).map(|e| (e.clone(), false));
+        let servers = mcp.iter().map(|m| (m.clone(), true)).chain(reached).collect();
         let (up, ask) = ((acp.clone(), sid.to_string()), (acp.clone(), sid.to_string()));
         let scripts = Arc::new(Scripts::new(moe_acp::AgentKind::Codex, cwd, servers, moe_core::tasks::load::guard_on(), self.mode.clone(), Arc::default(), Box::new(move |u| up.0.update(&up.1, u)), Box::new(move |call, options, then| ask.0.ask_permission(&ask.1, call, options, then))));
         if choice.talks {
@@ -142,7 +148,8 @@ impl Codex {
         scripts.hold(choice.contract.clone());
         let door = scripts.listen(&moe_acp::hold::run_dir().join("scripts"))?;
         let _ = self.script.set(scripts);
-        Ok(script_config(&theirs, &exe, &door))
+        let config = script_config(&theirs, &exe, &door);
+        Ok(if choice.alone { alone(config, &own["config"]) } else { config })
     }
 
     fn finish(&self, r: std::result::Result<Value, String>) {
@@ -389,6 +396,17 @@ fn script_config(theirs: &[Entry], exe: &Path, door: &Path) -> Value {
     let mut servers: serde_json::Map<String, Value> = theirs.iter().map(|e| (e.0.clone(), json!({"command": e.1, "enabled": false}))).collect();
     servers.insert(script::SERVER.into(), json!({"command": exe, "args": ["acp", "script", door], "required": true, "startup_timeout_sec": 60, "tool_timeout_sec": 86400, "default_tools_approval_mode": "approve"}));
     json!({"mcp_servers": servers, "features": {"hooks": false, "shell_tool": false, "unified_exec": false, "view_image": false}})
+}
+
+/// That `config` with every server of codex's `own` off, the ones on the network too, and no search of the web.
+fn alone(mut config: Value, own: &Value) -> Value {
+    for (name, d) in own["mcp_servers"].as_object().into_iter().flatten().filter(|(name, _)| name.as_str() != script::SERVER) {
+        let mut off = d.clone();
+        off["enabled"] = json!(false);
+        config["mcp_servers"][name] = off;
+    }
+    config["web_search"] = json!("disabled");
+    config
 }
 
 /// model/list (or `~/.codex/models_cache.json`) → `{currentModelId, availableModels: [{modelId, name, efforts}]}`.
@@ -917,6 +935,18 @@ mod tests {
     fn steer_targets_the_active_turn() {
         let p = steer_params("th", "t-7", &[json!({"type": "text", "text": "also"})], &HashMap::new());
         assert_eq!(p, json!({"threadId": "th", "input": [{"type": "text", "text": "also", "text_elements": []}], "expectedTurnId": "t-7"}));
+    }
+
+    /// MOE-1590: a member of the council reads and comments, and with the person's servers it would write elsewhere.
+    #[test]
+    fn one_that_is_alone_has_no_server_of_the_person_and_no_web() {
+        let own = json!({"mcp_servers": {"board": {"command": "b", "args": []}, "chat": {"url": "https://chat.example/mcp"}, "off": {"command": "x", "enabled": false}}});
+        let c = alone(script_config(&handed(&own, &[]), Path::new("/moe"), Path::new("/door")), &own);
+        for name in ["board", "chat", "off"] {
+            assert_eq!(c["mcp_servers"][name]["enabled"], false, "{name}");
+        }
+        assert_eq!((&c["mcp_servers"]["chat"]["url"], &c["web_search"]), (&json!("https://chat.example/mcp"), &json!("disabled")));
+        assert!(c["mcp_servers"][script::SERVER]["enabled"].is_null() && c["mcp_servers"][script::SERVER]["required"] == true);
     }
 
     #[test]

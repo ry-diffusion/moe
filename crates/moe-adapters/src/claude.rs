@@ -317,15 +317,10 @@ impl Claude {
             })
             .collect();
         let mut servers = servers;
-        if choice.lean {
-            project_mcp(&mut servers, cwd);
-            keep_user_mcp(&mut servers, &choice.keep_mcp, &claude_json(std::env::var_os("CLAUDE_CONFIG_DIR")));
-        }
+        let user = claude_json(std::env::var_os("CLAUDE_CONFIG_DIR"));
+        others(&mut servers, choice, cwd, &user, &script::settings());
         let mut reached: Vec<_> = mcp.iter().map(|m| (m.clone(), true)).collect();
         if choice.script {
-            if !choice.lean {
-                script::connectors(&mut servers, cwd, &claude_json(std::env::var_os("CLAUDE_CONFIG_DIR")), &script::settings());
-            }
             reached.extend(servers.iter().filter(|(name, _)| !mcp.iter().any(|m| m.0 == **name)).filter_map(script::entry).map(|e| (e, false)));
             // The servers are the script's: Claude sees only the one the adapter is.
             servers = serde_json::Map::from_iter([(script::SERVER.to_string(), json!({"type": "sdk", "name": script::SERVER}))]);
@@ -633,6 +628,19 @@ fn claude_json(config_dir: Option<std::ffi::OsString>) -> PathBuf {
 
 fn mcp_servers_in(file: &Path) -> Value {
     std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map_or(Value::Null, |v| v["mcpServers"].clone())
+}
+
+/// The servers of the person and of the project that the agent reaches besides Moe's: none when it is `alone`.
+fn others(servers: &mut serde_json::Map<String, Value>, choice: &Choice, cwd: &Path, user: &Path, settings: &Path) {
+    if choice.alone {
+        return;
+    }
+    if choice.lean {
+        project_mcp(servers, cwd);
+        keep_user_mcp(servers, &choice.keep_mcp, user);
+    } else if choice.script {
+        script::connectors(servers, cwd, user, settings);
+    }
 }
 
 /// `--strict-mcp-config` would also drop the project's own `.mcp.json`: put its servers back (Moe's own names win).
@@ -1329,6 +1337,23 @@ mod tests {
         assert!(!servers.contains_key("nope"));
         // No file at all: nothing added, no panic.
         keep_user_mcp(&mut servers, &["figcraft".into()], &d.join("missing.json"));
+    }
+
+    /// MOE-1590: a member of the council reads and comments. With a server of the person's it would write where nobody asked it to.
+    #[test]
+    fn one_that_is_alone_gets_no_server_of_the_person_nor_of_the_project() {
+        let user = scratch("alone-user", ".claude.json", r#"{"mcpServers": {"chat": {"command": "chat"}}}"#);
+        let project = scratch("alone-project", ".mcp.json", r#"{"mcpServers": {"repo-db": {"command": "db"}}}"#);
+        let of = |choice: Choice| {
+            let mut servers = serde_json::Map::new();
+            others(&mut servers, &choice, &project, &user.join(".claude.json"), &user.join("settings.json"));
+            servers.keys().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(of(Choice { script: true, ..Choice::default() }), ["chat"], "any other reaches what the person has");
+        assert_eq!(of(Choice { lean: true, ..Choice::default() }), ["repo-db"]);
+        assert!(of(Choice { script: true, alone: true, ..Choice::default() }).is_empty());
+        assert!(of(Choice { lean: true, alone: true, keep_mcp: vec!["chat".into()], ..Choice::default() }).is_empty());
+        assert!(Choice::from_meta(&json!({"_meta": {"moe": {"alone": true}}})).alone && !Choice::from_meta(&json!({})).alone);
     }
 
     #[test]
