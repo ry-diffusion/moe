@@ -109,6 +109,11 @@ const OTHERS: &[Part] = &[
     Part::new("artifact-go"),
     Part::new("artifact-start"),
     Part::new("artifact-no"),
+    // The same on the page of an issue, and the way there.
+    Part::new("issue-note-send"),
+    Part::new("issue-start"),
+    Part::new("issue-no"),
+    Part::new("artifact-issue"),
     Part::new("artifact-newer"),
     Part::new("changed-review"),
     // The design.
@@ -322,6 +327,8 @@ const MANY: &[Part] = &[
     Part::new("artifact-version-"),
     // The options of a plan are its own.
     Part::theirs("artifact-pick-"),
+    Part::theirs("issue-pick-"),
+    Part::theirs("issue-part-"),
     // The name of the program that serves there.
     Part::theirs("web-port-"),
     // The names of these are of the plugin.

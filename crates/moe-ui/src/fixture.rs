@@ -1018,6 +1018,7 @@ fn is_write(cmd: &Command) -> bool {
                 | Command::EditCard { .. }
                 | Command::DecideCard { .. }
                 | Command::AcknowledgeConsequences { .. }
+                | Command::AnswerDraft { .. }
                 | Command::IntegrateCard { .. }
                 | Command::SetCardPublic { .. }
                 | Command::LinkDesign { .. }
@@ -1848,7 +1849,9 @@ fn refusal(cmd: &Command) -> ProtoError {
         | Command::SetGithubBoard { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
         Command::ActOnQueued { .. } => (ErrorCode::Conflict, Reason::QueuedGone),
         Command::SendSuggestion { .. } => (ErrorCode::NotFound, Reason::SuggestionGone),
-        Command::AnswerPlan { .. } => (ErrorCode::Conflict, Reason::PlanGone),
+        Command::AnswerPlan { .. } | Command::AnswerDraft { .. } => {
+            (ErrorCode::Conflict, Reason::PlanGone)
+        }
         Command::NewSession { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
         Command::PromoteOrchestrator { .. } => (ErrorCode::Conflict, Reason::OrchestratorExists),
         Command::OpenFolder { .. } => (ErrorCode::NotFound, Reason::AppMissing),

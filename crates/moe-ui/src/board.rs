@@ -474,6 +474,11 @@ pub fn page(s: &State) -> Option<i64> {
     }
 }
 
+/// The page of this card takes the place of what was there.
+pub(crate) fn go_to(s: &mut State, id: i64) {
+    (s.board.page, s.surface, s.board.at) = (Some(id), None, Some(id));
+}
+
 /// What was there before the card comes back. Whether there was a card.
 pub(crate) fn leave(s: &mut State) -> bool {
     let was = page(s).is_some();

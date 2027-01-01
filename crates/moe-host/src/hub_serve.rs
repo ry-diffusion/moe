@@ -159,6 +159,16 @@ fn posts_of(info: &moe_proto::SessionInfo, items: &moe_core::Items) -> Vec<(usiz
     items.iter().enumerate().filter(|(_, i)| matches!(i, moe_proto::Item::BotReply { post: Some(_), .. })).map(|(i, it)| (i, it.clone())).collect()
 }
 
+/// Whether this is a plan that can still be answered: one with no answer, or a "not now".
+fn waits(item: &moe_proto::Item) -> bool {
+    matches!(item, moe_proto::Item::Artifact { plan: Some(p), .. } if p.answer.as_ref().is_none_or(|a| !a.go))
+}
+
+/// The plans that wait, wherever they are: one may be answered on the page of its issue long after it was shown (MOE-1589).
+fn plans_of(items: &moe_core::Items) -> Vec<(usize, moe_proto::Item)> {
+    items.iter().enumerate().filter(|(_, i)| waits(i)).map(|(i, it)| (i, it.clone())).collect()
+}
+
 fn diff_sessions(host: &Host, seen: &mut Seen) -> Vec<moe_proto::Event> {
     use moe_proto::Event;
     let mut out = Vec::new();
@@ -191,7 +201,7 @@ fn diff_sessions(host: &Host, seen: &mut Seen) -> Vec<moe_proto::Event> {
         let Some(old) = seen.get_mut(&key) else {
             out.push(Event::SessionUpserted { session: info.clone() });
             let posts = posts_of(&info, items);
-            seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), tail: tail_of(items), open_permissions: Vec::new(), posts, quick });
+            seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), tail: tail_of(items), open_permissions: Vec::new(), posts, plans: plans_of(items), quick });
             continue;
         };
         // A transcript that just came in from the store is not an append: followers read it by page.
@@ -200,6 +210,7 @@ fn diff_sessions(host: &Host, seen: &mut Seen) -> Vec<moe_proto::Event> {
             old.items = items.len();
             old.tail = tail_of(items);
             old.open_permissions.clear();
+            old.plans = plans_of(items);
         }
         // Card #721: the transcript is shorter than the followers were told (`/clear`, a rewind, a compaction that dropped rows), so what they
         // hold is not a prefix of it any more. Said once, for this session only: they drop their window and fetch the newest page, which is
@@ -212,6 +223,7 @@ fn diff_sessions(host: &Host, seen: &mut Seen) -> Vec<moe_proto::Event> {
             old.items = items.len();
             old.tail = tail_of(items);
             old.open_permissions.clear();
+            old.plans = plans_of(items);
         }
         if old.info.status != info.status {
             out.push(Event::StatusChanged { session_id: key.clone(), status: info.status });
@@ -249,6 +261,18 @@ fn diff_sessions(host: &Host, seen: &mut Seen) -> Vec<moe_proto::Event> {
             }
         }
         old.posts = posts;
+        old.plans.retain_mut(|(index, was)| {
+            let Some(item) = items.get(*index) else { return false };
+            if item != was {
+                if !resent.contains(index) {
+                    out.push(Event::ItemUpdated { session_id: key.clone(), index: *index, item: item.clone() });
+                    resent.push(*index);
+                }
+                *was = item.clone();
+            }
+            waits(was)
+        });
+        old.plans.extend(items.iter().enumerate().skip(old.items).filter(|(_, i)| waits(i)).map(|(i, it)| (i, it.clone())));
         // An answered request that is no longer the last item still changed: say so once.
         let last = items.len().wrapping_sub(1);
         let answered: Vec<usize> = old.open_permissions.iter().copied().filter(|i| !matches!(items.get(*i), Some(moe_proto::Item::Permission(p)) if p.answer.is_none())).collect();
@@ -322,6 +346,32 @@ mod cost_tests {
         // Another place in the list is another look.
         h.sessions.swap(0, 2);
         assert!(matches!(&diff_sessions(&h, &mut seen)[..], [moe_proto::Event::SessionUpserted { session }] if session.session_id == "k0"));
+    }
+
+    /// MOE-1589: a plan answered on the page of its issue changes far from the end of a conversation, and its followers still hear of it.
+    #[test]
+    fn a_plan_answered_long_after_it_was_shown_reaches_followers() {
+        let mut h = host_with(1);
+        let plan = |answer| Item::Artifact { id: "a1".into(), version: 1, plan: Some(moe_core::artifact::Plan { cards: vec![], answer, issue: Some(1) }) };
+        let answer = |go| Some(moe_core::artifact::PlanAnswer { go, at: 1, said: None, picks: vec![] });
+        // One that was there before anybody looked, and one shown after.
+        h.sessions[0].t.items.push(plan(None));
+        let mut seen = Seen::default();
+        diff_sessions(&h, &mut seen);
+        let mut view = h.sessions[0].t.items.to_vec();
+        h.sessions[0].t.items.push(plan(None));
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        for n in 0..=TAIL {
+            h.sessions[0].t.items.push(Item::Error { text: n.to_string() });
+        }
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        for go in [false, true] {
+            for at in [0, 1] {
+                *h.sessions[0].t.items.get_mut(at).unwrap() = plan(answer(go));
+            }
+            fold(&mut view, diff_sessions(&h, &mut seen));
+            assert_eq!(view, h.sessions[0].t.items.to_vec(), "go: {go}");
+        }
     }
 
     /// Card #645: the answer's first chunk was seen; its later chunks and the turn's end land in one step. The followers got the new

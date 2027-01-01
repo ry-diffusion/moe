@@ -42,6 +42,7 @@ mod home;
 mod inbox;
 mod panel;
 pub(crate) mod phone;
+mod plan;
 mod plugins;
 mod progress;
 mod project;
