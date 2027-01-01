@@ -10,5 +10,6 @@ CommandFrame {
         index: 14,
         go: true,
         message: "Pode começar.",
+        picks: [],
     },
 }

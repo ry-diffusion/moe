@@ -47,6 +47,8 @@ Envelope {
                     views: 0,
                     code: None,
                     doing: None,
+                    now: None,
+                    grade: None,
                     edited: Some(
                         (
                             CodeAt {
