@@ -1,6 +1,6 @@
 # The conversations side by side
 
-Card MOE-1572, and the spec is docs/specs/2027-01-01-split-view.md. In the code: `moe_ui::columns` (`Columns`, `Model::enter_column`, `open_beside`, `close_column`, `bring_columns`), drawn by `view/columns.rs`.
+Card MOE-1572, and the spec is MOE-1614. In the code: `moe_ui::columns` (`Columns`, `Model::enter_column`, `open_beside`, `close_column`, `bring_columns`), drawn by `view/columns.rs`.
 
 There is one conversation, or there are from two to four columns. One of the columns is the active one: it is the open conversation (`Model::open`), which every action, key, question and menu is about. The others are beside it, alive, and what the window keeps of each (where it is read, its panes, what it asked for) waits in an `Aside`.
 

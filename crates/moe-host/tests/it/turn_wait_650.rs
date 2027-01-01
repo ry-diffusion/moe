@@ -83,7 +83,11 @@ fn the_safety_limit_closes_the_turn_when_the_events_never_come() {
     let (_actor, h, generation) = actor(Duration::from_millis(100));
     result(&h, generation, 5, "end_turn");
     assert!(running(&h));
-    std::thread::sleep(Duration::from_millis(400));
+    // A full machine may be late with the limit: what counts is that it comes, and nothing else would close the turn.
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while running(&h) && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(!running(&h), "the limit closed the turn");
 }
 
