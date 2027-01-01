@@ -9,7 +9,7 @@ use moe_kit::button::{button, quiet};
 use moe_kit::composer::{Dress, tool, words as in_box};
 use moe_kit::{SP_1, SP_3, icons};
 use rune::{El, TextEdit, Tx, col};
-use rune_kit::{Button, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, Kit, TextArea};
 
 use crate::app::State;
 
@@ -96,8 +96,10 @@ pub(super) fn stands(
 ) -> El {
     let start = || {
         let settle = settle.clone();
-        let b = Button::new(i18n.t("art-plan-start")).disabled(off);
-        let b = b.on_press(move |s: &mut State, tx: &mut Tx| settle(s, tx, true));
+        let b = Button::new(i18n.t("art-plan-start")).variant(ButtonVariant::Submit);
+        let b = b
+            .disabled(off)
+            .on_press(move |s: &mut State, tx: &mut Tx| settle(s, tx, true));
         button(k, &format!("{key}-start"), b).help(i18n.t("art-plan-start-help"))
     };
     let (said, acts) = match (answer, newer) {

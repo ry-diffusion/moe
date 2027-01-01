@@ -95,6 +95,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
     let main = col().w_full().max_w(TALK_W).gap(SP_4).child(title);
     let side = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
     let scrolls = |e: El| e.h_full().min_h(0.0).scroll(ScrollSpec::default());
+    // What is answered stays under the words, whatever is scrolled.
+    let answers = crate::issue::asks(c).then(|| answers(s, k, c));
     let inside = if side {
         let props = col()
             .w(ISSUE_SIDE)
@@ -111,9 +113,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         let props = motion::follows(scrolls(props.key("card-side")));
         let main = main.children(words);
         let main = col()
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
+            .w_full()
             .px(SP_5)
             .pt(bar_h(k) + SP_3)
             .scroll_margin(bar_h(k))
@@ -124,11 +124,23 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(scrolls(main.key("card-main")))
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .h_full()
+                    .child(scrolls(main.key("card-main")).grow(1.0).shrink())
+                    .children(answers.map(|a| a.px(SP_5 - SP_3))),
+            )
             .child(props)
     } else {
         let props = props.into_iter().map(motion::follows);
-        let main = main.children(props).children(words);
+        // Of a draft the words are what is answered: they come before what it is set to.
+        let main = match c.draft {
+            true => main.children(words).children(props),
+            false => main.children(props).children(words),
+        };
         let main = col()
             .w_full()
             .px(SP_4)
@@ -137,7 +149,13 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .pb(SP_4)
             .items_center()
             .child(main);
-        scrolls(main.key("card-main")).grow(1.0)
+        let main = scrolls(main.key("card-main")).grow(1.0);
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(main)
+            .children(answers)
     };
     let ground = look::page_ground(k, &crate::board::key(c.id));
     let inside = col()
@@ -146,11 +164,6 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .min_h(0.0)
         .child(ground)
         .child(inside);
-    // What is answered stays under the page, whatever is scrolled.
-    let inside = match crate::issue::asks(c) {
-        true => inside.child(answers(s, k, c)),
-        false => inside,
-    };
     let page =
         framed(s, k, "card", bar, inside).on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
             if s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
@@ -180,6 +193,11 @@ fn answers(s: &State, k: &Kit, c: &Card) -> El {
     let settle =
         move |s: &mut State, tx: &mut Tx, go| crate::issue::answer(s, tx.clock(), id, Some(go));
     let under = plan::stands(k, i, "issue", (c.answer.as_ref(), off, None), settle);
+    let place = col().key("issue-answers").w_full().items_center();
+    // What is said of an approved one is a comment, and the page has the box for it.
+    if !c.draft {
+        return place.child(under.padding(SP_3).max_w(TALK_W + SP_3 + SP_3));
+    }
     let all = plan::answers(
         k,
         i,
@@ -189,12 +207,8 @@ fn answers(s: &State, k: &Kit, c: &Card) -> El {
         move |s: &mut State, tx: &mut Tx| crate::issue::answer(s, tx.clock(), id, None),
         under,
     );
-    let all = all.max_w(TALK_W);
-    col()
-        .key("issue-answers")
-        .w_full()
-        .items_center()
-        .child(all)
+    // The box is as wide as the words over it.
+    place.child(all.max_w(TALK_W + SP_3 + SP_3))
 }
 
 /// What is asked of it. One that is a draft, or was approved as one, has its choices where they are written.
@@ -743,7 +757,7 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
         props.extend(act(s, k, "card-retry").map(|b| row().child(b)));
     }
     if let Some(open) = open {
-        out.extend(log(s, k, lean.id, &open.log));
+        out.extend(log(s, k, lean, &open.log));
     }
     (out, props)
 }
@@ -777,8 +791,21 @@ fn consequences(s: &State, k: &Kit, r: &Report) -> El {
     look::part(k, "card-consequences", i.t("consequences-title"), body)
 }
 
-/// The words of a line of the log. A move has the codes of two lanes, which a person knows by their names.
+/// The words of a line of the log. A move has the codes of two lanes, which a person knows by their names, and what happened to a draft is
+/// written for the agents (`moe-db`, `draft.rs`).
 fn moved(s: &State, e: &CardLogEntry) -> String {
+    if e.kind == "draft" {
+        let id = match e.text.as_str() {
+            "waits for the user's yes" => "card-draft-waits",
+            "approved by the user" => "card-draft-approved",
+            "put off by the user" => "card-draft-later",
+            other => {
+                let of = other.strip_prefix("a part of ").unwrap_or(other);
+                return s.i18n.ta("card-part-of", &[("of", of.into())]);
+            }
+        };
+        return s.i18n.t(id);
+    }
     let name = |code: &str| {
         let lane = Lane::ALL.into_iter().find(|l| l.code() == code.trim());
         lane.map(|l| lane_name(s, l))
@@ -810,8 +837,8 @@ fn is_said(e: &CardLogEntry) -> bool {
 }
 
 /// Everything that happened to the card in its order, with what was said whole, and the box for more under it.
-fn log(s: &State, k: &Kit, id: i64, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
-    let i = &s.i18n;
+fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
+    let (i, id, draft) = (&s.i18n, c.id, c.draft);
     let keys = ("card-log-failed", "card-log-waiting");
     let words = ("ui-failed-card-log", "ui-wait-card-log");
     let slow = trouble(s, k, of, keys, words, Read::CardLog(id));
@@ -829,7 +856,7 @@ fn log(s: &State, k: &Kit, id: i64, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     };
     let kind = |e: &CardLogEntry| {
         let known = [
-            "gate", "decision", "council", "ack", "move", "note", "wait", "pass", "error",
+            "gate", "decision", "council", "ack", "move", "note", "wait", "pass", "error", "draft",
         ];
         let known = known.contains(&e.kind.as_str());
         i.t(&format!(
@@ -863,6 +890,7 @@ fn log(s: &State, k: &Kit, id: i64, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     lines.extend(council.map(|d| super::sheets::decided(s, k, d)));
     let part = look::part(k, "card-activity", i.t("card-activity"), lines)
         .gap(SP_3)
-        .child(decision(s, k));
+        // A draft has its own box, always in sight.
+        .children((!draft).then(|| decision(s, k)));
     slow.into_iter().chain([part]).collect()
 }

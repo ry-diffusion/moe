@@ -284,6 +284,9 @@ pub(super) fn answer(cmd: &Command, all: &[CardView]) -> Result<Reply, ProtoErro
                 ("move", 120, "inbox → building"),
                 ("decision", 90, "Fica com a cor que já existe."),
             ];
+            if c.draft {
+                entries = vec![("draft", 120, "waits for the user's yes")];
+            }
             if c.attempts > 1 {
                 entries.push((
                     "gate",

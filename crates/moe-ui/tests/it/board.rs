@@ -125,6 +125,25 @@ fn a_draft_is_answered_on_its_page_with_what_was_picked_and_written() {
     assert!(!says(&rt, "sem pressa"), "the Host has the words");
 }
 
+/// One box to write in, and nothing that the Host refuses to a draft.
+#[test]
+fn a_draft_has_one_box_and_offers_only_what_it_takes() {
+    let (_, mut rt) = on_issue(81);
+    let has = |rt: &_, ids: &[&str]| ids.iter().map(|id| there(rt, id)).collect::<Vec<_>>();
+    let boxes = ["issue-note", "card-decide-box"];
+    let refused = ["open-card-start", "open-card-last", "open-card-bundle"];
+    assert_eq!(has(&rt, &boxes), [true, false]);
+    assert_eq!(has(&rt, &refused), [false; 3]);
+    assert!(
+        says(&rt, "Espera o seu sim."),
+        "its log is in the person's words"
+    );
+    rt.click("issue-start");
+    run(&mut rt, 0.8);
+    assert_eq!(has(&rt, &boxes), [false, true]);
+    assert!(says(&rt, "Você aprovou às "));
+}
+
 #[test]
 fn asking_for_a_change_says_it_with_the_code_and_answers_nothing() {
     let (host, mut rt) = on_issue(81);
