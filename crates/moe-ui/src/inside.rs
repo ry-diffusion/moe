@@ -158,6 +158,7 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= browser::follow(s, tx);
     changed |= agent_browser::follow(s, tx);
     plugins::follow(s, now, &mut asks);
+    asks.extend(s.model.tabs_seen().into_iter().map(Ask::Tab));
     s.model.beside.show(now, asks);
     changed
 }

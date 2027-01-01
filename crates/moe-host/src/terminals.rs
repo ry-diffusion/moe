@@ -185,7 +185,9 @@ pub fn open(terminals: &Terminals, sid: u64, new: NewTab<'_>) -> Result<u32, Ope
     if full(&tabs) {
         return Err(OpenError::TooMany);
     }
-    tabs.last += 1;
+    // From the clock on, as a number the Moe of before did not give: the step of an old conversation would show a tab that is not its own.
+    let minute = u32::try_from(moe_db::now() / 60).unwrap_or(0);
+    tabs.last = tabs.last.max(minute) + 1;
     let id = tabs.last;
     tracing::info!(sid, id, cwd = %cwd.display(), by_agent, rows, cols, "terminal tab opened");
     tabs.of.entry(sid).or_default().push(TermTab { id, title, cwd: cwd.to_path_buf(), term, by_agent, run: None, size: (rows, cols), read_at: None });

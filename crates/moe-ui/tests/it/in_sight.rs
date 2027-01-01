@@ -214,6 +214,46 @@ fn a_step_the_person_stopped_says_so_in_every_style_and_not_that_it_failed() {
     }
 }
 
+/// What the agent was told was shown, and not the terminal (2027-01-01).
+#[test]
+fn a_step_that_typed_in_the_terminal_shows_its_tab_as_it_goes_and_leads_to_it() {
+    let host = TestHost::new(Scenario::InSightTyped);
+    let mut rt = whole(&host);
+    assert!(says(&rt, "No terminal") && says(&rt, "npm run dev"));
+    assert!(says(&rt, "servidor pronto em 212 ms"), "{}", dump(&rt));
+    assert!(!says(&rt, "tab_id"), "{}", dump(&rt));
+    let room = high(&rt, 2);
+    host.says("t1", "GET / 200");
+    run(&mut rt, 2.5);
+    assert!(says(&rt, "GET / 200"), "{}", dump(&rt));
+    assert_eq!(high(&rt, 2), room, "it jumped");
+    press(&mut rt, "term-open-2");
+    run(&mut rt, 1.0);
+    assert!(!keys(&rt, "term-tab-t1").is_empty(), "{}", dump(&rt));
+}
+
+#[test]
+fn a_line_with_no_blank_stays_in_its_box() {
+    let host = TestHost::new(Scenario::InSightTyped);
+    let rt = whole(&host);
+    let [x, _, w, _] = rect(&rt, "item-1");
+    let long = rt.elements().into_iter();
+    let long: Vec<_> = long
+        .filter(|e| e.text.as_deref().is_some_and(|t| t.contains("a1b2c3d4e5")))
+        .collect();
+    assert!(!long.is_empty());
+    for e in long {
+        assert!(e.rect[0] + e.rect[2] <= x + w + 0.5, "{:?}", e.rect);
+        assert!(e.rect[3] > 30.0, "it is cut, not wrapped: {:?}", e.rect);
+        let first = rect(&rt, "item-1")[1];
+        assert!(
+            e.rect[1] - first < 50.0,
+            "its first row is empty: {:?}",
+            e.rect
+        );
+    }
+}
+
 #[test]
 fn the_wheel_over_a_terminal_moves_the_conversation_and_the_box_still_writes() {
     let host = TestHost::new(Scenario::InSight);

@@ -4,14 +4,18 @@
 use moe_core::diff::Kind;
 use moe_core::steps::{self as said, StepLabel};
 use moe_core::tasks::card::run_of;
+use moe_core::tiles::Pane;
 use moe_core::{Diff, Img, Tool, ToolStatus, say};
+use moe_kit::button::quiet_icon;
 use moe_kit::diff::Sort;
 use moe_kit::talk::step::{self as look, Came, Head, How};
-use moe_kit::{SP_2, Width, icons, width};
+use moe_kit::{SP_2, SP_5, Width, icons, width};
 use moe_proto::{Item, SessionStatus};
 use rune::{El, Icon, col, memo};
+use rune_kit::IconButton;
 
 use super::{Talk, plain, steps, turn};
+use crate::app::State;
 use crate::talk::{Mark, own_card};
 
 /// The lines of a command that are in sight while it runs, after it ended well and rested, and when it failed: there the reason is.
@@ -63,6 +67,7 @@ fn is_place(tool: &Tool) -> bool {
 
 fn icon_of(tool: &Tool) -> &'static Icon {
     match tool.kind.as_str() {
+        _ if said::is_typed(tool) => &icons::TERMINAL_WINDOW,
         _ if tool.server.is_some() => &icons::WRENCH,
         "read" => &icons::FILE_TEXT,
         "search" => &icons::MAGNIFYING_GLASS,
@@ -168,6 +173,28 @@ fn terminal(t: Talk<'_>, at: usize, tool: &Tool, how: How) -> Option<El> {
     Some(look::terminal(t.k, &lines, rows, Some(waits), runs))
 }
 
+/// What is in the tab a step typed in: the last rows, as they are there now, or all of them once it is open.
+fn tab(t: Talk<'_>, at: usize, open: bool) -> Option<El> {
+    let screen = t.s.model.beside.tab(&t.c.tab_at(at)?)?;
+    let (most, room) = if open { (usize::MAX, 0) } else { (ROWS, ROWS) };
+    let rows = crate::term::last_rows(screen, most);
+    Some(look::terminal(t.k, &rows, room, None, true))
+}
+
+/// The way from a step to the tab it typed in, where the person may type too.
+fn to_tab(t: Talk<'_>, at: usize) -> Option<El> {
+    let tab = t.c.tab_at(at)?;
+    t.s.model.beside.tab(&tab)?;
+    let session = t.key.to_string();
+    let open = IconButton::new(&icons::ARROW_SQUARE_OUT)
+        .label(t.i().t("term-open-tab"))
+        .on_press(move |s: &mut State| {
+            crate::panel::show(s, Pane::Terminal);
+            s.model.panes.pick(session.clone(), tab.clone());
+        });
+    Some(quiet_icon(t.k, &format!("term-open-{at}"), open).size(SP_5, SP_5))
+}
+
 /// What came of it, in words.
 fn came(t: Talk<'_>, at: usize, tool: &Tool, how: How) -> Option<Came> {
     let i = t.i();
@@ -203,6 +230,8 @@ pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> Option<El> {
     };
     let came = came(t, at, tool, how);
     let (is_command, writes) = (tool.command.is_some(), !tool.diffs.is_empty());
+    // What its agent was told is no output: the tab has it.
+    let typed = said::is_typed(tool) && how != How::Failed;
     let purpose = said::purpose(tool);
     let told = came.as_ref().map(|c| match c {
         Came::Said(said) => said.clone(),
@@ -225,7 +254,7 @@ pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> Option<El> {
             what,
             place: is_place(tool),
             came,
-            more: (!open).then(|| steps::thumbs(t, &images)).flatten(),
+            more: to_tab(t, at).or_else(|| (!open).then(|| steps::thumbs(t, &images)).flatten()),
             open: opens.then_some(open),
             said: all.join(", "),
         },
@@ -249,11 +278,13 @@ pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> Option<El> {
     let body = if writes {
         let why = (how == How::Failed).then(why).flatten();
         Some(col().w_full().children(why).child(code(t, at, tool, open)))
+    } else if let Some(tab) = tab(t, at, open) {
+        Some(tab)
     } else if open {
         let purpose = purpose.map(|p| plain(k, p).pt(SP_2));
         let inside = col().w_full().min_w(0.0).children(purpose);
         Some(look::inside(inside.child(steps::inside(t, at, tool))))
-    } else if is_command {
+    } else if is_command && !typed {
         terminal(t, at, tool, how)
     } else if how == How::Failed {
         why()

@@ -55,6 +55,51 @@ fn moe(name: &str, input: serde_json::Value, output: &str, status: ToolStatus) -
     }
 }
 
+/// The agent left a server running in a tab of the Terminal, the first one of the made-up Host.
+pub fn typed() -> Vec<Item> {
+    let line = "npm run dev";
+    let told = "{\"cwd\":\"/exemplo/proj-a\",\"tab_id\":\"t1\"}\nRead its output with read_terminal {\"tab_id\": \"t1\"}";
+    let server = Tool {
+        command: Some(line.into()),
+        ..moe(
+            "run_in_terminal",
+            json!({"command": line}),
+            told,
+            ToolStatus::Done,
+        )
+    };
+    let long = format!("{{\"ids\":\"{}\"}}", "a1b2c3d4e5".repeat(30));
+    let wrote = Tool {
+        diffs: vec![Diff {
+            path: "/exemplo/proj-a/ids.json".into(),
+            old: None,
+            new: long.as_str().into(),
+            at: None,
+        }],
+        ..tool(
+            "w",
+            "edit",
+            "Write /exemplo/proj-a/ids.json",
+            ToolStatus::Done,
+        )
+    };
+    vec![
+        Item::User {
+            text: "Liga o servidor e deixa rodando.".into(),
+            images: vec![],
+            files: vec![],
+            at: 0,
+            system: None,
+        },
+        Item::Tool(wrote),
+        Item::Tool(server),
+        Item::Agent {
+            text: "O servidor está de pé.".into(),
+            images: vec![],
+        },
+    ]
+}
+
 pub const HELPERS: [&str; 3] = ["Achar os usos", "Escrever os testes", "Ler as definições"];
 
 /// A script that started three agents, and nothing else in its turn yet.

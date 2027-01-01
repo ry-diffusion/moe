@@ -361,6 +361,7 @@ const MANY: &[Part] = &[
     Part::theirs("told-"),
     Part::theirs("said-"),
     Part::theirs("tool-"),
+    Part::new("term-open-"),
     Part::theirs("steps-"),
     Part::theirs("thought-"),
     Part::theirs("plan-"),

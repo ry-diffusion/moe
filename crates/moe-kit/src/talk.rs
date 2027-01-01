@@ -563,23 +563,36 @@ pub fn diff_lines(k: &Kit, path: String, named: bool, lines: &[(Sort, Option<u32
             Sort::Removed => ('-', Some(k.c.danger.fg)),
             Sort::Place | Sort::Other => (' ', None),
         };
-        let spans = inked.spans(n, 2, ink.unwrap_or(k.c.text_faint));
-        let words = rich(format!("{sign} {l}"), spans)
+        // Apart from the words: a blank before a long one is where a line breaks, and it left the first row empty.
+        let mark = text(format!("{sign}\u{a0}"))
+            .font(k.ty.mono)
+            .color(ink.unwrap_or(k.c.text_faint))
+            .nowrap()
+            .a11y_hidden();
+        let spans = inked.spans(n, 0, k.c.text_base);
+        let words = rich(l.to_string(), spans)
             .font(k.ty.mono)
             .color(k.c.text_base)
             .wrap()
+            // A line with no blank in it would go out of the box.
+            .wrap_anywhere()
             .grow(1.0)
             .min_w(0.0)
             .shrink()
             .selectable(true)
             .selection_color(k.selection());
+        // Who hears it has both as one.
+        let words = match ink {
+            Some(_) => words.label(format!("{sign} {l}")),
+            None => words,
+        };
         row()
             .w_full()
             .px(SP_3)
             .gap(SP_3)
             .fill(ink.map_or(Color::TRANSPARENT, |ink| ink.alpha(0.10)))
             .children(number.map(|no| quiet(format!("{no:>wide$}")).a11y_hidden()))
-            .child(words)
+            .child(row().grow(1.0).min_w(0.0).shrink().child(mark).child(words))
     };
     let drawn = lines.iter().enumerate().map(one).collect::<Vec<_>>();
     col()
