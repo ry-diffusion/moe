@@ -1,4 +1,4 @@
-//! Every machine of the person at once in one window (ADR 0232): the lists together, one that falls, and what stays of each.
+//! Every machine of the person at once in one window (ADR 0233): the lists together, one that falls, and what stays of each.
 
 use moe_proto::client::Link;
 use moe_proto::{Event, SessionInfo, SessionStatus};

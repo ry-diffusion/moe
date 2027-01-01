@@ -222,7 +222,7 @@ impl Surface {
 }
 
 pub struct State {
-    /// The machine in use. What is of one machine (ADR 0232) changes places with the one in [`Held`].
+    /// The machine in use. What is of one machine (ADR 0233) changes places with the one in [`Held`].
     pub model: Model,
     /// The other machines this window is on.
     pub held: Held,

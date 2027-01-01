@@ -702,7 +702,7 @@ pub struct Model {
     count: u64,
     /// The [`Pending::id`] of the last write that was asked for, also when it did not leave.
     pub(crate) last_write: u64,
-    /// Another machine is in use (ADR 0232): this one goes on with its lists, and asks for nothing that only the screen needs.
+    /// Another machine is in use (ADR 0233): this one goes on with its lists, and asks for nothing that only the screen needs.
     pub(crate) aside: bool,
     /// What it would have asked for meanwhile.
     missed: HashSet<Read>,

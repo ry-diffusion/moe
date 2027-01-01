@@ -1,4 +1,4 @@
-//! The machines this window is on at once (ADR 0232): one is in use, and all that the screen does is of it; the others are held, each with its
+//! The machines this window is on at once (ADR 0233): one is in use, and all that the screen does is of it; the others are held, each with its
 //! own model and its own client, and go on with their lists. To go to another one is to change which is in use: nothing is read again.
 //! The machine in use is in [`State`] itself, so what only knows one machine is right as it is.
 

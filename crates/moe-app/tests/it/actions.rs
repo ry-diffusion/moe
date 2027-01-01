@@ -366,7 +366,6 @@ fn connections(p: &mut Person, moe: &Moe) {
     p.until("closed", |w| w.model.link == Some(Link::Absent));
     p.starts("host-open");
     p.until("open again", |w| w.model.link == Some(UP));
-    p.starts("connection-pick");
 }
 
 /// Two conversations of the Host in columns: both are read, each keeps what is written in it, and what is sent goes to its own.

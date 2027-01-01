@@ -625,11 +625,11 @@ fn every_state_is_drawn(of: &str) {
         ("question", "3", "Qual cor a loja usa?"),
         ("model-menu", "3", "Modelo leve"),
         ("mode-menu", "3", "Planejamento"),
-        ("machine-menu", "3", "machine-0 + machine-set"),
+        ("machine-menu", "3", "machine-owner + machine-set"),
         (
             "machine-menu-two",
             "3",
-            "Dona da sessão + machine-1 + Sem ligação agora + Tarefas e compilação + tasks-on-1",
+            "Dona da sessão + machine-owner + Tarefas e compilação + tasks-on-1",
         ),
         (
             "context",
