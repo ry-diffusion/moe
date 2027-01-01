@@ -33,6 +33,12 @@ pub(super) struct Drawn {
     one: Arc<Mutex<u64>>,
 }
 
+impl Drawn {
+    fn drawing(&self, engine: Arc<dyn Engine>) -> Drawing {
+        Drawing { engine, page: self.page, copy: self.copy.clone(), moved: false, one: self.one.clone() }
+    }
+}
+
 /// Lets go of the ones that crashed or that nobody uses.
 pub(super) fn follow(drawn: &mut Vec<Drawn>, engine: &dyn Engine) {
     drawn.retain(|d| {
@@ -56,6 +62,8 @@ pub(crate) struct Drawing {
     engine: Arc<dyn Engine>,
     page: u64,
     pub copy: String,
+    /// It was opened for this call, and the page `who` had before it was in another copy.
+    pub moved: bool,
     one: Arc<Mutex<u64>>,
 }
 
@@ -66,7 +74,7 @@ impl Views {
         let engine = state.engine.clone().filter(|e| !e.gone())?;
         let d = state.drawn.iter_mut().find(|d| d.who == who && d.path == path && !engine.crashed(d.page))?;
         d.used = Instant::now();
-        Some(Drawing { page: d.page, copy: d.copy.clone(), one: d.one.clone(), engine })
+        Some(d.drawing(engine))
     }
 
     /// The same, opened at `door` when there is none.
@@ -80,6 +88,13 @@ impl Views {
         let mut state = lock(&self.state);
         // It may have been let go since, as it had no page yet.
         let engine = state.engine.get_or_insert(engine).clone();
+        // Another call of the same agent may have opened it while this one was at the door. One that crashed is nobody's.
+        if let Some(at) = state.drawn.iter().position(|d| d.who == who && d.path == path) {
+            if !engine.crashed(state.drawn[at].page) {
+                return Ok(state.drawn[at].drawing(engine));
+            }
+            engine.close(state.drawn.remove(at).page);
+        }
         if state.drawn.len() >= PAGES {
             let free = state.drawn.iter().enumerate().filter(|(_, d)| Arc::strong_count(&d.one) == 1).min_by_key(|(_, d)| d.used);
             let at = free.map(|(at, _)| at).ok_or("too many agents draw at the same time: call again in a moment")?;
@@ -88,7 +103,14 @@ impl Views {
         let page = engine.open(&opened.url, SIZE, Slot::default());
         let one = Arc::new(Mutex::new(0));
         state.drawn.push(Drawn { who: who.into(), name: name.into(), path: path.into(), copy: opened.copy.clone(), page, used: Instant::now(), one: one.clone() });
-        Ok(Drawing { engine, page, copy: opened.copy, one })
+        let before = state.last.insert((who.into(), path.into()), opened.copy.clone());
+        Ok(Drawing { engine, page, moved: before.is_some_and(|b| b != opened.copy), copy: opened.copy, one })
+    }
+
+    /// Ends the page `who` has of the design, and it knows that what it drew there and did not save is lost.
+    pub(crate) fn let_go(&self, who: &str, path: &Path) {
+        self.put_away(who, path);
+        lock(&self.state).last.remove(&(who.to_owned(), path.to_path_buf()));
     }
 
     /// Ends the page `who` has of the design: its next call opens another.
@@ -190,6 +212,32 @@ mod tests {
         fn crashed(&self, page: u64) -> bool {
             page == 3
         }
+    }
+
+    struct Here(Arc<Closes>);
+
+    impl super::super::Source for Here {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn start(&self) -> Result<Arc<dyn Engine>, String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn two_calls_of_one_agent_at_the_same_time_have_one_page() {
+        let views = Views::new(Box::new(Here(Arc::default())));
+        let path = Path::new("/p/a.figcraft");
+        let opened = || Ok(Opened { url: "http://x/".into(), copy: "f".into() });
+        // The second comes, and is done, while the first is still at the door.
+        let mut second = None;
+        let first = views.draw("a", "A", path, || {
+            second = Some(views.draw("a", "A", path, opened)?);
+            opened()
+        });
+        assert!(Arc::ptr_eq(&first.unwrap().one, &second.unwrap().one));
+        assert_eq!(lock(&views.state).drawn.len(), 1);
     }
 
     #[test]

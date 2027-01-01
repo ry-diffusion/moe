@@ -4,6 +4,7 @@
 //!
 //! The engine is not trusted: what it says is bounded on the way in (`moe_engine::host`) and a picture is checked before it goes out.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -242,6 +243,8 @@ struct State {
     next: u16,
     /// The pages agents draw in, which nobody is shown.
     drawn: Vec<draw::Drawn>,
+    /// The copy of a design each agent was last in, by agent and file: its page may be gone, and the next one in another copy.
+    last: HashMap<(String, std::path::PathBuf), String>,
 }
 
 impl State {

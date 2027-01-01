@@ -388,6 +388,46 @@ fn a_file_that_changed_outside_refuses_the_save_from_any_page() {
 }
 
 #[test]
+fn an_agent_is_told_when_its_copy_is_not_the_one_of_the_others() {
+    let desk = Desk::new("behind");
+    let a = desk.agent("a");
+    let reload = json!({"path": FILE, "reload": true});
+    desk.draws(&a, "antes").unwrap();
+    std::fs::write(desk.rig.file(), "pulled").unwrap();
+    // The person's View takes the new file in, so the disk is again what was last read.
+    let (_look, person) = desk.person_looks();
+    let said = desk.draws(&a, "sozinho").unwrap_err();
+    assert!(said.contains("none of your commands was done") && said.contains("the person does not see") && said.contains("reload: true"), "{said}");
+    // It may still look at what it had, and is told.
+    let said = desk.layers(&a);
+    assert!(said.contains("antes") && !said.contains("sozinho") && said.contains("reload: true"), "{said}");
+    let said = desk.call(&a, "design_picture", json!({"path": FILE})).unwrap();
+    std::fs::remove_file(serde_json::from_str::<Value>(&said).unwrap()["path"].as_str().unwrap()).unwrap();
+    assert!(said.contains("reload: true"), "{said}");
+    assert!(desk.call(&a, "design_save", json!({"path": FILE})).unwrap_err().contains("nothing was saved"));
+    desk.call(&a, "design_run", reload).unwrap();
+    assert!(desk.draws(&a, "junto").unwrap().contains("whoever has the design open sees it"));
+    desk.editor.hand(person, "node.create", json!({"name": "da pessoa"}));
+    let both = desk.layers(&a);
+    assert!(both.contains("junto") && both.contains("da pessoa") && !both.contains("reload"), "{both}");
+}
+
+#[test]
+fn a_page_opened_again_in_a_newer_copy_says_what_is_not_in_it() {
+    let desk = Desk::new("moved");
+    let a = desk.agent("a");
+    desk.draws(&a, "antes").unwrap();
+    std::fs::write(desk.rig.file(), "pulled").unwrap();
+    desk.editor.pages().lost = true;
+    let said = desk.draws(&a, "depois").unwrap_err();
+    assert!(said.contains("none of your commands was done") && said.contains("did not save is not in it"), "{said}");
+    // It is said once.
+    desk.draws(&a, "depois").unwrap();
+    let said = desk.layers(&a);
+    assert!(said.contains("depois") && !said.contains("antes"), "{said}");
+}
+
+#[test]
 fn who_keeps_an_older_copy_is_named_and_lets_go_by_itself() {
     let desk = Desk::new("older");
     let (a, b) = (desk.agent("a"), desk.agent("b"));

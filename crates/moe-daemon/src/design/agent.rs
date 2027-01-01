@@ -111,8 +111,9 @@ fn can_draw(remote: &Remote, views: &Views) -> Result<(), String> {
     Ok(())
 }
 
-/// The caller's page of the design, in the file and live.
-fn page(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place) -> Result<Drawing, String> {
+/// The caller's page of the design, in the file and live. And when its copy is not the one it was in, or is not the one the others are in,
+/// what to say of it: nothing is drawn or saved then.
+fn page(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place) -> Result<(Drawing, Option<String>), String> {
     can_draw(remote, views)?;
     let designs = remote.designs();
     let door = || {
@@ -127,14 +128,27 @@ fn page(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place) -> Result<
         designs.address(remote, &at.folder, &at.rel, Some(&by.name)).map_err(told)
     };
     let drawing = views.draw(&by.key, &by.name, &at.path, &door)?;
-    let Err(why) = drawing.ask("settled", &Value::Null) else { return Ok(drawing) };
+    let Err(why) = drawing.ask("settled", &Value::Null) else {
+        let said = other_copy(remote, at, &drawing, drawing.moved);
+        return Ok((drawing, said));
+    };
+    let moved = drawing.moved;
     // Its ticket was good once: a page that lost the file does not find the way back.
     tracing::info!(%why, design = at.rel, "an agent's page is opened again");
     drop(drawing);
     views.put_away(&by.key, &at.path);
     let drawing = views.draw(&by.key, &by.name, &at.path, &door)?;
     drawing.ask("settled", &Value::Null)?;
-    Ok(drawing)
+    let said = other_copy(remote, at, &drawing, moved || drawing.moved);
+    Ok((drawing, said))
+}
+
+fn other_copy(remote: &Remote, at: &Place, drawing: &Drawing, moved: bool) -> Option<String> {
+    // Somebody else may have taken the newer file in, and then the disk is as it was last read.
+    if remote.designs().known(&at.path).is_some_and(|k| k.id != drawing.copy) {
+        return Some(format!("{} changed on the disk and was opened again in Moe: your page is still in the design as it was before, which the person does not see and cannot be saved. design_run with reload: true takes the file as it is now, and what you drew and did not save is lost", at.rel));
+    }
+    moved.then(|| format!("{} changed on the disk since your last call, and your page is now in the file as it is: what you drew before and did not save is not in it. Read the layers, then go on", at.rel))
 }
 
 /// One of [`TOOLS`].
@@ -174,7 +188,8 @@ fn run(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &Valu
         asked.push((name, &step["params"]));
     }
     let (create, reload) = (args["create"] == true && !at.there, args["reload"] == true);
-    if changes || create || reload {
+    // To reload changes no file: who may only read has to get to the newer one too.
+    if changes || create {
         may_change(by, at)?;
     }
     can_draw(remote, views)?;
@@ -185,9 +200,12 @@ fn run(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &Valu
         there(at)?;
     }
     if reload {
-        views.put_away(&by.key, &at.path);
+        views.let_go(&by.key, &at.path);
     }
-    let page = page(remote, views, by, at).map_err(|why| if create { format!("{why}\n{} was made, with nothing in it", at.rel) } else { why })?;
+    let (page, other) = page(remote, views, by, at).map_err(|why| if create { format!("{why}\n{} was made, with nothing in it", at.rel) } else { why })?;
+    if changes && let Some(other) = &other {
+        return Err(format!("none of your commands was done: {other}"));
+    }
     let mut done: Vec<Value> = Vec::new();
     let mut failed = None;
     for (name, params) in asked {
@@ -211,6 +229,11 @@ fn run(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &Valu
     };
     if let Some(why) = failed {
         return Err(format!("{UNTRUSTED}\nstopped at command {} of {}: {why}\nthe ones before it are done: {said}", done.len() + 1, steps.len()));
+    }
+    // The file may have been taken in again while this was done.
+    let other = other.or_else(|| other_copy(remote, at, &page, false));
+    if let Some(other) = other {
+        return Ok(format!("{UNTRUSTED}\n{said}\n{other}"));
     }
     let drawn = if changes { "\nDrawn, and whoever has the design open sees it. It is not in the project's file until design_save." } else { "" };
     Ok(format!("{UNTRUSTED}\n{said}{drawn}"))
@@ -242,7 +265,7 @@ fn picture(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &
         Value::Null => None,
         given => Some(given.as_array().filter(|a| !a.is_empty() && a.iter().all(Value::is_u64)).ok_or("ids is a list of layers, by their numbers")?),
     };
-    let page = page(remote, views, by, at)?;
+    let (page, other) = page(remote, views, by, at)?;
     let params = match ids {
         Some(ids) => json!({ "scale": scale, "ids": ids }),
         None => {
@@ -260,13 +283,16 @@ fn picture(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &
     getrandom::fill(&mut raw).map_err(|e| e.to_string())?;
     let to = dir.join(format!("{}.png", hex(&raw)));
     fs::write(&to, &png).map_err(|e| e.to_string())?;
-    Ok(json!({ "path": to.display().to_string(), "bytes": png.len(), "note": "In a temporary folder: look at it, then delete it." }).to_string())
+    Ok(json!({ "path": to.display().to_string(), "bytes": png.len(), "note": format!("In a temporary folder: look at it, then delete it.{}", other.map(|o| format!(" {o}")).unwrap_or_default()) }).to_string())
 }
 
 fn save(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place) -> Result<String, String> {
     there(at)?;
     may_change(by, at)?;
-    let page = page(remote, views, by, at)?;
+    let (page, other) = page(remote, views, by, at)?;
+    if let Some(other) = other {
+        return Err(format!("nothing was saved: {other}"));
+    }
     let edited = || {
         let file = page.ask("engine.execute", &json!({ "command": "file.saveAs", "params": { "data": true } })).map_err(failed)?;
         let bytes = file["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()).ok_or_else(|| failed("the editor did not give the file"))?;
