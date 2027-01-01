@@ -13,6 +13,7 @@
       "id": 7,
       "lane": "ready",
       "part_of": 6,
+      "part_pos": 2,
       "title": "t",
       "tokens": 0,
       "urgent": false
