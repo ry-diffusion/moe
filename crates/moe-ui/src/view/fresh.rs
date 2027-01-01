@@ -47,7 +47,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .gap(SP_4)
                 .scroll(ScrollSpec::default())
                 .child(pages)
-                .child(list.no_shrink()),
+                .child(list),
             None => list,
         });
     let inside = col()
