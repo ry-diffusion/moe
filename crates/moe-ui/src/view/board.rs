@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use moe_core::bundle::{MemberState, done_count, member_state};
 use moe_core::consequences::Badge;
-use moe_core::grade::GRADES;
+use moe_core::grade::effort_of;
 use moe_core::one_line;
 use moe_core::text::{clean_status_line, model_label};
 use moe_kit::board::{self as look, Lane as LaneLook};
@@ -708,14 +708,13 @@ pub(super) fn chips(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     }
     out.extend(waits(s, k, c));
     out.extend(c.consequences.as_ref().map(|r| risk(s, k, r.badge())));
-    if let Some(m) = c.model.as_deref().filter(|m| !m.is_empty()) {
-        let grade = GRADES.iter().any(|(g, _)| *g == m);
-        let said = if grade {
-            i.t(&format!("grade-{m}"))
-        } else {
-            model_label(m)
-        };
-        out.push(say(said, Tone::Neutral));
+    // Its effort, or the model it asks for by name; one that is done says only what was written on it.
+    let written = c.model.as_deref().filter(|m| !m.is_empty());
+    if written.is_some() || c.lane != Lane::Done {
+        let effort = effort_of(written, &c.title, !c.frames.is_empty());
+        let said = effort.map(|e| i.t(&format!("grade-{e}")));
+        let said = said.or_else(|| written.map(model_label));
+        out.extend(said.map(|said| say(said, Tone::Neutral)));
     }
     if c.attempts > 1 {
         let n = i.ta("card-attempt", &[("n", c.attempts.into())]);

@@ -2307,8 +2307,9 @@ pub fn app(state: State) -> App<State> {
                         Event::Write(moe_proto::Command::SetTeamPick {
                             project: "/exemplo/proj-a".into(),
                             role: "worker".into(),
-                            agent: Some("claude".into()),
-                            model: Some("claude-sonnet-5".into()),
+                            agent: Some("agy".into()),
+                            model: None,
+                            grade: None,
                         }),
                     );
                 });

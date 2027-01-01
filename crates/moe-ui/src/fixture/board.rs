@@ -8,9 +8,9 @@ use moe_proto::{
     Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, CodeMap, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Diary, DiaryEntry, Engine,
     Engines, ErrorCode, FileMark, FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList,
-    MapState, ModelOpt, PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply,
+    MapState, ModelOpt, Next, PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply,
     SavedStep, SavedSteps, SavedView, SavedViews, SourceFile, StartState, SymbolAt, Symbols,
-    WatcherView, Watchers, Worktree, Worktrees,
+    TeamPick, WatcherView, Watchers, Worktree, Worktrees,
 };
 
 use super::{PROJECTS, Scenario, ago, cards, code_map};
@@ -350,6 +350,38 @@ pub(super) fn is_setting(cmd: &Command) -> bool {
     )
 }
 
+/// What the next one of each role runs on, made up.
+fn next() -> BTreeMap<String, Next> {
+    let one = |agent: &str, model: Option<&str>, grade: &str| Next {
+        agent: agent.into(),
+        model: model.map(Into::into),
+        grade: Some(grade.into()),
+        ..Next::default()
+    };
+    let reviewer = Next {
+        reserve: Some("claude".into()),
+        ..one("codex", None, "normal")
+    };
+    let risk = Next {
+        spent: Some("codex".into()),
+        percent: 83,
+        ..one("claude", Some("opus"), "hard")
+    };
+    let missing = Next {
+        missing: true,
+        ..one("codex", None, "normal")
+    };
+    [
+        ("orchestrator", one("claude", Some("opus"), "hard")),
+        ("reviewer", reviewer),
+        ("product", one("claude", Some("sonnet"), "normal")),
+        ("engineering", missing),
+        ("risk", risk),
+    ]
+    .map(|(role, next)| (role.to_string(), next))
+    .into()
+}
+
 impl Sheets {
     pub(super) fn new(scenario: Scenario) -> Self {
         let empty = scenario == Scenario::SheetsEmpty;
@@ -379,8 +411,18 @@ impl Sheets {
                 autopilot: false,
                 gate: true,
                 fsd: false,
-                team: Default::default(),
+                team: [("orchestrator", "claude"), ("worker", "claude")]
+                    .map(|(role, agent)| {
+                        let pick = TeamPick {
+                            agent: Some(agent.into()),
+                            model: None,
+                        };
+                        (role.to_string(), pick)
+                    })
+                    .into(),
                 council: Default::default(),
+                next: next(),
+                dropped_model: Some("claude-sonnet-5".into()),
             },
             machines: machines(scenario),
             watchers: vec![

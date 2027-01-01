@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use moe_core::grade::spare_of;
+use moe_core::grade::{GRADES, spare_of};
 use moe_kit::motion;
 use moe_proto::{
     AccountEdit, Accounts, Command, ConnectionEdit, Connections, DeviceHistory, DeviceInfo,
@@ -119,7 +119,9 @@ impl Page {
             ],
             Page::Engines => &[
                 "set-default-engine",
-                "set-role-engines",
+                "ui-team-roles",
+                "set-grades",
+                "set-auto",
                 "set-limit-title",
                 "set-sign-title",
                 "set-cli-status",
@@ -653,6 +655,30 @@ pub(crate) fn apply(change: &Preference, p: &mut Preferences) {
             of.agent = agent;
         }
         Preference::RoleModel { role, model } => p.roles.entry(role).or_default().model = model,
+        Preference::RoleGrade { role, grade } => p.next.entry(role).or_default().grade = grade,
+        Preference::ProfileEngine {
+            grade,
+            spare,
+            engine,
+        } => {
+            let role = if spare { spare_of(&grade) } else { grade };
+            p.roles.entry(role).or_default().agent = engine;
+        }
+        Preference::ProfileModel {
+            grade,
+            engine,
+            model,
+        } => {
+            // No model is the usual one: Claude's by name, and the engine's own on the others.
+            let usual = GRADES.into_iter().find(|(g, _)| *g == grade);
+            let usual = usual
+                .filter(|_| engine == "claude")
+                .map(|(_, m)| m.to_string());
+            let model = model.or(usual).unwrap_or_default();
+            p.profiles.entry(grade).or_default().insert(engine, model);
+        }
+        Preference::ExecutorModelSeen { project: None } => p.dropped_model = None,
+        Preference::ExecutorModelSeen { .. } => {}
         Preference::Grade {
             grade,
             spare,

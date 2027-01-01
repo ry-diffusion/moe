@@ -1,6 +1,7 @@
 //! The open card: what is asked, what was noted and decided, who it affects, and how its checks went.
 
 use moe_core::consequences::{AXES, Report};
+use moe_core::grade::{GRADES, effort_of};
 use moe_kit::beside::box_of;
 use moe_kit::board as look;
 use moe_kit::button::{button, quiet, quiet_icon, small};
@@ -10,13 +11,13 @@ use moe_kit::dialog::dialog;
 use moe_kit::feedback::loading;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::motion;
-use moe_kit::settings::picker;
+use moe_kit::settings::{picker, segments};
 use moe_kit::talk::said;
 use moe_kit::{
     DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LEAD_MD, PROP_W, ROW_LIST, SET_MENU_W,
     SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, bar_h, icons, width,
 };
-use moe_proto::{CardLogEntry, DesignRef, Lane};
+use moe_proto::{CardLogEntry, Command, DesignRef, Lane};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, TextArea, TextInput};
 
@@ -312,7 +313,7 @@ fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             )
             .child(line(
                 "card-model",
-                field(k, &i.t("card-model"), model, say(wrong[2])),
+                field(k, &i.t("pick-model"), model, say(wrong[2])),
             ));
         d.width(DIALOG_CARD_W)
             .description(card.map(|c| c.code.clone()).unwrap_or_default())
@@ -427,6 +428,48 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
         .gap(SP_1)
         .child(prop(k, title, menu))
         .children(why)
+}
+
+/// How strong the agent that works on it is: one press changes it.
+fn effort(s: &State, k: &Kit, c: &Card) -> El {
+    let i = &s.i18n;
+    let title = i.t("card-effort");
+    let now = effort_of(c.model.as_deref(), &c.title, !c.frames.is_empty());
+    let labels: Vec<String> = GRADES
+        .iter()
+        .map(|(g, _)| i.t(&format!("grade-{g}")))
+        .collect();
+    let keys: Vec<String> = GRADES
+        .iter()
+        .map(|(g, _)| format!("card-effort-{g}"))
+        .collect();
+    // None is on while it asks for a model by its name, which the chips say.
+    let at = GRADES.iter().position(|(g, _)| now == Some(*g));
+    let at = at.unwrap_or(GRADES.len());
+    let off = !s.model.local || c.lane == Lane::Done;
+    let picks = segments(
+        k,
+        "card-effort",
+        &title,
+        (&labels, &keys),
+        at,
+        off,
+        move |s: &mut State, n: usize, tx: &mut Tx| {
+            if n != at {
+                let command = |c: &Card| Command::EditCard {
+                    card: c.id,
+                    title: None,
+                    spec: None,
+                    urgent: None,
+                    depends_on: None,
+                    model: Some(GRADES[n].0.into()),
+                    agent: None,
+                };
+                crate::board::write_one(s, tx.clock(), command);
+            }
+        },
+    );
+    prop(k, title, picks).key("card-effort-line")
 }
 
 /// Who does it. A press shows all that is theirs.
@@ -584,6 +627,7 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
             .w_full()
     };
     let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean), who(s, k, lean)]);
+    props.push(effort(s, k, lean));
     if let Some(info) = worker_of(s, lean) {
         let now = text(super::state_of(s, info)).font(k.ty.ui);
         let now = now

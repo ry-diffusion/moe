@@ -488,6 +488,8 @@ pub const SET_NUMBER_W: f32 = z(72.0);
 /// The box of a file of rules, or of a bot's instructions, and the menu of a field at its smallest.
 pub const SET_TEXT_ROWS: [usize; 2] = [4, 16];
 pub const SET_MENU_W: f32 = z(200.0);
+/// A column of the table of the profiles: the model of one engine.
+pub const PROFILE_CELL_W: f32 = z(140.0);
 /// Every line of a group is at least this tall, with a control or without.
 pub const SET_LINE_H: f32 = z(60.0);
 /// One module of a pairing code's QR, and the quiet band around it, in modules.

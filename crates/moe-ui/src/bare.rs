@@ -545,9 +545,16 @@ impl Bare {
     }
 
     /// Who does this role, of the team or of the council.
-    pub fn pick(&mut self, role: &str, agent: Option<&str>, model: Option<&str>) {
+    pub fn pick(&mut self, role: &str, agent: Option<&str>) {
         self.0
-            .update(|s, tx| sheets::pick(s, tx.clock(), role, agent, model));
+            .update(|s, tx| sheets::pick_engine(s, tx.clock(), role, agent));
+        self.turn();
+    }
+
+    /// The profile of a role.
+    pub fn profile(&mut self, role: &str, grade: &str) {
+        self.0
+            .update(|s, tx| sheets::pick_profile(s, tx.clock(), role, grade.into()));
         self.turn();
     }
 

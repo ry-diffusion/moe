@@ -1052,9 +1052,9 @@ fn every_state_is_drawn(of: &str) {
         (
             "sheet-team",
             "3",
-            "team-orchestrator + pick-worker-claude-sonnet-5 + team-product",
+            "team-orchestrator-engine + team-worker-by-effort + team-product-profile",
         ),
-        ("sheet-team-remote", "3", "only-here + team-worker"),
+        ("sheet-team-remote", "3", "only-here + team-worker-engine"),
         (
             "sheet-team-failed",
             "3",
