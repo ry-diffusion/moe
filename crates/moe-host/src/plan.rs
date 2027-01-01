@@ -11,8 +11,10 @@ use serde_json::Value;
 use crate::client_write::refuse;
 use crate::edit::SessionEdit;
 use crate::host::Host;
+use crate::orchestra::project_key;
 use crate::orchestra::{acknowledge_consequences, consequences::GateStep, needs_acknowledgement};
 use crate::store;
+use crate::write::board_failure;
 
 /// How the answer begins when the plan cannot be shown yet. It is a wait, and no failure: the person sees what goes wrong in red.
 pub(crate) const NOT_YET: &str = "not shown yet, call it again in a minute: ";
@@ -154,6 +156,94 @@ impl Host {
         Ok(())
     }
 
+    /// `AnswerDraft`: the person answers an issue on its own page. A conversation of the project that has this text open as a plan takes the answer,
+    /// so that its item changes with it; with none, the orchestrator is told and the issue keeps it. Without `go` nothing is answered.
+    pub(crate) fn answer_issue(&mut self, id: i64, read: &str, go: Option<bool>, message: &str, picks: Vec<String>) -> Result<(), ProtoError> {
+        let card = store::with("draft", move |db| db.card(id)).ok_or_else(|| board_failure("no such card".into()))?;
+        if go.is_some() && (!card.draft || card.spec != read) {
+            return Err(refuse(ErrorCode::Conflict, Reason::PlanGone, "this issue is answered, or its text is another now"));
+        }
+        let shown = self.plan_of(&card);
+        if let (Some(go), Some((sid, key, index))) = (go, &shown) {
+            return self.answer_shown_plan(*sid, (key, *index), go, message, picks);
+        }
+        // Before the message goes: a draft with nothing to read takes no answer.
+        let cards = match go {
+            Some(_) => self.draft_shown(id).map_err(board_failure)?.1,
+            None => Vec::new(),
+        };
+        let project = PathBuf::from(&card.project);
+        let to = shown.map(|(_, key, _)| key).or_else(|| {
+            // A "not now" starts nobody to hear it: the issue keeps it.
+            let sid = self.coordinator(&project).or_else(|| (go != Some(false)).then(|| self.ensure_coordinator(&project, self.new_session.agent)).flatten())?;
+            self.session(sid).map(|s| s.key.clone())
+        });
+        match to {
+            Some(to) => drop(self.headless_deliver(&Command::Send { session_id: to, message: message.into(), priority: None, images: vec![], files: vec![], uploads: vec![] })?),
+            None if go == Some(false) => {}
+            None => return Err(board_failure("the project has no orchestrator to hear it".into())),
+        }
+        let Some(go) = go else { return Ok(()) };
+        let answer = PlanAnswer { go, at: u64::try_from(moe_db::now()).unwrap_or(0), said: None, picks };
+        self.keep_answer(Some(id), &cards, &card.title, &answer);
+        self.show_answer(&card, &answer);
+        tracing::info!(card = id, go, "issue answered on its page");
+        Ok(())
+    }
+
+    /// Whether the item at `index` is a plan of this issue with the text it has now.
+    fn shows(&self, sid: u64, index: usize, card: &moe_db::Card) -> bool {
+        let Some(s) = self.session(sid) else { return false };
+        let Some(Item::Artifact { id, version, plan: Some(p) }) = s.t.items.get(index) else { return false };
+        p.issue == Some(card.id) && s.t.artifact(id, Some(*version)).is_some_and(|a| a.content == card.spec)
+    }
+
+    /// The items of the conversations of the issue's project that show it, the orchestrator's first, the newest of each first.
+    fn showing(&self, card: &moe_db::Card) -> Vec<(u64, String, usize)> {
+        let mut all: Vec<_> = self.sessions.iter().filter(|s| !s.archived && project_key(&s.cwd) == card.project).collect();
+        all.sort_by_key(|s| s.role != "coordinator");
+        all.into_iter().flat_map(|s| (0..s.t.items.len()).rev().filter(|i| self.shows(s.id, *i, card)).map(|i| (s.id, s.key.clone(), i))).collect()
+    }
+
+    /// The conversation that has this issue's plan open, when one does.
+    fn plan_of(&self, card: &moe_db::Card) -> Option<(u64, String, usize)> {
+        self.showing(card).into_iter().find(|(sid, _, index)| self.plan_open(*sid, *index).is_ok())
+    }
+
+    /// Every plan that shows this text of the issue says the answer it got, wherever it was given.
+    fn show_answer(&mut self, card: &moe_db::Card, answer: &PlanAnswer) {
+        for (sid, _, index) in self.showing(card) {
+            let open = matches!(self.session(sid).and_then(|s| s.t.items.get(index)), Some(Item::Artifact { plan: Some(p), .. }) if p.answer.as_ref().is_none_or(|a| !a.go));
+            if open {
+                self.edit(sid, SessionEdit::AnswerPlan { idx: index, answer: answer.clone() });
+                self.save(sid);
+            }
+        }
+    }
+
+    /// What an answer does to the issues, wherever it was given: the draft keeps it, and a yes accepts the consequences of its cards.
+    fn keep_answer(&mut self, issue: Option<i64>, cards: &[i64], title: &str, answer: &PlanAnswer) {
+        let go = answer.go;
+        let mut freed: Vec<i64> = Vec::new();
+        for id in issue.into_iter().chain(cards.iter().copied().filter(|id| go && Some(*id) != issue)) {
+            if self.cached_card(id).is_some_and(|c| c.draft) {
+                freed.extend(self.answer_draft(id, answer));
+            }
+        }
+        if !go {
+            return;
+        }
+        let how = match &answer.said {
+            None => self.i18n.ta("plan-accepted", &[("title", title.into())]),
+            Some(said) => self.i18n.ta("plan-accepted-said", &[("title", title.into()), ("said", said.clone().into())]),
+        };
+        let more: Vec<i64> = freed.into_iter().filter(|id| !cards.contains(id)).collect();
+        for id in cards.iter().copied().chain(more) {
+            // One without a report has nothing to accept: the gate asks when it comes.
+            let _ = self.accept_card(id, &how);
+        }
+    }
+
     /// Whether the plan at `index` still takes an answer: a yes is final, a "not now" can become one, and a newer version is another plan.
     fn plan_open(&self, sid: u64, index: usize) -> Result<(), ProtoError> {
         let items = self.session(sid).map(|s| &s.t.items);
@@ -169,7 +259,7 @@ impl Host {
                 let of = *of;
                 let now = store::with("draft", move |db| db.card(of));
                 let read = self.session(sid).and_then(|s| s.t.artifact(id, Some(*version)));
-                now.zip(read).is_none_or(|(c, a)| c.draft && c.spec != a.content)
+                now.zip(read).is_none_or(|(c, a)| !c.draft || c.spec != a.content)
             }
             _ => false,
         };
@@ -185,26 +275,13 @@ impl Host {
         let Some((title, cards, issue)) = plan else { return };
         let at = u64::try_from(moe_db::now()).unwrap_or(0);
         let answer = PlanAnswer { go, at, said: said.clone(), picks };
-        let mut freed: Vec<i64> = Vec::new();
-        for id in issue.into_iter().chain(cards.iter().copied().filter(|id| go && Some(*id) != issue)) {
-            if self.cached_card(id).is_some_and(|c| c.draft) {
-                freed.extend(self.answer_draft(id, &answer));
-            }
-        }
         tracing::info!(sid, index, go, in_words = said.is_some(), cards = cards.len(), "plan answered");
-        if go {
-            let how = match &said {
-                None => self.i18n.ta("plan-accepted", &[("title", title.into())]),
-                Some(said) => self.i18n.ta("plan-accepted-said", &[("title", title.into()), ("said", said.clone().into())]),
-            };
-            let more: Vec<i64> = freed.into_iter().filter(|id| !cards.contains(id)).collect();
-            for id in cards.into_iter().chain(more) {
-                // One without a report has nothing to accept: the gate asks when it comes.
-                let _ = self.accept_card(id, &how);
-            }
-        }
-        self.edit(sid, SessionEdit::AnswerPlan { idx: index, answer });
+        self.keep_answer(issue, &cards, &title, &answer);
+        self.edit(sid, SessionEdit::AnswerPlan { idx: index, answer: answer.clone() });
         self.save(sid);
+        if let Some(card) = issue.and_then(|of| store::with("draft", move |db| db.card(of))) {
+            self.show_answer(&card, &answer);
+        }
     }
 
     /// `AcknowledgeConsequences`: the person accepts on the card itself, and the orchestrator hears that it can start.

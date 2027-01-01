@@ -147,7 +147,11 @@ async fn board_list(h: &HostHandle, project: &std::path::Path, a: &Value) -> Ser
 
 async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: bool, a: &Value) -> Served {
     if let Some(id) = a["card"].as_i64() {
-        return rewrite_draft(id, a).await;
+        return match a["part_of"].as_i64() {
+            None => rewrite_draft(id, a).await,
+            Some(_) if !a["spec"].is_null() => plain(Err("give spec to write the text again, or part_of to put the card inside another: one at a time".into())),
+            Some(of) => make_part(id, of).await,
+        };
     }
     let Some(title) = a["title"].as_str() else { return plain(Err("title is required".into())) };
     if project_given {
@@ -210,6 +214,18 @@ async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: boo
 const SHOW: &str = "Once it has its parts and its text says everything, show it with artifact (plan: true and card: this one) and end your turn.";
 
 /// `board_add` with `card`: the agent writes a draft again, or what the user approved and nobody started.
+async fn make_part(id: i64, of: i64) -> Served {
+    let done = store::call("make part", move |db| Ok(db.make_part(id, of).map(|c| (c.code(), db.card_code(of), c.draft)).map_err(|e| e.to_string()))).await;
+    match done {
+        Some(Ok((code, whole, draft))) => {
+            let waits = if draft { "it is a draft: the user's yes is what starts it" } else { "it is as it was" };
+            board_changed(Ok(format!("card {code} is a part of {whole}; {waits}")))
+        }
+        Some(Err(e)) => plain(Err(e)),
+        None => plain(Err(CLOSING.into())),
+    }
+}
+
 async fn rewrite_draft(id: i64, a: &Value) -> Served {
     let Some(spec) = a["spec"].as_str().map(str::to_string) else { return plain(Err("spec is required: the whole text, as the user will read it".into())) };
     let title = a["title"].as_str().map(str::to_string);

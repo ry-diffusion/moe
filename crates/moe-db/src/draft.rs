@@ -40,6 +40,32 @@ impl Db {
         self.card(id)
     }
 
+    /// Puts a card of the inbox inside another issue, as it is: what the person said yes to stays said. Inside a draft it waits with it. Nothing
+    /// here takes a card out of draft.
+    pub fn make_part(&self, id: i64, of: i64) -> Result<Card> {
+        let (card, whole) = (self.card(id)?, self.card(of)?);
+        let no = |why: &str| Err(DbError::Draft(format!("card {} {why}", card.code())));
+        if card.lane != "inbox" || card.session_key.is_some() {
+            return no("is not waiting in the inbox: only one that is becomes a part");
+        }
+        if card.bundle || card.pack_id.is_some() || whole.bundle || whole.pack_id.is_some() {
+            return no("is in a bundle or would be in one, and a bundle has no parts");
+        }
+        // One level: what the person approves is the issue they read.
+        if of == id || whole.part_of.is_some() || !self.parts_of(id)?.is_empty() {
+            return no("cannot be a part of that one: a part has no parts");
+        }
+        if whole.lane == "done" {
+            return no("cannot be a part of an issue that is done");
+        }
+        if whole.draft && !card.draft {
+            return self.draft_card(id, Some(of));
+        }
+        self.conn.execute("UPDATE cards SET part_of = ?2, updated_at = ?3 WHERE id = ?1", params![id, of, now()])?;
+        self.log(id, "draft", &format!("a part of {}", whole.code()))?;
+        self.card(id)
+    }
+
     /// The cards that are a part of this one, the oldest first.
     pub fn parts_of(&self, id: i64) -> Result<Vec<i64>> {
         let mut all = self.conn.prepare_cached("SELECT id FROM cards WHERE part_of = ?1 ORDER BY id")?;
@@ -114,6 +140,40 @@ mod tests {
         assert!(db.answer_draft(whole, true, "{}").is_err(), "a yes is given once");
         assert_eq!(db.lease(a, "k", None, None, Duration::from_secs(9)).unwrap(), 1);
         assert!(db.draft_card(a, None).is_err(), "somebody works on it");
+    }
+
+    #[test]
+    fn a_card_that_exists_becomes_a_part_and_never_leaves_the_draft_by_it() {
+        let mut db = Db::memory().unwrap();
+        let (draft, approved) = (card(&db, "draft"), card(&db, "approved"));
+        db.draft_card(draft, None).unwrap();
+        db.draft_card(approved, None).unwrap();
+        db.answer_draft(approved, true, r#"{"go":true}"#).unwrap();
+
+        // Inside a draft it waits with it.
+        let plain = card(&db, "plain");
+        let is = db.make_part(plain, draft).unwrap();
+        assert!(is.draft && is.part_of == Some(draft));
+        // Inside an approved issue nothing of either changes.
+        let free = card(&db, "free");
+        let is = db.make_part(free, approved).unwrap();
+        assert!(!is.draft && is.part_of == Some(approved));
+        assert_eq!(db.card(approved).unwrap().answer.as_deref(), Some(r#"{"go":true}"#));
+        assert!(!db.card(approved).unwrap().draft);
+        // A draft stays one wherever it goes.
+        let waiting = card(&db, "waiting");
+        db.draft_card(waiting, None).unwrap();
+        db.answer_draft(waiting, false, r#"{"go":false}"#).unwrap();
+        let is = db.make_part(waiting, approved).unwrap();
+        assert!(is.draft && is.answer.as_deref() == Some(r#"{"go":false}"#));
+        assert!(db.make_part(plain, approved).unwrap().draft);
+
+        assert!(db.make_part(draft, draft).is_err());
+        assert!(db.make_part(card(&db, "deep"), free).is_err(), "a part has no parts");
+        assert!(db.make_part(approved, draft).is_err(), "nor does an issue with parts become one");
+        let done = card(&db, "done");
+        db.move_card(done, "done", None, None).unwrap();
+        assert!(db.make_part(done, draft).is_err() && db.make_part(card(&db, "late"), done).is_err());
     }
 
     #[test]
