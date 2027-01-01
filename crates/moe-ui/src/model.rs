@@ -477,6 +477,7 @@ static NOTHING: ProjectsReply = ProjectsReply {
     person: None,
     icons: std::collections::BTreeMap::new(),
     account: None,
+    repositories: std::collections::BTreeMap::new(),
 };
 
 /// A [`Load`] and how long its current attempt has been out.
