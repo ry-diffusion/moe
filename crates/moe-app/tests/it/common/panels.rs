@@ -55,9 +55,11 @@ fn places(p: &mut Person) {
         "panel-changes-beside",
         "panel-tasks-beside",
     ] {
+        // Each is a tab of its own, about the conversation that was there (MOE-1573).
         p.starts(id);
-        assert!(moe_ui::panel::page(&p.w).is_none(), "{id} is no page");
-        p.starts(id);
+        assert!(moe_ui::panel::page(&p.w).is_some(), "{id} has a tab");
+        p.starts("column-close");
+        assert!(moe_ui::panel::page(&p.w).is_none(), "the conversation is there");
     }
     p.starts("panel-side");
     p.starts("panel-activity");
