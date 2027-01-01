@@ -208,6 +208,36 @@ pub enum Read {
 }
 
 impl Read {
+    /// Its answer is kept for the tab that asked, and not for all of them.
+    fn is_of_tab(&self) -> bool {
+        matches!(
+            self,
+            Read::Picture(_)
+                | Read::Panel(_)
+                | Read::Tasks(_)
+                | Read::Queue(_)
+                | Read::Found(..)
+                | Read::Output(..)
+                | Read::Board(_)
+                | Read::Card(_)
+                | Read::CardLog(_)
+                | Read::Frames(_)
+                | Read::SavedViews(_)
+                | Read::SavedView(..)
+                | Read::Watchers(_)
+                | Read::Council(_)
+                | Read::Files(..)
+                | Read::Trees(_)
+                | Read::Source(..)
+                | Read::CodeMap(..)
+                | Read::Symbol(..)
+                | Read::Rules(_)
+                | Read::Diary(_)
+                | Read::Machines
+                | Read::Engines
+        )
+    }
+
     /// What the lists of every machine are made of. The rest is only for the screen of the one in use.
     fn is_of_lists(&self) -> bool {
         matches!(
@@ -454,7 +484,7 @@ pub struct Fetch<T> {
 
 /// The Views saved in one project, and how many its conversations said there are.
 #[derive(Debug, Default)]
-struct Saved {
+pub(crate) struct Saved {
     of: Option<String>,
     count: Option<u32>,
     all: Fetch<Vec<SavedView>>,
@@ -652,7 +682,7 @@ pub struct Model {
     pub frames: Option<(String, Fetch<DesignFrames>)>,
     /// The pages the agents have open, as the Host last said.
     pub live_views: Vec<ViewInfo>,
-    saved: Saved,
+    pub(crate) saved: Saved,
     /// The card that is open, over the board or over a conversation.
     pub card: Option<OpenCard>,
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
@@ -668,10 +698,16 @@ pub struct Model {
     /// What the pages of the settings read.
     pub set: settings::Known,
     pub open: Option<String>,
-    /// The conversations beside it, and its place among them.
+    /// The tabs beside this one, and its place among them.
     pub columns: Columns,
     /// What is kept of each of the others.
     pub(crate) asides: HashMap<String, Aside>,
+    /// The tab each question is of, until its answer comes.
+    pub(crate) askers: HashMap<Attempt, u32>,
+    /// What is in hand now is of a tab that is not the active one ([`Model::as_open`]): the lists stay as they are.
+    pub(crate) parked: bool,
+    /// A page of the window is over the conversation of the active tab.
+    pub(crate) paged: bool,
     /// The session that was started from here and is not in the list yet: it is shown there when it comes.
     started: Option<String>,
     /// What a folder was opened in last: `None` is the file manager. shortcut: only until the window closes; the settings screen keeps it.
@@ -791,6 +827,9 @@ impl Default for Model {
             open: None,
             columns: Columns::default(),
             asides: HashMap::new(),
+            askers: HashMap::new(),
+            parked: false,
+            paged: false,
             started: None,
             folder_app: None,
             back: Vec::new(),
@@ -825,11 +864,17 @@ pub enum Event {
     /// Start the Host of this connection, which is not running.
     OpenHost,
     Open(String),
-    /// This conversation in a column of its own, beside the open one.
+    /// This conversation in a tab of its own, beside the active one.
     Beside(String),
-    /// The same, at this place among the columns.
+    /// The same, at this place among the tabs.
     PutAt(String, usize),
-    /// The column of this conversation is the active one from now on.
+    /// A tab at this place with nothing in it yet, for a page. The page of a pane is about this conversation.
+    PageAt(usize, Option<String>),
+    /// The active tab is about this conversation from now on, which may be in a tab of its own: the page of a pane comes next.
+    About(String),
+    /// The page of the active tab was left, and it has no conversation in sight.
+    LeavePane,
+    /// The tab with this key is the active one from now on.
     Column(String),
     CloseColumn(String),
     OnlyColumn,
@@ -1242,7 +1287,7 @@ impl Model {
     }
 
     /// Asks for them when the list is of another project, or its conversations have another number of them. Nothing else tells.
-    fn look_for_views(&mut self, now: f64) -> Effects<Effect> {
+    pub(crate) fn look_for_views(&mut self, now: f64) -> Effects<Effect> {
         let Some(project) = self.focused().map(String::from) else {
             return Effects::none();
         };
@@ -1283,6 +1328,9 @@ impl Model {
             self.ahead = Some((projects, sessions));
         }
         self.refresh_board();
+        if self.parked {
+            return;
+        }
         self.start_narrow();
         let look = self.look();
         let rows = tree::build(&look);
@@ -1317,9 +1365,20 @@ impl Model {
             }
             self.cards_ahead = Some(ahead);
         }
-        let of = self.board.as_deref().zip(self.board_cards());
-        let lanes = of.map(|(project, cards)| board::lanes(project, cards));
-        let lanes = lanes.unwrap_or_default();
+        let of = |project: Option<&str>| {
+            let of = project.zip(self.board_cards());
+            of.map_or_else(Lanes::default, |(project, cards)| {
+                board::lanes(project, cards)
+            })
+        };
+        let lanes = of(self.board.as_deref());
+        let beside = self.asides.iter().filter(|(_, a)| a.board.is_some());
+        let beside = beside.map(|(key, a)| (key.clone(), of(a.board.as_deref())));
+        for (key, lanes) in beside.collect::<Vec<_>>() {
+            if let Some(a) = self.asides.get_mut(&key).filter(|a| *a.lanes != lanes) {
+                a.lanes = Arc::new(lanes);
+            }
+        }
         if *self.lanes != lanes {
             self.lanes = Arc::new(lanes);
         }
@@ -1400,6 +1459,16 @@ impl Model {
         all.min_by(f64::total_cmp)
     }
 
+    /// What the page of a tab waits for. True when it says something else.
+    pub(crate) fn tick_page(&mut self, now: f64) -> bool {
+        let mut changed = self.settings.tick(now) | self.sheets.tick(now);
+        changed |= self.frames.as_mut().is_some_and(|f| f.1.tick(now));
+        if let Some(c) = &mut self.card {
+            changed |= c.full.tick(now) | c.log.tick(now);
+        }
+        changed
+    }
+
     /// The same as [`Event::Tick`] while another machine is in use: only what the lists show.
     fn tick_aside(&mut self, now: f64) -> Effects<Effect> {
         let mut changed = self.sessions.tick(now) | self.projects.tick(now);
@@ -1445,7 +1514,7 @@ impl Model {
             .open
             .clone()
             .into_iter()
-            .chain(self.beside_open())
+            .chain(self.talks_beside())
             .collect();
         for key in &on_screen {
             self.finished.remove(key);
@@ -1470,6 +1539,9 @@ impl Model {
             return Effects::none();
         }
         let attempt = self.seq.next();
+        if read.is_of_tab() {
+            self.askers.insert(attempt, self.columns.now);
+        }
         match &read {
             // The list is the window's own structure: its loader is there from the first frame.
             Read::Sessions => self.sessions.begin(attempt, now, Patience::Waiting),
@@ -1635,8 +1707,9 @@ impl Model {
         self.link = None;
         self.opening = None;
         self.open = None;
-        self.columns = Columns::default();
+        self.columns.start_again();
         self.asides.clear();
+        self.askers.clear();
         self.started = None;
         self.chat = group::Chat::default();
         self.create = create::Create::default();
@@ -2064,6 +2137,39 @@ impl Model {
         if self.told.load.is_offline() {
             effects.extend(self.ask(now, Read::Notices));
         }
+        effects.extend(self.relink_page(now));
+        let lost = self.branches.iter().filter(|(_, f)| f.load.is_offline());
+        for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
+            effects.extend(self.ask(now, Read::Branches(project)));
+        }
+        let lost = self.places.iter().filter(|(_, f)| f.load.is_offline());
+        for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
+            effects.extend(self.ask(now, Read::Places(project)));
+        }
+        effects.extend(self.relink_talk(now));
+        for key in self.beside_open() {
+            effects.extend(
+                self.as_open(&key, |m| {
+                    let mut effects = m.relink_page(now);
+                    effects.extend(m.relink_talk(now));
+                    effects
+                })
+                .into_iter()
+                .flatten(),
+            );
+        }
+        for ask in self.set.lost() {
+            effects.extend(self.ask(now, Read::Settings(ask)));
+        }
+        // These are asked for by the next tick, when what needs them is still on screen.
+        self.older.retain(|_, o| !o.is_offline());
+        effects.extend(self.relink_group_and_create(now));
+        effects
+    }
+
+    /// The same of the page of a tab.
+    fn relink_page(&mut self, now: f64) -> Effects<Effect> {
+        let mut effects = Effects::none();
         if let Some(project) = self
             .board
             .clone()
@@ -2087,28 +2193,6 @@ impl Model {
                 effects.extend(self.ask(now, Read::CardLog(id)));
             }
         }
-        let lost = self.branches.iter().filter(|(_, f)| f.load.is_offline());
-        for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
-            effects.extend(self.ask(now, Read::Branches(project)));
-        }
-        let lost = self.places.iter().filter(|(_, f)| f.load.is_offline());
-        for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
-            effects.extend(self.ask(now, Read::Places(project)));
-        }
-        effects.extend(self.relink_talk(now));
-        for key in self.beside_open() {
-            effects.extend(
-                self.as_open(&key, |m| m.relink_talk(now))
-                    .into_iter()
-                    .flatten(),
-            );
-        }
-        for ask in self.set.lost() {
-            effects.extend(self.ask(now, Read::Settings(ask)));
-        }
-        // These are asked for by the next tick, when what needs them is still on screen.
-        self.older.retain(|_, o| !o.is_offline());
-        effects.extend(self.relink_group_and_create(now));
         effects
     }
 
@@ -2695,10 +2779,10 @@ impl Model {
 
     /// Where what left the box of this conversation waits to be seen, while it is on screen.
     fn landing_in(&mut self, session: &str) -> Option<&mut Vec<(Pending, Option<Attempt>)>> {
-        if self.open.as_deref() == Some(session) {
-            return Some(&mut self.landing);
+        if let Some(a) = self.asides.get_mut(session) {
+            return Some(&mut a.landing);
         }
-        self.asides.get_mut(session).map(|a| &mut a.landing)
+        (self.open.as_deref() == Some(session)).then_some(&mut self.landing)
     }
 
     /// Does this to the conversation the command was about, which may be in a column that is not the active one by now.
@@ -2889,6 +2973,9 @@ impl Model {
             // The file says it: its dot is gone.
             Command::SaveSourceFile { .. } => {
                 self.sheets.saved(&command);
+                for aside in self.asides.values_mut() {
+                    aside.sheets.saved(&command);
+                }
                 effects.push(Effect::Saved(command));
                 return effects;
             }
@@ -3146,8 +3233,10 @@ impl Model {
 
     /// Shows the board of this project in the place of the conversation, which is then the one to go back to.
     fn show_board(&mut self, now: f64, project: String) -> Effects<Effect> {
+        self.land();
         self.put_away();
         self.leave_create();
+        self.name_tab(None);
         self.follow(Some(project.clone()));
         self.board = Some(project.clone());
         self.settings = Fetch::default();
@@ -3168,16 +3257,14 @@ impl Model {
     }
 
     /// Shows this conversation, without a word about how it was reached.
-    fn show(&mut self, now: f64, id: String) -> Effects<Effect> {
+    pub(crate) fn show(&mut self, now: f64, id: String) -> Effects<Effect> {
         self.finished.remove(&id);
         self.leave_talk();
         self.board = None;
         self.leave_create();
         self.open = Some(id.clone());
-        // It takes the place of the one that was in the active column.
-        if let Some(column) = self.columns.all.get_mut(self.columns.at) {
-            column.key.clone_from(&id);
-        }
+        // It takes the place of what was in the active tab.
+        self.name_tab(Some(&id));
         self.follow_open();
         self.hub_opened();
         // Its box is there from now on, empty or as it was left.
@@ -3410,6 +3497,9 @@ impl Model {
                     .shown_mut()
                     .filter(|cards| cards.get(&id) != Some(&card));
                 let changed = new.is_some();
+                let has = |c: &Option<OpenCard>| c.as_ref().is_some_and(|c| c.id == id);
+                let beside = self.asides.iter().filter(|(_, a)| has(&a.card));
+                let beside: Vec<_> = beside.map(|(key, _)| key.clone()).collect();
                 let at = |c: &cards::Card| (c.lane, c.worker.is_some());
                 let moved = new
                     .as_ref()
@@ -3420,8 +3510,12 @@ impl Model {
                 }
                 // What it says in full, and what happened to it, are others now.
                 let mut effects = redraw(changed);
-                if changed && self.card.as_ref().is_some_and(|c| c.id == id) {
+                if changed && has(&self.card) {
                     effects.extend(self.ask_card(now, id));
+                }
+                for key in beside.iter().filter(|_| changed) {
+                    let asked = self.as_open(key, |m| m.ask_card(now, id));
+                    effects.extend(asked.into_iter().flatten());
                 }
                 // A place was taken or left, here or in another project.
                 if moved && self.board.is_some() {
@@ -3431,7 +3525,7 @@ impl Model {
             }
             Wire::Resync { .. } => {
                 // Events were lost for good. Conversations that are not on screen are forgotten; opening one asks for it again.
-                let open = self.open.clone().into_iter().chain(self.beside_open());
+                let open = self.open.clone().into_iter().chain(self.talks_beside());
                 let open: Vec<String> = open.collect();
                 self.conversations.retain(|k, _| open.contains(k));
                 let mut effects = self.ask_lists(now);
@@ -3521,20 +3615,34 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             Effects::two(Effect::OpenHost, Effect::Redraw)
         }
         Event::Open(key) => {
-            if m.open.as_deref() == Some(key.as_str()) {
+            if m.tab_key() == Some(key.as_str()) && m.open.is_some() {
                 return Effects::none();
             }
-            if m.columns.has(&key) {
+            if m.columns.has(&key) && m.tab_key() != Some(key.as_str()) {
                 return m.enter_column(now, &key);
+            }
+            // The page of one of its panes is what the tab shows.
+            if m.open.as_ref() == Some(&key) {
+                return m.leave_pane(now);
+            }
+            let hub = m.session(&key).is_some_and(crate::hub::is);
+            m.make_way(hub);
+            if m.tab_key() == Some(key.as_str()) && m.open.is_some() {
+                return Effects::one(Effect::Redraw);
             }
             m.back.extend(m.open.take());
             m.forward.clear();
             m.show(now, key)
         }
-        Event::Beside(key) if m.open.is_none() => turn(m, now, Event::Open(key)),
+        Event::Beside(key) if m.open.is_none() && m.board.is_none() => {
+            turn(m, now, Event::Open(key))
+        }
         Event::Beside(key) => m.open_beside(now, key),
         Event::PutAt(key, at) => m.open_at(now, key, at),
-        Event::Column(key) if m.open.as_ref() == Some(&key) => Effects::none(),
+        Event::PageAt(at, under) => m.open_page(now, at, under),
+        Event::About(key) => m.be_about(key),
+        Event::LeavePane => m.leave_pane(now),
+        Event::Column(key) if m.tab_key() == Some(&key) && m.open.is_some() => Effects::none(),
         Event::Column(key) => m.enter_column(now, &key),
         Event::CloseColumn(key) => m.close_column(&key),
         Event::OnlyColumn => m.only_column(),
@@ -3542,6 +3650,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         Event::BringColumns(kept) => m.bring_columns(now, kept),
         Event::Back | Event::Forward => {
             let back = matches!(event, Event::Back);
+            if back && m.columns.away && m.back.is_empty() {
+                m.land();
+                return Effects::one(Effect::Redraw);
+            }
             let (from, to) = if back {
                 (&mut m.back, &mut m.forward)
             } else {
@@ -3551,7 +3663,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 return Effects::none();
             };
             to.extend(m.open.clone());
-            if m.columns.has(&key) {
+            if m.columns.has(&key) && m.tab_key() != Some(key.as_str()) {
                 return m.enter_column(now, &key);
             }
             m.open = None;
@@ -3848,15 +3960,11 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.boxes.map.as_mut().is_some_and(|f| f.1.tick(now));
             changed |= m.github.tick(now) | m.dry_run.tick(now);
             changed |= m.cards.tick(now) && m.board.is_some();
-            changed |= m.settings.tick(now) | m.sheets.tick(now);
+            changed |= m.tick_page(now);
             let (moved, again) = m.set.tick(now, !m.cut_off());
             changed |= moved;
             changed |= m.chat.bots.tick(now) | m.create.plan.tick(now) | m.create.setup.tick(now);
             changed |= m.chat.members.as_mut().is_some_and(|g| g.1.tick(now));
-            changed |= m.frames.as_mut().is_some_and(|f| f.1.tick(now));
-            if let Some(c) = &mut m.card {
-                changed |= c.full.tick(now) | c.log.tick(now);
-            }
             changed |= m.tick_writes(now);
             let mut words = None;
             if let Some(s) = &mut m.search {

@@ -3770,52 +3770,53 @@ result-why-old = The reason was not kept in this result. The next tests keep it.
 result-why-none = Whoever saved it did not say why.
 result-copy = Copy the reason
 
-# Conversations side by side.
-bar-columns = Columns
+# A tab holds a conversation or any other place of a project (ADR 0234).
+bar-columns = Tabs
 column-placeholder = Message { $name }
-column-close = Close this column
-column-pane-rests = Select this column to see it here
-columns-resize = Resize the columns
+column-close = Close this tab
+column-pane-rests = Select this tab to see it here
+view-rests = Live only in the tab you are in. Select this one to see it here
+columns-resize = Resize the tabs
 columns-hidden = { $n ->
-    [one] 1 column waits for a wider window
-   *[other] { $n } columns wait for a wider window
+    [one] 1 tab waits for a wider window
+   *[other] { $n } tabs wait for a wider window
 }
-write-column-failed = The column was not opened
-act-columns-phone = There are no columns in a window this narrow.
+write-column-failed = The tab was not opened
+act-columns-phone = There are no tabs in a window this narrow.
 act-columns-this = It is the conversation in front of you.
-act-columns-full = Four columns is the most. Close one first.
-act-columns-none = There is only this conversation.
-act-columns-left = There is no column at the left.
-act-columns-right = There is no column at the right.
-act-columns-shown = All the columns are in sight.
-act-session-beside = Open beside
-act-session-beside-help = Opens the conversation in a column of its own, beside the one you are in.
-act-project-beside = Open beside
-act-project-beside-help = Opens the project's orchestrator in a column of its own, beside the conversation you are in.
-act-card-beside = Open the session beside
-act-card-beside-help = Opens the conversation of who works on this issue in a column of its own.
-act-panel-terminal-beside = Terminal beside
-act-panel-terminal-beside-help = Keeps the terminal in a column beside the conversation. Again, it leaves.
-act-panel-changes-beside = Changes beside
-act-panel-changes-beside-help = Keeps the changes in a column beside the conversation. Again, they leave.
-act-panel-tasks-beside = Tasks beside
-act-panel-tasks-beside-help = Keeps the tasks in a column beside the conversation. Again, they leave.
-act-column-left = Go to the column at the left
-act-column-left-help = The conversation at the left is the active one, and has the keyboard.
-act-column-right = Go to the column at the right
-act-column-right-help = The conversation at the right is the active one, and has the keyboard.
-act-column-move-left = Move the column to the left
-act-column-move-left-help = Changes places with the column at the left.
-act-column-move-right = Move the column to the right
-act-column-move-right-help = Changes places with the column at the right.
-act-column-even = Equal columns
-act-column-even-help = Gives every column the same width.
-act-column-hidden = Show a column that waits
-act-column-hidden-help = Goes to a column that had no room in this window.
-act-column-only = Only this column
-act-column-only-help = Closes the other columns. Their conversations go on.
-act-column-close = Close the column
-act-column-close-help = Closes this column. Its conversation goes on, and is in the list.
+act-columns-full = Eight tabs is the most. Close one first.
+act-columns-none = There is only this tab.
+act-columns-left = There is no tab at the left.
+act-columns-right = There is no tab at the right.
+act-columns-shown = All the tabs are in sight.
+act-session-beside = Open in a new tab
+act-session-beside-help = Opens the conversation in a tab of its own, and keeps the one you are in.
+act-project-beside = Open in a new tab
+act-project-beside-help = Opens the project's orchestrator in a tab of its own, and keeps the one you are in.
+act-card-beside = Open the session in a new tab
+act-card-beside-help = Opens the conversation of who works on this issue in a tab of its own.
+act-panel-terminal-beside = Terminal in a new tab
+act-panel-terminal-beside-help = Opens the terminal of this conversation in a tab of its own.
+act-panel-changes-beside = Changes in a new tab
+act-panel-changes-beside-help = Opens the changes of this conversation in a tab of their own.
+act-panel-tasks-beside = Tasks in a new tab
+act-panel-tasks-beside-help = Opens the tasks of this conversation in a tab of their own.
+act-column-left = Go to the tab at the left
+act-column-left-help = The tab at the left is the active one, and has the keyboard.
+act-column-right = Go to the tab at the right
+act-column-right-help = The tab at the right is the active one, and has the keyboard.
+act-column-move-left = Move the tab to the left
+act-column-move-left-help = Changes places with the tab at the left.
+act-column-move-right = Move the tab to the right
+act-column-move-right-help = Changes places with the tab at the right.
+act-column-even = Equal tabs
+act-column-even-help = Gives every tab the same width.
+act-column-hidden = Show a tab that waits
+act-column-hidden-help = Goes to a tab that had no room in this window.
+act-column-only = Only this tab
+act-column-only-help = Closes the other tabs. Their conversations go on.
+act-column-close = Close the tab
+act-column-close-help = Closes this tab. Nothing that is in it ends, and it is in the list.
 
 ## Who does the work (MOE-1587)
 

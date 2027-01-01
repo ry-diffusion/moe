@@ -24,6 +24,7 @@ use crate::columns;
 use crate::commands::{action_button, action_menu, menu_button};
 use crate::load::{Load, LoadError};
 use crate::model::{Conversation, Fetch, Patience, Read};
+use crate::tabs;
 use crate::tree::{in_chats, project_name, project_of};
 
 const LATEST: &str = "latest";
@@ -82,11 +83,18 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>, first: bool) -> El {
 }
 
 /// The bar over a page of the app: what it says, and what is at its end.
-pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, ends: Vec<El>) -> El {
-    edge(
-        k.c.bg_base,
-        bar_with(s, &over_page(k), layer, (said, None), None, ends, true),
-    )
+pub(super) fn bar_of(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    said: Vec<El>,
+    mut ends: Vec<El>,
+) -> El {
+    let k = &over_page(k);
+    ends.extend(super::columns::tools(s, k, layer));
+    let first = s.tabs.room.get().is_none() || s.tabs.first.get();
+    let bar = bar_with(s, k, layer, (said, None), None, ends, first);
+    edge(k.c.bg_base, bar)
 }
 
 /// A page of the app. It is as the conversation is: what it shows passes under a bar that is only the pieces that float over it. What scrolls in
@@ -121,8 +129,14 @@ fn bar_with(
     // It is at the left of the page, where the buttons of a list that is hidden are.
     first: bool,
 ) -> El {
-    let narrow = width(k) != Width::Expanded;
-    let up = narrow.then(|| super::phone::lead(s, k)).flatten();
+    // The tab may be narrow in a window that is not.
+    let narrow = !s.tabs.wide.get();
+    let paged = s.tabs.room.get().is_some();
+    let up = match (narrow && first, paged) {
+        (true, _) => super::phone::lead(s, k),
+        (false, true) => super::phone::up(s, k),
+        (false, false) => None,
+    };
     // A phone says where it is, not the way there: that is the arrow.
     // Neither does a narrow column, where the name would be cut for it.
     let short = tight(k) && !s.model.columns.all.is_empty();
@@ -132,6 +146,18 @@ fn bar_with(
         0
     };
     said.drain(..way);
+    if tabs::has_tabs(s) {
+        let active = !s.model.parked;
+        if let Some(what) = said.pop() {
+            said.push(if active {
+                what.color(k.c.text_accent)
+            } else {
+                what
+            });
+        }
+        let of = tabs::project(s);
+        said.splice(0..0, of.map(|of| super::columns::logo(s, k, &of)));
+    }
     let some = !said.is_empty();
     // A button has its own room around its icon: with the one of the words too, the end of the piece looks empty.
     let end = if menu.is_some() { SP_1 } else { SP_3 };
@@ -162,7 +188,7 @@ fn bar_with(
         .items_center()
         .window_drag()
         .children(
-            (first && super::alone(s, k) && !narrow).then(|| super::sidebar::controls(s, k, layer)),
+            (first && super::alone(s) && !narrow).then(|| super::sidebar::controls(s, k, layer)),
         )
         .children(up.map(|b| row().pl(SP_2).child(b)))
         .child(said)
@@ -236,17 +262,22 @@ pub(super) fn conversation(
     float: Float,
     window: (f32, f32),
 ) -> El {
-    if let Some(pane) = crate::panel::page(s)
-        && let Some((key, _)) = s.model.conversation()
-    {
-        let wide = crate::panel::area(s, window).0 - super::group::column_w(s, window);
-        return page(s, k, layer, key, (pane, wide));
+    if let Some(page) = pane_page(s, k, layer, window) {
+        return page;
     }
     // The members of a group chat keep their column, and the panes share what is left.
     let (w, h) = crate::panel::area(s, window);
     let room = (w - super::group::column_w(s, window), h);
     let key = s.model.open.as_deref().unwrap_or_default();
     one(s, k, layer, key, float, room, true)
+}
+
+/// The page of a pane, when it has the place of the open conversation.
+pub(super) fn pane_page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) -> Option<El> {
+    let pane = crate::panel::page(s)?;
+    let key = s.model.open.as_deref()?;
+    let wide = crate::panel::area(s, window).0 - super::group::column_w(s, window);
+    Some(page(s, k, layer, key, (pane, wide)))
 }
 
 /// A conversation with its head, its box and its panes, in this room. They are the same whether its column is the active one or not, each with the
@@ -260,7 +291,9 @@ pub(super) fn one(
     room: (f32, f32),
     first: bool,
 ) -> El {
-    let active = s.model.open.as_deref().is_none_or(|open| open == key);
+    // A page in the active tab may be about this conversation, or about none, and this is in another tab all the same.
+    let alone = s.model.open.is_none() && s.model.columns.all.is_empty();
+    let active = alone || s.model.of(key).is_active();
     // The bar has no ground: the words pass between its pieces, each of which floats over them.
     let glass = on_glass(&floats(k, float.glass));
     let bar = if active {
@@ -356,10 +389,10 @@ fn page(
     });
     let said = project.chain(name.map(|n| words(n, k.c.text_base)));
     let said = said.collect();
-    let close = super::panel::page_close(s, k, pane);
+    let close = (!tabs::has_tabs(s)).then(|| super::panel::page_close(s, k, pane));
     let id = format!("panel-{}-beside", crate::panel::slug(pane));
     let beside = action_button(s, k, &id, &icons::COLUMNS);
-    let ends = beside.into_iter().chain([close]).collect();
+    let ends = beside.into_iter().chain(close).collect();
     let bar = bar_of(s, k, layer, said, ends);
     let inside = super::panel::page(s, k, layer, key, (pane, wide));
     framed(s, k, "project-page", bar, inside)
@@ -572,7 +605,7 @@ fn to_latest(s: &State, k: &Kit, key: &str) -> Option<El> {
         .icon(&icons::ARROW_DOWN)
         .variant(ButtonVariant::Ghost)
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            columns::enter(s, tx.clock(), &key);
+            columns::enter_talk(s, tx.clock(), &key);
             a.press(s, tx);
         });
     let go = floating(k, button(k, LATEST, b)).key("floating");

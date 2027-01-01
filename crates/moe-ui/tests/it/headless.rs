@@ -64,6 +64,7 @@ const EVERY_WAY: &[&str] = &[
     "columns-terminal",
     "columns-narrow",
     "columns-plan",
+    "tabs",
     "tasks-full",
     "progress",
     "antigravity",
@@ -177,6 +178,7 @@ const EVERY_WAY: &[&str] = &[
 /// What a phone and a tablet upright have to show whole (MOE-1278).
 const PHONE: &[&str] = &[
     "columns",
+    "tabs",
     "moe-style",
     "moe-style-ended",
     "moe-style-failed",
@@ -212,7 +214,7 @@ fn keeps_the_rules(scene: &str, secs: f64) {
     if PHONE.contains(&scene) {
         ways.extend([((390.0, 844.0), true), ((744.0, 1024.0), false)]);
     }
-    if scene.starts_with("columns") {
+    if scene.starts_with("columns") || scene == "tabs" {
         ways.extend([((2560.0, 1080.0), true), ((1280.0, 800.0), false)]);
     }
     for (size, dark) in ways {
@@ -247,7 +249,7 @@ fn part_of(scene: &str) -> &'static str {
     } else if starts(&["settings", "machines"]) {
         "settings"
     } else if starts(&[
-        "columns", "panel", "terminal", "changes", "tasks", "activity", "design", "side",
+        "columns", "tabs", "panel", "terminal", "changes", "tasks", "activity", "design", "side",
         "manager", "plugin", "artifact",
     ]) {
         "beside"
@@ -377,6 +379,7 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "column-s0 + column-s1 + Nada começa antes do seu sim.",
         ),
+        ("tabs", "3", "column-s1 + board-page + code-tab-src/loja.rs"),
         ("columns-narrow", "3", "column-s9 + columns-hidden"),
         ("projects-failed", "3", "projects-failed"),
         ("hidden", "3", "sidebar-toggle"),
@@ -1142,7 +1145,9 @@ fn every_state_is_drawn(of: &str) {
             // The page of the machines is longer than a window, and what is under the edge is what it is about.
             let size = match scene.starts_with("machines-") && scene != "machines-move" {
                 true => "1200x2000".into(),
-                false if ["columns", "columns-terminal", "columns-plan"].contains(&scene) => {
+                false
+                    if ["columns", "columns-terminal", "columns-plan", "tabs"].contains(&scene) =>
+                {
                     "2560x1080".into()
                 }
                 false => format!("{}x{}", WINDOW.0, WINDOW.1),
