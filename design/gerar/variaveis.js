@@ -1,0 +1,15 @@
+// A página "Variáveis": o que há em cada coleção, no escuro e, ao lado, no claro. Recebe G, file e feita (o id da página).
+const { V, roda } = G; await roda([{ command: 'page.select', params: { id: feita } }]);
+const est = {}, letra = (characters, x, y, estilo, tinta = 'text', mais = {}) => ({ type: 'text', characters, x, y, name: characters.slice(0, 40), estilo, props: { fill: { $var: tinta }, ...mais } });
+const filhos = []; let y = 48; const LARGO = 1680, titulo = (s) => { filhos.push(letra(s, 48, y, 'heading_1')); y += 56; };
+titulo('Cores'); const nomes = Object.keys(V.cores), col = 8, w = (LARGO - 96 - (col - 1) * 16) / col;
+nomes.forEach((n, i) => { const x = 48 + (i % col) * (w + 16), yy = y + Math.floor(i / col) * 112; filhos.push({ type: 'rectangle', name: n, x, y: yy, width: w, height: 64, props: { fill: { $var: n }, cornerRadius: 12, stroke: { $var: 'line' }, strokeWeight: 1, strokeAlign: 'inside' } }, letra(n, x, yy + 70, 'small', 'muted')); }); y += Math.ceil(nomes.length / col) * 112 + 32;
+titulo('Espaços'); Object.entries(V.numeros['Espaços']).filter(([k]) => !/^(kit|outro)/.test(k)).forEach(([n, v], i) => { const x = 48 + (i % 4) * 400, yy = y + Math.floor(i / 4) * 40; filhos.push({ type: 'rectangle', name: n, x, y: yy + 3, width: Math.max(1, v), height: 16, props: { fill: { $var: 'acc' } } }, letra(n + '  ' + v, x + 56, yy, 'small', 'muted')); }); y += 4 * 40 + 32;
+titulo('Cantos'); Object.entries(V.numeros.Cantos).filter(([k]) => /^RAD/.test(k)).forEach(([n, v], i) => { const x = 48 + i * 200; filhos.push({ type: 'rectangle', name: n, canto: n, x, y, width: 160, height: 80, props: { fill: { $var: 'card' }, cornerRadius: v } }, letra(n + '  ' + v, x, y + 88, 'small', 'muted')); }); y += 150;
+titulo('Letra'); for (const n of Object.keys(G.estilos).filter((k) => !k.startsWith('outro'))) { const e = G.estilos[n]; filhos.push(letra('letra/' + n + '  ' + [e.tam, e.peso, e.linha].join(' / '), 48, y + 4, 'small', 'muted'), letra('A lista rola sem pular, às 14:05', 480, y, n)); y += Math.max(36, e.linha + 12); }
+const limpos = filhos.map(({ estilo, canto, ...f }) => f), [f] = await roda([{ command: 'node.create', params: { type: 'frame', name: 'Variáveis', x: 0, y: 0, width: LARGO, height: y + 24, props: { fill: { $var: 'content' }, clip: true }, children: limpos, select: false } }]);
+const porE = {}, cantos = []; filhos.forEach((x, i) => { const id = f.children[i].id; if (x.estilo) (porE[x.estilo] ??= []).push(id); if (x.canto) cantos.push({ command: 'variable.bind', params: { ids: [id], field: 'cornerRadius', variable: x.canto } }); });
+await roda([...Object.entries(porE).map(([e, ids]) => ({ command: 'style.apply', params: { ids, style: 'letra/' + e } })), ...cantos]);
+await roda([{ command: 'component.create', params: { ids: [f.id] } }]); const [c] = await roda([{ command: 'instance.create', params: { component: f.id, x: LARGO + 80, y: 0 } }]);
+await roda([{ command: 'node.set', params: { ids: [c.id], name: 'Variáveis · claro' } }, { command: 'variable.setMode', params: { ids: [c.id], collection: 'Cores', mode: 'Claro' } }]);
+return [f.id, c.id];
