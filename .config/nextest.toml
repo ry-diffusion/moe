@@ -9,6 +9,8 @@ fail-fast = false
 # A line for each test: the progress of a run counts them (`moe_core::tasks::progress`).
 status-level = "pass"
 final-status-level = "flaky"
+# One that hangs ends and fails: two held a queue for 31 hours (card MOE-1559). Far over the slowest, on the slowest machine of CI.
+slow-timeout = { period = "60s", terminate-after = 10 }
 
 # The long tests start first (card MOE-1187): nothing waits for them at the end. The run-alone group below is before even these.
 [[profile.default.overrides]]

@@ -84,4 +84,6 @@ Two with one name: nobody gets it, and who called is told who they are. A name n
 - A contract that cannot be read, or a helper from before the contracts: it may change no file.
 - An agent started by a Moe from before the contracts, still at work when Moe is updated: nothing holds it until its turn ends.
 - The script of the parent ends before it: it goes on, and the script says how to wait for it again.
-- Moe starts again: one that was running goes on as any session does, and the parent is told when it ends.
+- Moe starts again: one that was running goes on as any session does, and the parent is told when it ends. What one that rests said is read from the disk when the parent asks for it, which waits; when it cannot be read the state is failed, never an empty answer.
+- The script of the parent ends by its time while it waits: the parent is told of each that ends from then on, and the same `agent({name})` says again what one that ended before said.
+- What it answers, and what any agent says to another, comes with `> ` before each line: only a line without it is Moe's.

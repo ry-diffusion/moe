@@ -22,8 +22,8 @@ const MOST: usize = 8;
 const NAME_MAX: usize = 40;
 /// The letters of an answer that comes with the notice of the end. A longer one is read when it is wanted.
 const ANSWER: usize = 4000;
-/// Who waits for one asks every second. When nobody did for this long, its end is told.
-const WAITED: Duration = Duration::from_secs(5);
+/// Who waits for one asks every second. When nobody did for this long, its end is told: told twice is better than never.
+const WAITED: Duration = Duration::from_secs(2);
 
 /// When somebody last asked for each helper.
 #[derive(Default)]
@@ -57,7 +57,10 @@ impl Host {
                     self.task_note(id, format!("[moe] Who started you changed what you may do. {words}"), false);
                 }
             }
-            self.helpers.0.insert(id, Instant::now());
+            // Who rests is not in memory after Moe starts again: read once for each that comes to ask, and it waits for that.
+            if self.helpers.0.insert(id, Instant::now()).is_none_or(|last| last.elapsed() > WAITED) {
+                self.begin_load(id);
+            }
             return Ok(self.helper_is(id));
         };
         if known.is_some_and(|k| k.1) {
@@ -130,10 +133,11 @@ impl Host {
         if all.is_empty() { String::new() } else { format!(" At work now: {}.", all.join(", ")) }
     }
 
-    /// It works, or goes on by itself: when the plan of the account has room again, or after an error that is tried again.
+    /// It works, or goes on by itself: when its conversation is read, the plan of the account has room again, or after an error that is tried
+    /// again.
     pub(crate) fn helper_goes(&self, id: u64) -> bool {
         let again = self.retries.get(&id).is_some_and(|r| r.due.is_some());
-        again || self.session(id).is_some_and(|s| s.working() || self.held_until(s).is_some())
+        again || self.session(id).is_some_and(|s| s.working() || s.transcript_loading || self.held_until(s).is_some())
     }
 
     fn helper_is(&self, id: u64) -> Value {
@@ -142,14 +146,15 @@ impl Host {
         let asks = info.place.as_ref().is_some_and(|p| p.waiting);
         let goes = self.helper_goes(id);
         let (name, task) = parts(&s.title);
-        let mut is = json!({"session_id": s.key, "name": name, "task": task, "state": match (goes, s.failed) {
+        let unread = !goes && !s.transcript_loaded;
+        let mut is = json!({"session_id": s.key, "name": name, "task": task, "state": match (goes, s.failed || unread) {
             (true, _) if asks => "asks the person",
             (true, _) => "running",
             (false, true) => "failed",
             (false, false) => "done",
         }});
         if !goes {
-            let why = info.place.and_then(|p| p.failure);
+            let why = info.place.and_then(|p| p.failure).or_else(|| unread.then(|| "what it said could not be read".into()));
             is["said"] = why.or(info.last_message).unwrap_or_default().into();
         }
         is
@@ -176,7 +181,7 @@ impl Host {
         if let Some(parent) = parent.filter(|_| !waited) {
             let how = if failed { "failed" } else { "ended" };
             let answer = match said.chars().count() {
-                1..=ANSWER => format!("\n{said}"),
+                1..=ANSWER => format!("\n{}", crate::relay::quoted(&said)),
                 _ => format!(" await agent({{name: \"{task}\"}})"),
             };
             self.task_note(parent, format!("[moe] {name} ({task}), the agent you started, {how}. Its answer:{answer}"), true);
@@ -321,6 +326,20 @@ mod tests {
         // Nobody else has it.
         let other = h.insert_session(AgentKind::Claude, "/work/demo".into(), None, None, Level::Off, "default");
         assert!(h.helper(other, &json!({"name": "Conta"})).is_err());
+    }
+
+    /// MOE-1557: after Moe starts again nothing of who rests is in memory.
+    #[test]
+    fn an_answer_that_is_not_in_memory_is_waited_for_and_never_empty() {
+        let (mut h, boss) = host();
+        h.helper(boss, &json!({"name": "Conta", "prompt": "conte"})).unwrap();
+        let ada = of(&h, "Conta");
+        let s = h.session_mut(ada).unwrap();
+        (s.running, s.connecting, s.transcript_loaded, s.transcript_loading) = (false, false, false, true);
+        assert_eq!(h.helper(boss, &json!({"name": "Conta"})).unwrap()["state"], "running");
+        h.session_mut(ada).unwrap().transcript_loading = false;
+        let is = h.helper_is(ada);
+        assert_eq!((is["state"].as_str(), is["said"].as_str()), (Some("failed"), Some("what it said could not be read")));
     }
 
     #[test]
@@ -495,7 +514,7 @@ mod tests {
             h.helper_turn_done(um);
             h.session(boss).unwrap().queued.iter().map(|q| q.text.clone()).collect::<String>()
         };
-        assert!(end(&mut h, "São 3.").ends_with("(Um), the agent you started, ended. Its answer:\nSão 3."));
+        assert!(end(&mut h, "São 3.").ends_with("(Um), the agent you started, ended. Its answer:\n> São 3."));
         assert!(end(&mut h, &"a".repeat(ANSWER + 1)).ends_with("Its answer: await agent({name: \"Um\"})"));
     }
 
@@ -512,7 +531,7 @@ mod tests {
         s.t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "São 3."}}}));
         h.take_agent_event_ending_turns(um, moe_acp::Event::Orphan(json!({"result": {"stopReason": "end_turn"}})), moe_i18n::Lang::En);
         let told: String = h.session(boss).unwrap().queued.iter().map(|q| q.text.clone()).collect();
-        assert!(told.contains("(Um), the agent you started, ended. Its answer:\nSão 3."), "{told}");
+        assert!(told.contains("(Um), the agent you started, ended. Its answer:\n> São 3."), "{told}");
     }
 
     #[test]
