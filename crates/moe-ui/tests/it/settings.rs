@@ -187,12 +187,20 @@ fn all(page: Page) -> Vec<One> {
             (&[], &["set-worker-agent-codex"], role("worker", "codex")),
             (
                 &[],
-                &["set-grade-lite", "set-pick-3"],
-                set(Preference::Grade {
+                &["set-profile-lite-claude", "set-pick-1"],
+                set(Preference::ProfileModel {
                     grade: "lite".into(),
-                    spare: false,
-                    agent: Some("claude".into()),
+                    engine: "claude".into(),
                     model: Some("claude-sonnet-5".into()),
+                }),
+            ),
+            (
+                &[],
+                &["set-first-hard", "set-pick-1"],
+                set(Preference::ProfileEngine {
+                    grade: "hard".into(),
+                    spare: false,
+                    engine: Some("codex".into()),
                 }),
             ),
             (

@@ -21,9 +21,9 @@ impl Host {
         if let Some(id) = self.coordinator(project) {
             return Ok(id);
         }
-        let (agent, model) = super::role_pick(project, "orch");
-        let id = self.create_background_session(agent.unwrap_or(self.new_session.agent), project.to_path_buf(), None, branch);
-        self.make_coordinator(id, project, model);
+        let runs = self.role_runs(Some(project), super::picks::Role::Orchestrator, self.new_session.agent);
+        let id = self.create_background_session(runs.agent, project.to_path_buf(), None, branch);
+        self.make_coordinator(id, project, runs.model);
         tracing::info!(id, project = %project.display(), "orchestrator started");
         Ok(id)
     }

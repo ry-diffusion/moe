@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use moe_proto::{
     BoardSettings, CodeMap, Command, CouncilDecisionView, CouncilDecisions, CouncilPick, Diary,
-    Engine, Engines, MachineWorkers, MachineWorkersList, MapState, MigrateScope, ProjectFiles,
-    ProjectRules, Reply, SettingsValues, SourceFile, SymbolKind, SymbolUses, TeamPick, WatcherView,
-    Watchers, Worktrees,
+    Engine, Engines, MachineWorkers, MachineWorkersList, MapState, MigrateScope, Preference,
+    ProjectFiles, ProjectRules, Reply, SettingsValues, SourceFile, SymbolKind, SymbolUses,
+    TeamPick, WatcherView, Watchers, Worktrees,
 };
 use rune::TextEdit;
 use rune::machine::Attempt;
@@ -377,9 +377,27 @@ fn limit_machine(cmd: &Command, all: &mut [MachineWorkers]) {
 
 /// Does to the settings of this project's board what the Host will do. False when the command is about something else.
 pub(crate) fn apply(cmd: &Command, of: &str, to: &mut BoardSettings) -> bool {
-    let pick = |agent: &Option<String>, model: &Option<String>| TeamPick {
-        agent: agent.clone(),
-        model: model.clone(),
+    // A given grade leaves the saved model as it is; with none given, the command says the model.
+    let pick = |to: &mut BoardSettings,
+                council: bool,
+                role: &str,
+                agent: &Option<String>,
+                model: &Option<String>,
+                grade: &Option<String>| {
+        let all = if council {
+            &mut to.council
+        } else {
+            &mut to.team
+        };
+        let one = all.entry(role.to_string()).or_default();
+        one.agent.clone_from(agent);
+        if grade.is_none() {
+            one.model.clone_from(model);
+        }
+        if role != "worker" {
+            let next = to.next.entry(role.to_string()).or_default();
+            next.grade = grade.clone().filter(|g| !g.is_empty());
+        }
     };
     match cmd {
         Command::SetGate { on } => to.gate = *on,
@@ -399,17 +417,18 @@ pub(crate) fn apply(cmd: &Command, of: &str, to: &mut BoardSettings) -> bool {
             role,
             agent,
             model,
-        } if project == of => {
-            to.team.insert(role.clone(), pick(agent, model));
-        }
+            grade,
+        } if project == of => pick(to, false, role, agent, model, grade),
         Command::SetCouncilPick {
             project,
             role,
             agent,
             model,
-        } if project == of => {
-            to.council.insert(role.clone(), pick(agent, model));
-        }
+            grade,
+        } if project == of => pick(to, true, role, agent, model, grade),
+        Command::SetPreference {
+            preference: Preference::ExecutorModelSeen { project: Some(p) },
+        } if p == of => to.dropped_model = None,
         _ => return false,
     }
     true
@@ -440,7 +459,8 @@ impl Model {
         let project = of.clone();
         let picked = |all: &BTreeMap<String, TeamPick>, role: &String| {
             let pick = all.get(role).cloned().unwrap_or_default();
-            (role.clone(), pick.agent, pick.model)
+            let grade = is.next.get(role).and_then(|n| n.grade.clone());
+            (role.clone(), pick.agent, pick.model, grade)
         };
         Some(match cmd {
             Command::SetGate { .. } => Command::SetGate { on: is.gate },
@@ -465,21 +485,23 @@ impl Model {
                 branch: is.base?,
             },
             Command::SetTeamPick { role, .. } => {
-                let (role, agent, model) = picked(&is.team, role);
+                let (role, agent, model, grade) = picked(&is.team, role);
                 Command::SetTeamPick {
                     project,
                     role,
                     agent,
                     model,
+                    grade,
                 }
             }
             Command::SetCouncilPick { role, .. } => {
-                let (role, agent, model) = picked(&is.council, role);
+                let (role, agent, model, grade) = picked(&is.council, role);
                 Command::SetCouncilPick {
                     project,
                     role,
                     agent,
                     model,
+                    grade,
                 }
             }
             _ => return None,
@@ -713,26 +735,56 @@ pub(crate) fn base(s: &mut State, now: f64, branch: String) {
     });
 }
 
-/// The engine and the model of a role, of the team or of the council.
-pub(crate) fn pick(s: &mut State, now: f64, role: &str, agent: Option<&str>, model: Option<&str>) {
-    let (agent, model) = (agent.map(String::from), model.map(String::from));
-    let (role, council) = (role.to_string(), COUNCIL.contains(&role));
-    set(s, now, |project, _| {
-        if council {
-            Command::SetCouncilPick {
-                project,
-                role,
-                agent,
-                model,
-            }
+/// Another engine for a role, of the team or of the council. Its profile goes with it; a model by its name was of the other one.
+pub(crate) fn pick_engine(s: &mut State, now: f64, role: &str, agent: Option<&str>) {
+    let (agent, role) = (agent.map(String::from), role.to_string());
+    set(s, now, |project, is| {
+        let grade = is.next.get(&role).and_then(|n| n.grade.clone());
+        pick_of(project, role, agent, grade)
+    });
+}
+
+/// The profile of a role, on the engine it has.
+pub(crate) fn pick_profile(s: &mut State, now: f64, role: &str, grade: String) {
+    let role = role.to_string();
+    set(s, now, |project, is| {
+        let all = if COUNCIL.contains(&role.as_str()) {
+            &is.council
         } else {
-            Command::SetTeamPick {
-                project,
-                role,
-                agent,
-                model,
-            }
+            &is.team
+        };
+        let agent = all.get(&role).and_then(|p| p.agent.clone());
+        pick_of(project, role, agent, Some(grade))
+    });
+}
+
+fn pick_of(project: String, role: String, agent: Option<String>, grade: Option<String>) -> Command {
+    let model = None;
+    if COUNCIL.contains(&role.as_str()) {
+        Command::SetCouncilPick {
+            project,
+            role,
+            agent,
+            model,
+            grade,
         }
+    } else {
+        Command::SetTeamPick {
+            project,
+            role,
+            agent,
+            model,
+            grade,
+        }
+    }
+}
+
+/// The person read that the model saved for the executors is not used any more.
+pub(crate) fn seen_dropped(s: &mut State, now: f64) {
+    set(s, now, |project, _| Command::SetPreference {
+        preference: Preference::ExecutorModelSeen {
+            project: Some(project),
+        },
     });
 }
 

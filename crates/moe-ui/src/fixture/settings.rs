@@ -6,9 +6,9 @@ use moe_core::permrules::{PermRule, Verdict};
 use moe_proto::{
     AccountEdit, AccountInfo, Accounts, BotEdit, BotView, Command, ConnectionEdit, ConnectionInfo,
     Connections, DeviceAction, DeviceHistory, DeviceInfo, DevicesReply, EngineAccounts, ErrorCode,
-    MachineEdit, MachineInfo, MachineSetup, MachineTest, Machines, PairingCode, PluginCreated,
-    PluginInfo, Plugins, Preference, Preferences, ProtoError, Reason, RemoteAccess, Reply,
-    RuleFileInfo, RuleFileText, RuleFiles, SetupStep, TeamPick, ThisComputer, Through,
+    MachineEdit, MachineInfo, MachineSetup, MachineTest, Machines, Next, PairingCode,
+    PluginCreated, PluginInfo, Plugins, Preference, Preferences, ProtoError, Reason, RemoteAccess,
+    Reply, RuleFileInfo, RuleFileText, RuleFiles, SetupStep, TeamPick, ThisComputer, Through,
 };
 
 use crate::app::State;
@@ -105,6 +105,33 @@ impl Kept {
                     },
                 )]
                 .into(),
+                next: [
+                    ("orchestrator", "claude", "opus", "hard"),
+                    ("worker", "claude", "", ""),
+                ]
+                .map(|(role, agent, model, grade)| {
+                    let next = Next {
+                        agent: agent.into(),
+                        model: (!model.is_empty()).then(|| model.into()),
+                        grade: (!grade.is_empty()).then(|| grade.into()),
+                        ..Next::default()
+                    };
+                    (role.to_string(), next)
+                })
+                .into(),
+                profiles: [
+                    ("lite", "haiku"),
+                    ("normal", "sonnet"),
+                    ("hard", "opus"),
+                    ("extreme", "claude-fable-5-2"),
+                ]
+                .map(|(grade, claude)| {
+                    let models = [("claude", claude), ("codex", ""), ("agy", "")]
+                        .map(|(engine, model)| (engine.to_string(), model.to_string()));
+                    (grade.to_string(), models.into())
+                })
+                .into(),
+                dropped_model: Some("claude-sonnet-5".into()),
                 limit_mode: "sleep".into(),
                 signature: "none".into(),
                 run_task: true,

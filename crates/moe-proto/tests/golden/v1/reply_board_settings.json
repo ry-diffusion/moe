@@ -6,9 +6,20 @@
       "council": {
         "risk": {}
       },
+      "dropped_model": "some-model",
       "fsd": false,
       "gate": true,
       "global_worker_limit": 4,
+      "next": {
+        "reviewer": {
+          "agent": "codex",
+          "grade": "normal",
+          "missing": true,
+          "percent": 83,
+          "reserve": "claude",
+          "spent": "claude"
+        }
+      },
       "queue": true,
       "team": {
         "worker": {

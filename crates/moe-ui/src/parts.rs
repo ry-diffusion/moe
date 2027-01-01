@@ -282,6 +282,8 @@ const MANY: &[Part] = &[
     Part::theirs("set-of-"),
     Part::theirs("set-page-"),
     Part::new("set-"),
+    // How strong the agent of an issue is.
+    Part::new("card-effort-"),
     // The arrows on the row do the same.
     Part::small("fold-"),
     Part::new("project-more-"),

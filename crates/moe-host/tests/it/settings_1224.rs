@@ -109,7 +109,10 @@ fn a_grade_is_the_engine_the_person_chose_and_the_spare_one_near_the_end_of_its_
     use moe_host::limits::{LimitWindow, PlanLimits};
     let mut r = rig("1553-grade", false);
     let choose = |spare, agent: Option<&str>, model: Option<&str>| set(Preference::Grade { grade: s("normal"), spare, agent: agent.map(s), model: model.map(s) });
-    let runs = |r: &Rig, asked: &'static str, asks| r.host(move |h| h.grade(Some(asked), asks).map(|g| (g.agent, g.model, g.why)));
+    let runs = |r: &Rig, asked: &'static str, asks| r.host(move |h| h.grade(Some(asked), asks).map(|g| {
+        let why = g.why();
+        (g.agent, g.model, why)
+    }));
     let on = |agent: AgentKind, model: Option<&str>| Some((agent, model.map(s), None));
     // From 0 to 1 of the five hours of each.
     let used = |r: &Rig, all: Vec<(AgentKind, f32)>| {

@@ -1,7 +1,9 @@
 //! The open card: what is asked, what was noted and decided, who it affects, and how its checks went.
 
 use moe_core::consequences::{AXES, Report};
-use moe_kit::beside::box_of;
+use moe_core::grade::{GRADES, effort_of};
+use moe_core::text::model_label;
+use moe_kit::beside::{box_of, pick};
 use moe_kit::board as look;
 use moe_kit::button::{button, quiet, quiet_icon, small};
 use moe_kit::containers::{ListRow, list_row};
@@ -16,7 +18,7 @@ use moe_kit::{
     DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LEAD_MD, PROP_W, ROW_LIST, SET_MENU_W,
     SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, bar_h, icons, width,
 };
-use moe_proto::{CardLogEntry, DesignRef, Lane};
+use moe_proto::{CardLogEntry, Command, DesignRef, Lane};
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, TextArea, TextInput};
 
@@ -401,7 +403,7 @@ fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             )
             .child(line(
                 "card-model",
-                field(k, &i.t("card-model"), model, say(wrong[2])),
+                field(k, &i.t("pick-model"), model, say(wrong[2])),
             ));
         d.width(DIALOG_CARD_W)
             .description(card.map(|c| c.code.clone()).unwrap_or_default())
@@ -516,6 +518,61 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
         .gap(SP_1)
         .child(prop(k, title, menu))
         .children(why)
+}
+
+/// How strong the agent that works on it is: one press changes it. Four of them do not fit beside the name, so they are under it.
+fn effort(s: &State, k: &Kit, c: &Card) -> Option<El> {
+    let i = &s.i18n;
+    let title = i.t("card-effort");
+    let written = c.model.as_deref().filter(|m| !m.is_empty());
+    let now = effort_of(written, &c.title, !c.frames.is_empty());
+    let off = !s.model.local || c.lane == Lane::Done;
+    // One that is done, or that cannot be changed from here, only says it; so does the name of a model it asks for.
+    let said = match now {
+        Some(g) if off && (written.is_some() || c.lane != Lane::Done) => {
+            Some(i.t(&format!("grade-{g}")))
+        }
+        Some(_) => None,
+        None => written.map(model_label),
+    };
+    if off {
+        let said = text(said?).font(k.ty.ui).color(k.c.text_base).pl(SP_3);
+        return Some(prop(k, title, said).key("card-effort-line"));
+    }
+    let picks = GRADES.iter().map(|(g, _)| {
+        let on = now == Some(*g);
+        let look = pick(
+            k,
+            format!("card-effort-{g}"),
+            i.t(&format!("grade-{g}")),
+            on,
+        );
+        look.on_press(move |s: &mut State, tx: &mut Tx| {
+            if !on {
+                let command = |c: &Card| Command::EditCard {
+                    card: c.id,
+                    title: None,
+                    spec: None,
+                    urgent: None,
+                    depends_on: None,
+                    model: Some((*g).into()),
+                    agent: None,
+                };
+                crate::board::write_one(s, tx.clock(), command);
+            }
+        })
+    });
+    let picks = row()
+        .w_full()
+        .flex_wrap()
+        .gap(SP_1)
+        .role("group")
+        .label(title.clone())
+        .children(picks);
+    let name = text(title).font(k.ty.small).color(k.c.text_faint);
+    let named = said.map(|said| text(said).font(k.ty.small).color(k.c.text_muted));
+    let line = col().key("card-effort-line").w_full().gap(SP_1);
+    Some(line.child(name).child(picks).children(named))
 }
 
 /// Who does it. A press shows all that is theirs.
@@ -673,6 +730,7 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
             .w_full()
     };
     let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean), who(s, k, lean)]);
+    props.extend(effort(s, k, lean));
     if let Some(info) = worker_of(s, lean) {
         let now = text(super::state_of(s, info)).font(k.ty.ui);
         let now = now
