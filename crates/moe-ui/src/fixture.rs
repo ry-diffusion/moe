@@ -352,6 +352,7 @@ pub fn projects() -> ProjectsReply {
         )]
         .into(),
         account: None,
+        repositories: Default::default(),
     }
 }
 
