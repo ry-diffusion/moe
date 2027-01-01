@@ -1,6 +1,6 @@
 # A issue é um PR interno
 
-**O que mudou:** entraram as suas respostas. Não há mais nada para decidir.
+Aprovado em 2027-01-01.
 
 ## O que eu entendi
 A issue vira o lugar do trabalho inteiro: o que foi pedido, o código, os comentários e a revisão. Quem faz fica nela até o fim, os revisores comentam e podem recusar, e você acompanha numa coluna ao lado.
