@@ -27,8 +27,9 @@ pub(crate) fn all_in<'a>(s: &'a State, key: &str) -> Vec<(usize, &'a Artifact)> 
     let talk = s.model.conversations.get(key);
     let talk = talk.and_then(|f| f.load.shown());
     let Some(talk) = talk else { return Vec::new() };
-    let window = talk.window();
-    let items = (0..window.len()).filter_map(|at| match window.get(at)? {
+    // From the first one that is here: this runs in every frame, and a long conversation has thousands before it.
+    let items = (talk.base..).zip(&talk.items);
+    let items = items.filter_map(|(at, item)| match item {
         Item::Artifact { id, version, .. } => Some((at, talk.artifact(id, *version)?)),
         _ => None,
     });
