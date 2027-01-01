@@ -56,7 +56,7 @@ fn when(t: Talk<'_>, at: usize) -> u64 {
     if let Some(Item::Thought { at, .. }) = all.get(at)
         && *at > 0
     {
-        return u64::try_from(*at / 1000).unwrap_or(0);
+        return *at / 1000;
     }
     let mut items = (t.c.base..=at.min(t.c.end().saturating_sub(1))).rev();
     let asked = items.find_map(|at| match all.get(at) {
@@ -79,9 +79,11 @@ fn named(t: Talk<'_>, who: Who<'_>) -> (El, String) {
         Who::Bot(name) => (tree::engine_mark(t.k, None, MARK), name.to_string()),
         Who::Agent => {
             let code = t.info.map_or("", |i| i.agent.as_str());
-            let helper = t.info.filter(|i| crate::tree::helper(i));
-            // "Davi · Reads the ADRs".
-            let own = helper.and_then(|i| Some(i.title.split_once(" · ")?.0));
+            // "Davi · Reads the ADRs", of an agent and of a conversation that began with a name.
+            let own = t.info.and_then(|i| match crate::tree::helper(i) {
+                true => Some(i.title.split_once(" · ")?.0),
+                false => moe_core::persona::named(&i.title),
+            });
             let name = own.unwrap_or_else(|| agent_name(code)).to_string();
             (tree::engine_mark(t.k, icons::engine(code), MARK), name)
         }

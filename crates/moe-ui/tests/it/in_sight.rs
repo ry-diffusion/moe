@@ -135,13 +135,19 @@ fn each_step_has_a_row_and_the_usual_style_comes_back_as_it_was() {
 #[test]
 fn who_speaks_is_said_once_for_all_they_say_in_a_row() {
     let host = TestHost::new(Scenario::InSight);
-    let rt = whole(&host);
-    let all = rt.elements();
-    let named = |name: &str| {
-        let talk = all.iter().filter(|e| e.path.contains("rows-s0"));
+    let mut rt = whole(&host);
+    let named = |rt: &Runtime<State>, name: &str| {
+        let all = rt.elements().into_iter();
+        let talk = all.filter(|e| e.path.contains("rows-s0"));
         talk.filter(|e| e.text.as_deref() == Some(name)).count()
     };
-    assert_eq!((named("Eu"), named("Claude Code")), (1, 1));
+    assert_eq!((named(&rt, "Eu"), named(&rt, "Claude Code")), (1, 1));
+    // One that began with a person's name speaks by it (MOE-1552).
+    let (session_id, title) = ("s0".to_string(), "Davi · oi".to_string());
+    let rename = Command::RenameSession { session_id, title };
+    rt.update(|s, tx| form::write(s, tx.clock(), rename));
+    run(&mut rt, 1.0);
+    assert_eq!((named(&rt, "Davi"), named(&rt, "Claude Code")), (1, 0));
 }
 
 #[test]
