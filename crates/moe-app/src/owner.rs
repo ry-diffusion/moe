@@ -288,6 +288,7 @@ pub fn run(args: &[String]) -> Result<()> {
         connect: Box::new(connect),
         // It is this process: there is nothing to open, but the connection is to this computer.
         open_host: Some(Box::new(|| ())),
+        peer: None,
     };
     let mut state = State::new(lang, vec![here]);
     if let Some(remote) = remote {

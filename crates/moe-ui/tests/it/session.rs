@@ -49,6 +49,7 @@ fn open_for(host: &TestHost, id: &str) -> Runtime<State> {
 fn remote(host: &TestHost) -> Connection {
     Connection {
         open_host: None,
+        peer: None,
         ..host.named("a")
     }
 }

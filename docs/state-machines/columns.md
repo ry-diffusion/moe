@@ -23,12 +23,14 @@ There is one conversation, or there are from two to four columns. One of the col
 | beside | the window gets too narrow for all | waiting | it is not the active one | it is not drawn and goes on in the background; the bar of the active one says how many wait |
 | waiting | there is room again | beside | | it is where it was, with its width |
 | waiting | it is asked for, by the button or the keys | active | | it shows, and one that is beside waits |
+| active, beside, waiting | a conversation of another machine is opened | the same | the window is on more than one (ADR 0233) | the window shows the conversations of that machine; these are not drawn, and are where they were when this machine is in use again |
 | active, beside, waiting | Moe opens again | the same | its conversation is still there | places and widths are as they were; with one left there are no columns |
 
 ## What does not fit
 
 - A fifth column is refused and a notice says so; nothing closes by itself to make room.
 - On a phone nothing opens beside: Cmd and a press opens the conversation as a press does, and columns that came from a wider window are not shown and not announced.
+- A conversation of another machine does not open beside one of this: with Cmd it is opened as a press does.
 - The last column is not closed: with one conversation there are no columns, and the key does nothing.
 - A page over the window (issues, files, settings) hides the columns and changes none. Opening beside from there gives the conversations their place back.
 - While a menu or a dialog is open, a press in another column closes it and does not change the active one.

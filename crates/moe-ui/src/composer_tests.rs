@@ -150,8 +150,11 @@ fn another_connection_keeps_the_boxes_of_this_one() {
     w.send(Event::Connect(1));
     w.send(Event::Open("s1".into()));
     assert_eq!(words(&w), "");
+    // It was sent, and the machine it was sent to goes on: when it answers the message is there, and when it does not the words come back.
     w.send(Event::Connect(0));
-    w.send(Event::Open("s1".into()));
+    assert_eq!((words(&w), w.model.pending.len()), ("", 1));
+    host.link(down());
+    w.turn();
     assert_eq!(words(&w), "para o Um");
 }
 

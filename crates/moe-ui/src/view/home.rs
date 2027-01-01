@@ -5,19 +5,18 @@ use moe_kit::board::{chip, notice, part};
 use moe_kit::button::{button, quiet, small};
 use moe_kit::controls::Tone;
 use moe_kit::home as look;
-use moe_kit::{BAR_H, SP_1, SP_2, SP_5, Width, above, icons, width};
+use moe_kit::{BAR_H, IC_MD, SP_1, SP_2, SP_5, Width, above, icons, width};
 use moe_proto::{Lane, SessionInfo};
-use rune::{El, ScrollSpec, Tx, col, row};
+use rune::{El, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use super::conversation::{bar_of, framed};
 use super::inbox::{Waits, waits};
-use super::sidebar::logo_of;
+use super::sidebar::{key_in, logo_in};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::commands::action_button;
-use crate::model::{Event, Read};
-use crate::project;
+use crate::model::{Event, Model, Read};
 use crate::tree::{folder, in_chats, project_of, unix_now};
 
 /// The lines of one part, before the list of the project says the rest.
@@ -31,9 +30,13 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     // It moves the window, and a phone has none to move.
     let bar = width(k) != Width::Compact;
     let bar = bar.then(|| bar_of(s, k, layer, Vec::new(), Vec::new()));
-    let all = waits(s, None);
+    let all = All(s
+        .machines()
+        .into_iter()
+        .map(|(n, m)| (n, waits(m, None)))
+        .collect());
     // As they call themselves in their account, or else at the computer.
-    let person = s.model.grouped().and_then(|p| {
+    let person = s.first().grouped().and_then(|p| {
         let account = p.account.as_ref();
         let first = account.map(|a| crate::commands::first_of(&a.name).into());
         first.or(p.person.clone())
@@ -42,15 +45,18 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         Some(name) => i.ta(hour(), &[("name", name.into())]),
         None => i.t("home-hello"),
     };
-    let calls = all.asks.len() + all.cards.len();
-    // Before the first answer nobody knows whether something waits, and when it does not come nobody will.
-    let list = &s.model.sessions;
-    let known = s.model.grouped().is_some() && list.load.shown().is_some();
-    let lost = list.load.error().filter(|_| !known);
+    let calls = all.count(|w| w.asks.len() + w.cards.len());
+    // Before the first answer nobody knows whether something waits, and when it does not come nobody will. One machine that answers is enough.
+    let answered = |m: &Model| m.grouped().is_some() && m.sessions.load.shown().is_some();
+    let known = s.machines().iter().any(|(_, m)| answered(m));
+    let lost = s.model.sessions.load.error().filter(|_| !known);
     let said = if known {
         i.ta(
             "home-now",
-            &[("waits", calls.into()), ("works", all.works.len().into())],
+            &[
+                ("waits", calls.into()),
+                ("works", all.count(|w| w.works.len()).into()),
+            ],
         )
     } else if lost.is_some() {
         i.t("home-unknown")
@@ -67,13 +73,14 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let gear = width(k) == Width::Compact;
     let gear = gear.then(|| action_button(s, k, "settings", &icons::GEAR_SIX));
     let gear = gear.flatten();
-    // The list beside it has them behind an icon: at a computer that is not the person's own, which one is open comes first.
-    let computers = width(k) == Width::Compact || !s.model.local;
-    let computers = computers
-        .then(|| crate::connection::computers(s, k))
-        .flatten();
+    // The list beside it says it by the name of each.
+    let missing = super::alone(s, k).then(|| crate::connection::missing(s, k));
     // With no project there is nothing to work on: the ways to the first one are here, and not only in a menu.
-    let none = known && s.model.grouped().is_some_and(|p| p.projects.is_empty());
+    let none = known
+        && !s
+            .machines()
+            .iter()
+            .any(|(_, m)| m.grouped().is_some_and(|p| !p.projects.is_empty()));
     let ways = [
         ("session-new", !none),
         ("board-orchestrator", false),
@@ -113,7 +120,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(
             look::column()
                 .child(row().w_full().items_start().child(hello).children(gear))
-                .children(computers)
+                .children(missing.flatten())
                 .children(super::first_wait(s, k))
                 .children(lost)
                 .children(first)
@@ -148,18 +155,26 @@ fn asks(s: &State, k: &Kit) -> Option<El> {
     let field = field.build(k).key("home-ask");
     let line = moe_kit::board::ask(k, "home-ask-line", field, Some(send));
     // The projects show once there is something to send to one of them.
-    let chips = crate::board::asked_projects(s).into_iter().map(|path| {
-        let on = path == to;
+    let others = s.machines().into_iter().filter(|(n, _)| *n != s.in_use());
+    let others = others.flat_map(|(n, m)| {
+        let all = crate::board::asked_in(m).into_iter();
+        all.map(move |path| (n, path))
+    });
+    let here = crate::board::asked_projects(s).into_iter();
+    let here = here.map(|path| (s.in_use(), path));
+    let chips = here.chain(others).map(|(n, path)| {
+        let on = path == to && n == s.in_use();
         let look = if on {
             ButtonVariant::Neutral
         } else {
             ButtonVariant::GhostMuted
         };
-        let name = project::name(s, &path);
-        let key = format!("home-to-{path}");
+        let name = name_in(s, n, &path);
+        let key = key_in(s, n, &format!("home-to-{path}"));
         small(k, &key, name, |b| {
-            b.variant(look)
-                .on_press(move |s: &mut State| s.board.home_to = Some(path.clone()))
+            b.variant(look).on_press(move |s: &mut State, tx: &mut Tx| {
+                crate::board::ask_at(s, tx.clock(), n, path.clone());
+            })
         })
     });
     let chips = (!empty).then(|| row().w_full().flex_wrap().gap(SP_1).children(chips));
@@ -194,22 +209,65 @@ pub(super) fn way(s: &State, k: &Kit, id: &'static str, main: bool) -> Option<El
     })
 }
 
-fn talk(s: &State, k: &Kit, info: &SessionInfo, tone: Tone, why: &str) -> El {
+/// What waits on each machine, by its number.
+struct All<'a>(Vec<(usize, Waits<'a>)>);
+
+impl<'a> All<'a> {
+    fn count(&self, of: impl Fn(&Waits) -> usize) -> usize {
+        self.0.iter().map(|(_, w)| of(w)).sum()
+    }
+
+    /// The same kind of thing of each, one of each machine at a time, so that no machine hides another.
+    fn mixed<T: Copy>(&self, of: impl Fn(&Waits<'a>) -> Vec<T>) -> Vec<(usize, T)> {
+        let each: Vec<(usize, Vec<T>)> = self.0.iter().map(|(n, w)| (*n, of(w))).collect();
+        let most = each.iter().map(|e| e.1.len()).max().unwrap_or_default();
+        let at = |i: usize| {
+            each.iter()
+                .filter_map(move |(n, all)| Some((*n, *all.get(i)?)))
+        };
+        (0..most).flat_map(at).collect()
+    }
+}
+
+/// What a project of this machine is called, with the machine when there is more than one.
+fn name_in(s: &State, n: usize, path: &str) -> String {
+    let of = s.machine(n).and_then(Model::grouped);
+    crate::connection::at(s, n, crate::tree::project_name(path, of))
+}
+
+/// The second line of what is listed here. It starts by the machine when there is more than one: a title has no room for it on a phone.
+fn said_on(s: &State, n: usize, said: String) -> String {
+    let names = crate::connection::names(s);
+    match names.get(n).filter(|_| s.many()) {
+        Some(name) if said.is_empty() => name.clone(),
+        Some(name) => format!("{name} · {said}"),
+        None => said,
+    }
+}
+
+fn talk(s: &State, k: &Kit, n: usize, info: &SessionInfo, tone: Tone, why: &str) -> El {
     let id = info.session_id.clone();
     let last = info.last_message.as_deref().unwrap_or_default();
     let last = moe_core::text::clean_status_line(last).0;
     let of = if in_chats(info) {
         s.i18n.t("hub-old-chats")
     } else {
-        project::name(s, &project_of(info, s.model.grouped()))
+        let of = s.machine(n).and_then(Model::grouped);
+        crate::tree::project_name(&project_of(info, of), of)
     };
+    let last = said_on(s, n, last);
     let title = format!("{of} · {}", info.title);
     let why = chip(k, None, s.i18n.t(why), tone);
-    notice(k, &format!("home-talk-{id}"), title, last, why).on_press(
-        move |s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::Open(id.clone()));
-        },
+    notice(
+        k,
+        &key_in(s, n, &format!("home-talk-{id}")),
+        title,
+        last,
+        why,
     )
+    .on_press(move |s: &mut State, tx: &mut Tx| {
+        s.open_at(tx.clock(), n, id.clone());
+    })
 }
 
 /// A part of the page with its first lines, or nothing.
@@ -217,36 +275,35 @@ fn lines(s: &State, k: &Kit, id: &str, all: Vec<El>) -> Option<El> {
     (!all.is_empty()).then(|| part(k, id, s.i18n.t(id), all))
 }
 
-fn calling(s: &State, k: &Kit, all: &Waits) -> Option<El> {
-    let talks = all
-        .asks
-        .iter()
-        .map(|t| talk(s, k, t, Tone::Warning, "inbox-answer"));
-    let cards = all.cards.iter().map(|c| {
+fn calling(s: &State, k: &Kit, all: &All) -> Option<El> {
+    let talks = all.mixed(|w| w.asks.clone()).into_iter();
+    let talks = talks.map(|(n, t)| talk(s, k, n, t, Tone::Warning, "inbox-answer"));
+    let cards = all.mixed(|w| w.cards.clone()).into_iter().map(|(n, c)| {
         let id = c.id;
         let title = format!("{} · {}", c.code, c.title);
         let why = chip(k, None, s.i18n.t("inbox-answer"), Tone::Warning);
-        notice(k, &format!("home-card-{id}"), title, c.note.clone(), why)
-            .on_press(move |s: &mut State| s.surface = Some(Surface::Card(id)))
+        let key = key_in(s, n, &format!("home-card-{id}"));
+        notice(k, &key, title, said_on(s, n, c.note.clone()), why).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                s.take_up(tx.clock(), n);
+                s.surface = Some(Surface::Card(id));
+            },
+        )
     });
     lines(s, k, "home-waits", talks.chain(cards).take(LINES).collect())
 }
 
-fn works(s: &State, k: &Kit, all: &Waits) -> Option<El> {
-    let talks = all.works.iter().take(LINES);
-    let talks = talks.map(|t| talk(s, k, t, Tone::Accent, "worker-working"));
+fn works(s: &State, k: &Kit, all: &All) -> Option<El> {
+    let talks = all.mixed(|w| w.works.clone()).into_iter().take(LINES);
+    let talks = talks.map(|(n, t)| talk(s, k, n, t, Tone::Accent, "worker-working"));
     lines(s, k, "home-works", talks.collect())
 }
 
-fn ended(s: &State, k: &Kit, all: &Waits) -> Option<El> {
-    let failed = all
-        .failed
-        .iter()
-        .map(|t| talk(s, k, t, Tone::Danger, "ui-failed-mark"));
-    let ended = all
-        .ended
-        .iter()
-        .map(|t| talk(s, k, t, Tone::Success, "inbox-read"));
+fn ended(s: &State, k: &Kit, all: &All) -> Option<El> {
+    let failed = all.mixed(|w| w.failed.clone()).into_iter();
+    let failed = failed.map(|(n, t)| talk(s, k, n, t, Tone::Danger, "ui-failed-mark"));
+    let ended = all.mixed(|w| w.ended.clone()).into_iter();
+    let ended = ended.map(|(n, t)| talk(s, k, n, t, Tone::Success, "inbox-read"));
     lines(
         s,
         k,
@@ -262,24 +319,52 @@ fn projects(s: &State, k: &Kit) -> Option<El> {
 
 /// Each project as a card that goes to its issues, and on a phone to its page.
 pub(super) fn cards(s: &State, k: &Kit, key: &str) -> Option<El> {
-    let of = s.model.grouped()?;
+    // With more than one, each has the name of its machine over its projects.
+    let names = s.many().then(|| crate::connection::names(s));
+    let all = s.machines().into_iter().filter_map(|(n, m)| {
+        let cards = cards_in(s, k, key, n, m);
+        let grid = (!cards.is_empty()).then(|| look::grid(cards))?;
+        let name = names.as_ref().and_then(|all| all.get(n).cloned());
+        let name = name.map(|name| {
+            let mark = icon(crate::connection::mark(s, n), IC_MD).color(k.c.text_muted);
+            let name = text(name)
+                .font(k.ty.ui_medium)
+                .color(k.c.text_muted)
+                .truncate();
+            let line = row()
+                .key(format!("{key}-of-{n}"))
+                .w_full()
+                .gap(SP_2)
+                .items_center();
+            line.child(mark.a11y_hidden()).child(name)
+        });
+        Some(col().w_full().gap(SP_2).children(name).child(grid))
+    });
+    let all: Vec<El> = all.collect();
+    (!all.is_empty()).then(|| col().w_full().gap(SP_5).children(all))
+}
+
+fn cards_in(s: &State, k: &Kit, key: &str, n: usize, m: &Model) -> Vec<El> {
+    let Some(of) = m.grouped() else {
+        return Vec::new();
+    };
     let layout = of.layout.clone().unwrap_or_default();
     let sections = layout.sections(&of.projects);
     let paths: Vec<String> = sections.into_iter().flat_map(|s| s.projects).collect();
     let count = |path: &str, is: &dyn Fn(Lane) -> bool| {
-        let all = s.model.cards.shown().into_iter().flat_map(|c| c.values());
+        let all = m.cards.shown().into_iter().flat_map(|c| c.values());
         all.filter(|c| c.project == path && is(c.lane)).count()
     };
     let one = |path: &String| {
-        let (waits, works) = s.model.activity.get(path).copied().unwrap_or_default();
+        let (waits, works) = m.activity.get(path).copied().unwrap_or_default();
         let open = count(path, &|l| l != Lane::Done);
         let calls = waits + count(path, &|l| l == Lane::NeedsYou);
         let look = look::Project {
-            name: project::name(s, path),
+            name: crate::tree::project_name(path, Some(of)),
             folder: folder(path),
-            logo: logo_of(s, path),
+            logo: logo_in(s, m, path),
             // Before the issues came nobody knows how many there are.
-            said: match s.model.cards.shown() {
+            said: match m.cards.shown() {
                 Some(_) => s.i18n.ta("home-open", &[("n", open.into())]),
                 None => s.i18n.t("home-open-unknown"),
             },
@@ -288,8 +373,9 @@ pub(super) fn cards(s: &State, k: &Kit, key: &str) -> Option<El> {
         };
         let to = path.clone();
         let phone = width(k) == Width::Compact;
-        look::project(k, &format!("{key}-{path}"), look).on_press(
+        look::project(k, &key_in(s, n, &format!("{key}-{path}")), look).on_press(
             move |s: &mut State, tx: &mut Tx| {
+                s.take_up(tx.clock(), n);
                 if phone {
                     return super::phone::enter(s, tx, to.clone());
                 }
@@ -298,6 +384,5 @@ pub(super) fn cards(s: &State, k: &Kit, key: &str) -> Option<El> {
             },
         )
     };
-    let all: Vec<El> = paths.iter().map(one).collect();
-    (!all.is_empty()).then(|| look::grid(all))
+    paths.iter().map(one).collect()
 }

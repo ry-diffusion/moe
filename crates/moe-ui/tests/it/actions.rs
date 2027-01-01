@@ -170,7 +170,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         "host-open" => host.link(Link::Absent),
         _ => {}
     }
-    let mut rt = open(window(vec![host.named("a"), host.named("b")]));
+    let mut rt = open(window(vec![host.named("a")]));
     if of_item || ["conversation-script", "conversation-renew"].contains(&id) {
         // Its agent rests.
         rt.click("session-s1");
@@ -543,7 +543,7 @@ fn the_search_finds_by_name_and_explanation_whatever_the_accents_and_the_case() 
     let ids = |q: &str| search(&i, q).iter().map(|a| a.id).collect::<Vec<_>>();
     assert_eq!(ids("").len(), ACTIONS.len());
     for q in ["conexao", "CONEXÃO", "conexáo", "  Conexão "] {
-        assert_eq!(ids(q)[0], "connection-pick", "{q}");
+        assert_eq!(ids(q)[0], "connection-retry", "{q}");
     }
     // Only its explanation has the word.
     assert_eq!(ids("mouse sessao"), ["conversation-summary"]);

@@ -43,7 +43,7 @@ pub(super) use machines::of_project;
 /// Whether the window is dark: the system decides unless the person did.
 pub(super) fn dark(s: &State, system: bool) -> bool {
     // The settings of another computer say nothing of this window.
-    let own = s.model.preferences().filter(|_| s.model.local);
+    let own = s.model.own();
     match own.as_ref().map(|p| p.appearance.as_str()) {
         Some("light") => false,
         Some("dark") => true,
@@ -165,6 +165,8 @@ fn nav(s: &State, k: &Kit, on: Page) -> El {
     let find = TextInput::new(&s.settings.find).on_edit(|s: &mut State| &mut s.settings.find);
     let find = moe_kit::controls::search(k, "set-find", i.t("set-search"), find);
     let find = row().key("set-search").w_full().px(SP_2).child(find);
+    // The pages are of one machine at a time.
+    body.splice(0..0, crate::connection::whose(s, k));
     let head = menu_head(k, false, quiet(k, "set-back", back), find);
     look::nav(k, i.t("set-title"), head, body)
 }

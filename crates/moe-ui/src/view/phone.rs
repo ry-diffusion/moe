@@ -118,7 +118,7 @@ pub(super) fn places(s: &State, k: &Kit, under: f32) -> Option<El> {
         icon,
         on: to == on,
         waits: match to {
-            To::Home => s.model.waiting > 0,
+            To::Home => s.machines().iter().any(|(_, m)| m.waiting > 0),
             To::Hub => hub,
             _ => false,
         },

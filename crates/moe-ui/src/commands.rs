@@ -5,7 +5,7 @@ use moe_kit::check::CUT;
 use moe_kit::commands::{Command, Line, command_list, described, section};
 use moe_kit::dialog::{dialog, from_the_middle};
 use moe_kit::home as look;
-use moe_kit::menu::{Anchor, Choice, lead, pick_one, pick_under};
+use moe_kit::menu::{Anchor, Choice, lead, pick_under};
 use moe_kit::tree::face;
 use moe_kit::{
     FACE, FACE_LG, FOOTER_ROW_H, GLYPH_MD, IC_SM, MENU_NEW_W, MENU_SESSION_W, PALETTE_H, PALETTE_W,
@@ -18,13 +18,13 @@ use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 use crate::actions::{self, ACTIONS, Action, Group};
 use crate::app::{State, Surface};
 use crate::load::{Load, LoadError};
-use crate::model::{Event, Patience, Read};
+use crate::model::{Event, Model, Patience, Read};
 use crate::session;
 use crate::talk::Picture;
 use crate::tree::{
     Mark, archived, hidden, mark, project_key, project_name, project_of, session_key,
 };
-use crate::view::state_of;
+use crate::view::{key_in, state_in};
 
 /// The button of an action that is always on screen, keyed as its path says. The name and the shortcut show when the pointer rests on it.
 pub(crate) fn action_button(s: &State, k: &Kit, id: &str, i: &'static Icon) -> Option<El> {
@@ -286,7 +286,7 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let button = quiet(k, "more", look).w_full().h(FOOTER_ROW_H).px(SP_2);
     let person = action_menu(s, k, layer, Surface::More, "more", button.help(tip)).w_full();
     let end = SP_2 + IC_SM + SP_2;
-    let computers = computers(s, k, layer);
+    let computers = computers(s, k);
     let computers = row()
         .pin(None, Some(0.0), Some(end), Some(0.0))
         .items_center()
@@ -294,55 +294,15 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     row().w_full().child(person).child(computers)
 }
 
-/// The computers this window opens, and the way to set them up, beside the person's name.
-fn computers(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let i = &s.i18n;
-    let name = i.t("act-connection-pick");
+/// The way to the computers of the person, beside their name.
+fn computers(s: &State, k: &Kit) -> El {
+    let name = s.i18n.t("computers-set");
     let look = IconButton::new(&icons::LAPTOP)
         .label(name.clone())
-        .on_press(|s: &mut State| s.toggle(Surface::Computers));
-    let button = quiet_icon(k, "computers", look).help(name);
-    let on = s.model.connection;
-    let mut all: Vec<Choice> = crate::connection::names(s)
-        .into_iter()
-        .enumerate()
-        .map(|(n, label)| Choice {
-            key: format!("connection-{n}"),
-            label,
-            lead: Some(lead(k, crate::connection::mark(s, n))),
-            on: Some(n == on),
-            off: crate::connection::away(s, n).then(|| i.t("machine-disconnected")),
-            ..Choice::default()
-        })
-        .collect();
-    let many = all.len();
-    all.push(Choice {
-        key: "computers-set".into(),
-        label: i.t("computers-set"),
-        lead: Some(lead(k, &icons::GEAR_SIX)),
-        part: 1,
-        ..Choice::default()
-    });
-    pick_one(
-        k,
-        layer,
-        "computers-menu",
-        Anchor::Trigger(button),
-        0.0,
-        s.surface == Some(Surface::Computers),
-        all,
-        move |s: &mut State, n, tx: &mut Tx| {
-            s.surface = None;
-            if n < many {
-                s.send(tx.clock(), Event::Connect(n));
-            } else {
-                crate::settings::form::open(s, tx.clock(), Some(crate::settings::Page::Devices));
-            }
-        },
-        |s: &mut State| {
-            s.surface.take_if(|open| *open == Surface::Computers);
-        },
-    )
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            crate::settings::form::open(s, tx.clock(), Some(crate::settings::Page::Devices));
+        });
+    quiet_icon(k, "computers", look).help(name)
 }
 
 pub(crate) fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
@@ -404,27 +364,32 @@ fn lines(s: &State) -> Vec<Line> {
         }
     };
     let sessions = sessions(s, words);
-    let named: Vec<&str> = sessions.iter().map(|i| i.session_id.as_str()).collect();
-    let listed: Vec<_> = sessions.iter().map(|i| session_line(s, i, None)).collect();
+    let named: Vec<&str> = sessions.iter().map(|i| i.1.session_id.as_str()).collect();
+    let listed: Vec<_> = sessions
+        .iter()
+        .map(|i| session_line(s, i.0, i.1, None))
+        .collect();
     let has = actions::has_words(words);
     let mut projects = Vec::new();
     if !words.is_empty() {
-        let of = s.model.grouped();
-        let all = of.map(|p| p.projects.as_slice()).unwrap_or_default();
-        let found = all.iter().filter_map(|path| {
-            let name = project_name(path, of);
-            has(&name).then(|| Command {
-                key: format!("{PROJECT}{path}"),
-                title: name,
-                detail: path.clone(),
-                keys: Vec::new(),
-                off: false,
-            })
-        });
-        projects.extend(found);
+        for (n, m) in from_here(s) {
+            let of = m.grouped();
+            let all = of.map(|p| p.projects.as_slice()).unwrap_or_default();
+            let found = all.iter().filter_map(|path| {
+                let name = project_name(path, of);
+                has(&name).then(|| Command {
+                    key: key_in(s, n, &format!("{PROJECT}{path}")),
+                    title: name,
+                    detail: crate::connection::at(s, n, path.clone()),
+                    keys: Vec::new(),
+                    off: false,
+                })
+            });
+            projects.extend(found);
+        }
     }
     // The name of a project finds the project before all that is in it.
-    if sessions.iter().any(|i| has(&i.title)) {
+    if sessions.iter().any(|i| has(&i.1.title)) {
         add("ui-sessions", listed);
         add("ui-projects", projects);
     } else {
@@ -445,6 +410,13 @@ fn lines(s: &State) -> Vec<Line> {
     out
 }
 
+/// The machines, the one in use first.
+fn from_here(s: &State) -> Vec<(usize, &Model)> {
+    let mut all = s.machines();
+    all.sort_by_key(|(n, _)| (*n != s.in_use(), *n));
+    all
+}
+
 /// What the source of the project declares with those letters.
 fn symbols(s: &State) -> Vec<Command> {
     let code = s.model.search.as_ref().and_then(|f| f.code.as_ref());
@@ -461,42 +433,55 @@ fn symbols(s: &State) -> Vec<Command> {
 }
 
 /// By name, the ones with the words in the name itself first. Before anything is typed: what waits for the person, then where they were.
-fn sessions<'a>(s: &'a State, words: &str) -> Vec<&'a SessionInfo> {
-    let all = || s.model.listed().iter().filter(|i| !hidden(i));
-    let now = || all().filter(|i| !archived(i));
+fn sessions<'a>(s: &'a State, words: &str) -> Vec<(usize, &'a SessionInfo)> {
+    let machines = from_here(s);
+    let all = || {
+        let all = machines.iter();
+        all.flat_map(|(n, m)| m.listed().iter().map(move |i| (*n, *m, i)))
+            .filter(|(_, _, i)| !hidden(i))
+    };
     if words.is_empty() {
-        let cards = s.model.cards.shown();
-        let waits = |i: &&SessionInfo| mark(i, cards, &s.model.finished) == Mark::Waiting;
+        let now = || all().filter(|(_, _, i)| !archived(i));
+        let waits = |(_, m, i): &(usize, &Model, &SessionInfo)| {
+            mark(i, m.cards.shown(), &m.finished) == Mark::Waiting
+        };
         let waiting = now().filter(waits).take(USEFUL);
-        let recent = s.model.recent().into_iter();
-        let recent = recent.filter_map(|id| s.model.session(id)).take(USEFUL);
+        let recent = machines.iter().flat_map(|(n, m)| {
+            let all = m.recent().into_iter();
+            all.filter_map(move |id| Some((*n, *m, m.session(id)?)))
+        });
         let rest = now().take(if s.only_sessions { FOUND } else { 0 });
-        let mut out: Vec<&SessionInfo> = Vec::new();
-        for i in waiting.chain(recent).chain(rest) {
-            if !out.iter().any(|o| o.session_id == i.session_id) {
-                out.push(i);
+        let mut out: Vec<(usize, &SessionInfo)> = Vec::new();
+        for (n, _, i) in waiting.chain(recent.take(USEFUL)).chain(rest) {
+            if !out.iter().any(|o| o.1.session_id == i.session_id) {
+                out.push((n, i));
             }
         }
         return out;
     }
     let has = actions::has_words(words);
-    let of = s.model.grouped();
-    let place = |i: &SessionInfo| project_name(&project_of(i, of), of);
+    let place = |m: &Model, i: &SessionInfo| {
+        let of = m.grouped();
+        project_name(&project_of(i, of), of)
+    };
     let mut found: Vec<_> = all()
-        .filter(|i| has(&i.title) || has(&format!("{} {}", i.title, place(i))))
+        .filter(|(_, m, i)| has(&i.title) || has(&format!("{} {}", i.title, place(m, i))))
+        .map(|(n, _, i)| (n, i))
         .collect();
-    found.sort_by_key(|i| (archived(i), !has(&i.title)));
+    found.sort_by_key(|(_, i)| (archived(i), !has(&i.title)));
     found.truncate(FOUND);
     found
 }
 
-fn session_line(s: &State, info: &SessionInfo, said: Option<String>) -> Command {
-    let of = s.model.grouped();
-    let mut detail = vec![project_name(&project_of(info, of), of)];
+fn session_line(s: &State, n: usize, info: &SessionInfo, said: Option<String>) -> Command {
+    let m = s.machine(n).unwrap_or(&s.model);
+    let of = m.grouped();
+    let place = project_name(&project_of(info, of), of);
+    let mut detail = vec![crate::connection::at(s, n, place)];
     if archived(info) {
         detail.push(s.i18n.t("ui-archived"));
     }
-    detail.push(said.unwrap_or_else(|| state_of(s, info)));
+    detail.push(said.unwrap_or_else(|| state_in(s, m, info)));
     Command {
         key: format!("{SESSION}{}", info.session_id),
         title: info.title.clone(),
@@ -519,7 +504,27 @@ fn action_line(s: &State, a: &Action) -> Command {
 
 /// The conversations with the words, without the sessions already `named` above; or what is being waited for, or why there are none.
 fn in_talks(s: &State, named: &[&str]) -> Vec<Command> {
-    let Some(search) = &s.model.search else {
+    let (mut all, mut waits) = (Vec::new(), Vec::new());
+    for (n, m) in from_here(s) {
+        // What is not reached is said by its name in the list, and has nothing to be waited for.
+        if n != s.in_use() && m.cut_off() {
+            continue;
+        }
+        let found = in_talks_of(s, n, m, named);
+        let ready = m
+            .search
+            .as_ref()
+            .is_some_and(|f| matches!(f.hits.load, Load::Ready(_)));
+        if ready { &mut all } else { &mut waits }.extend(found);
+    }
+    // One line says that something is still on its way, whoever it is of.
+    waits.truncate(1);
+    all.extend(waits);
+    all
+}
+
+fn in_talks_of(s: &State, n: usize, m: &Model, named: &[&str]) -> Vec<Command> {
+    let Some(search) = &m.search else {
         return Vec::new();
     };
     let i = &s.i18n;
@@ -553,11 +558,8 @@ fn in_talks(s: &State, named: &[&str]) -> Vec<Command> {
             .iter()
             .filter(|h| !named.contains(&h.session_id.as_str()))
             .filter_map(|h| {
-                Some(session_line(
-                    s,
-                    s.model.session(&h.session_id)?,
-                    h.snippet.clone(),
-                ))
+                let info = m.session(&h.session_id)?;
+                Some(session_line(s, n, info, h.snippet.clone()))
             })
             .collect(),
     }
@@ -634,9 +636,14 @@ fn choose(s: &mut State, key: &str, tx: &mut Tx) {
     let now = tx.clock();
     if let Some(id) = key.strip_prefix(SESSION) {
         s.surface = None;
-        s.send(now, Event::Reveal(id.into()));
-        s.send(now, Event::Open(id.into()));
+        let n = s.machine_of(id).unwrap_or(s.in_use());
+        s.send_to(now, n, Event::Reveal(id.into()));
+        s.open_at(now, n, id.into());
         tx.scroll_into_view(session_key(id));
+    } else if let Some((n, path)) = of_far(key) {
+        s.surface = None;
+        s.take_up(now, n);
+        choose(s, &format!("{PROJECT}{path}"), tx);
     } else if let Some(path) = key.strip_prefix(PROJECT) {
         s.surface = None;
         (s.sidebar_hidden, s.side_in_hub) = (false, true);
@@ -655,11 +662,18 @@ fn choose(s: &mut State, key: &str, tx: &mut Tx) {
         s.files.line = line.parse().ok();
     } else if key == RETRY {
         if let Some(words) = s.model.search.as_ref().map(|f| f.words.clone()) {
+            s.tell_held(now, || Event::Again(Read::Search(words.clone())));
             s.send(now, Event::Again(Read::Search(words)));
         }
     } else if let Some(a) = actions::find(key) {
         a.press(s, tx);
     }
+}
+
+/// The project of a machine that is not in use, by the key of its line.
+fn of_far(key: &str) -> Option<(usize, &str)> {
+    let (n, rest) = key.strip_prefix('m')?.split_once('-')?;
+    Some((n.parse().ok()?, rest.strip_prefix(PROJECT)?))
 }
 
 /// The keys of the list, while the words stay in the line above it.

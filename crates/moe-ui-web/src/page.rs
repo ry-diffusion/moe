@@ -91,6 +91,7 @@ pub fn start(
         name,
         connect: to(url.clone()),
         open_host: None,
+        peer: None,
     };
     let language = web_sys::window().and_then(|w| w.navigator().language());
     let lang = match language {

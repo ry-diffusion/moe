@@ -211,12 +211,11 @@ fn a_server_that_never_answers_holds_no_frame_nor_the_change_to_another() {
         // Long enough for the connection's thread to be in the middle of its wait.
         std::thread::sleep(Duration::from_millis(300));
         w.frame(0.3);
-        assert!(w.sees("sessions-loading"));
+        // The other one answers, whatever this one does.
+        w.until("m1-session-s0");
         w.frame(10.0);
         assert!(w.sees("sessions-waiting") && w.sees("sessions-retry"));
-        w.click("computers");
-        w.frame(0.3);
-        w.click("connection-1");
+        w.click("machine-1");
         w.until("session-s0");
         let start = Instant::now();
         drop(w);

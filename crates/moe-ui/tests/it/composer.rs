@@ -269,7 +269,7 @@ fn the_menu_of_the_computers_has_the_owner_and_the_place_of_the_tasks() {
     };
     let project = rt.state.model.session("s1").unwrap().cwd.clone();
     open(&mut rt);
-    for key in ["machine-0", "tasks-on-0", "tasks-on-1", "machine-set"] {
+    for key in ["machine-owner", "tasks-on-0", "tasks-on-1", "machine-set"] {
         assert!(part(&rt, key).is_some(), "{key}");
     }
     assert!(says(&rt, "Dona da sessão") && says(&rt, "Claude Code roda aqui"));

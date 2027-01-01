@@ -164,6 +164,20 @@ impl Views {
         };
     }
 
+    /// Another machine is in use: the page of it is not sent any more.
+    pub(crate) fn look_away(&mut self, client: &mut dyn Client) {
+        if self.of.is_some() {
+            self.look_at(client, None, None);
+        }
+    }
+
+    /// Takes what is of the window, and not of a machine, from the ones of the machine that was in use.
+    pub(crate) fn as_in(&mut self, was: &mut Self) {
+        (self.page, self.relayed, self.size, self.phone) = (false, was.relayed, was.size, was.phone);
+        self.surfaces = was.surfaces.take().or(self.surfaces.take());
+        (was.page, was.under) = (false, None);
+    }
+
     /// What of the connection is about the views.
     pub fn heard(&mut self, env: &Envelope) {
         if let Event::Reply { id, .. } = &env.event {

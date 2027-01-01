@@ -317,9 +317,12 @@ pub(super) fn of_host(
         tone,
     };
     let key = format!("{}-{}", n.owner, n.id);
+    let corner = at == "said";
     let send = |command: Command| {
         move |s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::Write(command.clone()));
+            // In the corner it is of the computer of this window, whichever is in use.
+            let n = if corner { 0 } else { s.in_use() };
+            s.send_to(tx.clock(), n, Event::Write(command.clone()));
         }
     };
     let acts = buttons.iter().map(|b| {

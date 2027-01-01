@@ -18,6 +18,7 @@ mod in_sight;
 mod kept;
 mod loads;
 mod machines;
+mod many;
 mod menu_bar;
 mod pacing;
 mod panel;

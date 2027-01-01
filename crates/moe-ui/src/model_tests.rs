@@ -281,6 +281,92 @@ fn another_connection_starts_empty_and_an_answer_to_the_old_one_does_not_fit() {
     assert_eq!(m.sessions.load.shown().map(Vec::len), Some(2));
 }
 
+fn upserted(id: usize, status: SessionStatus) -> Event {
+    let session = SessionInfo {
+        status,
+        ..fixture::session(id)
+    };
+    arrived(Wire::SessionUpserted { session })
+}
+
+#[test]
+fn one_that_is_not_in_use_reads_its_lists_and_nothing_of_the_screen() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    step(&mut m, 0.0, Event::Leave);
+    assert_eq!(
+        asked(step(&mut m, 1.0, sessions(1, 3))),
+        [Read::Cards],
+        "the lists go on"
+    );
+    let open = step(&mut m, 2.0, Event::Open("s1".into()));
+    assert_eq!(asked(open), [], "nobody looks at it");
+    assert_eq!(m.due(), m.due_aside());
+    assert_eq!(
+        asked(step(&mut m, 3.0, Event::TakeUp)),
+        [Read::Conversation("s1".into())],
+        "and now somebody does"
+    );
+}
+
+#[test]
+fn what_was_read_is_there_when_it_is_in_use_again() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    run(&mut m, 0.0, sessions(1, 3), 0);
+    run(&mut m, 0.0, Event::Open("s1".into()), 7);
+    run(&mut m, 0.0, page(7, "kept"), 0);
+    step(&mut m, 1.0, Event::Leave);
+    // What is said meanwhile goes in too.
+    let item = fixture::item(0);
+    let said = arrived(Wire::ItemAppended {
+        session_id: "s1".into(),
+        index: 8,
+        item: item.clone(),
+    });
+    assert_eq!(asked(step(&mut m, 2.0, said)), []);
+    let again = asked(step(&mut m, 3.0, Event::TakeUp));
+    assert!(
+        !again.contains(&Read::Conversation("s1".into())),
+        "{again:?}"
+    );
+    assert_eq!(shown(&m).items.len(), 2);
+    assert_eq!(shown(&m).items[1], item);
+}
+
+#[test]
+fn one_that_ends_where_nobody_looks_is_told_as_ended_until_it_is_seen() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    run(&mut m, 0.0, sessions(1, 3), 0);
+    run(&mut m, 0.0, Event::Open("s1".into()), 7);
+    step(&mut m, 1.0, Event::Leave);
+    step(&mut m, 1.0, upserted(1, SessionStatus::Running));
+    step(&mut m, 2.0, upserted(1, SessionStatus::Idle));
+    assert!(m.finished.contains("s1"), "open there, and nobody saw it");
+    step(&mut m, 3.0, Event::TakeUp);
+    assert!(!m.finished.contains("s1"));
+}
+
+#[test]
+fn a_link_that_comes_back_to_one_not_in_use_reads_the_lists_then_and_the_rest_when_it_is_seen() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    run(&mut m, 0.0, Event::Open("s1".into()), 2);
+    step(&mut m, 0.5, Event::Leave);
+    for id in [1, 501, 2] {
+        run(&mut m, 1.0, lost(id), 0);
+    }
+    assert_eq!(
+        asked(step(&mut m, 2.0, up())),
+        [Read::Sessions, Read::Projects]
+    );
+    assert_eq!(
+        asked(step(&mut m, 3.0, Event::TakeUp)),
+        [Read::Conversation("s1".into())]
+    );
+}
+
 #[test]
 fn picking_the_connection_in_use_does_nothing_unless_it_was_refused() {
     let mut m = Model::default();
