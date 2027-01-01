@@ -4,13 +4,18 @@
 use rune::{El, col, el, row, text};
 use rune_kit::{Kit, SplitAxis, SplitPane};
 
+use crate::button::pressable;
 use crate::controls::Tone;
 use crate::floating::toolbar;
 use crate::motion::fade;
 use crate::nav::bar_h;
 use crate::values::{
-    COLUMN_MIN, LANDS_W, LINE, RAD_LG, SHEET_GAP, SP_1, SP_2, SP_3, SPLIT_HIT, roles,
+    COLUMN_MIN, DOT, LANDS_W, LANE_W, LINE, RAD_LG, ROW_LIST, SHEET_GAP, SP_1, SP_2, SP_3,
+    SPLIT_HIT, roles,
 };
+
+/// What the row of the ones that wait for room takes of the height.
+pub const WAITING_H: f32 = ROW_LIST + SHEET_GAP;
 
 /// What a new one, and each of them when they are made equal, takes of the width.
 pub const EVEN: f32 = 1.0;
@@ -53,6 +58,60 @@ pub fn spread(alone: bool, columns: El) -> El {
                 .min_h(0.0)
                 .child(columns),
         )
+}
+
+/// The ones that have no room, over the ones that do: `first` is what the window keeps at its corner, and `last` the way to one more.
+pub fn waiting(first: Option<El>, tabs: Vec<El>, last: Option<El>) -> El {
+    row()
+        .key("tabs-waiting")
+        .w_full()
+        .h(ROW_LIST)
+        .mb(SHEET_GAP)
+        .gap(SP_2)
+        .items_center()
+        .children(first)
+        .children(tabs)
+        .children(last)
+}
+
+/// One of them: of which project it is, its name, and a yellow dot when somebody waits for the person in it. Add `on_press`.
+pub fn waiting_tab(
+    k: &Kit,
+    key: &str,
+    logo: Option<El>,
+    name: String,
+    waits: Option<String>,
+) -> El {
+    let said = match &waits {
+        Some(why) => format!("{name}, {why}"),
+        None => name.clone(),
+    };
+    let words = text(name).font(k.ty.small_medium).color(k.c.text_muted);
+    let dot = waits.map(|_| {
+        el().size(DOT, DOT)
+            .radius(DOT / 2.0)
+            .fill(k.c.warning.fg)
+            .a11y_hidden()
+    });
+    let look = row()
+        .h(ROW_LIST)
+        .min_w(0.0)
+        .max_w(LANE_W)
+        .shrink()
+        .px(SP_3)
+        .gap(SP_2)
+        .items_center()
+        .radius(ROW_LIST / 2.0)
+        .fill(k.c.bg_base)
+        .hover_fill(k.c.layer_02)
+        .role("button")
+        .label(said)
+        .focusable(true)
+        .press_on_return()
+        .children(logo)
+        .child(words.truncate().shrink().min_w(0.0))
+        .children(dot);
+    pressable(key, k.focus_ring(look, LINE, 0.0))
 }
 
 /// The edge of a conversation where what is carried would open beside it, the right one with `true`.

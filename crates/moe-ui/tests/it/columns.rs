@@ -299,12 +299,12 @@ fn what_has_no_room_waits_and_comes_back_with_its_words() {
         "the active one and the one beside it"
     );
     assert_eq!(open(&rt), "s9");
-    assert!(says(&rt, "+1"));
+    assert!(get(&rt, "tab-waits-s0").is_some(), "it waits over them");
     types(&mut rt, "aqui");
     assert_eq!(draft(&rt, "s9"), "aqui", "the keyboard stayed");
     let found = broken(&rt, part);
     assert!(found.is_empty(), "{found:#?}");
-    press(&mut rt, "columns-hidden");
+    press(&mut rt, "tab-waits-s0");
     assert_eq!(
         (open(&rt), drawn(&rt)),
         ("s0", vec!["s0".into(), "s2".into()])

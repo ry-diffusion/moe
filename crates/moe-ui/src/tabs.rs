@@ -335,6 +335,11 @@ pub(crate) fn has_tabs(s: &State) -> bool {
     !s.model.columns.all.is_empty() && !s.phone.get() && !panel::covers_all(s)
 }
 
+/// The ones that have no room are in a row over the others. With room for one alone its bar says how many they are.
+pub(crate) fn has_row(s: &State) -> bool {
+    has_tabs(s) && s.columns_fit.get() > 1 && crate::columns::hidden(s) > 0
+}
+
 /// The page of this tab is inside of something, which an arrow goes back to: its X closes the tab, and not the page.
 pub(crate) fn has_up(s: &State) -> bool {
     let page = is_page(s);

@@ -1103,6 +1103,7 @@ pub fn app(state: State) -> App<State> {
                 fixture::columns(s, |s, now| fixture::beside_first(s, now, 3));
             }),
             ("tabs", fixture::tabs),
+            ("tab-new", fixture::tab_new),
             ("columns-two", |s| {
                 fixture::columns(s, |s, now| fixture::beside_first(s, now, 2));
             }),

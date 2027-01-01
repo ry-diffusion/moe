@@ -8,7 +8,7 @@ use moe_kit::floating::{edge, toolbar};
 use moe_kit::nav::{Room, tight};
 use moe_kit::tree::project_mark;
 use moe_kit::{BAR_PROJECT_W, GLYPH_MD, SHEET_GAP, icons};
-use rune::{El, PointerButton, PointerEvent, Tx, el, text};
+use rune::{El, PointerButton, PointerEvent, Tx, col, el, row, text};
 use rune_kit::{Button, IconButton, Kit};
 
 use super::conversation::{Float, one};
@@ -43,9 +43,10 @@ pub(super) fn shown(s: &State, window: (f32, f32)) -> Vec<String> {
 
 /// Each tab that shows with the room it has, in a window of this size.
 pub(super) fn rooms(s: &State, window: (f32, f32)) -> Vec<(String, (f32, f32))> {
+    // How many have room says whether there is a row over them.
+    let keys = shown(s, window);
     let (wide, high) = panel::area(s, window);
     let wide = look::inside(super::alone(s), wide);
-    let keys = shown(s, window);
     let all = s.model.columns.all.iter();
     let all: Vec<_> = all.filter(|c| keys.contains(&c.key)).collect();
     let total: f32 = all.iter().map(|c| c.share).sum();
@@ -126,7 +127,63 @@ pub(super) fn columns(
         after = both;
         many += 1;
     }
-    rest.unwrap_or_else(el)
+    let rest = rest.unwrap_or_else(el);
+    if !tabs::has_row(s) {
+        return rest;
+    }
+    let shown = s.model.columns.shown(s.columns_fit.get());
+    let all = s.model.columns.all.iter().enumerate();
+    let waits = all.filter(|(at, _)| !shown.contains(at));
+    let waits = waits.map(|(at, c)| waiting(s, k, at, &c.key)).collect();
+    let corner = super::alone(s).then(|| super::sidebar::controls(s, k, layer));
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(look::waiting(corner, waits, Some(add(s, k))))
+        .child(row().w_full().grow(1.0).min_h(0.0).child(rest))
+}
+
+/// One that has no room. A press shows it, in the place of one that has.
+fn waiting(s: &State, k: &Kit, at: usize, key: &str) -> El {
+    let of = s.model.columns.all.get(at).map(|c| s.tab_of(c.no));
+    let project = match tabs::shows_page(s, key) {
+        true => of.and_then(|h| h.of.map(String::from)),
+        false => tabs::project_of_talk(s, key),
+    };
+    let logo = project.map(|of| logo(s, k, &of));
+    let waits = mark_of(s, key).filter(|is| *is == Mark::Waiting);
+    let waits = waits.map(|is| super::mark_name(s, is));
+    let closes = key.to_string();
+    look::waiting_tab(
+        k,
+        &format!("tab-waits-{key}"),
+        logo,
+        tabs::name(s, key),
+        waits,
+    )
+    .on_middle_press(move |s: &mut State, tx: &mut Tx| {
+        columns::shut(s, tx.clock(), closes.clone());
+    })
+    .on_press(move |s: &mut State, tx: &mut Tx| columns::go(s, tx, Some(at)))
+}
+
+/// The way to one more tab, at the end of them.
+fn add(s: &State, k: &Kit) -> El {
+    let a = actions::find("tab-new");
+    let why = a.and_then(|a| a.blocked(s));
+    let name = s.i18n.t("tab-new");
+    let look = IconButton::new(&icons::PLUS)
+        .label(name.clone())
+        .disabled(why.is_some())
+        .on_press(columns::ask_new);
+    quiet_icon(k, "tab-add", look).help(why.unwrap_or(name))
+}
+
+/// This one is at the right of all of them, and its bar has the way to one more.
+fn is_last(s: &State, key: Option<&str>) -> bool {
+    let last = s.model.columns.all.last().map(|c| c.key.as_str());
+    columns::hidden(s) == 0 && last == key
 }
 
 /// The conversation that has the window for itself. A row carried to its edge makes the first two columns.
@@ -219,9 +276,12 @@ pub(super) fn head(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, first: bo
     let said = logo.into_iter().chain(project.into_iter().flatten());
     let said = said.chain(title).chain(state);
     let name = s.i18n.t("column-close");
-    let close = toolbar(k, "column-tools", name, vec![closing(s, k, key)]);
+    let more = is_last(s, Some(key)).then(|| add(s, k));
+    let ends = more.into_iter().chain([closing(s, k, key)]).collect();
+    let close = toolbar(k, "column-tools", name, ends);
     let named = s.i18n.t("bar-name");
     let head = look::head(k, named, said.collect(), Some(close));
+    let first = first && !tabs::has_row(s);
     let controls = (first && super::alone(s)).then(|| super::sidebar::controls(s, k, layer));
     let head = rune::row()
         .w_full()
@@ -268,7 +328,8 @@ pub(super) fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         return vec![closing(s, k, key)];
     }
     let hidden = columns::hidden(s);
-    let waits = actions::find("column-hidden").filter(|_| hidden > 0);
+    let counts = hidden > 0 && !tabs::has_row(s);
+    let waits = actions::find("column-hidden").filter(|_| counts);
     let waits = waits.map(|a| {
         let words = s
             .i18n
@@ -283,5 +344,7 @@ pub(super) fn tools(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let (of, icon) = (Surface::Columns, &icons::ARROWS_LEFT_RIGHT);
     let menu = menu_button(s, k, layer, of, "columns-menu", "bar-columns", icon);
     let close = action_button(s, k, "column-close", &icons::X);
-    waits.into_iter().chain(menu).chain(close).collect()
+    let more = is_last(s, s.model.tab_key()).then(|| add(s, k));
+    let all = waits.into_iter().chain(more);
+    all.chain(menu).chain(close).collect()
 }

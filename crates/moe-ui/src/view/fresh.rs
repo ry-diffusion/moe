@@ -9,6 +9,7 @@ use rune_kit::Kit;
 
 use super::conversation::{bar_of, framed};
 use super::sidebar::{tool_icon, tool_name};
+use crate::actions;
 use crate::app::State;
 use crate::columns::{self, Place};
 use crate::commands::asked;
@@ -74,7 +75,19 @@ fn pages_of(s: &State, k: &Kit, of: &str) -> El {
             columns::open_place(s, tx, Place::Tool(tool, of.clone()));
         })
     };
-    let all = Tool::CODE.iter().chain(Tool::DOCS).map(one).collect();
+    let views = actions::find("views").map(|a| {
+        let look = ListRow {
+            title: a.name(&s.i18n),
+            icon: a.icon(),
+            ..ListRow::default()
+        };
+        let e = list_row(k, "tab-pages", "tab-page-views", look).w(HOME_CARD_W);
+        e.on_press(move |s: &mut State, tx: &mut Tx| {
+            columns::in_new(s, tx, |s, tx| a.press(s, tx));
+        })
+    });
+    let all = Tool::CODE.iter().chain(Tool::DOCS).map(one);
+    let all = all.chain(views).collect();
     let name = moe_kit::talk::part_name(k, named);
     col().w_full().gap(SP_2).child(name).child(grid(all))
 }

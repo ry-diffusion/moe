@@ -255,7 +255,11 @@ pub(crate) fn area(s: &State, (w, h): (f32, f32)) -> (f32, f32) {
         Width::Compact => 0.0,
         _ => SHEET_GAP,
     };
-    (w - side_width(s, w) - gap, h - BAR_H - gap - gap)
+    let waiting = match crate::tabs::has_row(s) {
+        true => moe_kit::columns::WAITING_H,
+        false => 0.0,
+    };
+    (w - side_width(s, w) - gap, h - BAR_H - gap - gap - waiting)
 }
 
 /// The columns that have room, by their place in the tree: all of them, the conversation with the pane in use, or that pane alone.
