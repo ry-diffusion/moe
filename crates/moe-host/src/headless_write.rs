@@ -39,6 +39,7 @@ impl Host {
             Command::DecideCard { card, text, project: _ } => self.decide_card(*card, text).map(|message| CardNote { card: *card, message }.into()),
             Command::AcknowledgeConsequences { card, project: _ } => self.acknowledge_card(*card).map_err(board_failure).map(|message| CardNote { card: *card, message }.into()),
             Command::AnswerDraft { card, project: _, read, go, message, picks } => self.answer_issue(*card, read, *go, message, picks.clone()).map(|()| Reply::Ack),
+            Command::EditParts { card, parts } => self.order_parts(*card, parts.clone()).map_err(board_failure).map(|()| Reply::Ack),
             Command::CouncilOverturn { decision } => self.headless_overturn(hub, *decision),
             Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => crate::settings::write_setting(cmd).map(|(project, values)| {
                 self.board_dirty();

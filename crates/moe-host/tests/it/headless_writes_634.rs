@@ -486,6 +486,30 @@ fn an_issue_no_conversation_shows_is_answered_to_the_orchestrator() {
     r.until("the orchestrator to read the yes", || r.fake.lines().contains("Pode começar."));
 }
 
+/// MOE-1611: the person takes a step out of a draft. The yes is to what is left, and nothing of an approved one changes.
+#[test]
+fn a_step_taken_out_of_a_draft_is_not_approved_with_it() {
+    let mut r = rig("moe-1611-steps");
+    let (whole, part) = draft_here(&r, "Uma parte.");
+    assert!(matches!(r.ask(Command::EditParts { card: whole, parts: vec![] }), Ok(Reply::Ack)));
+    let out = card_in_db(part);
+    let kept: moe_core::artifact::PlanAnswer = serde_json::from_str(&out.answer.unwrap()).unwrap();
+    assert_eq!((out.draft, out.part_of, kept.go), (true, None, false), "a draft of its own, for later");
+    let seen = r.h().test_read("cache", move |host| host.cached_card(part).map(|c| c.part_of)).unwrap();
+    assert_eq!(seen, Some(None), "the board says it at once");
+
+    // It comes back, and goes out again: what Undo does.
+    assert!(matches!(r.ask(Command::EditParts { card: whole, parts: vec![part] }), Ok(Reply::Ack)));
+    assert_eq!((card_in_db(part).part_of, card_in_db(part).answer), (Some(whole), None));
+    r.ask(Command::EditParts { card: whole, parts: vec![] }).unwrap();
+
+    another(&r, 2, "the-orchestrator", "coordinator");
+    assert!(matches!(r.ask(on_page(whole, "Uma parte.", Some(true), "Pode começar.")), Ok(Reply::Ack)));
+    assert!(!card_in_db(whole).draft && card_in_db(part).draft);
+    assert!(r.ask(Command::EditParts { card: whole, parts: vec![part] }).is_err(), "approved as it is");
+    r.fake.release();
+}
+
 /// An agent says what the person answered only when the person wrote something, and those words stay with the answer.
 #[test]
 fn an_agent_cannot_answer_its_own_plan() {

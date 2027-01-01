@@ -284,7 +284,7 @@ impl Host {
 
     fn names_who_comes(&mut self, sid: u64, name: &str) {
         let Some(s) = self.session_mut(sid) else { return };
-        if let Some(Item::Compact { leaving, .. }) = s.t.items.iter_mut().rev().find(|it| matches!(it, Item::Compact { done: false, .. })) {
+        if let Some(Item::Compact { leaving, .. }) = s.t.items.last_where_mut(|it| matches!(it, Item::Compact { done: false, .. })) {
             *leaving = Some(name.into());
         }
     }

@@ -222,6 +222,13 @@ impl Items {
         Some(self.at_mut(i))
     }
 
+    /// The last item `f` accepts, writable. The search only reads, so no block but the one of that item is cloned: a walk of [`Items::iter_mut`]
+    /// that finds nothing clones all of them.
+    pub fn last_where_mut(&mut self, f: impl FnMut(&Item) -> bool) -> Option<&mut Item> {
+        let i = self.rposition(f)?;
+        self.get_mut(i)
+    }
+
     /// Writable items, oldest first (walks back to front too). A block a snapshot shares is cloned only when the walk reaches it.
     pub fn iter_mut(&mut self) -> IterMut<'_> {
         self.touch();

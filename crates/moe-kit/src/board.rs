@@ -720,9 +720,42 @@ pub fn member(k: &Kit, m: Member) -> El {
     pressable(&m.key, k.overlay_state(base, State::Rest, false, true))
 }
 
+/// What a change may cause, in one sentence under the title of its issue. Its mark says how much it weighs.
+pub fn impact(k: &Kit, key: &str, said: String, tone: Tone) -> El {
+    let mark = match tone {
+        Tone::Success => &icons::CHECK_CIRCLE,
+        _ => &icons::WARNING_CIRCLE,
+    };
+    let words = text(said)
+        .font(k.ty.ui)
+        .color(k.c.text_muted)
+        .wrap()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0);
+    row()
+        .key(key.to_string())
+        .w_full()
+        .gap(SP_2)
+        .child(icon(mark, IC_SM).color(ink(k, tone)).mt(SP_1).a11y_hidden())
+        .child(words)
+}
+
 /// A part of an issue, on the page of the one it is of: its name in as many lines as it takes, and under it its code, how it stands and who does
-/// it. Add `on_press`.
-pub fn piece(k: &Kit, key: &str, code: String, title: String, stands: String, tone: Tone) -> El {
+/// it. `more` is the button of its menu. Add `on_press`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the line of one part, drawn in one place"
+)]
+pub fn piece(
+    k: &Kit,
+    key: &str,
+    code: String,
+    title: String,
+    stands: String,
+    tone: Tone,
+    more: Option<El>,
+) -> El {
     let ink = ink(k, tone);
     let mark = match tone {
         Tone::Success => icon(&icons::CHECK, IC_CARET).color(ink),
@@ -752,7 +785,8 @@ pub fn piece(k: &Kit, key: &str, code: String, title: String, stands: String, to
         .focusable(true)
         .press_on_return()
         .child(mark.a11y_hidden())
-        .child(words);
+        .child(words)
+        .children(more);
     let base = k.focus_ring_state(base, 2.0, -2.0, false);
     pressable(key, k.overlay_state(base, State::Rest, false, true))
 }

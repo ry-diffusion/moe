@@ -27,8 +27,9 @@ pub(crate) fn all_in<'a>(s: &'a State, key: &str) -> Vec<(usize, &'a Artifact)> 
     let talk = s.model.conversations.get(key);
     let talk = talk.and_then(|f| f.load.shown());
     let Some(talk) = talk else { return Vec::new() };
-    let window = talk.window();
-    let items = (0..window.len()).filter_map(|at| match window.get(at)? {
+    // From the first one that is here: this runs in every frame, and a long conversation has thousands before it.
+    let items = (talk.base..).zip(&talk.items);
+    let items = items.filter_map(|(at, item)| match item {
         Item::Artifact { id, version, .. } => Some((at, talk.artifact(id, *version)?)),
         _ => None,
     });
@@ -206,7 +207,11 @@ pub(crate) fn settle(s: &mut State, now: f64, key: &str, go: bool) {
     let session_id = key.to_string();
     let words = note(s, key, &id).map(|n| n.text.trim().to_string());
     let words = words.unwrap_or_default();
-    let (message, picks) = answer_said(&s.i18n, go, &title, &words, &content, &picks);
+    let (mut message, picks) = answer_said(&s.i18n, go, &title, &words, &content, &picks);
+    let issue = plan_in(s, key, index).and_then(|p| p.issue);
+    if let Some(issue) = issue.filter(|_| go) {
+        message.push_str(&crate::board::steps_said(s, issue));
+    }
     s.inside.answering.insert(session_id.clone(), id);
     let command = Command::AnswerPlan {
         session_id,

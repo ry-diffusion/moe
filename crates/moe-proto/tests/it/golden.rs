@@ -84,6 +84,7 @@ fn card() -> CardView {
             mitigations: vec![s("ship behind a flag")],
             irreversible: false,
             sensitive: None,
+            line: None,
         }),
         project: String::new(),
         created_at: 0,
@@ -104,6 +105,7 @@ fn card() -> CardView {
         draft: false,
         answer: None,
         part_of: None,
+        part_pos: None,
     }
 }
 
@@ -278,6 +280,7 @@ fn commands() -> Vec<Command> {
         Command::SendSuggestion { session_id: s("a1b2c3"), index: 12 },
         Command::AnswerPlan { session_id: s("a1b2c3"), index: 14, go: true, message: s("Pode começar."), picks: vec![] },
         Command::AnswerDraft { card: 7, project: Some(s("/work/demo")), read: s("What changes for you: a blue button."), go: Some(true), message: s("You may start."), picks: vec![s("Blue")] },
+        Command::EditParts { card: 7, parts: vec![9, 8] },
         Command::WakeSession { session_id: s("a1b2c3") },
         Command::MigrateSession { session_id: s("a1b2c3"), agent: s("codex"), account: Some(s("codex-2")), model: Some(s("some-model")) },
         Command::GetGithubBoard { project: s("/work/demo") },
@@ -799,7 +802,7 @@ fn the_project_codes_are_additive() {
 #[test]
 fn the_draft_of_a_card_is_additive() {
     let answer = moe_core::artifact::PlanAnswer { go: true, at: 1_798_800_000, said: None, picks: vec![s("Azul")] };
-    golden("reply_card_draft", &ev(Event::Reply { id: RequestId(1), reply: Reply::Card(Box::new(CardView { draft: true, answer: Some(answer), part_of: Some(6), ..old_card() })) }));
+    golden("reply_card_draft", &ev(Event::Reply { id: RequestId(1), reply: Reply::Card(Box::new(CardView { draft: true, answer: Some(answer), part_of: Some(6), part_pos: Some(2), ..old_card() })) }));
     assert!(!old_card().draft);
 }
 

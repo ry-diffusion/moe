@@ -34,6 +34,18 @@ pub struct Report {
     /// (an older one, or the model left it out), which counts as sensitive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensitive: Option<bool>,
+    /// Who feels it and what can go wrong, in one sentence for a person who reads no code, in the language of the card (MOE-1611). `None` in an
+    /// older report, or when the model left it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+}
+
+/// How hard it is to take a change back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Back {
+    Yes,
+    Hard,
+    No,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +70,20 @@ impl Report {
         self.axes.iter().map(|a| a.score).max().unwrap_or(0)
     }
 
+    /// The axis that weighs most, the first of them on a tie; `None` when none does.
+    pub fn worst(&self) -> Option<&'static str> {
+        let top = self.max_axis();
+        AXES.into_iter().zip(&self.axes).find(|(_, a)| top >= 2 && a.score == top).map(|(name, _)| name)
+    }
+
+    pub fn back(&self) -> Back {
+        match self.axes[ROLLBACK_AXIS].score {
+            _ if self.irreversible => Back::No,
+            0..=2 => Back::Yes,
+            _ => Back::Hard,
+        }
+    }
+
     /// Max axis ≤1 low, 2–3 medium, ≥4 high. Irreversible is always high.
     pub fn badge(&self) -> Badge {
         match self.max_axis() {
@@ -73,7 +99,9 @@ impl Report {
         let axes = AXES.iter().zip(&self.axes).map(|(n, a)| format!("{n} {}/5 ({})", a.score, a.reason)).collect::<Vec<_>>().join("; ");
         let who = self.affected.iter().map(|a| format!("{}: {}", a.who, a.how)).collect::<Vec<_>>().join("; ");
         let irr = if self.irreversible { " Irreversible." } else { "" };
-        format!("Consequences: {axes}.{irr} Affected: {who}. Mitigations: {}. Start this card anyway?", self.mitigations.join("; "))
+        // First what a person reads: a list shows only the start.
+        let line = self.line.as_ref().map(|l| format!("{l} ")).unwrap_or_default();
+        format!("{line}Consequences: {axes}.{irr} Affected: {who}. Mitigations: {}. Start this card anyway?", self.mitigations.join("; "))
     }
 
     /// The mitigations as a block for the worker brief; empty when there are none.
@@ -91,6 +119,7 @@ impl Report {
 /// A review score at or above this holds the card for the orchestrator to read.
 pub const READ_HOLD_AT: u8 = 4;
 const REVIEW_AXIS: usize = 3;
+const ROLLBACK_AXIS: usize = 4;
 /// Why a card must wait for the orchestrator to read its diff; empty when it is common. Fail closed: no report, no flag and no paths
 /// and a report without the flag count as sensitive. The rule is the report's own: review >= 4, or its auth/net/secrets/exec mark.
 pub fn read_hold_reasons(report: Option<&Report>) -> Vec<String> {
@@ -199,9 +228,11 @@ pub fn build_prompt(i: &Input) -> String {
     };
     format!(
         "You assess the consequences of {stage} on a software project. Answer with ONE JSON object and nothing else:
-{{\"affected\":[{{\"who\":\"users\",\"how\":\"...\"}}],
+{{\"line\":\"...\",
+ \"affected\":[{{\"who\":\"users\",\"how\":\"...\"}}],
  \"friction\":{{\"breaking\":{{\"score\":0,\"reason\":\"...\"}},\"ux\":{{\"score\":0,\"reason\":\"...\"}},\"coordination\":{{\"score\":0,\"reason\":\"...\"}},\"review\":{{\"score\":0,\"reason\":\"...\"}},\"rollback\":{{\"score\":0,\"reason\":\"...\"}}}},
  \"mitigations\":[\"...\"],\"irreversible\":false,\"sensitive\":false}}
+line: one plain sentence of at most 140 characters, in the language of the card, for the owner of the project, who reads no code: who feels this change and what can go wrong. No scores, file names or jargon, and not whether it can be undone.
 Scores are integers 0 (none) to 5 (severe); every reason is one short line.
 affected: users, features and screens, dependent projects, running cards that overlap, existing user data/settings/transcripts, people who must act.
 breaking = breaking change or migration; ux = disruption to users; coordination = clashes with running cards or people; review = review/test effort; rollback = how hard it is to undo. irreversible = true only if it cannot be undone (data loss, published, sent).
@@ -285,7 +316,8 @@ fn report(v: &Value) -> Option<Report> {
     }).collect::<Option<Vec<_>>>()?;
     let irreversible = v.get("irreversible")?.as_bool()?;
     let sensitive = v.get("sensitive").and_then(Value::as_bool);
-    Some(Report { affected, axes, mitigations, irreversible, sensitive })
+    let line = v.get("line").and_then(Value::as_str).map(|l| crate::text::cut_chars(&l.split_whitespace().collect::<Vec<_>>().join(" "), 200)).filter(|l| !l.is_empty());
+    Some(Report { affected, axes, mitigations, irreversible, sensitive, line })
 }
 
 /// Every balanced `{…}` in the text that parses as a JSON object.
@@ -395,6 +427,20 @@ mod tests {
             assert_eq!(with(s, false).badge(), b, "{s:?}");
         }
         assert_eq!(with([0; 5], true).badge(), Badge::High, "irreversible");
+    }
+
+    #[test]
+    fn a_report_says_in_words_what_weighs_and_whether_it_comes_back() {
+        assert_eq!(with([1, 1, 0, 0, 1], false).worst(), None);
+        assert_eq!(with([0, 3, 3, 1, 0], false).worst(), Some("ux"), "the first on a tie");
+        assert_eq!([with([0; 5], true), with([0, 0, 0, 0, 3], false), with([5, 5, 5, 5, 2], false)].map(|r| r.back()), [Back::No, Back::Hard, Back::Yes]);
+        // An older report has no sentence, and a new one begins with it.
+        assert_eq!(parse(GOOD).unwrap().line, None);
+        let said = parse(&GOOD.replacen('{', r#"{"line":" Quem compra\n procura o botão. ","#, 1)).unwrap();
+        assert_eq!(said.line.as_deref(), Some("Quem compra procura o botão."));
+        assert!(said.summary().starts_with("Quem compra procura o botão. Consequences: breaking 1/5"));
+        assert_eq!(serde_json::from_str::<Report>(&serde_json::to_string(&said).unwrap()).unwrap(), said);
+        assert!(build_prompt(&Input::default()).contains("\"line\":\"...\""));
     }
 
     #[test]

@@ -111,7 +111,7 @@ impl Transcript {
                 };
                 fill_tool(&mut tool, u);
                 // Some adapters re-send tool_call for an id they already announced.
-                if let Some(Item::Tool(t)) = self.items.iter_mut().rev().find(|i| matches!(i, Item::Tool(t) if t.id == tool.id)) {
+                if let Some(Item::Tool(t)) = self.items.last_where_mut(|i| matches!(i, Item::Tool(t) if t.id == tool.id)) {
                     *t = tool;
                 } else {
                     self.items.push(Item::Tool(tool));
@@ -119,7 +119,7 @@ impl Transcript {
             }
             "tool_call_update" => {
                 let id = u["toolCallId"].as_str().unwrap_or_default();
-                let Some(Item::Tool(t)) = self.items.iter_mut().rev().find(|i| matches!(i, Item::Tool(t) if t.id == id)) else {
+                let Some(Item::Tool(t)) = self.items.last_where_mut(|i| matches!(i, Item::Tool(t) if t.id == id)) else {
                     tracing::debug!(%id, "update for unknown tool call");
                     return;
                 };
@@ -155,8 +155,7 @@ impl Transcript {
                             .collect()
                     });
                 // One plan per turn: replace the one since the last user message.
-                let turn_start = self.items.iter().rposition(|i| matches!(i, Item::User { .. })).unwrap_or(0);
-                if let Some(Item::Plan(p)) = self.items.iter_mut_from(turn_start).rev().find(|i| matches!(i, Item::Plan(_))) {
+                if let Some(Item::Plan(p)) = self.items.last_where_mut(|i| matches!(i, Item::User { .. } | Item::Plan(_))) {
                     *p = steps;
                 } else {
                     self.items.push(Item::Plan(steps));
@@ -174,7 +173,7 @@ impl Transcript {
             }
             // What Claude goes on with after it compacted: it comes right after the end of it.
             "compaction" if u["status"] == "summary" => {
-                let last = self.items.iter_mut().rev().find(|it| matches!(it, Item::Compact { done: true, .. }));
+                let last = self.items.last_where_mut(|it| matches!(it, Item::Compact { done: true, .. }));
                 if let (Some(text), Some(Item::Compact { summary, .. })) = (u["text"].as_str(), last) {
                     *summary = Some(crate::text::cut_chars(text, SUMMARY_MOST));
                 }
@@ -185,7 +184,7 @@ impl Transcript {
                 let from = u["preTokens"].as_u64().unwrap_or(0);
                 let to = u["postTokens"].as_u64();
                 let idle = u["idle"].as_bool().unwrap_or(false);
-                match self.items.iter_mut().rev().find(|it| matches!(it, Item::Compact { done: false, .. })) {
+                match self.items.last_where_mut(|it| matches!(it, Item::Compact { done: false, .. })) {
                     Some(Item::Compact { done: d, from: f, to: t, idle: was_idle, .. }) => {
                         if done {
                             *d = true;

@@ -58,7 +58,9 @@ pub(crate) fn answer(s: &mut State, now: f64, id: i64, go: Option<bool>) {
     let (message, picks) = match go {
         Some(go) => {
             let picks = picks(s, c, &full.spec);
-            answer_said(&s.i18n, go, &title, &words, &full.spec, &picks)
+            let (said, picks) = answer_said(&s.i18n, go, &title, &words, &full.spec, &picks);
+            let steps = go.then(|| board::steps_said(s, id)).unwrap_or_default();
+            (said + &steps, picks)
         }
         None if words.is_empty() => return,
         None => {
