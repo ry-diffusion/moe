@@ -282,7 +282,12 @@ Os 214 pedidos antigos passam a mostrar o endereço novo. A tela é a mesma.
 - **O que pode dar errado:** um pedido ficar sem endereço. Confiro a conta antes e depois.
 
 ## Fica de fora
-Os pedidos novos, que já estão certos.";
+Os pedidos novos, que já estão certos.
+
+## Você decide
+- **Avisar quem comprou?** O aviso sai por e-mail, e não dá para desfazer.
+  - (x) Não avisar
+  - ( ) Avisar depois da troca";
 
 /// The artifacts of the conversations of this Host, one of each kind and one whose chart cannot be read.
 pub(super) fn made() -> Vec<Artifact> {
@@ -394,6 +399,7 @@ pub(super) fn plans() -> Vec<Item> {
         go: true,
         at: 1_767_200_000,
         said: Some("pode ir".into()),
+        picks: vec![],
     };
     vec![
         asked("Mostre o estoque na vitrine"),

@@ -1,6 +1,6 @@
 //! An artifact the agent made (`moe-ui`, `artifacts.rs`): its card among the items, and what is in it, which a press on the card opens in its pane.
 
-use moe_core::artifact::Plan;
+use moe_core::artifact::{Piece, Plan, pieces};
 use moe_core::steps::fence;
 use moe_core::tiles::Pane;
 use moe_core::{Artifact, parse_chart};
@@ -16,7 +16,9 @@ use rune_kit::{Button, Kit, TextArea};
 use super::words::{Known, chart_of, copy, markdown, picture};
 use super::{Talk, acts};
 use crate::app::{State, Surface};
-use crate::artifacts::{all, answer, newest, note, plan, settle, show, shown, versions};
+use crate::artifacts::{
+    all, answer, newest, note, pick, picks, plan, settle, show, shown, versions,
+};
 use crate::panel::is_visible;
 use crate::talk::{Picture, drawing};
 
@@ -100,7 +102,7 @@ pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) 
     let head = beside::bar("artifact-bar", head.collect());
     // Another artifact starts at its top.
     let place = format!("{place}-{}-{}", a.id, a.version);
-    let body = beside::lines(vec![inside(t, a)]).px(SP_4);
+    let body = beside::lines(inside_of(t, at, a)).px(SP_4);
     let page = row().w_full().min_h(0.0).grow(1.0).shrink();
     let whole = col().w_full().h_full().min_h(0.0).child(head);
     let whole = whole.child(page.child(beside::scrolls(&place, body)));
@@ -270,6 +272,39 @@ fn versions_of(s: &State, k: &Kit, layer: &mut Vec<El>, now: &Artifact) -> Optio
     let all = versions(s).into_iter().map(one).collect();
     let menu_of = (Surface::ArtifactVersion, "artifact-version", "art-versions");
     menu(s, k, layer, menu_of, name(now.version), all)
+}
+
+/// What is in it. The choices of a plan are to be picked, where they are written.
+fn inside_of(t: Talk<'_>, at: usize, a: &Artifact) -> Vec<El> {
+    let Some(plan) = plan(t.s, at) else {
+        return vec![inside(t, a)];
+    };
+    let (k, on) = (t.k, picks(t.s, at, a));
+    let open = plan.answer.as_ref().is_none_or(|w| !w.go) && !is_old(t.s, a);
+    let (mut out, mut n) = (Vec::new(), 0);
+    for (part, piece) in pieces(&a.content).into_iter().enumerate() {
+        let words = |words: &str| markdown(t, k, format!("artifact-md-{part}"), words, false);
+        match piece {
+            Piece::Words(said) => out.push(words(said)),
+            Piece::Ask(ask) => {
+                let of = on.get(n).copied().flatten();
+                let mut all = vec![words(&ask.asks)];
+                for (o, option) in ask.options.into_iter().enumerate() {
+                    let best = ask.recommended == Some(o);
+                    let said = best.then(|| t.i().t("art-plan-recommended"));
+                    let key = format!("artifact-pick-{n}-{o}");
+                    let row = beside::option(k, &key, option, said, of == Some(o));
+                    all.push(match open {
+                        true => row.on_press(move |s: &mut State| pick(s, n, o)),
+                        false => row,
+                    });
+                }
+                out.push(beside::choice(all));
+                n += 1;
+            }
+        }
+    }
+    out
 }
 
 fn inside(t: Talk<'_>, a: &Artifact) -> El {

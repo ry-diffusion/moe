@@ -158,6 +158,7 @@ impl Host {
         };
         s.running = true;
         s.failed = false;
+        s.says = None;
         s.turn_started = Some(Instant::now());
         // The silent idle `/compact` is not activity: bumping it would defeat "already compacted for this activity" and compact again in 54 min.
         if !s.idle_compacting {

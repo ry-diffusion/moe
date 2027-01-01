@@ -80,6 +80,14 @@ fn behind(asked: &str, asks: AgentKind) -> Option<(On, Option<On>)> {
     Some((first.unwrap_or_else(|| (asks, own(asks))), spare))
 }
 
+/// The grade that has this engine and model behind it now, to be read beside an agent: the first one when two have the same. One nobody chose
+/// an engine for is Claude's here: on another engine the four would be the same, and none of them would be true.
+pub(crate) fn grade_behind(agent: AgentKind, model: Option<&str>) -> Option<&'static str> {
+    let same = |on: &On| on.0 == agent && on.1.as_deref() == model;
+    let mut names = GRADES.into_iter().map(|(name, _)| name);
+    names.find(|name| behind(name, AgentKind::Claude).is_some_and(|(first, spare)| same(&first) || spare.as_ref().is_some_and(same)))
+}
+
 /// What one that starts now runs on, and why when it is the spare one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Graded {

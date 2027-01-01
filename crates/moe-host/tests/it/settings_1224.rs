@@ -124,7 +124,22 @@ fn a_grade_is_the_engine_the_person_chose_and_the_spare_one_near_the_end_of_its_
     assert_eq!((runs(&r, "normal", Claude), runs(&r, " Normal ", Codex)), (on(Claude, Some("sonnet")), on(Codex, None)), "nobody chose, so there is no spare");
     assert_eq!((runs(&r, "sonnet", Claude), runs(&r, "extreme", Claude)), (None, on(Claude, Some("claude-fable-5-2"))));
 
+    // What one runs on says its grade back, for one that works for another.
+    let reads = |r: &Rig, role: &'static str, agent, model: Option<&'static str>| {
+        r.host(move |h| {
+            let mut s = moe_host::session::Session::new(77, agent, "/tmp".into(), moe_core::Level::Off);
+            (s.role, s.model) = (role.into(), model.map(Into::into));
+            h.sessions.push(s);
+            let place = h.session_data(77).unwrap().place.unwrap();
+            h.sessions.pop();
+            place.grade
+        })
+    };
+    assert_eq!((reads(&r, "worker", Claude, Some("opus")), reads(&r, "worker", Claude, Some("odd"))), (Some(s("hard")), None));
+    assert_eq!(reads(&r, "chat", Claude, Some("opus")), None, "the person chose it by its name");
+
     r.ok(choose(false, Some("codex"), None));
+    assert_eq!((reads(&r, "worker", Codex, None), reads(&r, "worker", Claude, Some("sonnet"))), (Some(s("normal")), Some(s("normal"))), "the spare one too");
     used(&r, vec![(Claude, 0.2), (Codex, 0.8)]);
     assert_eq!(runs(&r, "normal", Claude), on(Codex, None));
     used(&r, vec![(Codex, 0.83)]);

@@ -669,6 +669,9 @@ pub enum Command {
         index: usize,
         go: bool,
         message: String,
+        /// What they chose in it, in the words of the options.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        picks: Vec<String>,
     },
     /// Wakes the session's agent before its limit resets.
     WakeSession { session_id: String },

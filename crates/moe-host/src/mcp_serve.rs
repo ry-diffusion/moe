@@ -17,8 +17,8 @@ use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, mo
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 31] = [
-    "send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session", "chat_reply", "hub_post",
+pub const SERVED: [&str; 32] = [
+    "send_message", "list_sessions", "get_session", "artifact", "update_plan", "doing", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session", "chat_reply", "hub_post",
     // Card #561: the board and admin tools and `start_session`, served over the Host for the app and the daemon.
     "present_files", "board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
     // Card #816: Moe draws its own picture.
@@ -142,7 +142,7 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
             .unwrap_or_else(|| Err(CLOSING.into())),
         ),
         "view_save" => Served::text(view_save(&h, from, args).await),
-        "update_plan" | "mark_chapter" | "wrap_up" => {
+        "update_plan" | "doing" | "mark_chapter" | "wrap_up" => {
             let tool = tool.to_string();
             Served::text(h.call_async("mcp_transcript_tool", move |host| host.transcript_tool(&tool, from, &args)).await.unwrap_or_else(|| Err(CLOSING.into())))
         }

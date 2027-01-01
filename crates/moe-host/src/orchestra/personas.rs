@@ -60,7 +60,17 @@ pub fn assign_in(db: &mut moe_db::Db, card: &Card) -> moe_db::Result<Option<Pers
         if !db.claim_persona(id, card.id)? {
             return Ok(None);
         }
-        Ok(all.into_iter().find(|p| p.id == id))
+        // One from before the register takes a name of it with its next card; the one it works on now knows it by the name it has.
+        let taken: Vec<String> = all.iter().map(|p| p.name.clone()).collect();
+        let Some(mut is) = all.into_iter().find(|p| p.id == id) else { return Ok(None) };
+        if is.card_id.is_none()
+            && persona::named(&is.name).is_none()
+            && let Some(name) = persona::draw(&taken)
+            && db.rename_persona(id, name)?
+        {
+            is.name = name.into();
+        }
+        Ok(Some(is))
     }
 }
 
@@ -112,6 +122,23 @@ pub fn release(card: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The person saw workers called Juno and Wren beside agents with names of the register.
+    #[test]
+    fn one_from_before_the_register_takes_a_name_of_it_with_its_next_card() {
+        let mut db = moe_db::Db::memory().unwrap();
+        let card = |id| Card { id, project: "/p".into(), title: "t".into(), ..Card::default() };
+        db.seed_personas("/p", &[("Wren", "Quick."), ("Juno", "Calm.")]).unwrap();
+        let wren = db.personas(Some("/p")).unwrap()[0].id;
+        assert!(db.claim_persona(wren, 1).unwrap());
+        // It is in the middle of a card: everybody knows it by that name.
+        assert_eq!(assign_in(&mut db, &card(1)).unwrap().unwrap().name, "Wren");
+        let juno = assign_in(&mut db, &card(2)).unwrap().unwrap();
+        assert!(persona::named(&juno.name).is_some() && juno.character == "Calm.", "{juno:?}");
+        assert_eq!(assign_in(&mut db, &card(2)).unwrap().unwrap().name, juno.name, "and it keeps it");
+        let all: Vec<String> = db.personas(Some("/p")).unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(all, ["Wren".to_string(), juno.name], "nobody was added");
+    }
 
     #[test]
     fn moves_out_of_validation_are_the_lessons() {

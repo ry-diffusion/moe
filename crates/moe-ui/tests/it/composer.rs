@@ -514,8 +514,12 @@ fn what_is_said_of_a_deliverable_goes_to_the_agent_with_its_name() {
 #[test]
 fn a_plan_comes_beside_the_conversation_and_is_answered_there() {
     let host = TestHost::new(Scenario::Plan);
-    let mut rt = opened(&host, "s1");
-    run(&mut rt, 0.8);
+    // As tall as the plan, so that all of it is in sight.
+    let state = window(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1200.0, 2000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.1);
+    rt.click("session-s1");
+    run(&mut rt, 1.8);
     assert!(
         says(&rt, "Nada começa antes do seu sim."),
         "it came by itself"
@@ -524,17 +528,28 @@ fn a_plan_comes_beside_the_conversation_and_is_answered_there() {
         part(&rt, "artifact-go").is_none(),
         "a plan has its own answers"
     );
+    // What it leaves to choose is picked where it is written, and the recommended one is picked already.
+    let on = |rt: &Runtime<State>| {
+        let (at, a) = moe_ui::artifacts::shown(&rt.state).unwrap();
+        moe_ui::artifacts::picks(&rt.state, at, a)
+    };
+    assert!(says(&rt, "Avisar quem comprou?") && says(&rt, "Recomendado"));
+    assert_eq!(on(&rt), [Some(0)]);
+    rt.click("artifact-pick-0-1");
+    run(&mut rt, 0.2);
+    assert_eq!(on(&rt), [Some(1)]);
     rt.click("artifact-note");
     rt.key(KeyEvent::from(Key::Text("só os de maio".into())));
     run(&mut rt, 0.2);
     rt.click("artifact-start");
     run(&mut rt, 0.8);
-    let said = "Pode começar: \"Endereço dos pedidos antigos\". Com isto: só os de maio";
+    let said = "Pode começar: \"Endereço dos pedidos antigos\". Com isto: só os de maio\n\nO que eu escolhi:\n- Avisar quem comprou? Avisar depois da troca";
     let answer = Command::AnswerPlan {
         session_id: "s1".into(),
         index: 5,
         go: true,
         message: said.into(),
+        picks: vec!["Avisar depois da troca".into()],
     };
     assert_eq!(host.wrote(), [answer]);
     assert!(says(&rt, "Você aprovou às "));

@@ -15,7 +15,7 @@ use crate::talk::{code as talk_code, ink_icon, opened, scroll_box};
 use crate::tree::{caret, off_hover, on_hover};
 use crate::values::{
     ADDRESS_W, BAR, BAR_MIN, COMMENT_W, DOT, GLYPH_LG, GLYPH_MD, GUEST_INK, HOT_FILL, IC_CARET,
-    IC_SM, INDENT, LEAD_HEAD, LEAD_TITLE, LINE, NOTICE_H, PIN_LINE, POINTER, RAD_LG, RAD_MD,
+    IC_MD, IC_SM, INDENT, LEAD_HEAD, LEAD_TITLE, LINE, NOTICE_H, PIN_LINE, POINTER, RAD_LG, RAD_MD,
     RAD_ROW, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, STAGE_REST, STAGE_ROOM,
     STANDS_W, STAT_W, THUMB_H, THUMB_SHAPE, THUMB_W, TXT_HEAD, TXT_TITLE, USE_CPU_W, USE_DISK_W,
     USE_MEM_W, WHOLE_H, guest, roles,
@@ -628,6 +628,52 @@ pub fn said(k: &Kit, said: String) -> El {
         .grow(1.0)
         .shrink()
         .min_w(0.0)
+}
+
+/// A question and its options, kept together.
+pub fn choice(all: Vec<El>) -> El {
+    col()
+        .w_full()
+        .py(SP_2)
+        .gap(SP_1)
+        .role("radiogroup")
+        .children(all)
+}
+
+/// One of them: in as many lines as it takes, with what is said of it under it. Add `on_press` to what this returns while it can be picked.
+pub fn option(k: &Kit, key: &str, name: String, said: Option<String>, on: bool) -> El {
+    let ring = if on { k.c.text_accent } else { k.c.icon_muted };
+    let dot = on.then(|| el().size(DOT, DOT).radius(DOT / 2.0).fill(k.c.text_accent));
+    let radio = row().size(IC_MD, IC_MD).radius(IC_MD / 2.0).center();
+    let radio = radio.border(LINE * 2.0, ring).children(dot).a11y_hidden();
+    let words = text(name.clone()).font(k.ty.ui).color(k.c.text_base).wrap();
+    let said = said.map(|said| text(said).font(k.ty.small).color(k.c.text_muted));
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(words)
+        .children(said);
+    let look = row()
+        .w_full()
+        .min_h(ROW_MAIN)
+        .px(SP_3)
+        .py(SP_2)
+        .gap(SP_3)
+        .items_center()
+        .radius(RAD_MD)
+        .role("radio")
+        .label(name)
+        .a11y_selected(on)
+        .focusable(true)
+        .press_on_return()
+        .child(radio)
+        .child(words);
+    let look = match on {
+        true => look.fill(roles(k).container_high),
+        false => look.hover_fill(k.c.hover),
+    };
+    pressable(key, k.focus_ring_state(look, 2.0, -2.0, false))
 }
 
 /// How a thing stands, in as many lines as it takes, and after it what can be done about it: under it where both do not fit.

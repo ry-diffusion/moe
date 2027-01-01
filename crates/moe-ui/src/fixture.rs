@@ -409,6 +409,7 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
                     waiting: n == 1,
                     turn_started: works.then(|| ago(2)),
                     doing: works.then(|| "Procura quem usa o preço".into()),
+                    grade: Some("lite".into()),
                     code: works.then(|| code_at(None, "src/loja/pedido.rs", (47, 52), false)),
                     contract: Some(moe_core::contract::Contract {
                         files: match n {
@@ -1702,6 +1703,7 @@ impl Inner {
                 session_id,
                 index,
                 go,
+                picks,
                 ..
             } => {
                 let was = transcript(self.scenario).into_iter().nth(*index);
@@ -1715,6 +1717,7 @@ impl Inner {
                         go: *go,
                         at: u64::try_from(ago(0)).unwrap_or(0),
                         said: None,
+                        picks: picks.clone(),
                     });
                     let plan = Some(moe_core::artifact::Plan { answer, ..plan });
                     let item = Item::Artifact { id, version, plan };
@@ -2283,6 +2286,8 @@ pub fn session(i: usize) -> SessionInfo {
                 _ => None,
             },
             doing: None,
+            now: None,
+            grade: card.map(|_| "normal".into()),
             contract: None,
             // It runs since before the Moe of this window.
             agent_from: (i == 1).then(|| "2026.12.305.0".into()),
