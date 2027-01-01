@@ -313,6 +313,8 @@ const MANY: &[Part] = &[
     // The name of an artifact is its own.
     Part::theirs("artifact-switch-"),
     Part::new("artifact-version-"),
+    // The options of a plan are its own.
+    Part::theirs("artifact-pick-"),
     // The name of the program that serves there.
     Part::theirs("web-port-"),
     // The names of these are of the plugin.

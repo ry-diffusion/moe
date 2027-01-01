@@ -33,6 +33,85 @@ pub struct PlanAnswer {
     /// The person's words, when they answered in the conversation and not with the button.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+    /// What they chose in it, in the words of the options.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<String>,
+}
+
+/// What a plan leaves for the person to choose: a line that asks and its options under it, each `- ( ) …`, the recommended one `- (x) …`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    /// In Markdown, as it was written.
+    pub asks: String,
+    pub options: Vec<String>,
+    pub recommended: Option<usize>,
+}
+
+/// A plan in its order: the words, and the choices between them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece<'a> {
+    Words(&'a str),
+    Ask(Ask),
+}
+
+/// An option of a choice: whether it is the recommended one, and its words.
+fn option(line: &str) -> Option<(bool, &str)> {
+    let item = line.trim_start();
+    let item = item.strip_prefix("- ").or_else(|| item.strip_prefix("* "))?;
+    let (mark, words) = item.split_at_checked(4)?;
+    let on = match mark {
+        "(x) " | "(X) " => true,
+        "( ) " => false,
+        _ => return None,
+    };
+    Some((on, words.trim())).filter(|(_, words)| !words.is_empty())
+}
+
+/// Takes a plan apart. Fewer than two options are no choice, and a block of code is only words.
+pub fn pieces(plan: &str) -> Vec<Piece<'_>> {
+    let mut lines: Vec<(usize, &str)> = Vec::new();
+    let mut at = 0;
+    for line in plan.split_inclusive('\n') {
+        lines.push((at, line.trim_end()));
+        at += line.len();
+    }
+    let (mut out, mut from, mut n, mut code) = (Vec::new(), 0, 0, false);
+    while n < lines.len() {
+        code ^= lines[n].1.trim_start().starts_with("```");
+        let all: Vec<(bool, &str)> = lines[n..].iter().map_while(|l| option(l.1)).collect();
+        if code || all.len() < 2 {
+            n += all.len().max(1);
+            continue;
+        }
+        // The question is the item or the paragraph right over them.
+        let first = lines.partition_point(|l| l.0 < from);
+        let over = (first..n).rev().take_while(|&l| !lines[l].1.trim().is_empty() && !lines[l].1.starts_with('#'));
+        let mut asks = n;
+        for l in over {
+            asks = l;
+            if lines[l].1.trim_start().starts_with("- ") || lines[l].1.trim_start().starts_with("* ") {
+                break;
+            }
+        }
+        let words = &plan[from..lines[asks].0];
+        if !words.trim().is_empty() {
+            out.push(Piece::Words(words));
+        }
+        let said: Vec<&str> = lines[asks..n].iter().map(|l| l.1.trim()).collect();
+        let said = said.join(" ");
+        let said = said.strip_prefix("- ").or_else(|| said.strip_prefix("* ")).unwrap_or(&said);
+        out.push(Piece::Ask(Ask {
+            asks: said.trim().into(),
+            recommended: all.iter().position(|o| o.0),
+            options: all.iter().map(|o| o.1.to_string()).collect(),
+        }));
+        n += all.len();
+        from = lines.get(n).map_or(plan.len(), |l| l.0);
+    }
+    if !plan[from..].trim().is_empty() {
+        out.push(Piece::Words(&plan[from..]));
+    }
+    out
 }
 
 pub const KINDS: [&str; 7] = ["markdown", "chart", "svg", "diff", "code", "html", "mermaid"];
@@ -179,6 +258,23 @@ pub fn segments(text: &str) -> Vec<Segment> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plan_is_taken_apart_in_its_words_and_its_choices() {
+        let plan = "# Plano\n\nFaço assim.\n\n## Você decide\n- **Quem vence?** Um dos dois.\n  Muda o custo.\n  - (x) O que eu escolhi\n  - ( ) O da issue\n- Só um aviso.\n\nQual cor?\n- ( ) Azul\n- ( ) Verde\n\n```\n- ( ) a\n- ( ) b\n```\n- (x) sozinha\n";
+        let ask = |asks: &str, options: [&str; 2], recommended| Piece::Ask(Ask { asks: asks.into(), options: options.map(String::from).into(), recommended });
+        let all = pieces(plan);
+        assert_eq!(all[0], Piece::Words("# Plano\n\nFaço assim.\n\n## Você decide\n"));
+        assert_eq!(all[1], ask("**Quem vence?** Um dos dois. Muda o custo.", ["O que eu escolhi", "O da issue"], Some(0)));
+        assert_eq!(all[2], Piece::Words("- Só um aviso.\n\n"));
+        assert_eq!(all[3], ask("Qual cor?", ["Azul", "Verde"], None));
+        assert!(matches!(all[4], Piece::Words(w) if w.contains("- ( ) a") && w.contains("sozinha")), "{:?}", all[4]);
+        assert_eq!(all.len(), 5);
+        // One with no choice is its words, all of them, and two in a row share nothing.
+        assert_eq!(pieces("só\ntexto"), [Piece::Words("só\ntexto")]);
+        let two = pieces("A?\n- (x) 1\n- ( ) 2\nB?\n- ( ) 3\n- (x) 4");
+        assert_eq!(two, [ask("A?", ["1", "2"], Some(0)), ask("B?", ["3", "4"], Some(1))]);
+    }
 
     #[test]
     fn browser_lifecycle_directives_do_not_leak_but_code_examples_stay() {

@@ -307,9 +307,9 @@ impl Host {
                 }
                 Ok(Reply::Ack)
             }
-            Command::AnswerPlan { session_id, index, go, message } => {
+            Command::AnswerPlan { session_id, index, go, message, picks } => {
                 let sid = self.sid(session_id)?;
-                self.answer_shown_plan(sid, session_id, *index, *go, message).map(|()| Reply::Ack)
+                self.answer_shown_plan(sid, (session_id, *index), *go, message, picks.clone()).map(|()| Reply::Ack)
             }
             Command::WakeSession { session_id } => {
                 let sid = self.sid(session_id)?;

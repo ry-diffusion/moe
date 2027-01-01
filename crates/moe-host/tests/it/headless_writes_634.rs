@@ -326,7 +326,7 @@ fn a_plan_is_answered_once_and_its_yes_accepts_the_cards() {
     assert!(publish(&r, serde_json::json!({"id": "a1", "content": "v2"})).unwrap_err().contains("docs/plans"), "a plan is always its file");
     write_plan(&r, "v2");
     publish(&r, serde_json::json!({"id": "a1", "path": path})).unwrap();
-    let answer = |index, go| Command::AnswerPlan { session_id: "chat-634".into(), index, go, message: "Pode começar.".into() };
+    let answer = |index, go| Command::AnswerPlan { session_id: "chat-634".into(), index, go, message: "Pode começar.".into(), picks: if go { vec!["O novo".into()] } else { vec![] } };
     assert_eq!(code(r.ask(answer(0, true))), ErrorCode::Conflict, "a newer version took its place");
     assert_eq!(lane_in_db(card), "needs_you");
     assert!(matches!(r.ask(answer(1, false)), Ok(Reply::Ack)), "not now");
@@ -337,7 +337,7 @@ fn a_plan_is_answered_once_and_its_yes_accepts_the_cards() {
     let c = moe_host::store::with("test: card", move |db| db.card(card)).unwrap();
     assert!(moe_host::orchestra::consequences::ack_stored(&c));
     assert!(c.note.is_some_and(|n| n.contains("Pedidos")), "how it was accepted is on the card");
-    assert_eq!(answer_at(&r, 1).map(|a| (a.go, a.said)), Some((true, None)));
+    assert_eq!(answer_at(&r, 1).map(|a| (a.go, a.said, a.picks)), Some((true, None, vec!["O novo".to_string()])));
     assert_eq!(code(r.ask(answer(1, false))), ErrorCode::Conflict, "a yes is final");
 }
 

@@ -149,6 +149,13 @@ pub struct SessionPlace {
     /// What it says it is doing, while it works: what the last of its steps is for, in its words (card MOE-1522).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<String>,
+    /// The part of the work it is in, in its own sentence, while it works (MOE-1583). `None`: it said none, and a screen uses the running step of
+    /// its plan, then `doing`, and never words of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<Now>,
+    /// How strong it was asked to be, for an agent that works for another: the grade that has its engine and model behind it now (MOE-1583).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<String>,
     /// The last place in the code it wrote, and when, in Unix seconds. It stays when the turn ends (card MOE-1506).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<(CodeAt, i64)>,
@@ -159,6 +166,15 @@ pub struct SessionPlace {
     /// What it may change and what it never does. `None`: as much as the person's own (card MOE-1522).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contract: Option<moe_core::contract::Contract>,
+}
+
+/// What an agent says it is doing: "Estou testando a tela em colunas".
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Now {
+    pub said: String,
+    /// Unix seconds of when it said so.
+    pub since: i64,
 }
 
 /// The last place in the code of its project an agent read or wrote in this turn.

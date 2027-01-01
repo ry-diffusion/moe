@@ -46,6 +46,9 @@ pub struct Session {
     pub handling_chats: Vec<u64>,
     pub running: bool,
     pub turn_started: Option<Instant>,
+    /// What its agent says it is doing (the `doing` tool, MOE-1583), until its next turn starts.
+    /// shortcut: not saved, so after Moe opens again a turn that went on shows its last step until the agent says it again.
+    pub says: Option<moe_proto::Now>,
     /// The next prompt is waiting for the Antigravity model selection to be acknowledged.
     pub applying_model: bool,
     /// Orchestrator follow-ups sent since the user's last own message.
@@ -386,6 +389,7 @@ impl Session {
             handling_chats: Vec::new(),
             running: false,
             turn_started: None,
+            says: None,
             applying_model: false,
             rounds: 0,
             level,
@@ -452,6 +456,7 @@ impl Session {
             handling_chats: self.handling_chats.clone(),
             running: self.running,
             turn_started: self.turn_started,
+            says: self.says.clone(),
             applying_model: self.applying_model,
             rounds: self.rounds,
             level: self.level,

@@ -95,6 +95,16 @@ fn inside(path: &Path, project: &Path, copies: &Path) -> Option<(Option<String>,
     (!parts.is_empty()).then(|| (copy, parts.join("/")))
 }
 
+/// The copy of the project `path` is in, wherever on the disk it was made (`git worktree add` by hand too): its folder, which has a `.git` that
+/// names the one of the project.
+fn copy_of(path: &Path, project: &Path) -> Option<PathBuf> {
+    let root = path.ancestors().skip(1).find(|p| p.join(".git").exists())?;
+    // In the project itself `.git` is a folder.
+    let said = std::fs::read_to_string(root.join(".git")).ok()?;
+    let kept = Path::new(said.strip_prefix("gitdir:")?.trim());
+    kept.starts_with(project.join(".git/worktrees")).then(|| root.to_path_buf())
+}
+
 impl Host {
     /// The person wrote `path` of the folder `at` in Moe's editor (MOE-1509). Who works in that file there now is told; the others find out as
     /// with any change of somebody else: an edit finds the old text exactly, or changes nothing.
@@ -115,6 +125,8 @@ impl Host {
         let copies = copies.parent().unwrap_or(&copies);
         // A script has its folder with the links followed.
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let apart = copy_of(&path, &project).or_else(|| copy_of(&path, &real(&project)));
+        let copies = apart.as_deref().and_then(Path::parent).unwrap_or(copies);
         let Some((copy, path)) = inside(&path, &project, copies).or_else(|| inside(&path, &real(&project), &real(copies))) else { return };
         let Some(s) = self.session_mut(sid) else { return };
         let writes = s.steps.at.as_ref().map_or(0, |at| at.writes) + u32::from(wrote);
@@ -236,6 +248,25 @@ mod tests {
         assert_eq!(read(&mut h, 1, &json!({"file_path": "/work/demo/a.rs"})), None, "of no project of the list");
     }
 
+    /// The person watched an orchestrator that worked in a copy of its own, beside the project: it stood still in the last file of the project.
+    #[test]
+    fn a_copy_made_by_hand_is_followed_too() {
+        let d = moe_tmp::TempPath::dir("moe-code-at-copy");
+        let at = |p: &str| d.join(p);
+        for p in ["demo/.git/worktrees/demo-ao-lado", "demo-ao-lado/src", "outro/src"] {
+            std::fs::create_dir_all(at(p)).unwrap();
+        }
+        std::fs::write(at("demo-ao-lado/.git"), format!("gitdir: {}\n", at("demo/.git/worktrees/demo-ao-lado").display())).unwrap();
+        std::fs::write(at("outro/.git"), "gitdir: /nowhere/.git/worktrees/outro\n").unwrap();
+        let mut h = host();
+        h.projects = vec![at("demo")];
+        h.sessions[0].cwd = at("demo");
+        let go = |h: &mut Host, p: &str| read(h, 1, &json!({"file_path": at(p)})).map(|c| (c.copy, c.path));
+        assert_eq!(go(&mut h, "demo-ao-lado/src/a.rs"), Some((Some("demo-ao-lado".into()), "src/a.rs".into())));
+        assert_eq!(go(&mut h, "demo/src/b.rs"), Some((None, "src/b.rs".into())));
+        assert_eq!(go(&mut h, "outro/src/c.rs"), Some((None, "src/b.rs".into())), "a copy of another project is told to nobody");
+    }
+
     #[test]
     fn the_end_of_the_turn_leaves_the_file_and_the_list_is_told() {
         let mut h = host();
@@ -254,9 +285,17 @@ mod tests {
         up(&mut h, 1, &json!({"sessionUpdate": "tool_call", "toolCallId": "c/2", "title": "Roda os testes", "kind": "execute", "status": "in_progress", "rawInput": {"command": "cargo nextest run"}}));
         assert!(h.place_moved(&h.sessions[0], Some(&there)));
         assert_eq!(place(&h).doing.as_deref(), Some("Roda os testes"));
+        // And in a sentence of its own, when it says one (MOE-1583): in one line, no longer than a row of a list, and gone with the turn.
+        let told = place(&h);
+        assert!(h.transcript_tool("doing", Some(1), &json!({"text": " \n"})).is_err());
+        h.transcript_tool("doing", Some(1), &json!({"text": "Estou testando\n a tela em colunas"})).unwrap();
+        assert!(h.place_moved(&h.sessions[0], Some(&told)));
+        assert_eq!(place(&h).now.map(|n| n.said).as_deref(), Some("Estou testando a tela em colunas"));
+        h.transcript_tool("doing", Some(1), &json!({"text": "a".repeat(400)})).unwrap();
+        assert!(place(&h).now.is_some_and(|n| n.said.chars().count() <= 91 && n.since > 0));
         h.end_turn_state(1, true, false, false);
         assert!(h.place_moved(&h.sessions[0], Some(&there)));
-        assert_eq!((place(&h).code, place(&h).doing), (None, None));
+        assert_eq!((place(&h).code, place(&h).doing, place(&h).now), (None, None, None));
         // What it wrote stays, for who comes to see it later.
         assert_eq!(place(&h).edited, None, "it only read");
         // A script that outlived its turn, and the next turn.

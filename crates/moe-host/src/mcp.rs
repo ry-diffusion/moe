@@ -89,6 +89,9 @@ fn last_error(s: &Session) -> Option<String> {
 /// The contract of a helper with nothing said.
 static NOTHING: moe_core::contract::Contract = moe_core::contract::Contract { files: vec![], never: vec![] };
 
+/// The longest sentence of `doing`: a line of a list.
+const SAID_MAX: usize = 90;
+
 /// What the last step of the turn that says what it is for says.
 fn doing(s: &Session) -> Option<&str> {
     let turn = s.t.items.iter().rev().take_while(|i| !matches!(i, moe_core::Item::User { system: None, .. } | moe_core::Item::TurnEnd { .. }));
@@ -245,6 +248,8 @@ impl Host {
             turn_started: s.turn_started.map(|t| moe_db::now() - t.elapsed().as_secs() as i64),
             code: s.code_at().cloned(),
             doing: doing(s).map(str::to_string),
+            now: s.says.clone().filter(|_| s.working()),
+            grade: matches!(s.role.as_str(), "worker" | moe_core::HELPER).then(|| crate::orchestra::picks::grade_behind(s.agent, s.model.as_deref())).flatten().map(str::to_string),
             edited: s.edited().cloned(),
             contract: s.held(),
             agent_from: s.agent_from.clone(),
@@ -276,6 +281,7 @@ impl Host {
                 || p.hub != self.hub_mark(s)
                 || p.code.as_ref() != s.code_at()
                 || p.doing.as_deref() != doing(s)
+                || p.now.as_ref() != s.says.as_ref().filter(|_| s.working())
                 || p.edited.as_ref() != s.edited()
                 || p.contract.as_ref() != s.contract.as_ref().or_else(|| (s.role == moe_core::HELPER).then_some(&NOTHING))
                 || p.agent_from != s.agent_from
@@ -394,7 +400,7 @@ impl Host {
         Ok(format!("View saved and shown in the chat: {n} step{}.", if n == 1 { "" } else { "s" }))
     }
 
-    /// `update_plan`, `mark_chapter` and `wrap_up`: they edit the calling session's transcript.
+    /// `update_plan`, `mark_chapter` and `wrap_up`: they edit the calling session's transcript. `doing` is only for the lists.
     pub fn transcript_tool(&mut self, tool: &str, from: Option<u64>, a: &Value) -> Result<String, String> {
         let sid = from.ok_or("this tool only works from inside a Moe session")?;
         let s = self.session_mut(sid).ok_or("calling session is gone")?;
@@ -403,6 +409,13 @@ impl Host {
                 let entries: Vec<Value> = a["items"].as_array().or(a["entries"].as_array()).cloned().unwrap_or_default();
                 let entries: Vec<Value> = entries.iter().map(|e| json!({"content": e["content"].as_str().or(e["title"].as_str()).unwrap_or_default(), "status": e["status"].as_str().unwrap_or("pending")})).collect();
                 s.t.apply(&json!({"update": {"sessionUpdate": "plan", "entries": entries}}));
+            }
+            "doing" => {
+                let said = a["text"].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+                if said.is_empty() {
+                    return Err("text is required: one sentence of what you are doing and what it is for".into());
+                }
+                s.says = Some(moe_proto::Now { said: crate::orchestra::short(&said, SAID_MAX), since: moe_db::now() });
             }
             "mark_chapter" => s.t.items.push(Item::Chapter { title: a["title"].as_str().unwrap_or_default().to_string() }),
             _ => s.t.items.push(Item::Chapter { title: format!("✓ {}", a["recap"].as_str().or(a["summary"].as_str()).unwrap_or_default()) }),

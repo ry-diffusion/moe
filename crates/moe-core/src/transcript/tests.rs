@@ -291,7 +291,7 @@ fn a_new_version_of_a_plan_waits_again() {
     let mut t = Transcript::default();
     let id = t.publish(None, "", "Plano", "v1".into()).id;
     assert!(t.shown_plan().is_none(), "an artifact is no plan");
-    let yes = crate::artifact::PlanAnswer { go: false, at: 1, said: None };
+    let yes = crate::artifact::PlanAnswer { go: false, at: 1, said: None, picks: vec![] };
     if let Some(Item::Artifact { plan, .. }) = t.items.last_mut() {
         *plan = Some(crate::artifact::Plan { cards: vec![7], answer: Some(yes) });
     }

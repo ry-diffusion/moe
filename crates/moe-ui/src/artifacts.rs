@@ -1,7 +1,7 @@
 //! The artifacts of the open conversation, and the one its pane shows (`moe-ui`, `artifacts.rs`).
 
 use moe_core::Artifact;
-use moe_core::artifact::Plan;
+use moe_core::artifact::{Ask, Piece, Plan, pieces};
 use moe_core::tiles::Pane;
 use moe_proto::{Command, Item};
 use rune::TextEdit;
@@ -67,9 +67,65 @@ pub fn plan(s: &State, at: usize) -> Option<&Plan> {
     }
 }
 
+/// The choices a plan leaves, in their order.
+fn asks(a: &Artifact) -> Vec<Ask> {
+    let all = pieces(&a.content).into_iter();
+    let asks = all.filter_map(|p| match p {
+        Piece::Ask(ask) => Some(ask),
+        Piece::Words(_) => None,
+    });
+    asks.collect()
+}
+
+/// The option of each choice of this plan: what was answered, what the person picked, or the recommended one.
+pub fn picks(s: &State, at: usize, a: &Artifact) -> Vec<Option<usize>> {
+    let asks = asks(a).into_iter();
+    if let Some(was) = plan(s, at).and_then(|p| p.answer.as_ref()).filter(|w| w.go) {
+        let said = |ask: Ask| ask.options.iter().position(|o| was.picks.contains(o));
+        return asks.map(said).collect();
+    }
+    let (id, version, mine) = &s.inside.picks;
+    if (id, *version) == (&a.id, a.version) {
+        return mine.clone();
+    }
+    asks.map(|ask| ask.recommended).collect()
+}
+
+/// Picks the option `o` of the choice `n` of the plan on screen.
+pub fn pick(s: &mut State, n: usize, o: usize) {
+    let Some((mut all, id, version)) =
+        shown(s).map(|(at, a)| (picks(s, at, a), a.id.clone(), a.version))
+    else {
+        return;
+    };
+    if let Some(of) = all.get_mut(n) {
+        *of = Some(o);
+        s.inside.picks = (id, version, all);
+    }
+}
+
+/// What was picked, in the words of the options, and a line for each to go with the answer: the question without its marks, and what it got.
+fn chosen(s: &State, at: usize, a: &Artifact) -> (Vec<String>, String) {
+    let all = asks(a).into_iter().zip(picks(s, at, a));
+    let (mut words, mut lines) = (Vec::new(), String::new());
+    for (mut ask, of) in all {
+        // What is in bold is the question; the rest explains it.
+        let bold = ask.asks.split("**").nth(1).unwrap_or(&ask.asks);
+        let bold = bold.replace(['*', '`'], "");
+        let got = match of.filter(|o| *o < ask.options.len()) {
+            Some(o) => ask.options.swap_remove(o),
+            None => s.i18n.t("art-plan-unpicked"),
+        };
+        lines.push_str(&format!("\n- {bold} {got}"));
+        words.extend(of.map(|_| got));
+    }
+    (words, lines)
+}
+
 /// The person answers the plan on screen. What they wrote goes with it, and stays in the field until the Host took the answer.
 pub fn settle(s: &mut State, now: f64, go: bool) {
-    let Some((index, id, title)) = shown(s).map(|(at, a)| (at, a.id.clone(), a.title.clone()))
+    let Some((index, id, title, (picks, lines))) =
+        shown(s).map(|(at, a)| (at, a.id.clone(), a.title.clone(), chosen(s, at, a)))
     else {
         return;
     };
@@ -85,13 +141,17 @@ pub fn settle(s: &mut State, now: f64, go: bool) {
         (false, false) => "art-plan-no-with",
     };
     let args = [("title", title.into()), ("note", words.into())];
-    let message = s.i18n.ta(said, &args);
+    let mut message = s.i18n.ta(said, &args);
+    if go && !lines.is_empty() {
+        message = format!("{message}\n\n{}{lines}", s.i18n.t("art-plan-picked"));
+    }
     s.inside.answering = Some(id);
     let command = Command::AnswerPlan {
         session_id,
         index,
         go,
         message,
+        picks: if go { picks } else { Vec::new() },
     };
     s.send(now, Event::Write(command));
 }

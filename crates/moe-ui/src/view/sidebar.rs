@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use moe_core::code;
+use moe_core::grade::GRADES;
 use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::controls::Tone;
 use moe_kit::feedback::loading;
@@ -854,6 +855,7 @@ fn draw(
             card,
             worker,
             mate,
+            grade,
             agent,
             fresh,
             model,
@@ -875,9 +877,15 @@ fn draw(
             // The line has no room for it beside the words that call or the limit; the name read out keeps it.
             let model = model.as_deref().map(moe_core::text::model_label);
             let kind = mate.then(|| i.t("kind-mate"));
-            let model: Vec<String> = kind.into_iter().chain(model).collect();
+            // The line says how strong it is, which is short; the name read out has the model of today too.
+            let grade = grade
+                .as_deref()
+                .filter(|g| GRADES.iter().any(|(name, _)| name == g));
+            let grade = grade.map(|g| i.t(&format!("grade-{g}")));
+            let whole = kind.iter().chain(&grade).chain(&model).cloned();
+            said.extend(whole);
+            let model: Vec<String> = kind.into_iter().chain(grade.or(model)).collect();
             let model = (!model.is_empty()).then(|| model.join(" · "));
-            said.extend(model.clone());
             if *archived {
                 said.push(i.t("ui-archived"));
             }

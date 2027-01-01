@@ -26,6 +26,8 @@ pub struct Inside {
     pub note: (String, TextEdit),
     /// The plan whose answer is on its way to the Host: what was written of it goes when the Host took it.
     pub answering: Option<String>,
+    /// What is picked in the plan on screen: of which, in which version, and the option of each of its choices.
+    pub picks: (String, u32, Vec<Option<usize>>),
     /// The plans that came beside the conversation by themselves: the conversation, the plan and its version.
     pub brought: std::collections::HashSet<(String, String, u32)>,
     pub(crate) doubt: Option<Doubt>,

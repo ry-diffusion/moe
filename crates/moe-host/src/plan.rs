@@ -78,15 +78,15 @@ impl Host {
         let said = t.said_after(index).ok_or("the user wrote nothing since this plan: only they can answer it. End your turn and wait.")?;
         let said = crate::orchestra::short(said, 300);
         self.plan_open(sid, index).map_err(|e| e.message)?;
-        self.settle_plan(sid, index, go, Some(said));
+        self.settle_plan(sid, index, go, (Some(said), vec![]));
         Ok(if go { "the plan is approved: start it." } else { "the plan is put off: start nothing of it." }.into())
     }
 
     /// `AnswerPlan`: the message goes to the agent as any other of the person, and the answer stays on the plan.
-    pub(crate) fn answer_shown_plan(&mut self, sid: u64, key: &str, index: usize, go: bool, message: &str) -> Result<(), ProtoError> {
+    pub(crate) fn answer_shown_plan(&mut self, sid: u64, (key, index): (&str, usize), go: bool, message: &str, picks: Vec<String>) -> Result<(), ProtoError> {
         self.plan_open(sid, index)?;
         self.headless_deliver(&Command::Send { session_id: key.into(), message: message.into(), priority: None, images: vec![], files: vec![], uploads: vec![] })?;
-        self.settle_plan(sid, index, go, None);
+        self.settle_plan(sid, index, go, (None, picks));
         Ok(())
     }
 
@@ -103,7 +103,7 @@ impl Host {
         if gone { Err(refuse(ErrorCode::Conflict, Reason::PlanGone, "this plan is answered, or a newer version took its place")) } else { Ok(()) }
     }
 
-    fn settle_plan(&mut self, sid: u64, index: usize, go: bool, said: Option<String>) {
+    fn settle_plan(&mut self, sid: u64, index: usize, go: bool, (said, picks): (Option<String>, Vec<String>)) {
         let plan = self.session(sid).and_then(|s| match s.t.items.get(index) {
             Some(Item::Artifact { id, version, plan: Some(p) }) => Some((s.t.artifact(id, Some(*version)).map_or_default(|a| a.title.clone()), p.cards.clone())),
             _ => None,
@@ -121,7 +121,7 @@ impl Host {
             }
         }
         let at = u64::try_from(moe_db::now()).unwrap_or(0);
-        self.edit(sid, SessionEdit::AnswerPlan { idx: index, answer: PlanAnswer { go, at, said } });
+        self.edit(sid, SessionEdit::AnswerPlan { idx: index, answer: PlanAnswer { go, at, said, picks } });
         self.save(sid);
     }
 

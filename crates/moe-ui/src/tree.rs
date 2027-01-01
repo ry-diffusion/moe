@@ -162,6 +162,8 @@ pub enum Row {
         worker: bool,
         /// It does a part of the work of another agent, with no card.
         mate: bool,
+        /// How strong it was asked to be, for an agent that works for another.
+        grade: Option<String>,
         /// The code of the engine it runs on.
         agent: String,
         /// It has not taken a turn yet.
@@ -511,6 +513,7 @@ pub fn build(look: &Look) -> Vec<Row> {
         card: of_card(s).map(|c| (c.code.clone(), c.project.clone())),
         worker: worker(s),
         mate: helper(s),
+        grade: s.place.as_ref().and_then(|p| p.grade.clone()),
         agent: s.agent.clone(),
         fresh: s.turns == 0,
         model: s

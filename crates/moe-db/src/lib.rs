@@ -1327,6 +1327,12 @@ impl Db {
         Ok(())
     }
 
+    /// The persona goes by another name from here on, with all it learned. False when the project has somebody of that name.
+    pub fn rename_persona(&self, id: i64, name: &str) -> Result<bool> {
+        let n = self.conn.execute("UPDATE OR IGNORE personas SET name = ?2 WHERE id = ?1", params![id, name])?;
+        Ok(n == 1)
+    }
+
     /// Gives the persona to the card (one card at a time: false when another card holds it).
     pub fn claim_persona(&self, id: i64, card: i64) -> Result<bool> {
         let n = self.conn.execute("UPDATE personas SET card_id = ?2, last_used = ?3 WHERE id = ?1 AND (card_id IS NULL OR card_id = ?2)", params![id, card, now()])?;
