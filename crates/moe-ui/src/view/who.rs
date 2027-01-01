@@ -151,7 +151,7 @@ pub(super) fn role(
     let mut said = next.as_ref().map(|next| today(s, next, chose));
     let second = match profile {
         Profile::Effort => {
-            said = Some(i.ta("pick-today", &[("what", i.t("pick-effort-who").into())]));
+            said = Some(i.t("pick-effort-who"));
             quiet(i.t("pick-by-effort")).key(format!("{key}-by-effort"))
         }
         Profile::Pick(grade) => {

@@ -973,7 +973,7 @@ fn a_design_a_helper_draws_in_comes_beside_the_conversation_once() {
     assert!(!is_visible(&rt.state, Pane::Design));
     tells(&mut rt, &[(7, "h1"), (8, "s5")]);
     assert!(is_visible(&rt.state, Pane::Design));
-    assert!(live(&rt, "design/7.figcraft · desenho de Yara"));
+    assert!(live(&rt, "Yara desenha · 7.figcraft"));
     rt.update(|s, _| close(s, Pane::Design));
     run(&mut rt, 0.5);
     tells(&mut rt, &[(7, "h1"), (8, "s5")]);
@@ -981,7 +981,7 @@ fn a_design_a_helper_draws_in_comes_beside_the_conversation_once() {
     // Another design is other news, and its own agent is a helper of nobody.
     tells(&mut rt, &[(7, "h1"), (9, "s0")]);
     assert!(is_visible(&rt.state, Pane::Design));
-    assert!(live(&rt, "design/9.figcraft"));
+    assert!(live(&rt, "9.figcraft"));
 }
 
 /// Card MOE-1413: the ratio and the resolution of a page, which the next ones are given too, and that stay.

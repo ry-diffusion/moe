@@ -3,7 +3,7 @@
 use moe_core::consequences::{AXES, Report};
 use moe_core::grade::{GRADES, effort_of};
 use moe_core::text::model_label;
-use moe_kit::beside::{box_of, pick};
+use moe_kit::beside::box_of;
 use moe_kit::board as look;
 use moe_kit::button::{button, quiet, quiet_icon, small};
 use moe_kit::containers::{ListRow, list_row};
@@ -520,59 +520,72 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
         .children(why)
 }
 
-/// How strong the agent that works on it is: one press changes it. Four of them do not fit beside the name, so they are under it.
-fn effort(s: &State, k: &Kit, c: &Card) -> Option<El> {
+/// The menu of the effort, open.
+const EFFORT: &str = "card-effort";
+
+/// How strong the agent that works on it is, as its state is: what it is now, and a menu of the four.
+fn effort(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> Option<El> {
     let i = &s.i18n;
     let title = i.t("card-effort");
     let written = c.model.as_deref().filter(|m| !m.is_empty());
     let now = effort_of(written, &c.title, !c.frames.is_empty());
-    let off = !s.model.local || c.lane == Lane::Done;
-    // One that is done, or that cannot be changed from here, only says it; so does the name of a model it asks for.
-    let said = match now {
-        Some(g) if off && (written.is_some() || c.lane != Lane::Done) => {
-            Some(i.t(&format!("grade-{g}")))
-        }
-        Some(_) => None,
-        None => written.map(model_label),
+    // What is done and never said it has none to tell.
+    if c.lane == Lane::Done && written.is_none() {
+        return None;
+    }
+    let words = match now {
+        Some(g) => i.t(&format!("grade-{g}")),
+        // A model it asks for by its name.
+        None => written.map(model_label)?,
     };
+    let off = !s.model.local || c.lane == Lane::Done;
     if off {
-        let said = text(said?).font(k.ty.ui).color(k.c.text_base).pl(SP_3);
+        let said = text(words).font(k.ty.ui).color(k.c.text_base).pl(SP_3);
         return Some(prop(k, title, said).key("card-effort-line"));
     }
-    let picks = GRADES.iter().map(|(g, _)| {
-        let on = now == Some(*g);
-        let look = pick(
-            k,
-            format!("card-effort-{g}"),
-            i.t(&format!("grade-{g}")),
-            on,
-        );
-        look.on_press(move |s: &mut State, tx: &mut Tx| {
-            if !on {
-                let command = |c: &Card| Command::EditCard {
-                    card: c.id,
-                    title: None,
-                    spec: None,
-                    urgent: None,
-                    depends_on: None,
-                    model: Some((*g).into()),
-                    agent: None,
-                };
-                crate::board::write_one(s, tx.clock(), command);
-            }
+    let is_open =
+        s.surface == Some(Surface::Choose) && s.settings.picking.as_deref() == Some(EFFORT);
+    let trigger = picker(k, EFFORT, format!("{title}: {words}"), words, |b| {
+        b.on_press(|s: &mut State| {
+            s.settings.picking = Some(EFFORT.into());
+            s.surface = Some(Surface::Choose);
         })
     });
-    let picks = row()
-        .w_full()
-        .flex_wrap()
-        .gap(SP_1)
-        .role("group")
-        .label(title.clone())
-        .children(picks);
-    let name = text(title).font(k.ty.small).color(k.c.text_faint);
-    let named = said.map(|said| text(said).font(k.ty.small).color(k.c.text_muted));
-    let line = col().key("card-effort-line").w_full().gap(SP_1);
-    Some(line.child(name).child(picks).children(named))
+    let choices = GRADES.iter().map(|(g, _)| Choice {
+        key: format!("card-effort-{g}"),
+        label: i.t(&format!("grade-{g}")),
+        about: Some(i.t(&format!("grade-{g}-hint"))),
+        on: Some(now == Some(*g)),
+        ..Choice::default()
+    });
+    let menu = pick_one(
+        k,
+        layer,
+        "card-effort-menu",
+        Anchor::Trigger(trigger),
+        SET_MENU_W,
+        is_open,
+        choices.collect(),
+        move |s: &mut State, at, tx: &mut Tx| {
+            s.surface = None;
+            let to = GRADES[at].0;
+            if now == Some(to) {
+                return;
+            }
+            let command = |c: &Card| Command::EditCard {
+                card: c.id,
+                title: None,
+                spec: None,
+                urgent: None,
+                depends_on: None,
+                model: Some(to.into()),
+                agent: None,
+            };
+            crate::board::write_one(s, tx.clock(), command);
+        },
+        |s: &mut State| s.surface = None,
+    );
+    Some(prop(k, title, menu).key("card-effort-line"))
 }
 
 /// Who does it. A press shows all that is theirs.
@@ -730,7 +743,7 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
             .w_full()
     };
     let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean), who(s, k, lean)]);
-    props.extend(effort(s, k, lean));
+    props.extend(effort(s, k, layer, lean));
     if let Some(info) = worker_of(s, lean) {
         let now = text(super::state_of(s, info)).font(k.ty.ui);
         let now = now

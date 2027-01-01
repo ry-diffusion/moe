@@ -646,7 +646,8 @@ fn one(s: &State, k: &Kit, layer: &mut Vec<El>, view: &ViewInfo) -> El {
 pub(super) fn beside(s: &State, k: &Kit, key: &str, view: &ViewInfo) -> El {
     let i = &s.i18n;
     let (project, file) = (view.project.as_deref(), view.design.as_deref());
-    let (project, file) = (project.unwrap_or_default(), file.unwrap_or_default());
+    let (project, path) = (project.unwrap_or_default(), file.unwrap_or_default());
+    let file = path.rsplit('/').next().unwrap_or_default();
     // Its own agent is the one of the conversation beside it: only a helper is named.
     let of = view.drawn.as_deref().filter(|of| *of != key);
     let who = of.and_then(|of| s.model.session(of));
@@ -665,7 +666,7 @@ pub(super) fn beside(s: &State, k: &Kit, key: &str, view: &ViewInfo) -> El {
         }
     });
     let all = [look::said(k, said)].into_iter();
-    let all = all.chain(design::saves(s, k, project, file)).chain([whole]);
+    let all = all.chain(design::saves(s, k, project, path)).chain([whole]);
     let bar = look::bar("design-live", all.collect());
     let page = col().w_full().h_full().min_h(0.0);
     page.child(bar).child(screen(s, k, view))

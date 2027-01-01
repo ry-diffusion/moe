@@ -532,7 +532,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "design-drawn",
             "3",
-            "design-live + view-screen + design-whole + design-save-design/loja.figcraft + design/loja.figcraft · desenho de",
+            "design-live + view-screen + design-whole + design-save-design/loja.figcraft + Yara desenha · loja.figcraft",
         ),
         (
             "view-served",
