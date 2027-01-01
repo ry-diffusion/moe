@@ -1,4 +1,4 @@
-//! The style "moe" (MOE-1556): who speaks is said once, each step is in sight in a box of its own, a command is seen running, and a step never
+//! The style "moe" (MOE-1556): each step is in sight in a box of its own, a command is seen running, and a step never
 //! says more than what is known of it.
 
 use moe_core::{Tool, ToolStatus};
@@ -133,24 +133,6 @@ fn each_step_has_a_row_and_the_usual_style_comes_back_as_it_was() {
 }
 
 #[test]
-fn who_speaks_is_said_once_for_all_they_say_in_a_row() {
-    let host = TestHost::new(Scenario::InSight);
-    let mut rt = whole(&host);
-    let named = |rt: &Runtime<State>, name: &str| {
-        let all = rt.elements().into_iter();
-        let talk = all.filter(|e| e.path.contains("rows-s0"));
-        talk.filter(|e| e.text.as_deref() == Some(name)).count()
-    };
-    assert_eq!((named(&rt, "Eu"), named(&rt, "Claude Code")), (1, 1));
-    // One that began with a person's name speaks by it (MOE-1552).
-    let (session_id, title) = ("s0".to_string(), "Davi · oi".to_string());
-    let rename = Command::RenameSession { session_id, title };
-    rt.update(|s, tx| form::write(s, tx.clock(), rename));
-    run(&mut rt, 1.0);
-    assert_eq!((named(&rt, "Davi"), named(&rt, "Claude Code")), (1, 0));
-}
-
-#[test]
 fn a_command_keeps_its_room_while_it_runs_and_folds_only_after_a_rest() {
     let host = TestHost::new(Scenario::InSight);
     let mut rt = whole(&host);
@@ -225,24 +207,11 @@ fn a_step_the_person_stopped_says_so_in_every_style_and_not_that_it_failed() {
                 _ => caption,
             };
             assert!(says(&rt, told), "{name}: {told}\n{}", dump(&rt));
-            for lie in ["Falha ao executar", "Falhou", "com falha", "failed-step-8"] {
+            for lie in ["Falha ao executar", "Falhou", "com falha"] {
                 assert!(!says(&rt, lie), "{name}: {lie}\n{}", dump(&rt));
             }
         }
     }
-}
-
-#[test]
-fn what_failed_is_told_at_the_end_and_a_press_goes_there() {
-    let host = TestHost::new(Scenario::InSightFailed);
-    let mut rt = opened(&host, (1200.0, 620.0));
-    style(&mut rt, "moe");
-    let go = format!("failed-step-{BUILD}");
-    press(&mut rt, &go);
-    run(&mut rt, 1.5);
-    let [_, y, _, _] = rect(&rt, &format!("tool-{BUILD}"));
-    let [_, top, _, tall] = rect(&rt, "talk-s0");
-    assert!(y > top && y < top + tall, "the step is at {y}");
 }
 
 #[test]

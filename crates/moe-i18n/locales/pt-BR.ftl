@@ -365,7 +365,6 @@ step-lost = Sem resposta
 step-lost-hint = Parou de responder antes de terminar. Não se sabe como acabou.
 step-interrupted = Interrompido
 step-waits = Espera você
-step-go-failed = Ir até o passo que falhou
 step-turn = Turno: { $time }
 verb-ran = Executou
 verb-ran-live = Executando

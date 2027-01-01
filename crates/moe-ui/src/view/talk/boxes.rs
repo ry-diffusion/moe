@@ -9,10 +9,9 @@ use moe_kit::diff::Sort;
 use moe_kit::talk::step::{self as look, Came, Head, How};
 use moe_kit::{SP_2, Width, icons, width};
 use moe_proto::{Item, SessionStatus};
-use rune::{El, Icon, Tx, col, memo};
+use rune::{El, Icon, col, memo};
 
-use super::{Talk, acts, plain, steps, turn};
-use crate::app::State;
+use super::{Talk, plain, steps, turn};
 use crate::talk::{Mark, own_card};
 
 /// The lines of a command that are in sight while it runs, after it ended well and rested, and when it failed: there the reason is.
@@ -24,9 +23,6 @@ const CODE: usize = 12;
 const CODE_OPEN: usize = 400;
 /// The lines that say why a step that is no command failed.
 const WHY: usize = 3;
-/// How many of the steps that failed are told again at the end.
-const TOLD: usize = 3;
-
 /// It has a part of its own that every style draws: an agent, a run, a card, and the script whose steps come after it.
 fn has_own_part(item: &Item, tool: &Tool) -> bool {
     own_card(item)
@@ -269,59 +265,5 @@ pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> Option<El> {
 
 /// It is drawn in a box, for the room between two of them.
 pub(super) fn is_box(item: &Item) -> bool {
-    matches!(item, Item::Tool(tool) if !has_own_part(item, tool))
-}
-
-/// The steps of the last turn that failed, where the conversation ends: what went wrong is found with no search, however long it was. The ones
-/// right above are in sight already.
-pub(super) fn failed(t: Talk<'_>) -> Option<El> {
-    const IN_SIGHT: usize = 4;
-    let all = t.c.window();
-    let turn = (t.c.base..t.c.end()).rev().take_while(|at| {
-        let item = all.get(*at);
-        !matches!(item, Some(Item::User { system: None, .. }))
-    });
-    let failed = turn.filter_map(|at| match all.get(at) {
-        Some(Item::Tool(tool)) if tool.failed() => Some((at, tool)),
-        _ => None,
-    });
-    let end = t.c.end();
-    let failed: Vec<_> = failed.filter(|(at, _)| at + IN_SIGHT < end).collect();
-    if failed.is_empty() {
-        return None;
-    }
-    let (k, i, base) = (t.k, t.i(), t.folder());
-    let line = |(at, tool): &(usize, &Tool)| {
-        let (at, is) = (*at, said::step_line(i, tool, &base));
-        let name = [is.verb.clone(), Some(is.what.clone())];
-        let name = name.into_iter().flatten().collect::<Vec<_>>().join(" ");
-        let go = i.t("step-go-failed");
-        let line = look::failed(
-            k,
-            format!("failed-step-{at}"),
-            is.verb,
-            (is.what, is_place(tool)),
-            format!("{go}: {name}"),
-        );
-        line.help(go)
-            .on_press(move |s: &mut State, tx: &mut Tx| crate::acts::go_to(s, tx, at))
-    };
-    let more = failed.len().saturating_sub(TOLD);
-    let more = (more > 0).then(|| plain(k, &i.ta("sum-failed", &[("n", failed.len().into())])));
-    let lines = failed.iter().take(TOLD).map(line);
-    Some(
-        col()
-            .key("failed-steps")
-            .w_full()
-            .children(lines)
-            .children(more),
-    )
-}
-
-/// What can be done to the message of the person at `at`, and to copy it.
-pub(super) fn of_message(t: Talk<'_>, at: usize, said: &str) -> Vec<El> {
-    let copy = (!said.is_empty())
-        .then(|| super::words::copy(t, &format!("copy-{at}"), "u-copy", said.into()));
-    let all = acts::of_message(t, at).into_iter();
-    all.chain(copy).collect()
+    matches!(item, Item::Tool(tool) if !has_own_part(item, tool) || own_card(item) || run_of(tool).is_some())
 }

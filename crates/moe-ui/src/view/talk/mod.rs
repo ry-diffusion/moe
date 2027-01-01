@@ -11,7 +11,7 @@ use moe_i18n::I18n;
 use moe_kit::button::small;
 use moe_kit::diff::counts;
 use moe_kit::talk::{self, Going, Word};
-use moe_kit::{SP_2, SP_4, TALK_TOP, chat_look};
+use moe_kit::{SP_1, SP_2, SP_4, TALK_TOP, chat_look};
 use moe_proto::rows::{joined_in, thinking_seed};
 use moe_proto::{Item, SessionInfo};
 use rune::{El, Tx, col, el, memo, row, text};
@@ -31,7 +31,6 @@ pub(super) mod group;
 mod items;
 mod queue;
 mod steps;
-mod who;
 mod words;
 
 pub(crate) use acts::typed;
@@ -92,11 +91,6 @@ impl<'a> Talk<'a> {
         self.info.is_some_and(is_group)
     }
 
-    /// Who speaks is said over the words. A chat of several has names of its own, in every style.
-    fn is_named(&self) -> bool {
-        chat_look(self.k).named && !self.is_group()
-    }
-
     /// The agent works on the last row.
     fn is_live(&self, to: usize) -> bool {
         self.s.model.running() && to == self.c.end()
@@ -154,15 +148,13 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
         Some(here) => talk::found(k, body, here),
         None => body,
     };
-    let named = t.is_named() && !matches!(first, Item::TurnEnd { .. });
-    let body = match named {
-        true => who::under_name(t, from, first, body),
-        false => body,
-    };
+    // Steps in boxes of their own are near each other.
+    let before = from.checked_sub(1).and_then(|at| all.get(at));
+    let boxed = |i: &Item| chat_look(k).apart && boxes::is_box(i);
     let above = match from {
         0 => TALK_TOP,
         _ if group && group::goes_on(t, from) => 0.0,
-        _ if named => who::above(t, from, first),
+        _ if boxed(first) && before.is_some_and(boxed) => SP_1,
         _ => chat_look(k).row_gap,
     };
     let mut row = col().w_full().pt(above).child(body);
@@ -199,27 +191,16 @@ fn after(t: Talk<'_>) -> Option<El> {
     let awaited: Vec<El> = awaited.collect();
     let failure = failure(t);
     let changed = changed(t);
-    let apart = chat_look(t.k).apart;
-    let failed = apart.then(|| boxes::failed(t)).flatten();
-    let nothing = failure.is_none() && thinking.is_none() && changed.is_none() && failed.is_none();
+    let nothing = failure.is_none() && thinking.is_none() && changed.is_none();
     if nothing && queue.is_empty() && awaited.is_empty() {
         return None;
     }
     // A message of a group reaches the edge; this does not.
     let room = if t.is_group() { SP_4 } else { 0.0 };
     let all = col().w_full().px(room).pt(SP_2).gap(SP_2);
-    let all = all.children(failed).children(changed);
-    let all = all.children(failure).children(thinking).children(awaited);
-    // What the person wrote and waits is theirs, not of who speaks over it.
-    let named = t.is_named();
-    Some(match named {
-        true => col()
-            .w_full()
-            .gap(SP_2)
-            .child(who::under_the_end(t, all))
-            .children(queue.into_iter().map(|q| who::theirs(t, q))),
-        false => all.children(queue),
-    })
+    let all = all.children(changed).children(failure);
+    let all = all.children(thinking).children(awaited);
+    Some(all.children(queue))
 }
 
 /// What the last turn changed, once it ended.

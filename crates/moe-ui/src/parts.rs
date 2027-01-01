@@ -362,7 +362,6 @@ const MANY: &[Part] = &[
     Part::theirs("said-"),
     Part::theirs("tool-"),
     Part::theirs("steps-"),
-    Part::theirs("failed-step-"),
     Part::theirs("thought-"),
     Part::theirs("plan-"),
     Part::theirs("run-"),
