@@ -4,7 +4,7 @@
 //!
 //! The engine is not trusted: what it says is bounded on the way in (`moe_engine::host`) and a picture is checked before it goes out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -161,6 +161,8 @@ struct View {
     /// What draws it, when it is not a page.
     own: Option<Arc<dyn Engine>>,
     design: Option<Arc<Design>>,
+    /// The session of the agent that drew in it last.
+    drawn: Option<String>,
     /// The server's copy of the design that its page went into last.
     copy: String,
     /// Why it did not open for the last who looked.
@@ -194,6 +196,7 @@ impl View {
             kind: ViewKind::Page,
             own: None,
             design: None,
+            drawn: None,
             copy: String::new(),
             trouble: None,
             share: None,
@@ -228,6 +231,7 @@ impl View {
             size: self.fixed,
             project: design.map(|d| d.project.clone()),
             design: design.map(|d| d.path.clone()),
+            drawn: self.drawn.clone(),
             served: self.served.is_some(),
             blocked: false,
             trouble: self.trouble.clone(),
@@ -245,6 +249,8 @@ struct State {
     drawn: Vec<draw::Drawn>,
     /// The copy of a design each agent was last in, by agent and file: its page may be gone, and the next one in another copy.
     last: HashMap<(String, std::path::PathBuf), String>,
+    /// The designs the person was shown because an agent draws in them, by agent and file: one they closed stays closed.
+    shown: HashSet<(String, std::path::PathBuf)>,
 }
 
 impl State {

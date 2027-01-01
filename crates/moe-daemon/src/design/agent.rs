@@ -7,7 +7,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use moe_core::agent_page::UNTRUSTED;
@@ -30,6 +30,9 @@ const MOST_TOLD: usize = 200_000;
 const SCALES: std::ops::RangeInclusive<f64> = 0.1..=4.0;
 /// A picture is the agent's to read and delete; one it forgot goes at a later call.
 const KEEP: Duration = Duration::from_secs(3600);
+
+/// How often its arrow moves while it draws: each time is two questions to the page.
+const POINTS: Duration = Duration::from_millis(400);
 
 /// Who calls, as the Host knows it: nothing here is what the agent says.
 #[derive(Clone, Debug)]
@@ -206,16 +209,32 @@ fn run(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &Valu
     if changes && let Some(other) = &other {
         return Err(format!("none of your commands was done: {other}"));
     }
+    if changes || create {
+        show(remote, views, by, at);
+    }
     let mut done: Vec<Value> = Vec::new();
     let mut failed = None;
+    let (mut pointed, mut ahead) = (None::<Instant>, None);
     for (name, params) in asked {
         match one(&page, &by.name, name, params) {
-            Ok(result) => done.push(json!({ "command": name, "result": result })),
+            Ok(result) => {
+                ahead = layer_of(&result).or_else(|| layer_of(params)).filter(|_| changes).or(ahead);
+                if pointed.is_none_or(|at| at.elapsed() >= POINTS)
+                    && let Some(layer) = ahead.take()
+                {
+                    point(&page, layer);
+                    pointed = Some(Instant::now());
+                }
+                done.push(json!({ "command": name, "result": result }));
+            }
             Err(why) => {
                 failed = Some(format!("{name}: {why}"));
                 break;
             }
         }
+    }
+    if let Some(layer) = ahead {
+        point(&page, layer);
     }
     if changes && let Err(why) = page.ask("settled", &Value::Null) {
         failed.get_or_insert(why);
@@ -237,6 +256,41 @@ fn run(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place, args: &Valu
     }
     let drawn = if changes { "\nDrawn, and whoever has the design open sees it. It is not in the project's file until design_save." } else { "" };
     Ok(format!("{UNTRUSTED}\n{said}{drawn}"))
+}
+
+/// The person sees what is drawn in a design of the project while it is drawn, with nothing to open. One they closed stays closed.
+fn show(remote: &Arc<Remote>, views: &Views, by: &Caller, at: &Place) {
+    // The file of a card's worktree is not the project's yet, and has no View.
+    if by.project != by.cwd {
+        return;
+    }
+    let (project, news) = (at.folder.display().to_string(), views.is_news(&by.key, &at.path));
+    let there = || views.list().iter().any(|v| v.project.as_ref() == Some(&project) && v.design.as_ref() == Some(&at.rel));
+    if !news && !there() {
+        return;
+    }
+    match super::as_view(remote, &project, at.folder.clone(), &at.rel) {
+        Ok(no) => views.drawn_by(no, &by.key),
+        // The agent draws all the same.
+        Err(e) => tracing::info!(why = e.message, design = at.rel, "nobody is shown what is drawn"),
+    }
+}
+
+/// The layer that a command says it made or was given: the last, when there are several.
+fn layer_of(said: &Value) -> Option<u64> {
+    let last = |key: &str| said[key].as_array()?.last().cloned();
+    said["id"].as_u64().or_else(|| last("ids")?.as_u64()).or_else(|| layer_of(&last("results")?))
+}
+
+/// The others in the file see whose hand it is, as they see a person's: its arrow, with its name, goes to the layer. What it selected is not
+/// touched, as its next command may be about that.
+fn point(page: &Drawing, layer: u64) {
+    let run = |command: &str, params: Value| page.ask("engine.execute", &json!({ "command": command, "params": params }));
+    let Ok(at) = run("node.get", json!({ "id": layer, "fields": ["absoluteBounds"] })) else { return };
+    let of = |key: &str| at["absoluteBounds"][key].as_f64();
+    if let (Some(x), Some(y), Some(w), Some(h)) = (of("x"), of("y"), of("width"), of("height")) {
+        let _ = run("collab.cursor", json!({ "x": x + w / 2.0, "y": y + h / 2.0 }));
+    }
 }
 
 fn one(page: &Drawing, name: &str, command: &str, params: &Value) -> Result<Value, String> {

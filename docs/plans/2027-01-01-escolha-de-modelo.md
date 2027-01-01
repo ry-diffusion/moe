@@ -19,7 +19,7 @@ Você quer escolher o **motor** (Claude Code, Codex, Antigravity) e depois o **p
 O desenho está no FigCraft, ligado à MOE-1587.
 
 ## Passos
-- [ ] **1. A regra, as duas telas e a tabela** (MOE-1587). Um agente Normal faz, quando o Wren entregar as colunas: o que fazer está bem definido. Pronto quando trocar um modelo na tabela mudar o que todos usam, e a linha "Hoje" disser exatamente o que vai rodar.
+- [x] **1. A regra, as duas telas e a tabela** (MOE-1587). Um agente Normal faz, quando o Wren entregar as colunas: o que fazer está bem definido. Pronto quando trocar um modelo na tabela mudar o que todos usam, e a linha "Hoje" disser exatamente o que vai rodar.
 
 ## Impacto
 - **Quem sente:** você, em Configurações e na Equipe de cada projeto. Os próximos agentes podem rodar em outro modelo, porque a sua escolha passa a valer de verdade.

@@ -2039,6 +2039,7 @@ pub fn app(state: State) -> App<State> {
                 });
             }),
             ("view-design", fixture::beside::designs),
+            ("design-drawn", fixture::beside::draws),
             ("view-served", |s| {
                 fixture::beside::serves(s, |s, now| {
                     let title = "vitest".into();
