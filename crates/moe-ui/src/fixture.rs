@@ -1124,6 +1124,27 @@ impl TestHost {
         self
     }
 
+    /// The same Host with conversations of its own: their keys start with this, and their names end with it.
+    pub fn of(self, name: &str) -> Self {
+        self.with(|h| {
+            for s in &mut h.sessions {
+                s.session_id = format!("{name}-{}", s.session_id);
+                s.title = format!("{} {name}", s.title);
+                s.parent = s.parent.take().map(|p| format!("{name}-{p}"));
+            }
+            for c in &mut h.cards {
+                c.worker = c.worker.take().map(|w| format!("{name}-{w}"));
+            }
+        });
+        self
+    }
+
+    /// The same Host with no more conversations than this.
+    pub fn with_first(self, many: usize) -> Self {
+        self.with(|h| h.sessions.truncate(many));
+        self
+    }
+
     /// Moes on the line of this one, each with its id and its name.
     pub fn on_the_line(&self, all: &[(&str, &str)]) {
         let peer = |(id, name): &(&str, &str)| Peer {
