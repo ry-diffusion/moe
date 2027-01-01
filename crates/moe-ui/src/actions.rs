@@ -333,6 +333,7 @@ macro_rules! card_need {
         };
     };
 }
+card_need!(CARD_APPROVED, "why-card-draft", |_, c| !c.draft);
 card_need!(CARD_STARTS, "act-card-no-start", board::starts);
 card_need!(CARD_HELD, "act-card-not-held", |s, c| machines::holds(s, c)
     .is_some());
@@ -1293,7 +1294,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["card-start"],
-        &[CARD, CARD_STARTS],
+        &[CARD, CARD_APPROVED, CARD_STARTS],
         |s, tx| board::write_one(s, tx.clock(), |c| Command::StartCard { card: c.id }),
     ),
     act(

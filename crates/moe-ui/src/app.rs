@@ -1649,7 +1649,7 @@ pub fn app(state: State) -> App<State> {
             ("docs-empty", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
-                    crate::files::open(s, now, crate::files::Shelf::Plans);
+                    crate::files::open(s, now, crate::files::Shelf::Machines);
                 });
             }),
             ("inbox", |s| {
@@ -2211,6 +2211,9 @@ pub fn app(state: State) -> App<State> {
             ("machines-offline", |s| {
                 fixture::settings::offline(s);
                 s.settings.page = Some(Page::Devices);
+            }),
+            ("board-drafts", |s| {
+                fixture::talk(s, Scenario::Drafts, fixture::board::opens);
             }),
             ("board-held", |s| {
                 fixture::talk(s, Scenario::MachinesFull, fixture::board::opens);

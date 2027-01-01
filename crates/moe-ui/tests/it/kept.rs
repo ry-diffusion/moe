@@ -72,7 +72,7 @@ fn each_project_comes_back_to_the_page_it_was_left_on_and_so_does_the_next_run()
     click(&mut rt, &format!("rail-{B}"));
     assert_eq!(rt.state.files.shelf, Some(Shelf::Decisions));
     assert!(
-        key_of(&rt, "go-plans").contains("plans"),
+        key_of(&rt, "go-logbook").contains("logbook"),
         "the part is still open"
     );
     // What another version wrote, or nobody, is as the first time.

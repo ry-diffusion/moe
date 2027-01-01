@@ -153,6 +153,8 @@ pub enum Scenario {
     MachinesFree,
     MachinesFull,
     MachinesProjectFull,
+    /// [`Scenario::Board`] with what waits for the person's yes: one with parts, and one they put off.
+    Drafts,
 }
 
 /// The conversation of a scenario.
@@ -1040,6 +1042,11 @@ impl TestHost {
                 | Scenario::MachinesFull
                 | Scenario::MachinesProjectFull => board::all(scenario == Scenario::BoardLong),
                 Scenario::BoardEmpty => Vec::new(),
+                Scenario::Drafts => {
+                    let mut all = board::all(false);
+                    all.extend(board::drafts());
+                    all
+                }
                 _ => cards(),
             },
             side: panels::Side::new(scenario),

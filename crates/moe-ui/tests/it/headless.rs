@@ -160,6 +160,7 @@ const EVERY_WAY: &[&str] = &[
     "machines-offline",
     "settings-empty-devices",
     "board-held",
+    "board-drafts",
     "board",
     "board-columns",
 ];
@@ -704,7 +705,7 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "O mapa não funciona neste computador",
         ),
-        ("docs-empty", "3", "files-pick + docs/plans"),
+        ("docs-empty", "3", "files-pick + docs/state-machines"),
         (
             "welcome",
             "3",
@@ -753,6 +754,11 @@ fn every_state_is_drawn(of: &str) {
             "Entrada + card-at-40 + Espera EXA-40 + Pacote + member-51 + paused-lane",
         ),
         ("board-long", "3", "401 + issues-done"),
+        (
+            "board-drafts",
+            "3",
+            "Rascunho + Vitrine nova, com o estoque à vista + Parte de EXA-81 + Ficou para depois",
+        ),
         ("board-empty", "3", "Nenhuma issue ainda"),
         ("board-no-answer", "1", "board-loading"),
         ("board-no-answer", "11", "cards-waiting"),

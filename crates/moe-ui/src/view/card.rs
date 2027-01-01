@@ -374,7 +374,7 @@ fn frames(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
 fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
     let i = &s.i18n;
     let title = i.t("card-state");
-    let words = lane_name(s, c.lane);
+    let words = super::board::state_name(s, c);
     let inside = crate::board::is_inside(s, c);
     let is_open = s.surface == Some(Surface::Choose)
         && s.settings.picking.as_deref() == Some(crate::board::STATE);
