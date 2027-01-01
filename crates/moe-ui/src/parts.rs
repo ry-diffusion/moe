@@ -95,6 +95,10 @@ const OTHERS: &[Part] = &[
     Part::new("cards-retry"),
     Part::new("card-retry"),
     Part::new("card-log-retry"),
+    // What is said on an issue: the box of a draft, and what is asked for again or for the older ones.
+    Part::new("card-comment-open"),
+    Part::new("card-impact-retry"),
+    Part::new("card-talk-older"),
     // The questions about a card, and its form.
     Part::new("card-accept-no"),
     Part::new("card-accept-yes"),
@@ -294,6 +298,9 @@ const MANY: &[Part] = &[
     Part::new("set-"),
     // How strong the agent of an issue is, in its menu.
     Part::new("card-effort-"),
+    // The members of the council on an issue, and their names offered after an "@".
+    Part::new("card-mark-"),
+    Part::new("card-call-"),
     // The arrows on the row do the same.
     Part::small("fold-"),
     Part::new("project-more-"),

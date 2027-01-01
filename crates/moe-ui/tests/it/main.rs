@@ -7,6 +7,7 @@ mod board;
 mod boundary;
 mod code;
 mod columns;
+mod comments;
 mod composer;
 mod create;
 mod diary;

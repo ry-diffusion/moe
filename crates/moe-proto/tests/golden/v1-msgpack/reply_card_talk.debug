@@ -1,0 +1,37 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: CardTalk(
+            CardTalk {
+                card: 7,
+                comments: [
+                    CardComment {
+                        id: 2,
+                        at: 1780000000,
+                        who: "member",
+                        name: "ux",
+                        text: "It fits.",
+                        reply_to: Some(
+                            1,
+                        ),
+                        state: "said",
+                        lacks: "gud-ux",
+                    },
+                ],
+                members: [
+                    "ux",
+                ],
+                impact: Some(
+                    "thinking",
+                ),
+            },
+        ),
+    },
+}

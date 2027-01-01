@@ -179,6 +179,9 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::StopCard { .. } => "write-card-stop",
         Command::EditCard { .. } => "write-card-edit",
         Command::DecideCard { .. } => "write-card-decide",
+        Command::CommentCard { .. } => "write-card-comment",
+        Command::RetryComment { .. } => "write-card-talk-retry",
+        Command::MarkCardMember { .. } => "write-card-mark",
         Command::AcknowledgeConsequences { .. } => "write-card-accept",
         Command::IntegrateCard { .. } => "write-card-integrate",
         Command::SetCardPublic { .. } => "write-card-public",
@@ -217,7 +220,10 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::UnforwardPort { .. } => "write-port-close",
         Command::SetStartQueue { .. } => "write-start-queue",
         Command::SetWorkerLimit { .. } | Command::SetMachineWorkerLimit { .. } => "write-limit",
-        Command::SetTeamPick { .. } | Command::SetCouncilPick { .. } => "write-team",
+        Command::SetTeamPick { .. }
+        | Command::SetCouncilPick { .. }
+        | Command::SetMemberSkill { .. }
+        | Command::SetMemberAsk { .. } => "write-team",
         Command::SetAutopilot { .. } => "write-autopilot",
         Command::SetGate { .. } => "write-gate",
         Command::SetFsd { .. } => "write-council",
@@ -297,6 +303,9 @@ pub const WHATS: &[&str] = &[
     "write-card-stop",
     "write-card-edit",
     "write-card-decide",
+    "write-card-comment",
+    "write-card-talk-retry",
+    "write-card-mark",
     "write-card-accept",
     "write-card-integrate",
     "write-card-public",
@@ -414,6 +423,9 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::RememberRule { .. }
             | Command::StopCard { .. }
             | Command::DecideCard { .. }
+            | Command::CommentCard { .. }
+            | Command::RetryComment { .. }
+            | Command::MarkCardMember { .. }
             | Command::AcknowledgeConsequences { .. }
             // Its lane tells how it ends, some minutes later.
             | Command::IntegrateCard { .. }
@@ -569,6 +581,9 @@ pub fn card_of(cmd: &Command) -> Option<i64> {
         Command::MoveCard { card, .. }
         | Command::EditCard { card, .. }
         | Command::DecideCard { card, .. }
+        | Command::CommentCard { card, .. }
+        | Command::RetryComment { card, .. }
+        | Command::MarkCardMember { card, .. }
         | Command::AcknowledgeConsequences { card, .. }
         | Command::AnswerDraft { card, .. }
         | Command::EditParts { card, .. }

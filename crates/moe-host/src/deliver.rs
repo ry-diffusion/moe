@@ -170,6 +170,7 @@ impl Host {
         self.bot_turn_done(sid);
         self.chat_turn_done(sid);
         self.helper_turn_done(sid);
+        self.member_turn_done(sid);
         self.changes.notify(Change::Sessions);
     }
 

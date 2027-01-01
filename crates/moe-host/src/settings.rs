@@ -289,7 +289,8 @@ const COUNCIL_ENGINES: [&str; 2] = ["claude", "codex"];
 
 /// `SetCouncilPick`'s validation: a known role, a known engine, and no model without an engine.
 pub fn check_council_pick(role: &str, agent: Option<&str>, model: Option<&str>) -> Result<(), Refusal> {
-    if !moe_core::council::ROLES.contains(&role) {
+    // The four who comment; the three of them that vote are among them.
+    if moe_core::member::name_of(role).is_none() {
         return Err(Refusal::new(Reason::RoleUnknown, format!("no council role {role:?}")));
     }
     if let Some(a) = agent
@@ -330,6 +331,17 @@ pub fn write_setting(cmd: &Command) -> Result<(Option<String>, SettingsValues), 
                 orchestra::set_project_pick(&path, &format!("council_{role}_grade"), None);
             }
             (Some(project.clone()), SettingsValues::council_pick(role, agent.as_deref(), model.as_deref()))
+        }
+        Command::SetMemberSkill { project, member, skill } => {
+            let path = project_of(project)?;
+            check_council_pick(member, None, None).map_err(bad)?;
+            let skill = skill.trim();
+            orchestra::set_project_pick(&path, &format!("council_{member}_skill"), (!skill.is_empty()).then_some(skill));
+            (Some(project.clone()), SettingsValues::default())
+        }
+        Command::SetMemberAsk { project, on } => {
+            crate::host::Host::set_member_ask(&project_of(project)?, *on);
+            (Some(project.clone()), SettingsValues::default())
         }
         other => return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a settings write command", other.kind()))),
     })

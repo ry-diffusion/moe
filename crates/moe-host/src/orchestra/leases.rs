@@ -49,7 +49,7 @@ pub fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&str>, a
     match role {
         "worker" => matches!(card_lane, Some("ready" | "done")),
         "reviewer" => card_lane.is_some_and(|l| l != "validating"),
-        HELPER => over,
+        HELPER | moe_core::MEMBER => over,
         _ => false,
     }
 }
@@ -408,9 +408,9 @@ impl Host {
         let cards = self.cards_by_id.clone();
         let gone: HashSet<u64> = self.sessions.iter().filter(|s| s.archived).map(|s| s.id).collect();
         // One that goes on by itself later, when the plan has room or after an error, did not end.
-        let goes: HashSet<u64> = self.sessions.iter().filter(|s| s.role == HELPER && self.helper_goes(s.id)).map(|s| s.id).collect();
+        let goes: HashSet<u64> = self.sessions.iter().filter(|s| matches!(s.role.as_str(), HELPER | moe_core::MEMBER) && self.helper_goes(s.id)).map(|s| s.id).collect();
         for s in &mut self.sessions {
-            if !matches!(s.role.as_str(), "worker" | "reviewer" | HELPER) {
+            if !matches!(s.role.as_str(), "worker" | "reviewer" | HELPER | moe_core::MEMBER) {
                 continue;
             }
             if card_id.is_some() && s.card_id != card_id {

@@ -1,0 +1,29 @@
+{
+  "data": {
+    "data": {
+      "card": 7,
+      "comments": [
+        {
+          "at": 1780000000,
+          "id": 2,
+          "lacks": "gud-ux",
+          "name": "ux",
+          "reply_to": 1,
+          "state": "said",
+          "text": "It fits.",
+          "who": "member"
+        }
+      ],
+      "impact": "thinking",
+      "members": [
+        "ux"
+      ]
+    },
+    "id": "c-1",
+    "kind": "card_talk"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

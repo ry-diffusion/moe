@@ -17,10 +17,10 @@ use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, mo
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 32] = [
+pub const SERVED: [&str; 33] = [
     "send_message", "list_sessions", "get_session", "artifact", "update_plan", "doing", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session", "chat_reply", "hub_post",
     // Card #561: the board and admin tools and `start_session`, served over the Host for the app and the daemon.
-    "present_files", "board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
+    "present_files", "board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "board_comment", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
     // Card #816: Moe draws its own picture.
     "snapshot_ui",
     // Card #824: run_task, for the app and the daemon alike.

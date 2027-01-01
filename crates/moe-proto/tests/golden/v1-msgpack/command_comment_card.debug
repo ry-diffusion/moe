@@ -1,0 +1,15 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: CommentCard {
+        card: 7,
+        text: "@Conselho/UX does it fit?",
+        reply_to: Some(
+            1,
+        ),
+    },
+}

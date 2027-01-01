@@ -20,7 +20,7 @@ use crate::orchestra::{AdrCaller, base_branch, board_cards, cards_view, git, lis
 use crate::store;
 
 /// The tools this module answers.
-pub const BOARD_TOOLS: [&str; 10] = ["board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate"];
+pub const BOARD_TOOLS: [&str; 11] = ["board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "board_comment", "adr", "set_base_branch", "spawn_worker", "integrate"];
 
 /// The tools only a window can serve (a PTY, the app's own restart).
 pub const WINDOW_ONLY: [&str; 15] = ["browser_open", "browser_snapshot", "browser_console", "browser_click", "browser_type", "browser_press", "browser_select", "browser_wait", "restart_app", "run_in_terminal", "read_terminal", "open_terminal_tab", "list_terminal_tabs", "stop_terminal_tab", "terminal"];
@@ -93,6 +93,10 @@ pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>,
             store::log_card("decision", id, "decision", text);
             Ok(format!("decision logged on card {code}"))
         })),
+        "board_comment" => plain(match from {
+            None => Err("this tool only works from inside a Moe session".into()),
+            Some(from) => h.call_async("mcp_board_comment", move |host| host.board_comment(from, &a)).await.unwrap_or_else(|| Err(CLOSING.into())),
+        }),
         "board_list" => board_list(&h, &project, &a).await,
         "board_add" => board_add(&h, &project, given.is_some(), &a).await,
         "board_bundle" => board_bundle(&h, &project, &a).await,

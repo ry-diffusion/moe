@@ -628,7 +628,7 @@ fn a_decision_is_written_in_the_open_card_and_stays_there_when_refused() {
     w.decide();
     assert_eq!(w.model.notices.len(), 2);
     assert_eq!(w.board.decision.text, "");
-    assert_eq!(w.told("Decisão registrada"), 1);
+    assert_eq!(w.told("Comentário publicado"), 1);
     let sent = host.wrote().len();
     w.decide();
     assert_eq!(host.wrote().len(), sent, "it is not recorded twice");
@@ -683,7 +683,7 @@ fn a_decision_on_its_way_is_not_in_the_box_of_another_card() {
     host.set(Scenario::Board);
     host.release(false);
     w.turn();
-    assert_eq!(w.told("Decisão registrada"), 1);
+    assert_eq!(w.told("Comentário publicado"), 1);
     assert_eq!(w.board.decision.text, "Outra coisa.");
 }
 

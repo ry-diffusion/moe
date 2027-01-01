@@ -81,6 +81,9 @@ pub struct Choice {
     pub lean: bool,
     /// MCP server names (from the user's Claude config) a lean agent keeps.
     pub keep_mcp: Vec<String>,
+    /// It reaches Moe's own servers and no other: none of the person's and none of the project's (MOE-1590). One that only reads and comments
+    /// would write elsewhere through them.
+    pub alone: bool,
     /// What the agent may sign commits and PRs with (card #496). Absent means none, never the agent's own signature.
     pub attribution: moe_acp::Attribution,
     /// The agent works by one tool, `script` (MOE-1466, MOE-1480). Holds while it runs.
@@ -103,7 +106,7 @@ impl Choice {
     pub fn from_meta(params: &Value) -> Self {
         let m = &params["_meta"]["moe"];
         let s = |k: &str| m[k].as_str().filter(|s| !s.is_empty() && *s != "default").map(str::to_string);
-        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), attribution: moe_acp::Attribution::from_meta(&m["attribution"]), script: m["script"] == true, talks: m["talks"] == true, contract: contract_of(&m["contract"]), commits: m["commits"] == true }
+        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()), alone: m["alone"] == true, attribution: moe_acp::Attribution::from_meta(&m["attribution"]), script: m["script"] == true, talks: m["talks"] == true, contract: contract_of(&m["contract"]), commits: m["commits"] == true }
     }
 }
 

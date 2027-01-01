@@ -29,6 +29,7 @@ mod card;
 mod chin;
 mod code;
 mod columns;
+mod comments;
 pub(crate) mod composer;
 mod contract;
 mod conversation;
@@ -727,6 +728,7 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Cards => "cards-retry",
         Read::Card(_) => "card-retry",
         Read::CardLog(_) => "card-log-retry",
+        Read::CardTalk(_) => "card-talk-retry",
         Read::Details(..)
         | Read::Digest(_)
         | Read::Search(_)

@@ -23,6 +23,7 @@ use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, TextArea, TextInput};
 
 use super::board::{about, chips, lane_name, members, worker_of};
+use super::comments;
 use super::conversation::{bar_of, framed};
 use super::plan;
 use super::project::{ago, ends, of_read};
@@ -100,6 +101,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         let (said, tone) = (super::board::impact(s, r), super::board::weight(r));
         look::impact(k, "card-impact", said, tone)
     });
+    let impact = impact.or_else(|| comments::impact(s, k, c));
     let main = col().w_full().max_w(TALK_W).gap(SP_4).child(title);
     let main = main.children(impact.map(motion::follows));
     let side = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
@@ -658,9 +660,11 @@ fn decision(s: &State, k: &Kit) -> El {
         area
     };
     let many = s.board.decision.text.contains('\n');
+    let calls = comments::calls(s, k);
     let area = area.plain().build(k).key(crate::board::DECISION).w_full();
     let send = act(s, k, "card-decide").unwrap_or_else(rune::el);
-    box_of(k, "card-decide-box", many, area, send)
+    let boxed = box_of(k, "card-decide-box", many, area, send);
+    col().w_full().gap(SP_2).children(calls).child(boxed)
 }
 
 /// What the open card can do that has no part of its own.
@@ -757,6 +761,7 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
     };
     let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean), who(s, k, lean)]);
     props.extend(effort(s, k, layer, lean));
+    props.extend(comments::marks(s, k, lean));
     if let Some(info) = worker_of(s, lean) {
         let now = text(super::state_of(s, info)).font(k.ty.ui);
         let now = now
@@ -981,7 +986,9 @@ fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     let mut council = council.into_iter().peekable();
     // The council's own are whole, and can be overturned.
     let whole = council.peek().is_some();
-    let mut lines: Vec<El> = Vec::new();
+    let (older, blocks) = comments::exchanges(s, k, id);
+    let mut blocks = blocks.into_iter().peekable();
+    let mut lines: Vec<El> = older.into_iter().collect();
     for e in all {
         // The instructions a worker got, and who holds the card inside Moe, are not something that happened to it.
         if ["brief", "lease"].contains(&e.kind.as_str()) || (whole && e.kind == "council") {
@@ -989,6 +996,9 @@ fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
         }
         while let Some(d) = council.next_if(|d| d.at <= e.at) {
             lines.push(super::sheets::decided(s, k, d));
+        }
+        while let Some((_, block)) = blocks.next_if(|b| b.0 <= e.at) {
+            lines.push(block);
         }
         let when = ago(s, e.at);
         lines.push(if is_said(e) {
@@ -998,10 +1008,33 @@ fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
             look::logged(k, when, kind(e), moved(s, e), failed(e))
         });
     }
+    lines.extend(blocks.map(|b| b.1));
     lines.extend(council.map(|d| super::sheets::decided(s, k, d)));
+    // What was said before there were comments is in the log, and is not "nobody said anything".
+    let said = all.iter().any(is_said);
+    lines.extend(comments::state(s, k, id, said));
+    let talk = s
+        .model
+        .card
+        .as_ref()
+        .filter(|o| o.id == id)
+        .map(|o| &o.talk);
+    let lost = talk.and_then(|of| {
+        let keys = ("card-talk-failed", "card-talk-waiting");
+        let words = ("ui-failed-card-talk", "ui-wait-card-talk");
+        trouble(s, k, of, keys, words, Read::CardTalk(id))
+    });
+    // A draft has one box in sight, for its answer: the one for a comment is asked for.
+    let writing = !draft || s.board.commenting == Some(id);
+    let ask = (!writing).then(|| {
+        let open = small(k, "card-comment-open", i.t("act-card-decide"), |b| {
+            b.on_press(move |s: &mut State| s.board.commenting = Some(id))
+        });
+        row().child(open)
+    });
     let part = look::part(k, "card-activity", i.t("card-activity"), lines)
         .gap(SP_3)
-        // A draft has its own box, always in sight.
-        .children((!draft).then(|| decision(s, k)));
-    slow.into_iter().chain([part]).collect()
+        .children(ask)
+        .children(writing.then(|| decision(s, k)));
+    slow.into_iter().chain(lost).chain([part]).collect()
 }

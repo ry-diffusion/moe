@@ -23,7 +23,10 @@ use crate::writes::Pending;
 
 /// The roles of a project's team, and the ones of its council, as the protocol names them.
 pub const TEAM: [&str; 3] = ["orchestrator", "worker", "reviewer"];
-pub const COUNCIL: [&str; 3] = moe_core::council::ROLES;
+pub const COUNCIL: [&str; 4] = {
+    let all = moe_core::member::MEMBERS;
+    [all[0].0, all[1].0, all[2].0, all[3].0]
+};
 /// What ends the wait for a pull request.
 pub const TRIGGERS: [&str; 4] = ["checks_finished", "checks_failed", "review", "closed"];
 /// The most workers of a project (`moe_host`).
@@ -426,6 +429,15 @@ pub(crate) fn apply(cmd: &Command, of: &str, to: &mut BoardSettings) -> bool {
             model,
             grade,
         } if project == of => pick(to, true, role, agent, model, grade),
+        Command::SetMemberSkill {
+            project,
+            member,
+            skill,
+        } if project == of => match skill.is_empty() {
+            true => _ = to.member_skills.remove(member),
+            false => _ = to.member_skills.insert(member.clone(), skill.clone()),
+        },
+        Command::SetMemberAsk { project, on } if project == of => to.member_ask_off = !on,
         Command::SetPreference {
             preference: Preference::ExecutorModelSeen { project: Some(p) },
         } if p == of => to.dropped_model = None,
@@ -542,6 +554,8 @@ impl Model {
 pub struct Form {
     pub watch: Watch,
     pub rules: Rules,
+    /// The field of the skill of each member of the council, in the order of [`COUNCIL`].
+    pub skills: [TextEdit; 4],
     pub(crate) migrate: Migrate,
 }
 
@@ -719,6 +733,31 @@ pub(crate) fn turn_autopilot(s: &mut State, now: f64) {
 
 pub(crate) fn turn_gate(s: &mut State, now: f64) {
     set(s, now, |_, is| Command::SetGate { on: !is.gate });
+}
+
+/// The skill a member of the council has loaded: what is written in its field, or, with `None`, the one it starts with.
+pub fn pick_skill(s: &mut State, now: f64, member: usize, written: Option<()>) {
+    let skill = match written {
+        Some(()) => s.sheets.skills[member].text.trim().to_string(),
+        None => String::new(),
+    };
+    if written.is_some() && skill.is_empty() {
+        return;
+    }
+    s.sheets.skills[member] = TextEdit::default();
+    set(s, now, |project, _| Command::SetMemberSkill {
+        project,
+        member: COUNCIL[member].into(),
+        skill,
+    });
+}
+
+/// Whether the agents of the project may ask its council.
+pub(crate) fn turn_ask(s: &mut State, now: f64) {
+    set(s, now, |project, is| Command::SetMemberAsk {
+        project,
+        on: is.member_ask_off,
+    });
 }
 
 pub(crate) fn turn_council(s: &mut State, now: f64) {

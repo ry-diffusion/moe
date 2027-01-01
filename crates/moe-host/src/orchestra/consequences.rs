@@ -688,6 +688,10 @@ impl Host {
                     return;
                 };
                 let (id, spec_at_start) = (card.id, start.spec_at_start);
+                // Who has the issue open reads that it is being thought about.
+                if kind == "spec" {
+                    self.talk_changed(id);
+                }
                 self.runtime
                     .spawn(async move {
                         let outcome = smol::unblock(move || run_compute(card, kind, diff, rev)).await;
@@ -700,10 +704,45 @@ impl Host {
 
     /// The model call ended. A stale result (the spec changed meanwhile) is not acted on; the board is re-read either way.
     fn consequences_after_compute(&mut self, id: i64, spec_at_start: &str, outcome: Outcome) {
+        let spec = outcome.kind == "spec";
         if let Some((card, kind, error)) = self.consequences_computed(id, spec_at_start, outcome) {
             self.proceed_unreported(&card, kind, &error);
         }
+        if spec {
+            self.comment_impact(id);
+            self.talk_changed(id);
+        }
         self.board_dirty();
+    }
+
+    /// The sentence of the impact, as a comment on the issue: once for each text it was read from (MOE-1590).
+    pub(crate) fn comment_impact(&mut self, id: i64) {
+        let Some((rev, report)) = load(id, "spec") else { return };
+        let Some(line) = report.line.filter(|l| !l.trim().is_empty()) else { return };
+        if crate::comment::comments_of(id).iter().any(|c| c.who == crate::comment::IMPACT && c.why == rev) {
+            return;
+        }
+        let row = moe_db::comment::Comment { card_id: id, who: crate::comment::IMPACT.into(), text: line, state: moe_db::comment::SAID.into(), why: rev, ..Default::default() };
+        self.add_comment(&row);
+    }
+
+    /// What the issue says of its impact while there is no report: `thinking`, or `failed`. `None`: there is one, or nothing reads it.
+    pub(crate) fn impact_state(&self, card: &Card) -> Option<&'static str> {
+        if !gate_enabled() || spec_report(card).is_some() {
+            return None;
+        }
+        let key = (card.id, "spec");
+        if self.consequences.checking.contains(&key) || self.consequences.inflight.contains(&key) {
+            return Some("thinking");
+        }
+        self.consequences.failed.contains(&(card.id, spec_key(card))).then_some("failed")
+    }
+
+    /// The person asks for the impact again.
+    pub(crate) fn retry_impact(&mut self, card: &Card) {
+        self.consequences.failed.remove(&(card.id, spec_key(card)));
+        self.consequences_request(card, false, true, true, None);
+        self.talk_changed(card.id);
     }
 
     /// Tells the orchestrator once that a card goes on without its report (never a permanent hold): parked for the shell, which

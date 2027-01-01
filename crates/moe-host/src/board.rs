@@ -237,6 +237,7 @@ impl Host {
             hub.board_resync();
         }
         self.consequences_ensure(&applied.cards, &applied.revs);
+        self.members_ensure(&applied.cards);
         self.autopilot_soon();
     }
 }

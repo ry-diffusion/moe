@@ -246,7 +246,16 @@ fn team(s: &State, k: &Kit, of: &str) -> El {
             member(s, k, role, &pick, is)
         };
         let team = TEAM.map(|role| of(role, &is.team)).into();
-        let council = COUNCIL.map(|role| of(role, &is.council)).into();
+        let council: Vec<El> = COUNCIL.map(|role| of(role, &is.council)).into();
+        let council = council.into_iter().enumerate().map(|(n, who)| {
+            col()
+                .w_full()
+                .gap(SP_2)
+                .child(who)
+                .child(skill(s, k, n, is))
+        });
+        let mut council: Vec<El> = council.collect();
+        council.push(asks(s, k, is));
         whole([
             look::group(
                 k,
@@ -262,6 +271,56 @@ fn team(s: &State, k: &Kit, of: &str) -> El {
     let trouble = asked.filter(|e| e.shown().is_none());
     let trouble = trouble.map(|e| of_read(s, k, Some(e), words, Read::Engines, |_| el()));
     whole([settings].into_iter().chain(trouble))
+}
+
+/// The skill a member has always loaded, a field for another, and the way back to the one it starts with.
+fn skill(s: &State, k: &Kit, n: usize, is: &BoardSettings) -> El {
+    let (i, role) = (&s.i18n, COUNCIL[n]);
+    let chosen = is.member_skills.get(role);
+    let loaded = chosen
+        .map(String::as_str)
+        .or_else(|| moe_core::member::default_skill(role));
+    let words = match loaded {
+        Some(name) => i.ta("team-skill", &[("skill", name.into())]),
+        None => i.t("team-skill-none"),
+    };
+    let off = !s.model.local;
+    let send = move |s: &mut State, tx: &mut Tx| sheets::pick_skill(s, tx.clock(), n, Some(()));
+    let name = TextInput::new(&s.sheets.skills[n])
+        .placeholder(i.t("team-skill-ph"))
+        .read_only(off)
+        .on_edit(move |s: &mut State| &mut s.sheets.skills[n])
+        .on_submit(send);
+    let label = i.ta(
+        "team-skill-of",
+        &[("role", i.t(&format!("council-role-{role}")).into())],
+    );
+    let back = chosen.is_some().then(|| {
+        let look = Button::new(i.t("team-skill-back"))
+            .disabled(off)
+            .on_press(move |s: &mut State, tx: &mut Tx| sheets::pick_skill(s, tx.clock(), n, None));
+        row().child(button(k, &format!("team-skill-back-{role}"), look))
+    });
+    col()
+        .key(format!("team-skill-{role}"))
+        .w_full()
+        .gap(SP_2)
+        .child(faint(k, words))
+        .child(field(k, &label, name, None))
+        .children(back)
+}
+
+/// The switch that lets the agents of the project ask the council.
+fn asks(s: &State, k: &Kit, is: &BoardSettings) -> El {
+    let i = &s.i18n;
+    let title = i.t("team-asks");
+    let look = Switch::new(!is.member_ask_off)
+        .label(title.clone())
+        .hide_label()
+        .disabled(!s.model.local)
+        .on_toggle_tx(|s: &mut State, tx: &mut Tx| sheets::turn_ask(s, tx.clock()));
+    let look = switch(k, "team-asks", look);
+    look::line(k, title, Some(i.t("team-asks-help")), Some(look))
 }
 
 /// The engines there are to pick from, and their names.
@@ -294,6 +353,7 @@ fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick, of: &BoardSetti
         "reviewer" => &icons::CHECK_CIRCLE,
         "product" => &icons::BOOKMARK_SIMPLE,
         "engineering" => &icons::WRENCH,
+        "ux" => &icons::EYE,
         _ => &icons::SHIELD,
     };
     let next = of.next.get(role).cloned();

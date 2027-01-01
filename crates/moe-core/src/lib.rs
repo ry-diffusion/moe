@@ -23,6 +23,7 @@ pub mod keep_awake;
 pub mod last_view;
 pub mod loopguard;
 pub mod machines;
+pub mod member;
 pub mod moe_cards;
 pub mod migrate;
 pub mod notice;
@@ -70,6 +71,9 @@ macro_rules! ph {
 
 /// The role of a session another one started to do a part of its work (card MOE-1510). It is in the lists, with its name.
 pub const HELPER: &str = "helper";
+
+/// The role of a member of the council at work on an issue (card MOE-1590): it reads and comments, and nothing else.
+pub const MEMBER: &str = "member";
 
 /// A hidden helper session: a side chat, or a bot's helper (card #616, roles `bot` and `bot-board`). Lists, searches and batches skip them.
 /// The bot roles are also the MCP roles `check_role` limits, so they are stored on the session and survive a restart.

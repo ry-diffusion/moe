@@ -41,7 +41,7 @@ impl Host {
             Command::AnswerDraft { card, project: _, read, go, message, picks } => self.answer_issue(*card, read, *go, message, picks.clone()).map(|()| Reply::Ack),
             Command::EditParts { card, parts } => self.order_parts(*card, parts.clone()).map_err(board_failure).map(|()| Reply::Ack),
             Command::CouncilOverturn { decision } => self.headless_overturn(hub, *decision),
-            Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => crate::settings::write_setting(cmd).map(|(project, values)| {
+            Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } | Command::SetMemberSkill { .. } | Command::SetMemberAsk { .. } => crate::settings::write_setting(cmd).map(|(project, values)| {
                 self.board_dirty();
                 self.autopilot_soon();
                 hub.settings_changed(project, values.clone());
