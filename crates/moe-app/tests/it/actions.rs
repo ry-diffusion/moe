@@ -1244,9 +1244,12 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     p.w.board.decision.replace_text("Sem biblioteca nova");
     p.w.decide();
     p.taken("card-decide");
-    let log = logged(one);
-    let decided = |e: &moe_db::CardEvent| e.kind == "decision" && e.text == "Sem biblioteca nova";
-    assert!(log.iter().any(decided), "{log:?}");
+    // What the person writes on an issue is a comment, and no decision (MOE-1590).
+    store::flush();
+    let said = store::with("test: comments", move |db| db.comments(one)).unwrap();
+    let mine = |c: &moe_db::comment::Comment| c.who == "person" && c.text == "Sem biblioteca nova";
+    assert!(said.iter().any(mine), "{said:?}");
+    assert!(logged(one).iter().all(|e| e.kind != "decision"));
     p.does("card-urgent");
     assert!(stored(one).urgent);
     p.starts("card-edit");

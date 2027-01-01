@@ -190,6 +190,23 @@ pub fn pr_page(remote_url: &str, base: Option<&str>, branch: &str) -> Option<Str
     })
 }
 
+/// What a repository is known by on every computer that has it, from the address of its `origin`: "github.com/owner/name" (MOE-1609). It says
+/// nothing of who reads it (a user, a token), nor how (the scheme, the port). `None`: it is a folder, or no address.
+pub fn repository(remote_url: &str) -> Option<String> {
+    let url = remote_url.trim();
+    let (host, path) = match url.split_once("://") {
+        Some(("file", _)) => return None,
+        Some((_, rest)) => rest.split_once('/')?,
+        // `git@host:owner/name`. One letter before the colon is a disk of Windows.
+        None => url.split_once(':').filter(|(host, _)| host.len() > 1 && !host.contains(['/', '\\']))?,
+    };
+    let host = host.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./~".contains(c));
+    (plain(&host) && plain(path) && path.split('/').all(|p| !matches!(p, "" | "." | ".."))).then(|| format!("{host}/{path}"))
+}
+
 /// A branch name inside an address; its slashes stay.
 fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_./~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
@@ -198,6 +215,25 @@ fn encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_is_the_same_however_its_address_is_written_and_holds_no_secret() {
+        for url in [
+            "https://github.com/Ana/loja.git",
+            "https://ana:ghp_s3cret@GitHub.com/Ana/loja",
+            "https://x-token@github.com:443/Ana/loja.git/",
+            "ssh://git@github.com:2222/Ana/loja.git",
+            "git@github.com:Ana/loja.git",
+            " github.com:Ana/loja ",
+        ] {
+            assert_eq!(repository(url).as_deref(), Some("github.com/Ana/loja"), "{url}");
+        }
+        assert_ne!(repository("git@gitlab.com:Ana/loja.git"), repository("git@github.com:Ana/loja.git"));
+        assert_eq!(repository("git@git.example:a/b/c.git").as_deref(), Some("git.example/a/b/c"));
+        for no in ["", "/home/ana/loja", "../loja", "file:///home/ana/loja", "C:\\loja", "C:/loja", "https://github.com", "https://github.com/", "https://github.com/a b", "https://github.com/../x", "git@github.com:"] {
+            assert_eq!(repository(no), None, "{no}");
+        }
+    }
 
     #[test]
     fn git_and_pr_commands_never_force_push_and_match_remote() {
