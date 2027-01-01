@@ -30,6 +30,7 @@ Envelope {
                         ),
                         project: None,
                         design: None,
+                        drawn: None,
                         served: false,
                         blocked: false,
                         trouble: None,

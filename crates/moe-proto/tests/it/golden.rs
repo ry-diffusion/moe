@@ -460,7 +460,7 @@ fn github_board() -> GithubBoard {
 }
 
 fn view_sample() -> ViewInfo {
-    ViewInfo { view: 1, url: s("http://localhost:3000/"), title: s("Home"), session_id: Some(s("k1")), from: None, driver: ViewDriver::Agent, kind: ViewKind::Page, shape: ViewShape::Computer, size: Some((1920, 1080)), project: None, design: None, served: false, blocked: false, trouble: None, shared: None }
+    ViewInfo { view: 1, url: s("http://localhost:3000/"), title: s("Home"), session_id: Some(s("k1")), from: None, driver: ViewDriver::Agent, kind: ViewKind::Page, shape: ViewShape::Computer, size: Some((1920, 1080)), project: None, design: None, drawn: None, served: false, blocked: false, trouble: None, shared: None }
 }
 
 /// One sample per [`Reply`] kind, in `Reply::KINDS` order.
