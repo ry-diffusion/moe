@@ -513,6 +513,9 @@ impl Model {
         let Some(at) = self.columns.place(key) else {
             return Effects::none();
         };
+        if at == self.columns.at && self.open.is_none() {
+            return self.close_under(at);
+        }
         if at == self.columns.at {
             let next = if at + 1 < self.columns.all.len() {
                 at + 1
@@ -521,6 +524,25 @@ impl Model {
             };
             self.turn_to(next);
             self.follow_open();
+        }
+        self.drop_column(at);
+        Effects::one(Effect::Redraw)
+    }
+
+    /// The active one leaves while a board is over them: the next is the active one when they are seen again, and nobody is opened meanwhile.
+    fn close_under(&mut self, at: usize) -> Effects<Effect> {
+        let all = &self.columns.all;
+        let next = all.get(at + 1).or_else(|| all.get(at.checked_sub(1)?));
+        let next = next.map(|c| c.key.clone());
+        let gone = all[at].key.clone();
+        if let Some(next) = next {
+            let mut aside = self.asides.remove(&next).unwrap_or_default();
+            self.panes.hands_over(&mut aside.panes);
+            self.panes = aside.panes;
+            // The way back from the board is to it.
+            if let Some(last) = self.back.last_mut().filter(|k| **k == gone) {
+                *last = next;
+            }
         }
         self.drop_column(at);
         Effects::one(Effect::Redraw)
@@ -622,11 +644,13 @@ impl Model {
 
     /// The ones that the list does not have any more.
     pub(crate) fn gone_columns(&mut self) {
-        if self.asides.is_empty() || self.sessions.load.shown().is_none() {
+        if self.columns.all.is_empty() || self.sessions.load.shown().is_none() {
             return;
         }
-        let mut gone = self.beside_open();
-        gone.retain(|k| self.session(k).is_none());
+        let all = self.columns.all.iter().map(|c| c.key.clone());
+        let gone: Vec<_> = all
+            .filter(|k| self.open.as_ref() != Some(k) && self.session(k).is_none())
+            .collect();
         self.forget_columns(&gone);
     }
 

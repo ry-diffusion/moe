@@ -17,7 +17,7 @@ There is one conversation, or there are from two to four columns. One of the col
 | active, beside | the line between two is moved | the same | neither gets narrower than can be read | a double press makes all of them equal |
 | active | it is closed | gone | | the one at its right is the active one, or at its left when it was the last; what was written in it stays in its draft |
 | beside | its X is pressed | gone | the pointer is still on the X when it goes up | the active one stays, and has the keyboard |
-| active, beside | its conversation is deleted or archived | gone | | as when it is closed |
+| active, beside | its conversation is deleted or archived | gone | | as when it is closed; a page that is over them stays, and with a board there nobody is open until the person goes back or opens one |
 | active | only this one is asked for | alone | | the others close |
 | active, beside | one is left | alone | | the conversation has the window again |
 | beside | the window gets too narrow for all | waiting | it is not the active one | it is not drawn and goes on in the background; the bar of the active one says how many wait |

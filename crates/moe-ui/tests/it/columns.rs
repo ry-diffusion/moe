@@ -3,6 +3,7 @@
 
 use moe_kit::check::broken;
 use moe_proto::{Command, Event, Item};
+use moe_ui::actions::find;
 use moe_ui::app::{State, app};
 use moe_ui::fixture::{Scenario, TestHost, session, window};
 use moe_ui::kept;
@@ -620,6 +621,74 @@ fn a_conversation_that_is_archived_leaves_its_column() {
     assert_eq!((keys(&rt), open(&rt)), (vec!["s2", "s9"], "s9"));
     let deletes = |c: &Command| matches!(c, Command::DeleteSessions { .. });
     assert!(!host.wrote().iter().any(deletes));
+}
+
+fn archives(rt: &mut Runtime<State>, host: &TestHost, i: usize) {
+    let mut out = session(i);
+    out.place.get_or_insert_default().archived = true;
+    host.change(out);
+    run(rt, 0.5);
+}
+
+#[test]
+fn the_active_one_that_is_archived_under_a_board_opens_nobody_until_the_person_does() {
+    // From the list, by the way back, and beside another.
+    for way in ["list", "back", "beside"] {
+        for many in [3, 2] {
+            let host = TestHost::new(Scenario::Columns);
+            let mut rt = three(&host);
+            if many == 2 {
+                press(&mut rt, "column-close-s0");
+            }
+            press(&mut rt, "composer-text-s2");
+            press(&mut rt, "board-in-/exemplo/proj-a");
+            run(&mut rt, 0.5);
+            archives(&mut rt, &host, 2);
+            assert!(rt.state.model.board.is_some() && rt.state.model.open.is_none());
+            let left = if many == 3 { vec!["s0", "s9"] } else { vec![] };
+            assert_eq!(keys(&rt), left, "{way}, {many}");
+            match way {
+                "list" => press(&mut rt, "session-s9"),
+                "back" => press(&mut rt, "back"),
+                _ => press_with(&mut rt, "session-s1", Mods::CMD),
+            }
+            run(&mut rt, 0.5);
+            assert!(rt.state.model.board.is_none(), "{way}, {many}");
+            let now = if way == "beside" { "s1" } else { "s9" };
+            assert_eq!(open(&rt), now, "{way}, {many}");
+            assert!(get(&rt, &format!("talk-{now}")).is_some(), "{way}, {many}");
+            let mut shown = left.clone();
+            if way == "beside" {
+                shown = [&left[..many - 2], &["s9", "s1"]].concat();
+            }
+            assert_eq!(keys(&rt), shown, "{way}, {many}");
+            press(&mut rt, &format!("composer-text-{now}"));
+            types(&mut rt, "aqui");
+            assert_eq!(draft(&rt, now), "aqui", "{way}, {many}");
+        }
+    }
+}
+
+#[test]
+fn the_active_one_that_is_archived_under_a_page_leaves_the_page_there() {
+    let host = TestHost::new(Scenario::Columns);
+    for page in ["settings", "create-app", "views"] {
+        let mut rt = three(&host);
+        rt.update(|s, tx| find(page).expect("it is there").press(s, tx));
+        run(&mut rt, 0.5);
+        let covers = |rt: &Runtime<State>| {
+            let s = &rt.state;
+            let set = s.settings.page.is_some();
+            (set, s.model.create.shown, s.views.page)
+        };
+        let was = covers(&rt);
+        assert!(drawn(&rt).is_empty() && was != (false, false, false));
+        archives(&mut rt, &host, 9);
+        assert_eq!(keys(&rt), ["s0", "s2"]);
+        assert!(drawn(&rt).is_empty());
+        assert_eq!(covers(&rt), was, "{page:?}");
+        host.change(session(9));
+    }
 }
 
 /// `cargo nextest run -p moe-ui --run-ignored only -E 'test(measure_the_columns)' --no-capture`

@@ -627,6 +627,10 @@ impl State {
             self.list = false;
             self.files.shelf = None;
         }
+        let by_itself = matches!(event, Event::Tick | Event::Arrived(_) | Event::Did(_));
+        let column = open
+            .clone()
+            .filter(|k| by_itself && self.model.columns.has(k));
         // Its items have other places now.
         let reset = matches!(&event, Event::Arrived(env) if matches!(&env.event,
             Wire::TranscriptReset { session_id, .. } if Some(session_id) == open.as_ref()));
@@ -637,7 +641,9 @@ impl State {
         }
         // Somebody asked for something else than the settings, from the search or a notice.
         let other = |now: &Option<String>, was: &Option<String>| now.is_some() && now != was;
-        if other(&self.model.open, &open) || other(&self.model.board, &board) || create {
+        // That a conversation left its column and the next one is active now is nobody's wish.
+        let left = column.is_some_and(|k| !self.model.columns.has(&k));
+        if !left && other(&self.model.open, &open) || other(&self.model.board, &board) || create {
             settings::form::close(self);
         }
         let open = &self.model.open;
