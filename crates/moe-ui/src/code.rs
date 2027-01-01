@@ -15,6 +15,7 @@ use crate::app::{State, Surface};
 use crate::files::{self, Line, Shelf};
 use crate::model::{CODE_AFTER, EDIT_AFTER, Event, KEEP_AFTER, Read};
 use crate::sheets::Place;
+use crate::tabs;
 
 /// Where the text of the file scrolls, and the line of it the caret is in.
 pub(crate) const SCROLL: &str = "code-scroll";
@@ -152,7 +153,7 @@ pub(crate) fn find(s: &mut State, tx: &mut Tx) {
         find.words = words;
     }
     look(s, tx);
-    tx.focus_when_shown(FIND, true);
+    tabs::focus_when_shown(s, tx, FIND, true);
 }
 
 /// Other words were typed: the first one from the caret on is shown.
@@ -194,13 +195,13 @@ fn show(s: &mut State, tx: &mut Tx) {
         let line = s.code.text.text[..at].matches('\n').count();
         unfold(&mut s.code.folds, line);
         s.code.follows = Follows::Nobody;
-        tx.scroll_center_in(SCROLL, AT);
+        tx.scroll_center_in(tabs::part(s, SCROLL), AT);
     }
 }
 
 pub(crate) fn shut_find(s: &mut State, tx: &mut Tx) {
     s.code.find = None;
-    tx.focus("code-find", true);
+    tabs::focus(s, tx, "code-find", true);
 }
 
 /// An agent at work in the code of the project on the screen.
@@ -552,7 +553,7 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             .map_or(0, |n| ends.nth(n).unwrap_or(text.len()));
         s.code.text.set_caret(at);
         unfold(&mut s.code.folds, line.saturating_sub(1));
-        tx.scroll_center_in(SCROLL, AT);
+        tx.scroll_center_in(tabs::part(s, SCROLL), AT);
         return true;
     }
     new || changed
@@ -663,7 +664,7 @@ pub(crate) fn typed(s: &mut State, tx: &mut Tx) {
     refind(s);
     note(s);
     s.code.typed_at = Some(tx.clock());
-    tx.scroll_into_view_in(SCROLL, AT);
+    tx.scroll_into_view_in(tabs::part(s, SCROLL), AT);
 }
 
 /// `text` with the ends of lines of Windows, when `base` has only those.

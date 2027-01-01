@@ -38,6 +38,7 @@ use crate::load::{Load, LoadError};
 use crate::machines;
 use crate::model::{Patience, Read};
 use crate::project;
+use crate::tabs;
 use crate::tree::{running, unix_now};
 
 pub(super) const MORE: &str = "card-more";
@@ -58,7 +59,6 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     // The box floats over the end of the page: the last line has room to come out from under it.
     let room = ASK_H + foot + SP_4;
     let page = col()
-        .key("board")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -71,6 +71,7 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .scroll_margin(room)
         .child(head(s, k))
         .children(body(s, k));
+    let page = tabs::scrolls(s, "board", page);
     let ask = row().w_full().max_w(TALK_W);
     let ask = ask.child(orchestrator(s, &over_page(k)));
     // Under the box there is the page, not the slice of a line that passes behind it.
@@ -81,7 +82,7 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .px(side)
         .pb(foot)
         .justify_center()
-        .wheel_scrolls("board")
+        .wheel_scrolls(tabs::part(s, "board"))
         .child(ask);
     let inside = col().w_full().grow(1.0).min_h(0.0).child(page);
     let inside = inside.child(ground).child(ask);
@@ -576,7 +577,6 @@ fn issue(s: &State, k: &Kit, (lane, first, last): (Lane, bool, bool), c: &Card) 
 fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
     let code = of.code();
     let area = col()
-        .key(format!("lane-list-{code}"))
         .role("list")
         .label(s.i18n.t(&format!("lane-{code}")))
         .focus_group()
@@ -585,6 +585,7 @@ fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
         .min_h(0.0)
         .padding(SP_2)
         .scroll(ScrollSpec::default());
+    let area = tabs::scrolls(s, &format!("lane-list-{code}"), area);
     let looks = board::narrows(s);
     let ids = board::found(s, of);
     if ids.is_empty() && looks {
@@ -899,7 +900,7 @@ fn look_of(s: &State, k: &Kit, lane: Lane, c: &Card, in_line: bool) -> look::Car
             Vec::new()
         },
         urgent: c.urgent,
-        picked: s.board.picked.contains(&c.id),
+        picked: s.tab(k).board.picked.contains(&c.id),
         drop: dropped(s).filter(|(id, _)| *id == c.id).map(|d| d.1),
         saving,
         said,

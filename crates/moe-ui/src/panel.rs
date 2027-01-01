@@ -12,6 +12,7 @@ use rune::{Icon, Tx};
 use crate::actions::{self, Action};
 use crate::app::{State, Surface};
 use crate::changes;
+use crate::columns;
 use crate::model::Event;
 use crate::panes::Need;
 use crate::{tasks, term};
@@ -177,18 +178,11 @@ pub fn toggle(s: &mut State, pane: Pane) {
     }
 }
 
-/// Puts a page of the project in a column beside the conversation, or takes it from there.
-pub(crate) fn beside(s: &mut State, pane: Pane) {
-    if is_beside(s, pane) {
-        return close(s, pane);
+/// Opens the page of this pane in a tab of its own, about the open conversation.
+pub(crate) fn beside(s: &mut State, tx: &mut Tx, pane: Pane) {
+    if let Some(open) = s.model.open.clone() {
+        columns::open_place(s, tx, columns::Place::Pane(pane, open));
     }
-    s.panels.page = None;
-    place(s, pane, Placement::Tile);
-    s.panels.fresh = Some(pane);
-}
-
-pub(crate) fn is_beside(s: &State, pane: Pane) -> bool {
-    layout(s).is_some_and(|l| l.visible(pane))
 }
 
 pub fn close(s: &mut State, pane: Pane) {

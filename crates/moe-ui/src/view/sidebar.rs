@@ -32,6 +32,7 @@ use super::session::{new_button, new_in, selection};
 use super::{failure, mark_name, waiting, waiting_over};
 use crate::actions;
 use crate::app::{State, Surface};
+use crate::columns::{Place, open_place};
 use crate::commands::{account, action_button, action_menu};
 use crate::files::Shelf;
 use crate::held::Health;
@@ -902,7 +903,7 @@ fn shows_view(s: &State, id: ViewId) -> bool {
 }
 
 /// Goes to a place of this project. A pane is beside a conversation: without one on screen, the orchestrator comes first.
-pub(super) fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
+pub(crate) fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
     let views = std::mem::take(&mut s.views.page);
     match tool {
         Tool::Inbox => {
@@ -923,7 +924,16 @@ pub(super) fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
         }
         Tool::Board => crate::board::open(s, tx.clock(), project.into()),
         Tool::Pane(pane) => {
-            if views || s.model.open.is_none() || crate::panel::covered(s) {
+            let talk = project::orchestrator(s, project).map(|i| i.session_id.clone());
+            let tab = s.model.tab_key().map(String::from);
+            let there = |id: &String| s.model.columns.has(id) && tab.as_ref() != Some(id);
+            let away = views || s.model.open.is_none() || crate::panel::covered(s);
+            // Its conversation is in another tab and stays there: this one shows the page.
+            if let Some(id) = talk.filter(there).filter(|_| away) {
+                s.send(tx.clock(), Event::About(id));
+                s.files.shelf = None;
+                crate::panel::show(s, pane);
+            } else if away {
                 project::open(s, tx.clock(), project);
                 crate::panel::show(s, pane);
             } else {
@@ -1283,15 +1293,11 @@ fn carried(s: &State, row: &str) -> Option<String> {
     }
 }
 
-/// Cmd or Ctrl and a press: beside what is open. On a phone there is no beside, and it is opened.
+/// Cmd or Ctrl and a press: in a new tab. On a phone there is none, and it is opened.
 fn aside(s: &mut State, tx: &mut Tx, id: &str) {
     s.peek = None;
     s.picked.clear();
-    if s.phone.get() {
-        s.send(tx.clock(), Event::Open(id.into()));
-    } else {
-        crate::columns::beside(s, tx, id.into());
-    }
+    crate::columns::beside(s, tx, id.into());
 }
 
 /// A row carried over the edge of the column of `key` opens beside it, at that side.
@@ -1320,14 +1326,25 @@ fn wired(e: El, line: &Row, key: String) -> El {
     if let Row::Tool { tool, project, .. } = line {
         let (tool, project) = (*tool, project.clone());
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
+        let of = project.clone();
+        let e = e.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
+            open_place(s, tx, Place::Tool(tool, of.clone()));
+        });
         return e.on_press(move |s: &mut State, tx: &mut Tx| go_to(s, tx, tool, &project));
     }
-    if let Row::View { id, .. } = line {
-        let id = *id;
+    if let Row::View { id, project, .. } = line {
+        let (id, of) = (*id, project.clone());
+        let e = e.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
+            open_place(s, tx, Place::View(Some(id), of.clone()));
+        });
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
         return e.on_press(move |s: &mut State, tx: &mut Tx| views::show(s, tx.clock(), id));
     }
-    if let Row::AllResults { .. } = line {
+    if let Row::AllResults { project, .. } = line {
+        let of = project.clone();
+        let e = e.on_press_with(Mods::CMD, move |s: &mut State, tx: &mut Tx| {
+            open_place(s, tx, Place::View(None, of.clone()));
+        });
         let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
         return e.on_press(|s: &mut State, tx: &mut Tx| views::results(s, tx.clock()));
     }

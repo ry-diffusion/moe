@@ -157,6 +157,7 @@ const GITHUB_HERE: Need = Need {
 const BEFORE: Need = Need {
     met: |s| {
         !s.model.back.is_empty()
+            || s.model.columns.away
             || s.crosses(true)
             || s.inbox
             || s.home
@@ -816,7 +817,7 @@ const COLUMN_ROOM: Need = Need {
     shown: true,
 };
 const COLUMNS: Need = Need {
-    met: |s| !s.model.columns.all.is_empty() && !panel::covered(s),
+    met: crate::tabs::has_tabs,
     why: "act-columns-none",
     shown: false,
 };
@@ -1796,9 +1797,8 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["panels", "panel-terminal-beside"],
         &[TALK, WIDE],
-        |s, _| panel::beside(s, Pane::Terminal),
+        |s, tx| panel::beside(s, tx, Pane::Terminal),
     )
-    .on(|s| panel::is_beside(s, Pane::Terminal))
     .part(1),
     act(
         "panel-changes-beside",
@@ -1806,9 +1806,8 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["panels", "panel-changes-beside"],
         &[TALK, WIDE],
-        |s, _| panel::beside(s, Pane::Changes),
+        |s, tx| panel::beside(s, tx, Pane::Changes),
     )
-    .on(|s| panel::is_beside(s, Pane::Changes))
     .part(1),
     act(
         "panel-tasks-beside",
@@ -1816,9 +1815,8 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["panels", "panel-tasks-beside"],
         &[TALK, WIDE],
-        |s, _| panel::beside(s, Pane::Tasks),
+        |s, tx| panel::beside(s, tx, Pane::Tasks),
     )
-    .on(|s| panel::is_beside(s, Pane::Tasks))
     .part(1),
     act(
         "panel-dock",

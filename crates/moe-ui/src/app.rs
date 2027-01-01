@@ -643,11 +643,11 @@ impl State {
         let board = self.model.board.clone();
         let create = matches!(event, Event::Create);
         let mut leaves = false;
-        if create || matches!(event, Event::Open(_) | Event::Board(_)) {
+        if create || matches!(event, Event::Open(_) | Event::Board(_) | Event::PutAt(..)) {
             leaves = true;
         }
-        let clears = create || matches!(event, Event::Open(_) | Event::Board(_) | Event::Focus(_));
-        if clears || matches!(event, Event::Column(_)) {
+        let clears = leaves || matches!(event, Event::Focus(_));
+        if clears || matches!(event, Event::Column(_) | Event::PageAt(..)) {
             (self.inbox, self.home, self.list) = (false, false, false);
         }
         let by_itself = matches!(event, Event::Tick | Event::Arrived(_) | Event::Did(_));
@@ -1094,7 +1094,7 @@ pub fn app(state: State) -> App<State> {
             ("columns-terminal", |s| {
                 fixture::columns(s, |s, now| {
                     fixture::beside_first(s, now, 2);
-                    crate::panel::beside(s, Pane::Terminal);
+                    crate::panel::place(s, Pane::Terminal, moe_core::tiles::Placement::Tile);
                 });
             }),
             // A plan came in the one that is not active.

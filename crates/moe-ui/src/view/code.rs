@@ -31,6 +31,7 @@ use crate::code::{self, AT, Follows, SCROLL, Who};
 use crate::files::{self, Line, Shelf};
 use crate::model::Read;
 use crate::project;
+use crate::tabs;
 
 pub(super) fn page(
     s: &State,
@@ -67,7 +68,9 @@ pub(super) fn page(
         .label(shut.clone())
         .on_press(|s: &mut State| s.files = files::Files::default());
     let close = quiet_icon(k, "files-close", close).help(shut);
-    let ends = std::iter::once(talk).chain((!phone).then_some(close));
+    // In a tab the X is the one of the tab, and an arrow goes back.
+    let close = (!phone && !tabs::has_tabs(s)).then_some(close);
+    let ends = std::iter::once(talk).chain(close);
     let bar = bar_of(s, k, layer, said, ends.collect());
 
     let room = crate::panel::area(s, window).0;
@@ -236,8 +239,7 @@ fn side(s: &State, k: &Kit, of: &str) -> El {
         let asked = Some(&s.model.sheets.files);
         of_read(s, k, asked, words, read, |all| list(s, k, all))
     };
-    col()
-        .key("files-list")
+    let page = col()
         .h_full()
         .min_h(0.0)
         .px(SP_2)
@@ -253,7 +255,8 @@ fn side(s: &State, k: &Kit, of: &str) -> El {
                 .then(|| people(s, k, &code::who(s)))
                 .flatten(),
         )
-        .child(inside)
+        .child(inside);
+    tabs::scrolls(s, "files-list", page)
 }
 
 /// A copy of the project with what was done there last.
@@ -330,8 +333,8 @@ fn mark(is: FileMark) -> (Mark, &'static str) {
 }
 
 /// What happened to it, or to something in it: they are in order, so what is in a folder is together.
-fn mark_of(s: &State, l: &Line) -> Option<FileMark> {
-    let all = &s.model.sheets.files.shown()?.changed;
+fn mark_of(s: &State, k: &Kit, l: &Line) -> Option<FileMark> {
+    let all = &s.tab(k).sheets.files.shown()?.changed;
     match l {
         Line::File(path) => {
             let at = all.binary_search_by(|c| c.0.as_str().cmp(path)).ok()?;
@@ -348,11 +351,11 @@ fn mark_of(s: &State, l: &Line) -> Option<FileMark> {
 
 /// `whole`: among the ones that were found, a file says where it is.
 fn line(s: &State, k: &Kit, (deep, l): &(u8, Line), whole: bool, who: &[Who]) -> El {
-    let is = mark_of(s, l).map(mark);
+    let (is, here) = (mark_of(s, k, l).map(mark), s.tab(k));
     let dot = is.map(|m| m.0.ink(k));
     let (path, row) = match l {
         Line::Folder(path, _) => {
-            let open = s.code.folders.contains(path);
+            let open = here.code.folders.contains(path);
             let look = ListRow {
                 title: path.rsplit('/').next().unwrap_or(path).to_string(),
                 icon: Some(if open {
@@ -377,7 +380,7 @@ fn line(s: &State, k: &Kit, (deep, l): &(u8, Line), whole: bool, who: &[Who]) ->
                 title: path.rsplit('/').next().unwrap_or(path).to_string(),
                 detail: whole.then(|| path.clone()),
                 icon: Some(&icons::FILE_TEXT),
-                selected: s.files.path.as_ref() == Some(path),
+                selected: here.files.path.as_ref() == Some(path),
                 dot,
                 ..ListRow::default()
             };
@@ -398,7 +401,7 @@ fn line(s: &State, k: &Kit, (deep, l): &(u8, Line), whole: bool, who: &[Who]) ->
         Line::File(path) => w.at.path == *path,
         Line::Folder(path, _) => {
             let under = w.at.path.strip_prefix(path.as_str());
-            under.is_some_and(|p| p.starts_with('/')) && !s.code.folders.contains(path)
+            under.is_some_and(|p| p.starts_with('/')) && !here.code.folders.contains(path)
         }
     };
     let there: Vec<_> = who.iter().filter(inside).collect();
@@ -611,13 +614,13 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
     let words = ("file-failed", "file-wait");
     let page = of_read(s, k, asked.map(|f| &f.1), words, read, |all| {
         let compared = || {
-            let lang = s.i18n.lang;
+            let (lang, kit) = (s.i18n.lang, k.clone());
             let words = move |l: DiffLabel<'_>| diff_words(lang, l);
             look::compare(
                 k,
                 s,
                 words,
-                |s: &State| &s.code.diff,
+                move |s: &State| &s.tab(&kit).code.diff,
                 |s: &mut State| &mut s.code.diff,
             )
         };
@@ -630,15 +633,11 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
             let here = s.code.has(path).then_some(&s.code.text.text);
             let said = super::files::document(k, path, here.unwrap_or(&all.text));
             let page = col()
-                .key(format!("code-page-{path}"))
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0);
-            return page
-                .px(SP_5)
-                .pb(SP_4)
-                .scroll(ScrollSpec::default())
-                .child(said);
+            let page = page.px(SP_5).pb(SP_4).scroll(ScrollSpec::default());
+            return tabs::scrolls(s, &format!("code-page-{path}"), page.child(said));
         }
         if !s.code.has(path) {
             return col();
@@ -676,17 +675,18 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
             let one = move |(n, at): (usize, &usize)| (*at, at + long, n == f.at);
             f.all.iter().enumerate().map(one)
         });
-        look::file(
+        let scrolls = tabs::part(s, SCROLL);
+        let page = look::file(
             k,
-            (&key.0, SCROLL, AT),
+            (&key.0, &scrolls, AT),
             (key.1, path),
             (&s.code.text, &s.code.folds, found),
             marks,
             &who.collect::<Vec<_>>(),
             (|s: &mut State| &mut s.code.text, code::fold, code::typed),
-        )
+        );
         // Who scrolls looks at something else.
-        .on_wheel(|s: &mut State, _, _| {
+        tabs::scrolls(s, SCROLL, page).on_wheel(|s: &mut State, _, _| {
             s.code.follows = Follows::Nobody;
             false
         })

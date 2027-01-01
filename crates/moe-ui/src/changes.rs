@@ -24,7 +24,7 @@ pub struct Draft {
 #[derive(Default)]
 pub struct Form {
     /// By session.
-    of: HashMap<String, Draft>,
+    pub(crate) of: HashMap<String, Draft>,
     /// The line being commented, and the words so far.
     pub(crate) editing: Option<Comment>,
     pub(crate) words: TextEdit,

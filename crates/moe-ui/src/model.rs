@@ -867,7 +867,9 @@ pub enum Event {
     PutAt(String, usize),
     /// A tab at this place with nothing in it yet, for a page. The page of a pane is about this conversation.
     PageAt(usize, Option<String>),
-    /// The page of a pane was left.
+    /// The active tab is about this conversation from now on, which may be in a tab of its own: the page of a pane comes next.
+    About(String),
+    /// The page of the active tab was left, and it has no conversation in sight.
     LeavePane,
     /// The tab with this key is the active one from now on.
     Column(String),
@@ -3249,7 +3251,7 @@ impl Model {
     }
 
     /// Shows this conversation, without a word about how it was reached.
-    fn show(&mut self, now: f64, id: String) -> Effects<Effect> {
+    pub(crate) fn show(&mut self, now: f64, id: String) -> Effects<Effect> {
         self.finished.remove(&id);
         self.leave_talk();
         self.board = None;
@@ -3632,6 +3634,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         Event::Beside(key) => m.open_beside(now, key),
         Event::PutAt(key, at) => m.open_at(now, key, at),
         Event::PageAt(at, under) => m.open_page(now, at, under),
+        Event::About(key) => m.be_about(key),
         Event::LeavePane => m.leave_pane(now),
         Event::Column(key) if m.tab_key() == Some(&key) && m.open.is_some() => Effects::none(),
         Event::Column(key) => m.enter_column(now, &key),

@@ -20,6 +20,7 @@ use crate::browser::{self, EngineHas, OWN};
 use crate::files::Shelf;
 use crate::model::{Event as Act, Read};
 use crate::panel;
+use crate::tabs;
 use crate::talk::Picture as Shown;
 use crate::tree::{self, ViewId};
 
@@ -662,7 +663,7 @@ pub(crate) fn new(s: &mut State, tx: &mut Tx) {
     let v = &mut s.views;
     (v.fresh, v.refused, v.trouble) = (true, false, None);
     v.address.text.clear();
-    tx.focus_when_shown("view-new-address", false);
+    tabs::focus_when_shown(s, tx, "view-new-address", false);
 }
 
 /// The one that is looked at, of the Host or of this window.
@@ -786,7 +787,7 @@ pub(crate) fn step(s: &State, steps: &[SavedStep]) -> usize {
 pub(crate) fn go_to_step(s: &mut State, tx: &mut Tx, n: usize) {
     s.views.step = Some(n);
     // Only where the list has a place of its own: in a small window it is under the picture, which would leave.
-    tx.scroll_into_view_in("result-steps", format!("step-{}", n + 1));
+    tabs::scroll_into_view(s, tx, format!("step-{}", n + 1));
 }
 
 /// The arrows on the list of steps. The keyboard goes with the step.
@@ -801,7 +802,7 @@ pub(crate) fn walk_steps(s: &mut State, tx: &mut Tx, ev: &KeyEvent) -> bool {
         _ => return false,
     };
     go_to_step(s, tx, to);
-    tx.focus(format!("step-{}", to + 1), true);
+    tabs::focus(s, tx, format!("step-{}", to + 1), true);
     true
 }
 

@@ -57,16 +57,16 @@ pub(super) fn composer(
             s.model.draft_in(&written).map(|d: &mut Draft| &mut d.text)
         })
         .on_submit(move |s: &mut State, tx: &mut Tx| {
-            columns::enter(s, tx.clock(), &sent);
+            columns::enter_talk(s, tx.clock(), &sent);
             submit(s, tx, false)
         })
         .on_key_preview(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
-            columns::enter(s, tx.clock(), &keyed);
+            columns::enter_talk(s, tx.clock(), &keyed);
             typed(s, ev, tx)
         })
         .on_input_paste(
             move |s: &mut State, copied: &ClipboardContent, tx: &mut Tx| {
-                columns::enter(s, tx.clock(), &pasted);
+                columns::enter_talk(s, tx.clock(), &pasted);
                 attach::paste(s, copied, tx)
             },
         );
@@ -76,7 +76,7 @@ pub(super) fn composer(
         let name = i.t("m-stop");
         let id = own(id);
         let press = move |s: &mut State, tx: &mut Tx| {
-            columns::enter(s, tx.clock(), &id);
+            columns::enter_talk(s, tx.clock(), &id);
             s.send(tx.clock(), Event::Halt);
         };
         look::tool(
@@ -97,7 +97,7 @@ pub(super) fn composer(
         let name = i.t(if running { "queue-send" } else { "u-send" });
         let id = own(id);
         let press = move |s: &mut State, tx: &mut Tx| {
-            columns::enter(s, tx.clock(), &id);
+            columns::enter_talk(s, tx.clock(), &id);
             submit(s, tx, false)
         };
         look::tool(
@@ -145,14 +145,14 @@ pub(super) fn composer(
     let frame = if s.handles {
         frame.on_drop_file_handles(move |s: &mut State, files: &[FileHandle], tx| {
             s.over_box = None;
-            columns::enter(s, tx.clock(), &over);
+            columns::enter_talk(s, tx.clock(), &over);
             let all = files.iter().cloned().map(Source::Handle);
             attach::attach(s, tx.clock(), all.collect());
         })
     } else {
         frame.on_drop_files(move |s: &mut State, paths: &[PathBuf], tx| {
             s.over_box = None;
-            columns::enter(s, tx.clock(), &over);
+            columns::enter_talk(s, tx.clock(), &over);
             let all = paths.iter().cloned().map(Source::Path);
             attach::attach(s, tx.clock(), all.collect());
         })
@@ -422,16 +422,25 @@ fn placeholder(s: &State, id: &str, (wide, phone): (bool, bool)) -> String {
     )
 }
 
+/// The active tab shows a page: no box of another tab keeps the keyboard, and a key is for the page.
+fn is_away(s: &State) -> bool {
+    crate::tabs::has_tabs(s) && crate::tabs::is_page(s)
+}
+
 /// The keyboard goes to the box of the open conversation.
 pub(crate) fn focus_box(s: &State, tx: &mut Tx) {
-    if let Some(id) = &s.model.open {
+    if is_away(s) {
+        tx.blur();
+    } else if let Some(id) = &s.model.open {
         tx.focus_when_shown(format!("{FIELD}-{id}"), false);
     }
 }
 
 /// The same at once, when the box is there already.
 pub(super) fn focus_now(s: &State, tx: &mut Tx) {
-    if let Some(id) = &s.model.open {
+    if is_away(s) {
+        tx.blur();
+    } else if let Some(id) = &s.model.open {
         tx.focus(format!("{FIELD}-{id}"), false);
     }
 }

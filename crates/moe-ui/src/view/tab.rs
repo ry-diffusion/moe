@@ -79,6 +79,7 @@ pub(super) fn page_in(
     k.set_ext(Room(room.0));
     // It is the page of a window as wide as the tab, and has all that one of that size has.
     k.set_ext(Width::of(room.0));
+    k.set_ext(tabs::InTab(Some(s.tabs.no)));
     s.tabs.room.set(Some(room));
     s.tabs.first.set(first);
     let page = page(s, &k, layer, float, window);

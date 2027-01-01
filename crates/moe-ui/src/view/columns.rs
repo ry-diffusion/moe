@@ -23,7 +23,7 @@ use crate::tabs;
 use crate::tree::{Mark, in_chats, mark, project_name, project_of};
 
 /// The element a column is in, which is what the sizes of its parts are asked by.
-pub(super) fn key_of(key: &str) -> String {
+pub(crate) fn key_of(key: &str) -> String {
     format!("column-{key}")
 }
 

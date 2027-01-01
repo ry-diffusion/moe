@@ -34,6 +34,7 @@ use crate::cards::Card;
 use crate::load::{Load, LoadError};
 use crate::model::{Fetch, Patience, Read};
 use crate::project::name as project_name;
+use crate::tabs;
 use crate::talk::agent_name;
 
 /// The card in the place of what was there: what it is about and what was said of it, with what it is set to beside that.
@@ -86,7 +87,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
     ];
     let ends = ends
         .into_iter()
-        .chain((!compact).then_some(close))
+        .chain((!compact && !tabs::has_tabs(s)).then_some(close))
         .collect();
     let bar = bar_of(s, k, layer, said, ends);
     let title = look::title(k, c.title.clone()).wrap().w_full();
@@ -112,7 +113,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                 k,
                 col().w_full().gap(SP_4).children(props),
             ));
-        let props = motion::follows(scrolls(props.key("card-side")));
+        let props = motion::follows(tabs::scrolls(s, "card-side", scrolls(props)));
         let main = main.children(words);
         let main = col()
             .w_full()
@@ -132,7 +133,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                     .shrink()
                     .min_w(0.0)
                     .h_full()
-                    .child(scrolls(main.key("card-main")).grow(1.0).shrink())
+                    .child(tabs::scrolls(s, "card-main", scrolls(main)).grow(1.0).shrink())
                     .children(answers.map(|a| a.px(SP_5 - SP_3))),
             )
             .child(props)
@@ -151,7 +152,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .pb(SP_4)
             .items_center()
             .child(main);
-        let main = scrolls(main.key("card-main")).grow(1.0);
+        let main = tabs::scrolls(s, "card-main", scrolls(main)).grow(1.0);
         col()
             .w_full()
             .grow(1.0)

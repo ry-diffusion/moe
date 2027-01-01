@@ -388,10 +388,10 @@ fn page(
     });
     let said = project.chain(name.map(|n| words(n, k.c.text_base)));
     let said = said.collect();
-    let close = super::panel::page_close(s, k, pane);
+    let close = (!tabs::has_tabs(s)).then(|| super::panel::page_close(s, k, pane));
     let id = format!("panel-{}-beside", crate::panel::slug(pane));
     let beside = action_button(s, k, &id, &icons::COLUMNS);
-    let ends = beside.into_iter().chain([close]).collect();
+    let ends = beside.into_iter().chain(close).collect();
     let bar = bar_of(s, k, layer, said, ends);
     let inside = super::panel::page(s, k, layer, key, (pane, wide));
     framed(s, k, "project-page", bar, inside)
@@ -604,7 +604,7 @@ fn to_latest(s: &State, k: &Kit, key: &str) -> Option<El> {
         .icon(&icons::ARROW_DOWN)
         .variant(ButtonVariant::Ghost)
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            columns::enter(s, tx.clock(), &key);
+            columns::enter_talk(s, tx.clock(), &key);
             a.press(s, tx);
         });
     let go = floating(k, button(k, LATEST, b)).key("floating");

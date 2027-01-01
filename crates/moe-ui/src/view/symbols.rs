@@ -280,7 +280,7 @@ fn name(s: &State, k: &Kit, of: &CodeSymbol) -> El {
     let look = ListRow {
         title: of.name.clone(),
         detail: Some(format!("{kind} · {users} · {}", place(&of.path, of.line))),
-        selected: s.files.path.as_ref() == Some(&of.id),
+        selected: s.tab(k).files.path.as_ref() == Some(&of.id),
         ..ListRow::default()
     };
     let id = of.id.clone();

@@ -61,8 +61,9 @@ mod welcome;
 mod who;
 pub(crate) use talk::ask::meet;
 
+pub(crate) use columns::key_of as column_key;
 pub(crate) use conversation::{rows_key, talk_key};
-pub(crate) use sidebar::{arrows, key_in};
+pub(crate) use sidebar::{arrows, go_to, key_in};
 pub(crate) use talk::{is_group, typed};
 
 /// What is wrong with the connection, under the bar of a page with no list to say it. On a phone it is over every page.

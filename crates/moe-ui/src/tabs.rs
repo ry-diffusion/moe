@@ -7,12 +7,14 @@ use std::collections::{HashMap, HashSet};
 
 use moe_core::tiles::Pane;
 use rune::{El, ScrollPos, Tx};
+use rune_kit::{Kit, KitExt};
 
-use crate::app::{State, Surface};
+use crate::app::State;
 use crate::code::Code;
 use crate::columns::Column;
 use crate::files::Files;
 use crate::model::Event;
+use crate::panes::Panes;
 use crate::sheets::Sheets;
 use crate::view::tab::{Last, Look};
 use crate::{board, panel, sheets, views};
@@ -35,9 +37,9 @@ pub(crate) struct Tabs {
     pub(crate) no: u32,
     desks: HashMap<u32, Box<Desk>>,
     /// Where each part of each was scrolled to, by the number of the tab and the name of the part.
-    scrolls: HashMap<(u32, &'static str), f64>,
+    scrolls: HashMap<(u32, String), f64>,
     /// These were off the screen, and go back to where they were as soon as they are there again.
-    returns: HashSet<(u32, &'static str)>,
+    returns: HashSet<(u32, String)>,
     /// The pages of the ones that are beside, as they are drawn before each frame.
     pub(crate) drawn: HashMap<u32, (Look, El)>,
     /// What the last frame was drawn with.
@@ -101,7 +103,7 @@ pub(crate) fn follow(s: &mut State) {
 impl Tabs {
     fn goes_back(&mut self, no: u32) {
         let all = self.scrolls.keys().filter(|at| at.0 == no);
-        self.returns.extend(all.copied());
+        self.returns.extend(all.cloned());
     }
 
     /// The ones that are in this frame.
@@ -127,17 +129,31 @@ impl Tabs {
     }
 }
 
+/// The tab that something is drawn in, for what is drawn after its page is.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct InTab(pub(crate) Option<u32>);
+
+impl KitExt for InTab {
+    fn derive(_: &Kit) -> Self {
+        Self::default()
+    }
+}
+
 /// What the rows of a page read: they are drawn after the page is, when what it has in hand may be back in its place.
 pub(crate) struct Here<'a> {
     pub(crate) board: &'a board::Form,
     pub(crate) files: &'a Files,
     pub(crate) code: &'a Code,
     pub(crate) sheets: &'a Sheets,
+    pub(crate) panes: &'a Panes,
+    /// The conversation it is about.
+    pub(crate) open: Option<&'a str>,
 }
 
 impl State {
-    /// What the tab of this number has in hand, the active one or another.
-    pub(crate) fn tab(&self, no: u32) -> Here<'_> {
+    /// What the tab that this is drawn in has in hand, the active one or another.
+    pub(crate) fn tab(&self, k: &Kit) -> Here<'_> {
+        let no = k.ext::<InTab>().0.unwrap_or(self.tabs.no);
         let aside = || {
             let mut all = self.model.columns.all.iter();
             let key = &all.find(|c| c.no == no)?.key;
@@ -150,12 +166,16 @@ impl State {
                 files: &desk.files,
                 code: &desk.code,
                 sheets: &aside.sheets,
+                panes: &aside.panes,
+                open: aside.open.as_deref(),
             },
             None => Here {
                 board: &self.board,
                 files: &self.files,
                 code: &self.code,
                 sheets: &self.model.sheets,
+                panes: &self.model.panes,
+                open: self.model.open.as_deref(),
             },
         }
     }
@@ -252,7 +272,7 @@ pub(crate) fn name(s: &State, key: &str) -> String {
 }
 
 /// The name of a part of the page on the screen that scrolls: with tabs two of them may have one.
-pub(crate) fn part(s: &State, name: &'static str) -> String {
+pub(crate) fn part(s: &State, name: &str) -> String {
     if s.model.columns.all.is_empty() {
         name.into()
     } else {
@@ -260,9 +280,40 @@ pub(crate) fn part(s: &State, name: &'static str) -> String {
     }
 }
 
+/// The element the active tab is in, when there are others beside it with parts of the same names.
+fn scope(s: &State) -> Option<String> {
+    let some = has_tabs(s) && s.tabs.seen.borrow().len() > 1;
+    let key = s.model.tab_key().filter(|_| some)?;
+    Some(crate::view::column_key(key))
+}
+
+/// The keyboard goes to this part of the active tab.
+pub(crate) fn focus(s: &State, tx: &mut Tx, key: impl Into<String>, ring: bool) {
+    match scope(s) {
+        Some(tab) => tx.focus_in(tab, key, ring),
+        None => tx.focus(key, ring),
+    }
+}
+
+/// The same, as soon as it is there.
+pub(crate) fn focus_when_shown(s: &State, tx: &mut Tx, key: impl Into<String>, ring: bool) {
+    match scope(s) {
+        Some(tab) => tx.focus_when_shown_in(tab, key, ring),
+        None => tx.focus_when_shown(key, ring),
+    }
+}
+
+/// This part of the active tab comes into sight.
+pub(crate) fn scroll_into_view(s: &State, tx: &mut Tx, key: impl Into<String>) {
+    match scope(s) {
+        Some(tab) => tx.scroll_into_view_in(tab, key),
+        None => tx.scroll_into_view(key),
+    }
+}
+
 /// A part that scrolls, which is where it was when its tab is on the screen again.
-pub(crate) fn scrolls(s: &State, name: &'static str, e: El) -> El {
-    let (at, key) = ((s.tabs.no, name), part(s, name));
+pub(crate) fn scrolls(s: &State, name: &str, e: El) -> El {
+    let (at, key) = ((s.tabs.no, name.to_string()), part(s, name));
     e.key(key.clone())
         .on_scroll_offset_state(move |s: &mut State, pos: ScrollPos, tx: &mut Tx| {
             let to = s.tabs.scrolls.get(&at).copied().unwrap_or_default();
@@ -280,7 +331,7 @@ pub(crate) fn scrolls(s: &State, name: &'static str, e: El) -> El {
             }
             tx.live_only();
             s.tabs.returns.remove(&at);
-            s.tabs.scrolls.insert(at, y);
+            s.tabs.scrolls.insert(at.clone(), y);
         })
 }
 
@@ -298,18 +349,8 @@ pub(crate) fn settle(s: &mut State, now: f64) -> bool {
     if s.model.columns.all.is_empty() || panel::covers_all(s) || is_page(s) {
         return false;
     }
-    let Some(key) = s.model.tab_key().filter(|k| crate::columns::is_page(k)) else {
-        return false;
-    };
-    let key = key.to_string();
-    if s.model.open.is_some() {
-        return s.send(now, Event::LeavePane);
-    }
-    if s.model.back.is_empty() {
-        s.send(now, Event::CloseColumn(key))
-    } else {
-        s.send(now, Event::Back)
-    }
+    let blank = s.model.tab_key().is_some_and(crate::columns::is_page);
+    blank && s.send(now, Event::LeavePane)
 }
 
 /// The keys of the tabs that are on the screen with a page and are not the active one.
@@ -324,7 +365,4 @@ pub(crate) fn pages_beside(s: &State) -> Vec<String> {
     keys.filter(|key| shows_page(s, key)).collect()
 }
 
-/// Something that is open over the window is of the active tab.
-pub(crate) fn is_over(s: &State) -> bool {
-    s.surface.is_some_and(|open| !matches!(open, Surface::Card(_)))
-}
+
