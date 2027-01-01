@@ -11,7 +11,7 @@ Você quer que os agentes desenhem no FigCraft que roda na web, dentro do Moe, s
 - **O arquivo de design volta a servir.** O de hoje é de 18 de dezembro, antes do visual atual. O novo tem as cores, os componentes e as telas principais, no claro e no escuro.
 
 ## Passos
-- [ ] **1. O agente desenha dentro do Moe** (MOE-1585). Um agente forte faz, e começa assim que você aprovar. Pronto quando um agente desenhar e a mudança aparecer no seu Mac e no seu celular sem reabrir.
+- [x] **1. O agente desenha dentro do Moe** (MOE-1585). Um agente forte faz, e começa assim que você aprovar. Pronto quando um agente desenhar e a mudança aparecer no seu Mac e no seu celular sem reabrir.
 - [ ] **2. O visual de hoje no FigCraft** (MOE-1586). Um agente forte de design faz, quando o Wren entregar as colunas, que mudam algumas medidas. Pronto quando cada tela principal for comparada com a do Moe, e mudar uma cor num lugar mudar todas.
 
 ## Impacto
