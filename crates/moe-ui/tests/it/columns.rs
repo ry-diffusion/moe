@@ -28,7 +28,11 @@ pub(super) fn run(rt: &mut Runtime<State>, secs: f64) {
     }
 }
 
-pub(super) fn at(host: &TestHost, size: (f32, f32), set: impl FnOnce(&mut State)) -> Runtime<State> {
+pub(super) fn at(
+    host: &TestHost,
+    size: (f32, f32),
+    set: impl FnOnce(&mut State),
+) -> Runtime<State> {
     let mut state = window(vec![host.named("a")]);
     set(&mut state);
     let mut rt = app(state).headless_runtime(size, Env::new(true, 1.0));

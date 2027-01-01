@@ -149,7 +149,11 @@ fn bar_with(
     if tabs::has_tabs(s) {
         let active = !s.model.parked;
         if let Some(what) = said.pop() {
-            said.push(if active { what.color(k.c.text_accent) } else { what });
+            said.push(if active {
+                what.color(k.c.text_accent)
+            } else {
+                what
+            });
         }
         let of = tabs::project(s);
         said.splice(0..0, of.map(|of| super::columns::logo(s, k, &of)));
@@ -269,12 +273,7 @@ pub(super) fn conversation(
 }
 
 /// The page of a pane, when it has the place of the open conversation.
-pub(super) fn pane_page(
-    s: &State,
-    k: &Kit,
-    layer: &mut Vec<El>,
-    window: (f32, f32),
-) -> Option<El> {
+pub(super) fn pane_page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) -> Option<El> {
     let pane = crate::panel::page(s)?;
     let key = s.model.open.as_deref()?;
     let wide = crate::panel::area(s, window).0 - super::group::column_w(s, window);
@@ -292,7 +291,9 @@ pub(super) fn one(
     room: (f32, f32),
     first: bool,
 ) -> El {
-    let active = s.model.open.as_deref().is_none_or(|open| open == key);
+    // A page in the active tab may be about this conversation, or about none, and this is in another tab all the same.
+    let alone = s.model.open.is_none() && s.model.columns.all.is_empty();
+    let active = alone || s.model.of(key).is_active();
     // The bar has no ground: the words pass between its pieces, each of which floats over them.
     let glass = on_glass(&floats(k, float.glass));
     let bar = if active {

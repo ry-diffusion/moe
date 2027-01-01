@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use moe_core::tiles::Pane;
 use moe_engine::wire::Size;
-use rune::{El, ScrollPos, Tx};
+use rune::{El, ScrollPos, TextEdit, Tx};
 use rune_kit::{Kit, KitExt};
 
 use crate::app::State;
@@ -33,23 +33,33 @@ pub(crate) struct Desk {
     pub(crate) page: Option<Pane>,
 }
 
+/// The fields that are of a tab.
+fn fields<'a>(
+    board: &'a mut board::Form,
+    (files, code): (&'a mut Files, &'a mut Code),
+    address: &'a mut TextEdit,
+    sheets: &'a mut sheets::Form,
+) -> impl Iterator<Item = &'a mut TextEdit> {
+    let find = code.find.as_mut().map(|f| &mut f.words);
+    let all = [
+        &mut board.query,
+        &mut board.ask,
+        &mut board.decision,
+        &mut files.query,
+        &mut code.text,
+        address,
+        &mut sheets.watch.url,
+        &mut sheets.rules.text,
+    ];
+    all.into_iter().chain(find)
+}
+
 impl Desk {
     /// A field that says it has the keyboard takes it back, and the keyboard goes to another tab.
     fn lets_go(&mut self) {
-        let board = &mut self.board;
-        let sheets = &mut self.sheets;
-        let find = self.code.find.as_mut().map(|f| &mut f.words);
-        let all = [
-            &mut board.query,
-            &mut board.ask,
-            &mut board.decision,
-            &mut self.files.query,
-            &mut self.code.text,
-            &mut self.views.address,
-            &mut sheets.watch.url,
-            &mut sheets.rules.text,
-        ];
-        for field in all.into_iter().chain(find) {
+        let code = (&mut self.files, &mut self.code);
+        let (board, sheets) = (&mut self.board, &mut self.sheets);
+        for field in fields(board, code, &mut self.views.address, sheets) {
             field.focused = false;
         }
     }
@@ -113,7 +123,8 @@ pub(crate) fn follow(s: &mut State) {
         s.tabs.desks.insert(was, desk);
         // What had the keyboard, or was open over the page, was of the one that was left.
         (s.views.focused, s.term.focused) = (false, false);
-        s.surface.take_if(|open| open.is_of_talk() || board::is_about(*open));
+        s.surface
+            .take_if(|open| open.is_of_talk() || board::is_about(*open));
         s.at_end = s.model.at_end;
         s.tabs.drawn.remove(&now);
     }
@@ -167,6 +178,11 @@ impl Tabs {
     pub(crate) fn view_has(&mut self, no: u32, room: Size) -> bool {
         let desk = self.desks.get_mut(&no).filter(|_| no != self.no);
         desk.map(|d| d.views.room = Some(room)).is_some()
+    }
+
+    /// The code of each tab that is not the active one.
+    pub(crate) fn codes(&mut self) -> impl Iterator<Item = &mut Code> {
+        self.desks.values_mut().map(|d| &mut d.code)
     }
 
     /// What is heard of the views is of whichever tab asked.
@@ -327,7 +343,9 @@ pub(crate) fn project_of_talk(s: &State, key: &str) -> Option<String> {
 pub(crate) fn name(s: &State, key: &str) -> String {
     let aside = s.model.asides.get(key);
     let no = s.model.columns.all.iter().find(|c| c.key == key);
-    let desk = no.and_then(|c| s.tabs.desk(c.no)).filter(|_| aside.is_some());
+    let desk = no
+        .and_then(|c| s.tabs.desk(c.no))
+        .filter(|_| aside.is_some());
     let shelf = desk.map_or(s.files.shelf, |d| d.files.shelf);
     let views = desk.map_or(s.views.page, |d| d.views.page);
     let pane = desk.map_or(panel::page(s), |d| d.page);
@@ -423,7 +441,10 @@ pub(crate) fn settle(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             let of = crate::view::column_key(&c.key);
             here.as_ref() != Some(&of) && at.split('/').any(|part| part == of)
         });
-        if others {
+        // The press was on a field of this one, which takes the keyboard with the next frame.
+        let code = (&mut s.files, &mut s.code);
+        let mut ours = fields(&mut s.board, code, &mut s.views.address, &mut s.sheets);
+        if others && !ours.any(|f| f.focused) {
             tx.blur();
         }
     }
@@ -456,5 +477,3 @@ pub(crate) fn pages_beside(s: &State) -> Vec<String> {
     let keys = shown.map(|c| c.key.clone());
     keys.filter(|key| shows_page(s, key)).collect()
 }
-
-

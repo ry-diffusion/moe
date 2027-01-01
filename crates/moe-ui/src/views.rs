@@ -246,7 +246,8 @@ impl Views {
 
     /// Takes what is of the window, and not of a machine, from the ones of the machine that was in use.
     pub(crate) fn as_in(&mut self, was: &mut Self) {
-        (self.page, self.relayed, self.size, self.phone) = (false, was.relayed, was.size, was.phone);
+        (self.page, self.relayed, self.size, self.phone) =
+            (false, was.relayed, was.size, was.phone);
         self.surfaces = was.surfaces.take().or(self.surfaces.take());
         (was.page, was.under) = (false, None);
     }
@@ -910,7 +911,10 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     let whole = s.views.open.filter(|no| s.views.page && *no < OWN);
     let here = whole.or_else(|| beside(s)).map(|no| (no, s.views.room));
     // The Host sends one at a time: the one of the active tab, or else the first that is on the screen.
-    let wanted = here.or_else(|| s.tabs.view_beside(&tabs::pages_beside(s), &s.model.columns.all));
+    let wanted = here.or_else(|| {
+        s.tabs
+            .view_beside(&tabs::pages_beside(s), &s.model.columns.all)
+    });
     let (wanted, room) = wanted.unzip();
     // The engine's surface is of this computer's pages only.
     let waker = s.waker.clone().filter(|_| s.model.local);
@@ -918,7 +922,9 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
         return came;
     };
     let decoder = s.decoder.as_ref();
-    came | s.views.follow(client.as_mut(), decoder, waker, wanted, room.flatten())
+    came | s
+        .views
+        .follow(client.as_mut(), decoder, waker, wanted, room.flatten())
 }
 
 /// Sends a command about the views, or an act on the one that is open.

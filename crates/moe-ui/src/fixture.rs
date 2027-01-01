@@ -229,6 +229,29 @@ pub(crate) fn columns(s: &mut State, many: fn(&mut State, f64)) {
     s.once_listed = Some(many);
 }
 
+/// The orchestrator of a project, its issues and a file of its code, each in a tab; the code is the active one.
+pub(crate) fn tabs(s: &mut State) {
+    let host = TestHost::new(Scenario::Board);
+    host.with(|h| {
+        let place = h.sessions[1].place.get_or_insert_default();
+        place.role = "coordinator".into();
+    });
+    scene_on(s, &host, false);
+    s.once_listed = Some(|s, now| {
+        use crate::model::Event;
+        let of = PROJECTS[0].to_string();
+        s.send(now, Event::Open(session_key(1)));
+        s.send(now, Event::Focus(Some(of.clone())));
+        s.send(now, Event::PageAt(1, None));
+        s.model.focus = Some(of.clone());
+        crate::board::open(s, now, of.clone());
+        s.send(now, Event::PageAt(2, None));
+        s.model.focus = Some(of);
+        crate::files::open(s, now, crate::files::Shelf::Source);
+        crate::files::read(s, now, "src/loja.rs".into());
+    });
+}
+
 pub(crate) fn beside_first(s: &mut State, now: f64, many: usize) {
     for i in SIDE_BY_SIDE.iter().take(many).skip(1) {
         s.send(now, crate::model::Event::Beside(session_key(*i)));

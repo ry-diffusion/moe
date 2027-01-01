@@ -130,8 +130,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let many = columns::shown(s, window);
     s.beside_fits.borrow_mut().clear();
     let active = s.model.tab_key().filter(|_| many.is_empty());
-    if let Some(open) = active
-    {
+    if let Some(open) = active {
         let open = open.to_string();
         columns::pane_fits(s, &open, room);
     }
@@ -152,7 +151,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         (key, float)
     });
     let floats: Vec<_> = floats.collect();
-    s.tabs.sees(s.model.columns.now, &s.model.columns.all, &floats);
+    s.tabs
+        .sees(s.model.columns.now, &s.model.columns.all, &floats);
     k.set_ext(Over(float.glass));
     s.tabs.last.replace(Some(tab::Last {
         kit: k.clone(),
@@ -165,8 +165,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let set = s.model.board.as_deref().zip(s.board.settings);
     let set = set.filter(|_| page.is_none() && crate::board::page(s).is_none());
     let list = s.list && wide != Width::Expanded;
-    let side = (!alone(s) && page.is_none() && set.is_none())
-        .then(|| sidebar::sidebar(s, &k, &mut layer));
+    let side =
+        (!alone(s) && page.is_none() && set.is_none()).then(|| sidebar::sidebar(s, &k, &mut layer));
     let column = page
         .is_none()
         .then(|| sidebar::rail(s, &k, side.is_none()))

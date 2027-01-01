@@ -11,15 +11,18 @@ A window has one tab, which is all of it and has no head of its own, or from two
 | active | a place is opened in a new tab | beside | there are fewer than eight | the new one is at its right and is the active one; every tab gets the same width when there was only one, and its part of it otherwise. One that does not fit waits |
 | active | a conversation that is in another tab is opened | beside | | that tab is the active one, and a page that was over the conversation goes |
 | active | another place is opened with a plain press | the same | it is in no other tab, or it is no conversation | it takes the place of what was in this tab; what was there is where "back" goes |
-| active | a page of it is left | the same | there is a conversation under it | the conversation is there again |
-| active | the page of a pane is left | gone | the conversation under it is in a tab of its own | that tab is the active one |
+| active | a page opens over its conversation | the same | | it is the tab of a page, and the conversation may get a tab of its own |
+| active | the page of a pane is opened with a plain press | the same | the conversation it is about is in another tab | that conversation stays where it is, and two tabs are about it |
+| active | a page of it is left | the same | the conversation under it is in no other tab | the conversation is there again |
+| active | a page of it is left | the same | none is under it, or it is in another tab, and a conversation from before is in no tab | the one from before is there |
+| active | a page of it is left | gone | neither is there | the tab of the conversation it was about is the active one, or the one beside it |
 | beside | the pointer goes down in it, and not on its X | active | no menu or dialog is open | its box has the keyboard, and then the press does what it was for |
-| beside | the keyboard enters it, or the keys go to the one at the side | active | | nothing moves |
+| beside | the keyboard enters it, or the keys go to the one at the side | active | the person moved the keyboard, and it did not fall there because a part went away | nothing moves. The keys to the side work with the caret in a field too |
 | active, beside | it is moved to a side | the same | there is one at that side | the two change places, each with its width |
 | active, beside | the line between two is moved | the same | neither gets narrower than can be read | a double press makes all of them equal |
 | active | it is closed | gone | | the one at its right is the active one, or at its left when it was the last. The conversation and its agent go on, and what was written stays in its draft |
 | beside | its X is pressed | gone | the pointer is still on the X when it goes up | the active one stays, and has the keyboard |
-| active, beside | its conversation is deleted or archived | gone | | as when it is closed; a page over the whole window stays |
+| active, beside | its conversation is deleted or archived | gone | it shows the conversation, and not a page | as when it is closed; a page over the whole window stays |
 | active | only this one is asked for | alone | | the others close |
 | active, beside | one is left | alone | | it has the window again |
 | beside | the window gets too narrow for all | waiting | it is not the active one | it is not drawn and a conversation goes on in the background; the bar of the active one says how many wait |
@@ -41,4 +44,6 @@ A window has one tab, which is all of it and has no head of its own, or from two
 - What was kept and cannot be read is thrown away, and nothing else of the window goes with it. What was kept by a Moe that had only conversations side by side is read as tabs of conversations.
 - A plan that comes in a tab that is not active opens beside its own conversation when that tab has room for both, and neither makes it the active one nor takes the keyboard.
 - In a tab that is not active the Terminal and the artifact of a conversation are live. Its other panes (MOE-1580) keep their place and come back when the tab is the active one.
+- What was written in a file and not saved is of the file: another tab with the same file shows it, and saving or dropping it in one does so in both.
+- After Moe opens again, a tab that was on one live View or on one saved result shows the list it was in.
 - The Host sends the picture of one View at a time. It is the one of the active tab, or of the first tab in sight that has one; any other shows its last picture and says why.

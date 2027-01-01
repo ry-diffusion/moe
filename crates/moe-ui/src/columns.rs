@@ -19,9 +19,9 @@ use moe_kit::columns::EVEN;
 use moe_core::tiles::Pane;
 
 use crate::app::State;
+use crate::board::{Lanes, OpenCard};
 use crate::composer::Draft;
 use crate::load::Load;
-use crate::board::{Lanes, OpenCard};
 use crate::model::{Conversation, Effect, Event, Fetch, Found, Model, Read, Saved, TURN_SAID};
 use crate::panes::Panes;
 use crate::sheets::Sheets;
@@ -626,7 +626,13 @@ impl Model {
     /// The active tab is of this conversation, or of no conversation.
     pub(crate) fn name_tab(&mut self, open: Option<&str>) {
         let now = self.columns.now;
-        let free = |key: &&str| !self.columns.all.iter().any(|c| c.key == **key && c.no != now);
+        let free = |key: &&str| {
+            !self
+                .columns
+                .all
+                .iter()
+                .any(|c| c.key == **key && c.no != now)
+        };
         let other = open.filter(free).map(String::from);
         if let Some(tab) = self.columns.all.iter_mut().find(|c| c.no == now) {
             tab.key = other.unwrap_or_else(|| format!("{PAGE}{now}"));
@@ -932,8 +938,8 @@ impl Model {
         if self.columns.all.is_empty() || self.sessions.load.shown().is_none() {
             return;
         }
-        let gone = self
-            .tabs_of(|id| self.open.as_deref() != Some(id) && self.session(id).is_none());
+        let gone =
+            self.tabs_of(|id| self.open.as_deref() != Some(id) && self.session(id).is_none());
         for key in gone {
             self.close_column(&key);
         }

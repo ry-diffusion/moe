@@ -133,7 +133,11 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                     .shrink()
                     .min_w(0.0)
                     .h_full()
-                    .child(tabs::scrolls(s, "card-main", scrolls(main)).grow(1.0).shrink())
+                    .child(
+                        tabs::scrolls(s, "card-main", scrolls(main))
+                            .grow(1.0)
+                            .shrink(),
+                    )
                     .children(answers.map(|a| a.px(SP_5 - SP_3))),
             )
             .child(props)

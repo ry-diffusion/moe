@@ -2973,6 +2973,9 @@ impl Model {
             // The file says it: its dot is gone.
             Command::SaveSourceFile { .. } => {
                 self.sheets.saved(&command);
+                for aside in self.asides.values_mut() {
+                    aside.sheets.saved(&command);
+                }
                 effects.push(Effect::Saved(command));
                 return effects;
             }

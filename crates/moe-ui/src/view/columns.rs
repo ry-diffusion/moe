@@ -16,7 +16,7 @@ use super::tab;
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::columns::{self, MOST};
-use crate::commands::{action_button, menu_button};
+use crate::commands::{action_button, menu_button, to_the_side};
 use crate::model::Event;
 use crate::panel;
 use crate::tabs;
@@ -154,7 +154,7 @@ fn column(s: &State, k: &Kit, key: &str, page: El) -> El {
     let lands = s.lands.as_ref().filter(|l| l.0 == key).map(|l| l.1);
     let how = (of.is_active(), mark_of(s, key) == Some(Mark::Waiting));
     let look = look::column(k, (key_of(key), name), how, lands, page);
-    let look = super::sidebar::takes_rows(look, key);
+    let look = super::sidebar::takes_rows(look, key).on_key_preview(to_the_side);
     if of.is_active() {
         return look;
     }

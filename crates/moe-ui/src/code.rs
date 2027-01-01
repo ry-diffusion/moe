@@ -476,7 +476,8 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if s.files.shelf != Some(Shelf::Source) {
         return false;
     }
-    let mut changed = keep_up(s, now, tx);
+    let agreed = agree(s);
+    let mut changed = keep_up(s, now, tx) || agreed;
     // One that rests is nowhere: the page stays where it was last.
     let next = match &s.code.follows {
         Follows::Nobody => None,
@@ -557,6 +558,28 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return true;
     }
     new || changed
+}
+
+/// What was written and not saved is of the file, and the same in every tab: one that has it open too shows what was written, saved or dropped in
+/// another. Without this the next key here would be about the text from before.
+fn agree(s: &mut State) -> bool {
+    let (Some(of), Some((copy, path))) = (s.code.of.clone(), s.code.shown.clone()) else {
+        return false;
+    };
+    let mine = s.unsaved.get(&(of, copy, path));
+    let base = mine.map_or(&s.code.base, |m| &m.base);
+    let text = mine.map_or(base, |m| &m.text);
+    if *text == s.code.text.text && *base == s.code.base {
+        return false;
+    }
+    let (base, text) = (base.clone(), text.clone());
+    if mine.is_none() || base != s.code.base {
+        s.code.clash = None;
+    }
+    s.code.base = base;
+    put(s, text, false);
+    refind(s);
+    true
 }
 
 fn key(s: &State, path: &str) -> Option<(String, Option<String>, String)> {
@@ -714,10 +737,13 @@ pub(crate) fn saved(s: &mut State, now: f64, done: Command) {
         return;
     };
     let key = (project, copy, path);
-    let shown = s.code.shown.as_ref();
-    let here = shown.is_some_and(|(copy, path)| (copy, path) == (&key.1, &key.2));
-    if here && s.code.of.as_ref() == Some(&key.0) {
-        s.code.base.clone_from(&text);
+    // Another tab may have the same file.
+    for code in std::iter::once(&mut s.code).chain(s.tabs.codes()) {
+        let shown = code.shown.as_ref();
+        let here = shown.is_some_and(|(copy, path)| (copy, path) == (&key.1, &key.2));
+        if here && code.of.as_ref() == Some(&key.0) {
+            code.base.clone_from(&text);
+        }
     }
     if let Some(left) = s.unsaved.remove(&key).filter(|m| m.text != text) {
         s.unsaved.insert(key, Unsaved { base: text, ..left });

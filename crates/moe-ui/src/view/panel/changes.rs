@@ -215,7 +215,9 @@ fn rows(k: &Kit, key: String, count: usize, at: fn(&State, &Kit, usize) -> Row) 
                 })
             },
             move |s: &State, n| match at(s, &kit, n) {
-                Row::File(n) => files_of(s, &kit).get(n).map_or_else(col, |f| file(s, &kit, f)),
+                Row::File(n) => files_of(s, &kit)
+                    .get(n)
+                    .map_or_else(col, |f| file(s, &kit, f)),
                 Row::Head(named) => diff_head(s, &kit, named),
                 Row::Line(n) => line(s, &kit, n),
             },

@@ -113,6 +113,11 @@ fn three_places_are_side_by_side_and_each_keeps_what_was_written_in_it() {
     let mut rt = three(&host);
     assert_eq!(places(&rt), ["talk", "issues", "code"]);
     whole(&rt, "three");
+    let first = open_talk(&rt);
+    assert!(
+        there(&rt, &format!("column-close-{first}")),
+        "the conversation has the top of a tab that is not active, with its name"
+    );
     press(&mut rt, "file-in-Cargo.toml");
     assert_eq!(rt.state.files.path.as_deref(), Some("Cargo.toml"));
     assert_eq!(places(&rt), ["talk", "issues", "code"]);
@@ -174,7 +179,11 @@ fn the_keys_are_for_the_active_one_and_go_from_one_to_the_next() {
     key(&mut rt, Key::Left, SIDE);
     assert!(rt.state.model.board.is_some() && rt.state.files.shelf.is_none());
     types(&mut rt, "nada");
-    assert_eq!(draft(&rt, &talk), "", "no box of another tab has the keyboard");
+    assert_eq!(
+        draft(&rt, &talk),
+        "",
+        "no box of another tab has the keyboard"
+    );
     key(&mut rt, Key::Left, SIDE);
     types(&mut rt, "aqui");
     assert_eq!(draft(&rt, &talk), "aqui");
@@ -189,7 +198,10 @@ fn the_keys_are_for_the_active_one_and_go_from_one_to_the_next() {
     assert!(keys(&rt).is_empty() && open(&rt) == talk);
     assert_eq!(draft(&rt, &talk), "aqui", "closing ends nothing");
     let wrote = format!("{:?}", host.wrote());
-    assert!(!wrote.contains("Stop") && !wrote.contains("Delete"), "{wrote}");
+    assert!(
+        !wrote.contains("Stop") && !wrote.contains("Delete"),
+        "{wrote}"
+    );
 }
 
 #[test]
@@ -214,6 +226,45 @@ fn a_simple_press_changes_what_is_in_the_active_tab_and_nothing_else() {
     press(&mut rt, "go-terminal");
     assert!(moe_ui::panel::is_visible(&rt.state, Pane::Terminal));
     assert_eq!(keys(&rt).len(), 3, "its conversation stays in its own tab");
+}
+
+#[test]
+fn a_file_in_two_tabs_has_what_was_written_in_either_of_them() {
+    let host = TestHost::new(Scenario::Board);
+    let mut rt = three(&host);
+    press(&mut rt, "file-in-Cargo.toml");
+    press_with(&mut rt, "go-source", Mods::CMD);
+    press(&mut rt, "file-in-Cargo.toml");
+    let text = |rt: &Runtime<State>| rt.state.code.text.text.clone();
+    let was = text(&rt);
+    assert!(keys(&rt).len() == 4 && !was.is_empty(), "{was}");
+    let write = |rt: &mut Runtime<State>, n: usize, words: &str| {
+        let tab = keys(rt)[n].to_string();
+        let [x, y, w, _] = rect(rt, &format!("column-{tab}"));
+        press_at(rt, (x + w * 0.7, y + 128.0));
+        rt.update(|s, _| s.code.text.set_caret(0));
+        types(rt, words);
+    };
+    write(&mut rt, 3, "# um");
+    let one = text(&rt);
+    assert!(one != was && one.contains("# um"), "{one}");
+    // The caret is in the code, which has other uses for the arrows.
+    let was = rt.state.model.columns.at;
+    key(&mut rt, Key::Left, SIDE);
+    assert_eq!(rt.state.model.columns.at, was - 1);
+    assert_eq!(rt.state.files.path.as_deref(), Some("Cargo.toml"));
+    assert_eq!(text(&rt), one, "it is there in the other tab");
+    write(&mut rt, 2, "# dois");
+    let both = text(&rt);
+    assert!(both.contains("# um") && both.contains("# dois"), "{both}");
+    key(&mut rt, Key::Right, SIDE);
+    assert_eq!(text(&rt), both);
+    // Saved in one of them it is saved in the other, and nothing goes back.
+    key(&mut rt, Key::Text("s".into()), Mods::CMD);
+    run(&mut rt, 0.5);
+    key(&mut rt, Key::Left, SIDE);
+    run(&mut rt, 0.5);
+    assert!(text(&rt) == both && rt.state.unsaved.is_empty());
 }
 
 #[test]
@@ -339,12 +390,26 @@ fn one_view_is_live_at_a_time_and_the_other_says_why_it_rests() {
 #[test]
 #[ignore = "a measurement, not a check"]
 fn measure_the_tabs() {
+    let memory = || {
+        let me = std::process::id().to_string();
+        let mut ps = std::process::Command::new("ps");
+        let said = ps.args(["-o", "rss=", "-p", &me]).output();
+        let said = said.expect("the system says it").stdout;
+        let said = String::from_utf8_lossy(&said).trim().parse::<u64>();
+        said.expect("a number") / 1024
+    };
     for many in [1, 3, 6] {
         let host = orchestrated();
         let mut rt = project(&host, (1920.0, 1080.0));
-        for page in ["go-board", "go-source", "go-changes", "go-symbols", "go-tasks"]
-            .iter()
-            .take(many - 1)
+        for page in [
+            "go-board",
+            "go-source",
+            "go-changes",
+            "go-symbols",
+            "go-tasks",
+        ]
+        .iter()
+        .take(many - 1)
         {
             press_with(&mut rt, page, Mods::CMD);
         }
@@ -360,11 +425,12 @@ fn measure_the_tabs() {
         frames.sort_by(f64::total_cmp);
         let at = |part: usize| frames[frames.len() * part / 100];
         println!(
-            "{many} open, {} in sight: {:.2} ms in the middle, {:.2} at 95%, {:.2} at most",
+            "{many} open, {} in sight: {:.2} ms in the middle, {:.2} at 95%, {:.2} at 99%, {} MB in all",
             drawn(&rt).len().max(1),
             at(50),
             at(95),
-            at(99)
+            at(99),
+            memory()
         );
     }
 }

@@ -632,10 +632,7 @@ fn shown(s: &State, k: &Kit, of: &str, path: &str) -> El {
             // With what the person wrote in it, also before it is saved.
             let here = s.code.has(path).then_some(&s.code.text.text);
             let said = super::files::document(k, path, here.unwrap_or(&all.text));
-            let page = col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0);
+            let page = col().w_full().grow(1.0).min_h(0.0);
             let page = page.px(SP_5).pb(SP_4).scroll(ScrollSpec::default());
             return tabs::scrolls(s, &format!("code-page-{path}"), page.child(said));
         }
