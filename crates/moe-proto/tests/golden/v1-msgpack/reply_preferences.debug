@@ -33,6 +33,30 @@ Envelope {
                         ),
                     },
                 },
+                next: {
+                    "orchestrator": Next {
+                        agent: "claude",
+                        model: Some(
+                            "opus",
+                        ),
+                        grade: Some(
+                            "hard",
+                        ),
+                        reserve: None,
+                        spent: None,
+                        percent: 0,
+                        missing: false,
+                    },
+                },
+                profiles: {
+                    "normal": {
+                        "claude": "sonnet",
+                        "codex": "",
+                    },
+                },
+                dropped_model: Some(
+                    "some-model",
+                ),
                 limit_mode: "sleep",
                 signature: "custom",
                 signature_commit: "Signed-off",

@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn coordinator_prompt_explains_the_worker_model() {
         let p = coordinator_prompt(Path::new("/p"), &json!({}));
-        for needle in ["Worker model (ADR 0106)", "spawn_worker's `model`", "hard for a design card", "model_engine_mismatch"] {
+        for needle in ["Worker model (ADR 0106, ADR 0232)", "spawn_worker's `model`", "hard for a design card", "model_engine_mismatch"] {
             assert!(p.contains(needle), "{needle}");
         }
     }

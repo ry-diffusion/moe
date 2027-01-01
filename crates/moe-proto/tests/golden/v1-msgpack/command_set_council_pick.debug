@@ -14,5 +14,6 @@ CommandFrame {
         model: Some(
             "some-model",
         ),
+        grade: None,
     },
 }

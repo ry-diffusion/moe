@@ -10,5 +10,6 @@ CommandFrame {
         role: "risk",
         agent: None,
         model: None,
+        grade: None,
     },
 }
