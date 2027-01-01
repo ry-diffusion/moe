@@ -12,7 +12,8 @@ use serde_json::json;
 use crate::edit::{Assign, SessionEdit};
 use crate::host::Host;
 use crate::store;
-use super::model_pick::{ModelInputs, ModelSource, check_model_engine, choose_worker_model, is_design_card};
+use super::model_pick::{Asked, ModelInputs, ModelSource, check_model_engine, choose_worker_model, is_design_card};
+use super::picks::{Role, as_effort, grade_named};
 use super::queue::{preempt_victim, queue_enabled, resume_text, QueueMode};
 use super::{MachineLoad, base_branch, ensure_worktree, project_key, role_pick, setup_worktree, wip_limit, worker_prompt, worktree_dir, LEASE};
 
@@ -87,6 +88,7 @@ impl Host {
         if full {
             store::log_card("brief", id, "brief", &brief);
             crate::contract::keep(id, contract.as_ref());
+            let card = self.write_effort(card.clone(), model_arg.as_deref(), agent_arg);
             let mode = queue.unwrap_or_default();
             if mode != QueueMode::Now {
                 let _ = tx.send(self.queued_reply(&project, &card, mode, None));
@@ -111,6 +113,7 @@ impl Host {
         // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last brief, including after the gate below holds it.
         store::log_card("brief", id, "brief", &brief);
         crate::contract::keep(id, contract.as_ref());
+        let card = self.write_effort(card, model_arg.as_deref(), agent_arg);
         // One actor message: the gate and what follows it cannot be interleaved with another spawn, so the slot checked above is the slot taken.
         match self.consequences_gate(&card) {
             Err(e) => {
@@ -121,6 +124,16 @@ impl Host {
             }
             Ok(None) => self.spawn_worker_go(&project, &card, (brief, contract), (agent_arg, model_arg), from, paused, tx),
         }
+    }
+
+    /// The effort `spawn_worker` asks for is written on the issue, so a place in line or a start again has it too.
+    fn write_effort(&mut self, card: moe_db::Card, asked: Option<&str>, agent: Option<AgentKind>) -> moe_db::Card {
+        let of = agent.unwrap_or(self.new_session.agent);
+        let Some(grade) = asked.and_then(|m| grade_named(as_effort(m, of))).filter(|g| card.model.as_deref() != Some(g)) else { return card };
+        let (id, saved_agent) = (card.id, card.agent.clone());
+        let Some(saved) = store::with("card effort", move |db| db.set_card_model(id, Some(grade), saved_agent.as_deref())) else { return card };
+        self.put_card_in_cache(&saved);
+        saved
     }
 
     /// Whether card `card` may start now: the refusal, or whether the slots are full and the project's queue answers with a place in line.
@@ -162,34 +175,36 @@ impl Host {
         // Paths are known up front; the git work (worktree add) runs off the actor below.
         let (dir, branch) = (worktree_dir(project, id), super::worktree::card_branch(card));
         let caller_agent = from.and_then(|f| self.session(f)).map(|s| s.agent);
-        // The user's pick for workers (project override, else global) wins over the orchestrator's.
-        let (picked, raw_model) = role_pick(project, "worker");
+        // The engine the person picked for the executors (project, else every project) is for all they do.
+        let (picked, _) = role_pick(project, "worker");
         let card_agent = card.agent.as_deref().and_then(AgentKind::from_code);
-        let agent = picked.or(agent_arg).or(card_agent).or(caller_agent).unwrap_or(self.new_session.agent);
-        let project_model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
-        // Card #745 (ADR 0106): the argument, the card's model, the design default, the project's pick. A design card has frames linked or a "Design" title.
+        let engine = picked.or(agent_arg).or(card_agent);
+        let asks = caller_agent.unwrap_or(self.new_session.agent);
+        // The effort is the argument's or the issue's (MOE-1587). A design card has frames linked or a "Design" title.
         let has_frames = store::read("card frames", |db| db.card_frames(id)).is_some_and(|f| !f.is_empty());
-        let (model, source) = choose_worker_model(ModelInputs {
-            spawn_arg: model_arg.as_deref(),
-            card_model: card.model.as_deref(),
-            project_model: project_model.as_deref(),
-            design: is_design_card(&card.title, has_frames),
-            worker: Some(agent),
-        });
-        // A grade is an engine and a model of the person's own choice: it goes before their pick for workers.
-        let (agent, model, source, why) = match self.grade(model.as_deref(), agent) {
-            Some(g) => (g.agent, g.model, ModelSource::Grade, g.why),
-            None => (agent, model, source, None),
+        let arg = model_arg.as_deref().map(|m| as_effort(m, agent_arg.unwrap_or(asks)));
+        let on_card = card.model.as_deref().map(|m| as_effort(m, card_agent.unwrap_or(asks)));
+        let (asked, source) = choose_worker_model(ModelInputs { spawn_arg: arg, card_model: on_card, design: is_design_card(&card.title, has_frames) });
+        let (agent, model, why) = match asked {
+            Asked::Grade(grade) => {
+                let runs = self.runs(engine, grade, asks);
+                let why = runs.why().map_or_default(|w| format!(": {w}"));
+                (runs.agent, runs.model, format!("{grade}{why}"))
+            }
+            Asked::Model(model) => {
+                let agent = engine.unwrap_or(asks);
+                // An explicit model is named for the engine the caller declared, else the orchestrator's.
+                let named_for = if source == ModelSource::SpawnArg { agent_arg } else { card_agent }.unwrap_or(asks);
+                if let Err(e) = check_model_engine(source, Some(&model), named_for, agent) {
+                    tracing::warn!(card = id, error = %e, "spawn_worker refused: model of another engine");
+                    let _ = tx.send(Err(e.to_string()));
+                    return;
+                }
+                (agent, Some(model), "by its name".to_string())
+            }
         };
-        // An explicit model is named for the engine the caller declared, else the orchestrator's.
-        let named_for = if source == ModelSource::SpawnArg { agent_arg } else { card_agent }.or(caller_agent).unwrap_or(self.new_session.agent);
-        if let Err(e) = check_model_engine(source, model.as_deref(), named_for, agent) {
-            tracing::warn!(card = id, error = %e, "spawn_worker refused: model of another engine");
-            let _ = tx.send(Err(e.to_string()));
-            return;
-        }
-        tracing::info!(card = id, agent = agent.code(), model = model.as_deref().unwrap_or("default"), source = source.label(), "worker model chosen");
-        store::log_card("spawn model", id, "note", &format!("worker model: {} ({}, {}){}", model.as_deref().unwrap_or("engine default"), source.label(), agent.code(), why.map_or_default(|w| format!(": {w}"))));
+        tracing::info!(card = id, agent = agent.code(), model = model.as_deref().unwrap_or("default"), effort = why, source = source.label(), "worker model chosen");
+        store::log_card("spawn model", id, "note", &format!("worker model: {} ({}, {}): {why}", model.as_deref().unwrap_or("engine default"), source.label(), agent.code()));
         // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
         let parent = from.or_else(|| self.coordinator(project));
         // A worker's worktree is never a project of its own (`add_project` skips it), so the sidebar's project list does not change here.
@@ -386,7 +401,8 @@ impl Host {
         }
         let parent = self.coordinator(&project);
         let orch = parent.and_then(|c| self.session(c)).map_or(self.new_session.agent, |s| s.agent);
-        let (agent, model) = super::cards::reviewer_pick(super::project_pick(&project, "reviewer_agent").as_deref(), super::project_pick(&project, "reviewer_model"), orch);
+        let runs = self.role_runs(Some(&project), Role::Reviewer, orch);
+        let (agent, model) = (runs.agent, runs.model);
         let sid = self.create_background_session(agent, dir, parent, card.branch.clone());
         self.edit(sid, SessionEdit::Assign(Assign { role: Some("reviewer"), model, level: Some(moe_core::Level::Off), card_id: Some(card.id), title: Some(format!("{} {}", card.code(), card.title)), ..Default::default() }));
         self.save(sid);

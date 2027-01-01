@@ -795,6 +795,9 @@ pub struct ViewInfo {
     /// The design of that project it shows, as a path inside it: what `SaveDesignFile` takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design: Option<String>,
+    /// The session whose agent drew in the design last: who looks at its conversation sees it drawn there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<String>,
     /// A program serves it: nobody asked for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub served: bool,

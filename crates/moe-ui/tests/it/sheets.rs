@@ -125,17 +125,17 @@ fn the_team_and_the_council_are_picked_by_their_own_commands() {
     let (host, mut w) = board(Scenario::Board);
     w.act("board-team");
     assert!(w.model.sheets.engines.shown().is_some());
-    w.pick("worker", Some("claude"), Some("claude-sonnet-5"));
+    w.pick("worker", Some("codex"));
     let council = moe_ui::sheets::COUNCIL[0];
-    w.pick(council, Some("codex"), None);
+    w.pick(council, Some("codex"));
     let now = w.model.board_settings().unwrap();
-    assert_eq!(now.team["worker"].model.as_deref(), Some("claude-sonnet-5"));
+    assert_eq!(now.team["worker"].agent.as_deref(), Some("codex"));
     assert_eq!(now.council[council].agent.as_deref(), Some("codex"));
     assert!(matches!(
         host.wrote()[..],
         [Command::SetTeamPick { .. }, Command::SetCouncilPick { .. }]
     ));
-    w.pick("worker", None, None);
+    w.pick("worker", None);
     let now = w.model.board_settings().unwrap();
     assert_eq!(now.team["worker"], Default::default());
 }
@@ -153,7 +153,7 @@ fn from_another_computer_all_is_read_and_what_is_only_there_is_off() {
         assert_eq!(why, Some(w.i18n.t("act-only-here")), "{id}");
     }
     w.act("board-queue");
-    w.pick("worker", Some("codex"), None);
+    w.pick("worker", Some("codex"));
     w.base("ajuste/lista");
     w.act("board-rules");
     assert!(w.model.sheets.rules.shown().is_some());

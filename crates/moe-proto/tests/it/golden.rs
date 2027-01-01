@@ -186,7 +186,7 @@ fn commands() -> Vec<Command> {
         Command::SetAutopilot { project: s("/work/demo"), on: true },
         Command::SetGate { on: false },
         Command::SetFsd { project: s("/work/demo"), on: true },
-        Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: Some(s("codex")), model: Some(s("some-model")) },
+        Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: Some(s("codex")), model: Some(s("some-model")), grade: None },
         Command::CouncilOverturn { decision: 12 },
         Command::TermOpen { session_id: None, cwd: Some(s("/work/demo")), title: Some(s("dev server")) },
         Command::TermInput { tab: s("t-1"), data: s("bHMK") },
@@ -229,7 +229,7 @@ fn commands() -> Vec<Command> {
         Command::SetStartQueue { project: s("/work/demo"), on: true },
         Command::SetWorkerLimit { project: s("/work/demo"), limit: 3 },
         Command::SetGlobalWorkerLimit { limit: 0 },
-        Command::SetTeamPick { project: s("/work/demo"), role: s("worker"), agent: Some(s("claude")), model: Some(s("some-model")) },
+        Command::SetTeamPick { project: s("/work/demo"), role: s("worker"), agent: Some(s("claude")), model: Some(s("some-model")), grade: None },
         Command::IntegrateCard { card: 7 },
         Command::ListCouncilDecisions { project: s("/work/demo") },
         Command::GetProjectRules { project: s("/work/demo") },
@@ -392,6 +392,9 @@ fn preferences() -> Preferences {
         notifications: true,
         default_agent: s("claude"),
         roles: [(s("worker"), TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) })].into(),
+        next: [(s("orchestrator"), Next { agent: s("claude"), model: Some(s("opus")), grade: Some(s("hard")), ..Next::default() })].into(),
+        profiles: [(s("normal"), [(s("claude"), s("sonnet")), (s("codex"), s(""))].into())].into(),
+        dropped_model: Some(s("some-model")),
         limit_mode: s("sleep"),
         signature: s("custom"),
         signature_commit: s("Signed-off"),
@@ -502,7 +505,7 @@ fn replies() -> Vec<Reply> {
         Reply::DesignFiles(DesignFiles { files: vec![DesignFile { path: s("design/app.figcraft"), bytes: 58_167 }], download: 0, unsupported: false }),
         Reply::DesignOpened(DesignOpened { page: s("/view/design/"), socket: s("/view/s/t1/?file=f1&token=k1"), local: None, edit: true, view: None }),
         Reply::Watchers(Watchers { watchers: vec![WatcherView { id: s("w-1"), target: s("owner/repo#7"), triggers: vec![s("checks_finished")], state: s("watching"), owner: s("board"), last_event: 1_780_000_000 }] }),
-        Reply::BoardSettings(BoardSettings { base: Some(s("main")), queue: true, worker_limit: 3, global_worker_limit: 4, autopilot: true, gate: true, fsd: false, team: [(s("worker"), TeamPick { agent: Some(s("claude")), model: None })].into(), council: [(s("risk"), TeamPick::default())].into() }),
+        Reply::BoardSettings(BoardSettings { base: Some(s("main")), queue: true, worker_limit: 3, global_worker_limit: 4, autopilot: true, gate: true, fsd: false, team: [(s("worker"), TeamPick { agent: Some(s("claude")), model: None })].into(), council: [(s("risk"), TeamPick::default())].into(), next: [(s("reviewer"), Next { agent: s("codex"), model: None, grade: Some(s("normal")), reserve: Some(s("claude")), spent: Some(s("claude")), percent: 83, missing: true })].into(), dropped_model: Some(s("some-model")) }),
         Reply::CardStart(CardStart { card: 7, state: StartState::Queued, session_id: None, position: Some(2), message: s("queued") }),
         Reply::CouncilDecisions(CouncilDecisions { decisions: vec![CouncilDecisionView { id: 12, card: Some(7), at: 1_780_000_000, question: s("Which?"), choice: s("A flag"), record: s("risk: A flag"), overturned: false }] }),
         Reply::ProjectRules(ProjectRules { text: s("gates = \"make check\"\n") }),
@@ -770,8 +773,8 @@ fn extended_commands_match_their_fixtures() {
 /// The cleared forms of the settings commands (card #351): the `auto` item of a council role, and a model-only pick.
 #[test]
 fn settings_commands_match_their_cleared_fixtures() {
-    golden("command_set_council_pick_auto", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: None, model: None }));
-    golden("command_set_council_pick_engine", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: Some(s("claude")), model: None }));
+    golden("command_set_council_pick_auto", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: None, model: None, grade: None }));
+    golden("command_set_council_pick_engine", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: Some(s("claude")), model: None, grade: None }));
     golden("event_settings_changed_global", &ev(Event::SettingsChanged { project: None, values: SettingsValues::gate(false) }));
 }
 

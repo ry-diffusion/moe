@@ -12,5 +12,6 @@ CommandFrame {
             "claude",
         ),
         model: None,
+        grade: None,
     },
 }

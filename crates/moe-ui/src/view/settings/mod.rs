@@ -51,11 +51,11 @@ pub(super) fn dark(s: &State, system: bool) -> bool {
     }
 }
 
-pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> El {
+pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page, window_w: f32) -> El {
     let body = match page {
         Page::General => general::page(s, k, layer),
         Page::Work => work::page(s, k, layer),
-        Page::Engines => engines::page(s, k, layer),
+        Page::Engines => engines::page(s, k, layer, window_w),
         Page::Bots => bots::page(s, k),
         Page::Rules => rules::page(s, k, layer),
         Page::Plugins => plugins::page(s, k),

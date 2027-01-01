@@ -57,6 +57,23 @@ fn a_draft_is_apart_from_the_line_and_its_parts_are_under_it() {
     assert_eq!(line.count, line.cards.len());
 }
 
+/// MOE-1587: the effort of an issue is changed on its page as its state is, and the keyboard alone does it.
+#[test]
+fn the_effort_of_an_issue_is_picked_with_the_keyboard_alone() {
+    let (host, mut rt) = on_issue(81);
+    rt.update(|_, tx| tx.focus("card-effort", true));
+    run(&mut rt, 0.2);
+    for key in [Key::Enter, Key::End, Key::Enter] {
+        rt.key(KeyEvent::from(key));
+        run(&mut rt, 0.5);
+    }
+    let sent = host.wrote();
+    assert!(
+        matches!(&sent[..], [Command::EditCard { card: 81, model: Some(m), .. }] if m == "extreme"),
+        "{sent:?}"
+    );
+}
+
 /// The page of this draft, as tall as all that is on it.
 fn on_issue(id: i64) -> (TestHost, Runtime<State>) {
     let host = TestHost::new(Scenario::Drafts);

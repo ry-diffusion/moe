@@ -35,6 +35,8 @@ pub struct Inside {
     pub issue_picks: HashMap<i64, (String, Vec<Option<usize>>)>,
     /// The plans that came beside the conversation by themselves: the conversation, the plan and its version.
     pub brought: std::collections::HashSet<(String, String, u32)>,
+    /// The designs that came the same way, as an agent drew in them: the conversation and the view.
+    pub designs: std::collections::HashSet<(String, u16)>,
     pub(crate) doubt: Option<Doubt>,
 }
 

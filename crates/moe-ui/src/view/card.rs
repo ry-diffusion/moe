@@ -1,6 +1,8 @@
 //! The open card: what is asked, what was noted and decided, who it affects, and how its checks went.
 
 use moe_core::consequences::{AXES, Report};
+use moe_core::grade::{GRADES, effort_of};
+use moe_core::text::model_label;
 use moe_kit::beside::box_of;
 use moe_kit::board as look;
 use moe_kit::button::{button, quiet, quiet_icon, small};
@@ -16,7 +18,7 @@ use moe_kit::{
     DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LEAD_MD, PROP_W, ROW_LIST, SET_MENU_W,
     SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, bar_h, icons, width,
 };
-use moe_proto::{CardLogEntry, DesignRef, Lane};
+use moe_proto::{CardLogEntry, Command, DesignRef, Lane};
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, TextArea, TextInput};
 
@@ -401,7 +403,7 @@ fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             )
             .child(line(
                 "card-model",
-                field(k, &i.t("card-model"), model, say(wrong[2])),
+                field(k, &i.t("pick-model"), model, say(wrong[2])),
             ));
         d.width(DIALOG_CARD_W)
             .description(card.map(|c| c.code.clone()).unwrap_or_default())
@@ -516,6 +518,74 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
         .gap(SP_1)
         .child(prop(k, title, menu))
         .children(why)
+}
+
+/// The menu of the effort, open.
+const EFFORT: &str = "card-effort";
+
+/// How strong the agent that works on it is, as its state is: what it is now, and a menu of the four.
+fn effort(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> Option<El> {
+    let i = &s.i18n;
+    let title = i.t("card-effort");
+    let written = c.model.as_deref().filter(|m| !m.is_empty());
+    let now = effort_of(written, &c.title, !c.frames.is_empty());
+    // What is done and never said it has none to tell.
+    if c.lane == Lane::Done && written.is_none() {
+        return None;
+    }
+    let words = match now {
+        Some(g) => i.t(&format!("grade-{g}")),
+        // A model it asks for by its name.
+        None => written.map(model_label)?,
+    };
+    let off = !s.model.local || c.lane == Lane::Done;
+    if off {
+        let said = text(words).font(k.ty.ui).color(k.c.text_base).pl(SP_3);
+        return Some(prop(k, title, said).key("card-effort-line"));
+    }
+    let is_open =
+        s.surface == Some(Surface::Choose) && s.settings.picking.as_deref() == Some(EFFORT);
+    let trigger = picker(k, EFFORT, format!("{title}: {words}"), words, |b| {
+        b.on_press(|s: &mut State| {
+            s.settings.picking = Some(EFFORT.into());
+            s.surface = Some(Surface::Choose);
+        })
+    });
+    let choices = GRADES.iter().map(|(g, _)| Choice {
+        key: format!("card-effort-{g}"),
+        label: i.t(&format!("grade-{g}")),
+        about: Some(i.t(&format!("grade-{g}-hint"))),
+        on: Some(now == Some(*g)),
+        ..Choice::default()
+    });
+    let menu = pick_one(
+        k,
+        layer,
+        "card-effort-menu",
+        Anchor::Trigger(trigger),
+        SET_MENU_W,
+        is_open,
+        choices.collect(),
+        move |s: &mut State, at, tx: &mut Tx| {
+            s.surface = None;
+            let to = GRADES[at].0;
+            if now == Some(to) {
+                return;
+            }
+            let command = |c: &Card| Command::EditCard {
+                card: c.id,
+                title: None,
+                spec: None,
+                urgent: None,
+                depends_on: None,
+                model: Some(to.into()),
+                agent: None,
+            };
+            crate::board::write_one(s, tx.clock(), command);
+        },
+        |s: &mut State| s.surface = None,
+    );
+    Some(prop(k, title, menu).key("card-effort-line"))
 }
 
 /// Who does it. A press shows all that is theirs.
@@ -673,6 +743,7 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
             .w_full()
     };
     let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean), who(s, k, lean)]);
+    props.extend(effort(s, k, layer, lean));
     if let Some(info) = worker_of(s, lean) {
         let now = text(super::state_of(s, info)).font(k.ty.ui);
         let now = now
