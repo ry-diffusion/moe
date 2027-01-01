@@ -296,6 +296,14 @@ fn held_card(r: &Rig, title: &str) -> i64 {
     id
 }
 
+/// The plan as its orchestrator writes it, in the folder the session works in.
+fn write_plan(r: &Rig, words: &str) -> &'static str {
+    let folder = r.fake.dir.join("docs/plans");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("2027-01-01-pedidos.md"), format!("# Pedidos\n\n{words}")).unwrap();
+    "docs/plans/2027-01-01-pedidos.md"
+}
+
 fn publish(r: &Rig, args: serde_json::Value) -> Result<String, String> {
     r.h().test_call("publish", move |host| host.publish_artifact(Some(1), &args)).unwrap()
 }
@@ -312,9 +320,12 @@ fn answer_at(r: &Rig, index: usize) -> Option<moe_core::artifact::PlanAnswer> {
 fn a_plan_is_answered_once_and_its_yes_accepts_the_cards() {
     let mut r = rig("moe-1575-plan");
     let card = held_card(&r, "moves the orders");
-    let told = publish(&r, serde_json::json!({"title": "Pedidos", "content": "v1", "plan": true, "cards": [card]})).unwrap();
-    assert!(told.contains("end your turn now"), "{told}");
-    publish(&r, serde_json::json!({"id": "a1", "content": "v2"})).unwrap();
+    let path = write_plan(&r, "v1");
+    let told = publish(&r, serde_json::json!({"plan": true, "path": path, "cards": [card]})).unwrap();
+    assert!(told.contains("Pedidos v1") && told.contains("end your turn now"), "{told}");
+    assert!(publish(&r, serde_json::json!({"id": "a1", "content": "v2"})).unwrap_err().contains("docs/plans"), "a plan is always its file");
+    write_plan(&r, "v2");
+    publish(&r, serde_json::json!({"id": "a1", "path": path})).unwrap();
     let answer = |index, go| Command::AnswerPlan { session_id: "chat-634".into(), index, go, message: "Pode começar.".into() };
     assert_eq!(code(r.ask(answer(0, true))), ErrorCode::Conflict, "a newer version took its place");
     assert_eq!(lane_in_db(card), "needs_you");
@@ -336,7 +347,12 @@ fn an_agent_cannot_answer_its_own_plan() {
     let r = rig("moe-1575-words");
     let card = held_card(&r, "moves the orders");
     assert!(publish(&r, serde_json::json!({"approved": true})).is_err(), "there is no plan");
-    publish(&r, serde_json::json!({"title": "Pedidos", "content": "v1", "cards": [card]})).unwrap();
+    for path in [None, Some("../plan.md"), Some("docs/plans/nobody.md"), Some("agent.sh")] {
+        let e = publish(&r, serde_json::json!({"plan": true, "path": path})).unwrap_err();
+        assert!(e.contains("docs/plans/<YYYY-MM-DD>-<name>.md"), "{path:?}: {e}");
+    }
+    let path = write_plan(&r, "v1");
+    publish(&r, serde_json::json!({"plan": true, "path": path, "cards": [card]})).unwrap();
     let refused = publish(&r, serde_json::json!({"approved": true})).unwrap_err();
     assert!(refused.contains("only they can answer it"), "{refused}");
     assert!(answer_at(&r, 0).is_none());

@@ -18,6 +18,8 @@ An operator who leads several agents in several projects, at a wide screen and o
 
 ## Before: the plan
 
+Every plan is a file in docs/plans, and the plan that opens beside the conversation is that file: what the person answered is what stays, and the page Planos has all of them. Moe refuses a plan that is not there.
+
 For a request that weighs, the orchestrator sends a plan and waits. A plan has: what it understood, what changes for the person, the steps (each with who does it), the impact, and what is left out. It is an artifact that opens beside the conversation by itself when it arrives (once for each version: closed, it stays closed), a card in the conversation, and something that waits for the person in the lists and on the phone. Where there is no room beside the conversation it does not cover it: the card says that it waits.
 
 An answer written in the conversation counts as one pressed: the agent says it got a yes, and Moe takes the person's own last words since the plan, keeps them with the answer and shows them. With no word of the person since the plan, Moe refuses.

@@ -335,14 +335,19 @@ impl Host {
         if let Some(go) = a["approved"].as_bool() {
             return self.plan_said(sid, go);
         }
-        let plan = self.plan_asked(a)?;
-        let content = a["content"].as_str().ok_or("content is required")?.to_string();
+        let (plan, content) = match self.plan_asked(sid, a)? {
+            Some((plan, words)) => (Some(plan), words),
+            None => (None, a["content"].as_str().ok_or("content is required")?.to_string()),
+        };
+        // A plan is called what its file calls it.
+        let heading = plan.as_ref().and_then(|_| content.lines().find_map(|l| l.strip_prefix("# ")));
+        let title = a["title"].as_str().or(heading).unwrap_or("").trim().to_string();
         let kind = a["kind"].as_str().unwrap_or("");
         if !kind.is_empty() && !moe_core::artifact::KINDS.contains(&kind) {
             return Err(format!("kind must be one of {:?}", moe_core::artifact::KINDS));
         }
         let s = self.session_mut(sid).ok_or("calling session is gone")?;
-        let art = s.t.publish(a["id"].as_str(), kind, a["title"].as_str().unwrap_or(""), content);
+        let art = s.t.publish(a["id"].as_str(), kind, &title, content);
         tracing::info!(sid, id = %art.id, version = art.version, kind = %art.kind, "artifact published");
         let waits = self.plan_published(sid, plan);
         Ok(format!("Artifact {} v{} ({}) is shown in Moe as a card; update it with id \"{}\".{waits}", art.title, art.version, art.kind, art.id))
