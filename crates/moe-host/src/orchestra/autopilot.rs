@@ -767,9 +767,11 @@ impl Host {
 
     /// The cards of the inbox a worker could take, each with what holds it.
     fn candidates(&self, fresh: &[Card], reads: &TickReads, pending_ids: &HashSet<i64>) -> Vec<Candidate> {
+        // What is made of parts never starts itself: they do.
+        let whole: HashSet<i64> = fresh.iter().filter_map(|c| c.part_of).collect();
         fresh
             .iter()
-            .filter(|c| c.lane == "inbox" && c.session_key.is_none() && c.pack_id.is_none() && c.person.is_none())
+            .filter(|c| c.lane == "inbox" && c.session_key.is_none() && c.pack_id.is_none() && c.person.is_none() && !c.draft && !whole.contains(&c.id))
             .map(|c| Candidate {
                 id: c.id,
                 urgent: c.urgent,

@@ -184,6 +184,10 @@ pub enum Reason {
     GithubFailed,
     /// A person does this card: no worker starts on it.
     CardWithPerson,
+    /// It is a draft: only the person's yes starts it (card MOE-1588).
+    CardDraft,
+    /// It is made of parts, and each of them is what starts.
+    CardHasParts,
     /// No such Terminal tab: it was closed, or its task ended.
     TabNotFound,
     /// The shell of the tab ended.

@@ -271,6 +271,9 @@ mod tests {
             issue: None,
             person: None,
             public_spec: false,
+            draft: false,
+            answer: None,
+            part_of: None,
         };
         let (t, b) = message(&[(card.id, format!("{} {}", card.code(), card.title))]);
         let (_, json) = payload("https://ntfy.sh/topic", &t, &b);

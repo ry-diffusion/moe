@@ -293,14 +293,14 @@ fn a_new_version_of_a_plan_waits_again() {
     assert!(t.shown_plan().is_none(), "an artifact is no plan");
     let yes = crate::artifact::PlanAnswer { go: false, at: 1, said: None, picks: vec![] };
     if let Some(Item::Artifact { plan, .. }) = t.items.last_mut() {
-        *plan = Some(crate::artifact::Plan { cards: vec![7], answer: Some(yes) });
+        *plan = Some(crate::artifact::Plan { cards: vec![7], answer: Some(yes), issue: None });
     }
     assert_eq!(t.said_after(0), None);
     t.push_user("menos um passo".into(), vec![]);
     assert_eq!(t.said_after(0), Some("menos um passo"));
     t.publish(Some(&id), "", "", "v2".into());
     let (at, plan) = t.shown_plan().expect("a plan");
-    assert_eq!((at, plan), (2, &crate::artifact::Plan { cards: vec![7], answer: None }));
+    assert_eq!((at, plan), (2, &crate::artifact::Plan { cards: vec![7], answer: None, issue: None }));
     assert_eq!(t.said_after(at), None, "nothing was said of this one");
 }
 

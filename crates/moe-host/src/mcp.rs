@@ -51,7 +51,7 @@ pub fn number_cards(args: &mut Value) -> Result<(), String> {
         *v = json!(id);
         Ok(())
     }
-    for key in ["card", "bundle"] {
+    for key in ["card", "bundle", "part_of"] {
         args.get_mut(key).map_or(Ok(()), number)?;
     }
     for key in ["cards", "add", "remove", "depends_on"] {
@@ -341,13 +341,19 @@ impl Host {
         if let Some(go) = a["approved"].as_bool() {
             return self.plan_said(sid, go);
         }
-        let (plan, content) = match self.plan_asked(sid, a)? {
-            Some((plan, words)) => (Some(plan), words),
-            None => (None, a["content"].as_str().ok_or("content is required")?.to_string()),
+        let asked = match self.plan_asked(sid, a) {
+            Err(wait) if wait.starts_with(crate::plan::NOT_YET) => return Ok(wait),
+            asked => asked?,
         };
-        // A plan is called what its file calls it.
+        let (plan, content) = match asked {
+            Some((plan, words)) => (Some(plan), words),
+            None => (None, (String::new(), a["content"].as_str().ok_or("content is required")?.to_string())),
+        };
+        // A plan is called what its issue, or its file, calls it.
+        let (named, content) = content;
         let heading = plan.as_ref().and_then(|_| content.lines().find_map(|l| l.strip_prefix("# ")));
-        let title = a["title"].as_str().or(heading).unwrap_or("").trim().to_string();
+        let named = Some(named.as_str()).filter(|n| !n.is_empty());
+        let title = named.or(a["title"].as_str()).or(heading).unwrap_or("").trim().to_string();
         let kind = a["kind"].as_str().unwrap_or("");
         if !kind.is_empty() && !moe_core::artifact::KINDS.contains(&kind) {
             return Err(format!("kind must be one of {:?}", moe_core::artifact::KINDS));

@@ -101,6 +101,9 @@ fn card() -> CardView {
         issue: None,
         person: None,
         public_spec: false,
+        draft: false,
+        answer: None,
+        part_of: None,
     }
 }
 
@@ -788,6 +791,14 @@ fn the_project_codes_are_additive() {
     assert_eq!(old.code(), "#7", "a card from an older Host");
 }
 
+/// Card MOE-1588: what an issue in draft has more than the others, which keep their bytes.
+#[test]
+fn the_draft_of_a_card_is_additive() {
+    let answer = moe_core::artifact::PlanAnswer { go: true, at: 1_798_800_000, said: None, picks: vec![s("Azul")] };
+    golden("reply_card_draft", &ev(Event::Reply { id: RequestId(1), reply: Reply::Card(Box::new(CardView { draft: true, answer: Some(answer), part_of: Some(6), ..old_card() })) }));
+    assert!(!old_card().draft);
+}
+
 /// Card #1124: the short forms of the stage 2 commands, the refusal with its reason and the project names. All of it is additive: a refusal
 /// without a reason keeps its old bytes (`event_error`), and one from before, or with a reason this build does not know, still reads.
 /// Card MOE-1352: a view that is seen as a phone; one that is not says nothing of it, as before.
@@ -911,7 +922,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
     let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "event_item_appended_view", "reply_projects_layout",
-        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code",
+        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code", "reply_card_draft",
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
         "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
         "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_set_preference_push_off", "command_set_preference_grade", "command_start_chat_group", "command_plan_project_default", "command_edit_connections_remove", "command_set_preference_heavy_slots", "command_set_preference_gate_slots", "command_set_preference_build_cores", "command_set_preference_welcomed", "command_edit_machines_edit", "command_edit_machines_remove", "reply_devices_full", "command_edit_bots_delete", "command_edit_accounts_sign_in",

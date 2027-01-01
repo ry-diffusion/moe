@@ -393,6 +393,7 @@ pub(super) fn plans() -> Vec<Item> {
         plan: Some(Plan {
             cards: vec![12, 13],
             answer,
+            issue: None,
         }),
     };
     let yes = PlanAnswer {

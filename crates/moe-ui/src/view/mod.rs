@@ -495,6 +495,8 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::EmptyRule) => s.i18n.t("mem-usage"),
         Some(Reason::RuleExists) => s.i18n.t("mem-exists"),
         Some(Reason::CardWithPerson) => s.i18n.t("why-card-with-person"),
+        Some(Reason::CardDraft) => s.i18n.t("why-card-draft"),
+        Some(Reason::CardHasParts) => s.i18n.t("why-card-has-parts"),
         Some(Reason::MessageNotFound) => s.i18n.t("why-message-gone"),
         Some(Reason::DesignChanged) => s.i18n.t("why-design-changed"),
         Some(Reason::AppNewer) => s.i18n.t("why-design-app-newer"),

@@ -86,6 +86,10 @@ const UNDECIDED: &str = "say what was decided first: board_decide on this card w
 /// The fenced write of a board move, one job on moe-io: the dependencies (when asked) after the lease check, then the move. Returns the card
 /// before and after.
 pub fn move_write(db: &mut moe_db::Db, role: &str, args: &MoveArgs) -> Result<Result<(Card, Card), String>, moe_db::DbError> {
+    // First of all: a draft that is refused is left as it was, and the agent hears why in words of its own.
+    if let Some(e) = db.card(args.id).ok().and_then(|c| moe_db::draft_refusal(&c, &args.lane)) {
+        return Ok(Err(e));
+    }
     // A fenced worker (stale or missing epoch) must not rewrite dependencies: the lease is checked first.
     if let Some(deps) = &args.deps
         && let Err(e) = set_deps_fenced(db, role, args.id, args.epoch, deps)
@@ -861,6 +865,9 @@ impl Host {
         {
             return Err(e);
         }
+        if let Some(e) = moe_db::draft_refusal(&before, lane) {
+            return Err(e);
+        }
         let card = before.moved(lane, note, moe_db::now()).map_err(|_| "move refused (bad lane)".to_string())?;
         self.put_card_in_cache(&card);
         let (lane_w, note_w) = (lane.to_string(), note.map(str::to_string));
@@ -953,6 +960,14 @@ impl Host {
             let e = format!("card {id_code} is a member of bundle {pack_code}: members do not run alone. Spawn the bundle ({pack_code}), or take the card out of it with board_bundle first");
             crate::store::log_card("spawn refused", id, "note", &format!("spawn_worker refused: {e}"));
             return Err(Refusal::new(Reason::CardInBundle, e));
+        }
+        if let Some(e) = moe_db::draft_refusal(card, "building") {
+            crate::store::log_card("spawn refused", id, "note", &format!("spawn_worker refused: {e}"));
+            return Err(Refusal::new(Reason::CardDraft, e));
+        }
+        let parts: Vec<String> = self.cards_sorted.iter().filter(|c| c.part_of == Some(id) && c.lane != "done").map(Card::code).collect();
+        if !parts.is_empty() {
+            return Err(Refusal::new(Reason::CardHasParts, format!("card {} is made of parts, and each of them is what starts: {}", card.code(), parts.join(", "))));
         }
         if let Some(who) = &card.person {
             return Err(Refusal::new(Reason::CardWithPerson, format!("card {} is with @{who}, who took it on GitHub: no worker starts on it until they give it back", card.code())));

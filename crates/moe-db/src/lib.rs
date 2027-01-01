@@ -50,6 +50,9 @@ pub enum DbError {
     /// A bundle rule refused the change (card #696, ADR 0095): the text says what to do instead.
     #[error("{0}")]
     Bundle(String),
+    /// A draft does not run, or this is no draft (card MOE-1588).
+    #[error("{0}")]
+    Draft(String),
 }
 
 pub type Result<T, E = DbError> = std::result::Result<T, E>;
@@ -224,6 +227,15 @@ pub struct Card {
     /// A person said the spec may be shown outside. Every other card's never is.
     #[serde(default)]
     pub public_spec: bool,
+    /// Nothing of it starts before the person's yes (card MOE-1588).
+    #[serde(default)]
+    pub draft: bool,
+    /// The person's answer to it while it was a draft, as the Host's JSON.
+    #[serde(default)]
+    pub answer: Option<String>,
+    /// The issue it is a part of.
+    #[serde(default)]
+    pub part_of: Option<i64>,
 }
 
 /// What [`Db::edit_card`] changes: only the fields that are given (card #1125). An empty `model` or `agent` clears it.
@@ -247,7 +259,7 @@ const LIVE_COORDINATOR_HOLDS: &str = "EXISTS (SELECT 1 FROM sessions s WHERE s.k
 /// The start queue of a project: its inbox cards in the order they start (card #737, ADR 0107). Queued cards go by `queue_pos`; a card that never
 /// queued sorts after them, oldest first, which is the order Autopilot always had. An urgent card is not special here: the queue is the order.
 pub fn queue_order(cards: &[Card]) -> Vec<i64> {
-    let mut inbox: Vec<&Card> = cards.iter().filter(|c| c.lane == "inbox" && c.pack_id.is_none()).collect();
+    let mut inbox: Vec<&Card> = cards.iter().filter(|c| c.lane == "inbox" && c.pack_id.is_none() && !c.draft).collect();
     inbox.sort_by_key(|c| (c.queue_pos.unwrap_or(i64::MAX), c.created_at, c.id));
     inbox.into_iter().map(|c| c.id).collect()
 }
@@ -410,7 +422,8 @@ CREATE TABLE IF NOT EXISTS cards(
   attempts INTEGER NOT NULL DEFAULT 0, heal_attempts INTEGER NOT NULL DEFAULT 0, budget_tokens INTEGER, spent_tokens INTEGER NOT NULL DEFAULT 0, agent_secs INTEGER NOT NULL DEFAULT 0,
   external_id TEXT UNIQUE, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   pack_id INTEGER, bundle INTEGER NOT NULL DEFAULT 0, model TEXT, agent TEXT, queue_pos INTEGER, paused_session TEXT,
-  issue INTEGER, person TEXT, public_spec INTEGER NOT NULL DEFAULT 0);
+  issue INTEGER, person TEXT, public_spec INTEGER NOT NULL DEFAULT 0,
+  draft INTEGER NOT NULL DEFAULT 0, answer TEXT, part_of INTEGER);
 CREATE INDEX IF NOT EXISTS cards_project ON cards(project, lane);
 CREATE TABLE IF NOT EXISTS card_events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -560,6 +573,12 @@ const MIGRATIONS: &[Migration] = &[
     },
     // 17 -> 18: `sessions.contract`, what an agent that another one made may change (card MOE-1522). Additive: the others have none.
     |conn| add_column(conn, "sessions", "contract", "TEXT"),
+    // 18 -> 19: `cards.draft`, `cards.answer`, `cards.part_of` (card MOE-1588). Additive: no existing card is a draft nor a part.
+    |conn| {
+        add_column(conn, "cards", "draft", "INTEGER NOT NULL DEFAULT 0")?;
+        add_column(conn, "cards", "answer", "TEXT")?;
+        add_column(conn, "cards", "part_of", "INTEGER")
+    },
 ];
 
 fn views_table(conn: &Connection) -> Result<()> {
@@ -753,11 +772,13 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
 }
 
 mod bundle;
+mod draft;
 mod github;
+pub use draft::draft_refusal;
 pub use github::GithubRow;
 pub use bundle::{MAX_MEMBERS, SPEC_MARK, compose_spec, member_move_refusal};
 
-const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, model, agent, queue_pos, paused_session, (SELECT code FROM project_codes p WHERE p.project = cards.project), issue, person, public_spec";
+const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, model, agent, queue_pos, paused_session, (SELECT code FROM project_codes p WHERE p.project = cards.project), issue, person, public_spec, draft, answer, part_of";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -792,6 +813,9 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         issue: r.get(28)?,
         person: r.get(29)?,
         public_spec: r.get(30)?,
+        draft: r.get(31)?,
+        answer: r.get(32)?,
+        part_of: r.get(33)?,
     })
 }
 
@@ -1563,6 +1587,7 @@ impl Db {
             return Err(DbError::Fenced { card: id, given: e, current: card.lease_epoch });
         }
         bundle::refuse_member_move(&self.conn, &card)?;
+        draft::refuse(&card, lane)?;
         self.conn.execute("UPDATE cards SET lane = ?2, note = COALESCE(?3, note), updated_at = ?4 WHERE id = ?1", params![id, lane, note, now()])?;
         if ends_lease_on_move(&card.lane, lane) {
             // Like an expired lease: no holder, and the epoch moves so the old worker is fenced off.
@@ -1661,6 +1686,7 @@ impl Db {
     /// Gives the card to a worker session for `ttl`; bumps the epoch (fencing token).
     pub fn lease(&self, id: i64, session_key: &str, branch: Option<&str>, worktree: Option<&str>, ttl: Duration) -> Result<i64> {
         let t = now();
+        draft::refuse(&self.card(id)?, "building")?;
         self.conn.execute(
             "UPDATE cards SET session_key = ?2, branch = COALESCE(?3, branch), worktree = COALESCE(?4, worktree), lease_epoch = lease_epoch + 1,
                lease_until = ?5, heartbeat_at = ?6, attempts = attempts + 1, queue_pos = NULL, paused_session = NULL, lane = CASE WHEN lane = 'inbox' THEN 'building' ELSE lane END, updated_at = ?6
@@ -2926,6 +2952,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 19 {
+            conn.execute_batch("ALTER TABLE cards DROP COLUMN draft; ALTER TABLE cards DROP COLUMN answer; ALTER TABLE cards DROP COLUMN part_of").unwrap();
+        }
         if v < 18 {
             conn.execute_batch("ALTER TABLE sessions DROP COLUMN contract").unwrap();
         }
@@ -2983,7 +3012,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 18, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 19, "append a step, then update this and the rewind helper");
     }
 
     /// Card MOE-1308: the board asks this at each change; it read the log of every card to find a handful of lines.

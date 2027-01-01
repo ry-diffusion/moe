@@ -2194,6 +2194,9 @@ pub fn cards() -> Vec<CardView> {
         issue: None,
         person: None,
         public_spec: false,
+        draft: false,
+        answer: None,
+        part_of: None,
     };
     vec![
         card(

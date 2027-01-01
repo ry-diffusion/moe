@@ -163,6 +163,7 @@ pub(crate) fn refresh_spec(conn: &Connection, pack: i64) -> Result<()> {
 fn check_joinable(conn: &Connection, project: &str, pack: i64, ids: &[i64], gate_parked: &HashSet<i64>) -> Result<()> {
     for &id in ids {
         let c = get(conn, id)?;
+        crate::draft::refuse(&c, "building")?;
         if let Some(why) = moe_core::bundle::join_check_gated(&c, project, pack, gate_parked.contains(&id)) {
             return Err(bad(why.text(|id| code(conn, id))));
         }

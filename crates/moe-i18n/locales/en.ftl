@@ -296,6 +296,7 @@ art-plan-was-later = You left it for later at { $time }. Nothing of it started.
 art-plan-was-later-said = You left it for later at { $time }, in these words: "{ $said }". Nothing of it started.
 # What stays on the card when the person accepts its consequences.
 card-accepted = You accepted the consequences.
+draft-parts-done = Every part is done.
 plan-accepted = You approved the plan "{ $title }".
 plan-accepted-said = You approved the plan "{ $title }" in these words: "{ $said }"
 art-markdown = Document
@@ -2093,6 +2094,8 @@ why-repository = Write the repository as owner/repo.
 why-person = One of the people is not a GitHub user name.
 why-private-list = The list of private words is missing. Create the file private-words.txt in Moe's data folder, one word per line, so that nothing private goes out.
 why-card-with-person = Somebody took this issue on GitHub. It comes back when the one on GitHub is no longer assigned to them.
+why-card-draft = This issue is a draft. It starts when you approve it.
+why-card-has-parts = This issue is made of parts, and each part starts by itself.
 gh-set-elsewhere = { $repo } is public and is not the repository of this folder. Everybody would see the issues of this project, so nothing was sent. Use the project's repository or a private one.
 gh-set-reading = Reading how this board goes to GitHub…
 gh-set-failed = GitHub or Moe did not answer.

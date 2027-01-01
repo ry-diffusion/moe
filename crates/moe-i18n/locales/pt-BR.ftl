@@ -296,6 +296,7 @@ art-plan-was-later = Você deixou para depois às { $time }. Nada dele começou.
 art-plan-was-later-said = Você deixou para depois às { $time }, com estas palavras: "{ $said }". Nada dele começou.
 # O que fica na issue quando a pessoa aceita as consequências.
 card-accepted = Você aceitou as consequências.
+draft-parts-done = Todas as partes terminaram.
 plan-accepted = Você aprovou o plano "{ $title }".
 plan-accepted-said = Você aprovou o plano "{ $title }" com estas palavras: "{ $said }"
 art-markdown = Documento
@@ -2102,6 +2103,8 @@ why-repository = Escreva o repositório como dono/repo.
 why-person = Uma das pessoas não é um usuário do GitHub.
 why-private-list = Falta a lista de palavras privadas. Crie o arquivo private-words.txt na pasta de dados do Moe, uma palavra por linha, para nada privado sair.
 why-card-with-person = Alguém pegou esta issue no GitHub. Ela volta quando a do GitHub não estiver mais com essa pessoa.
+why-card-draft = Esta issue é um rascunho. Ela começa quando você aprovar.
+why-card-has-parts = Esta issue é feita de partes, e cada parte começa por si.
 gh-set-elsewhere = { $repo } é público e não é o repositório desta pasta. As issues deste projeto ficariam à vista de todos, então nada foi enviado. Use o repositório do projeto ou um privado.
 gh-set-reading = Lendo como estas issues vão para o GitHub…
 gh-set-failed = O GitHub ou o Moe não respondeu.

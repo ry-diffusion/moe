@@ -146,6 +146,9 @@ async fn board_list(h: &HostHandle, project: &std::path::Path, a: &Value) -> Ser
 }
 
 async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: bool, a: &Value) -> Served {
+    if let Some(id) = a["card"].as_i64() {
+        return rewrite_draft(id, a).await;
+    }
     let Some(title) = a["title"].as_str() else { return plain(Err("title is required".into())) };
     if project_given {
         let registered = h.snapshot().projects.clone();
@@ -168,15 +171,22 @@ async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: boo
     }
     let deps: Vec<i64> = a["depends_on"].as_array().map_or_default(|arr| arr.iter().filter_map(Value::as_i64).collect());
     let bundle = a["bundle"].as_i64();
+    // A part comes with the issue it is of: the yes to that one is the yes to it.
+    let part_of = a["part_of"].as_i64();
+    let draft = part_of.is_some() || a["draft"].as_bool().unwrap_or(false);
     let added = store::call("add card", move |db| {
         let id = db.add_card(&new)?;
+        let refused = draft.then(|| db.draft_card(id, part_of).err()).flatten().map(|e| e.to_string());
         let deps_ok = deps.is_empty() || db.set_card_deps(id, &deps).is_ok();
         // Card #696: `bundle` puts the new card in that bundle in the same call; a refusal leaves the card in the inbox, alone.
         let joined = bundle.map(|p| db.bundle_add_members(p, &[id]).map_err(|e| e.to_string()));
-        Ok((id, db.card_code(id), deps_ok, joined))
+        Ok((id, db.card_code(id), (deps_ok, refused), joined))
     })
     .await;
-    let Some((id, code, deps_ok, joined)) = added else { return plain(Err("could not add the card".into())) };
+    let Some((id, code, (deps_ok, refused), joined)) = added else { return plain(Err("could not add the card".into())) };
+    if let Some(e) = refused {
+        return board_changed(Err(format!("card {code} added to the inbox and NOT as a draft: {e}")));
+    }
     if !deps_ok {
         return board_changed(Err(format!("card {code} added, but could not set depends_on (check for missing card or cycle)")));
     }
@@ -188,7 +198,27 @@ async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: boo
         Err(e) => return board_changed(Err(format!("card {code} added, but {e}"))),
     };
     let after = link_in_background(id, refs);
-    Served { text: Ok(format!("card {code} added to the inbox")), effects: vec![UiEffect::BoardChanged { after }] }
+    let said = match (draft, part_of) {
+        (false, _) => format!("card {code} added to the inbox"),
+        (true, None) => format!("card {code} added as a draft: nothing of it starts before the user's yes. {SHOW}"),
+        (true, Some(_)) => format!("card {code} added as a draft, a part of the other: the user's yes to that one is the yes to this one."),
+    };
+    Served { text: Ok(said), effects: vec![UiEffect::BoardChanged { after }] }
+}
+
+/// What an agent does next with a draft.
+const SHOW: &str = "Once it has its parts and its text says everything, show it with artifact (plan: true and card: this one) and end your turn.";
+
+/// `board_add` with `card`: the agent writes a draft again, or what the user approved and nobody started.
+async fn rewrite_draft(id: i64, a: &Value) -> Served {
+    let Some(spec) = a["spec"].as_str().map(str::to_string) else { return plain(Err("spec is required: the whole text, as the user will read it".into())) };
+    let title = a["title"].as_str().map(str::to_string);
+    let done = store::call("rewrite draft", move |db| Ok(db.rewrite_draft(id, title.as_deref(), &spec).map(|c| c.code()).map_err(|e| e.to_string()))).await;
+    match done {
+        Some(Ok(code)) => board_changed(Ok(format!("card {code} is a draft with the new text, and waits for the user's yes. {SHOW}"))),
+        Some(Err(e)) => plain(Err(e)),
+        None => plain(Err(CLOSING.into())),
+    }
 }
 
 /// `board_bundle` (card #696, ADR 0095): creates a bundle of inbox cards, or adds members to one / takes them out.
