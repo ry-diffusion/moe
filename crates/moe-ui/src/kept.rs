@@ -40,6 +40,8 @@ impl Page {
             "talk" => Page::Talk(said("id")?),
             "board" => Page::Board,
             "inbox" => Page::Inbox,
+            // The pages of plans and specifications are gone (MOE-1589): they are issues now.
+            "shelf" if matches!(v["shelf"].as_str()?, "plans" | "specs") => Page::Board,
             "shelf" => {
                 let shelf = Shelf::of(v["shelf"].as_str()?)?;
                 // A folder of another shelf would show what this one is not.

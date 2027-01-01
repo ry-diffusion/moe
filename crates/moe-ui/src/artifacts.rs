@@ -1,8 +1,9 @@
 //! The artifacts of a conversation on screen, and the one its pane shows (`moe-ui`, `artifacts.rs`).
 
 use moe_core::Artifact;
-use moe_core::artifact::{Ask, Piece, Plan, pieces};
+use moe_core::artifact::{Ask, Piece, Plan, PlanAnswer, pieces};
 use moe_core::tiles::Pane;
+use moe_i18n::I18n;
 use moe_kit::PANE_SHARE;
 use moe_proto::{Command, Item};
 use rune::TextEdit;
@@ -96,8 +97,8 @@ pub(crate) fn plan_in<'a>(s: &'a State, key: &str, at: usize) -> Option<&'a Plan
 }
 
 /// The choices a plan leaves, in their order.
-fn asks(a: &Artifact) -> Vec<Ask> {
-    let all = pieces(&a.content).into_iter();
+fn asks(content: &str) -> Vec<Ask> {
+    let all = pieces(content).into_iter();
     let asks = all.filter_map(|p| match p {
         Piece::Ask(ask) => Some(ask),
         Piece::Words(_) => None,
@@ -105,23 +106,29 @@ fn asks(a: &Artifact) -> Vec<Ask> {
     asks.collect()
 }
 
-/// The option of each choice of this plan: what was answered, what the person picked, or the recommended one.
-pub fn picks(s: &State, key: &str, at: usize, a: &Artifact) -> Vec<Option<usize>> {
-    let asks = asks(a).into_iter();
-    if let Some(was) = plan_in(s, key, at)
-        .and_then(|p| p.answer.as_ref())
-        .filter(|w| w.go)
-    {
+/// The option of each choice of this text: what was approved, what the person picked, or the recommended one.
+pub(crate) fn picked(
+    content: &str,
+    answer: Option<&PlanAnswer>,
+    mine: Option<&[Option<usize>]>,
+) -> Vec<Option<usize>> {
+    let asks = asks(content).into_iter();
+    if let Some(was) = answer.filter(|w| w.go) {
         let said = |ask: Ask| ask.options.iter().position(|o| was.picks.contains(o));
         return asks.map(said).collect();
     }
-    let mine = s.inside.picks.get(key);
-    if let Some((id, version, mine)) = mine
-        && (id, *version) == (&a.id, a.version)
-    {
-        return mine.clone();
+    match mine {
+        Some(mine) => mine.to_vec(),
+        None => asks.map(|ask| ask.recommended).collect(),
     }
-    asks.map(|ask| ask.recommended).collect()
+}
+
+/// The option of each choice of this plan of a conversation.
+pub fn picks(s: &State, key: &str, at: usize, a: &Artifact) -> Vec<Option<usize>> {
+    let answer = plan_in(s, key, at).and_then(|p| p.answer.as_ref());
+    let mine = s.inside.picks.get(key);
+    let mine = mine.filter(|(id, version, _)| (id, *version) == (&a.id, a.version));
+    picked(&a.content, answer, mine.map(|m| m.2.as_slice()))
 }
 
 /// Picks the option `o` of the choice `n` of the plan on screen in the column of this conversation.
@@ -138,16 +145,15 @@ pub(crate) fn pick(s: &mut State, key: &str, n: usize, o: usize) {
 }
 
 /// What was picked, in the words of the options, and a line for each to go with the answer: the question without its marks, and what it got.
-fn chosen(s: &State, key: &str, at: usize, a: &Artifact) -> (Vec<String>, String) {
-    let all = asks(a).into_iter().zip(picks(s, key, at, a));
+fn chosen(i18n: &I18n, content: &str, picks: &[Option<usize>]) -> (Vec<String>, String) {
     let (mut words, mut lines) = (Vec::new(), String::new());
-    for (mut ask, of) in all {
+    for (mut ask, of) in asks(content).into_iter().zip(picks) {
         // What is in bold is the question; the rest explains it.
         let bold = ask.asks.split("**").nth(1).unwrap_or(&ask.asks);
         let bold = bold.replace(['*', '`'], "");
         let got = match of.filter(|o| *o < ask.options.len()) {
             Some(o) => ask.options.swap_remove(o),
-            None => s.i18n.t("art-plan-unpicked"),
+            None => i18n.t("art-plan-unpicked"),
         };
         lines.push_str(&format!("\n- {bold} {got}"));
         words.extend(of.map(|_| got));
@@ -155,12 +161,43 @@ fn chosen(s: &State, key: &str, at: usize, a: &Artifact) -> (Vec<String>, String
     (words, lines)
 }
 
+/// The yes or the "not now" in words, as the agent reads it, and what was picked of a yes.
+pub(crate) fn answer_said(
+    i18n: &I18n,
+    go: bool,
+    title: &str,
+    note: &str,
+    content: &str,
+    picks: &[Option<usize>],
+) -> (String, Vec<String>) {
+    let said = match (go, note.is_empty()) {
+        (true, true) => "art-plan-start-said",
+        (true, false) => "art-plan-start-with",
+        (false, true) => "art-plan-no-said",
+        (false, false) => "art-plan-no-with",
+    };
+    let args = [("title", title.into()), ("note", note.into())];
+    let message = i18n.ta(said, &args);
+    if !go {
+        return (message, Vec::new());
+    }
+    let (picks, lines) = chosen(i18n, content, picks);
+    match lines.is_empty() {
+        true => (message, picks),
+        false => {
+            let head = i18n.t("art-plan-picked");
+            (format!("{message}\n\n{head}{lines}"), picks)
+        }
+    }
+}
+
 /// The person answers the plan on screen in the column of this conversation. What they wrote goes with it, and stays in the field until the Host
 /// took the answer.
 pub(crate) fn settle(s: &mut State, now: f64, key: &str, go: bool) {
-    let Some((index, id, title, (picks, lines))) =
-        shown_in(s, key).map(|(at, a)| (at, a.id.clone(), a.title.clone(), chosen(s, key, at, a)))
-    else {
+    let Some((index, id, title, content, picks)) = shown_in(s, key).map(|(at, a)| {
+        let (id, title) = (a.id.clone(), a.title.clone());
+        (at, id, title, a.content.clone(), picks(s, key, at, a))
+    }) else {
         return;
     };
     if s.model.cut_off() {
@@ -169,24 +206,14 @@ pub(crate) fn settle(s: &mut State, now: f64, key: &str, go: bool) {
     let session_id = key.to_string();
     let words = note(s, key, &id).map(|n| n.text.trim().to_string());
     let words = words.unwrap_or_default();
-    let said = match (go, words.is_empty()) {
-        (true, true) => "art-plan-start-said",
-        (true, false) => "art-plan-start-with",
-        (false, true) => "art-plan-no-said",
-        (false, false) => "art-plan-no-with",
-    };
-    let args = [("title", title.into()), ("note", words.into())];
-    let mut message = s.i18n.ta(said, &args);
-    if go && !lines.is_empty() {
-        message = format!("{message}\n\n{}{lines}", s.i18n.t("art-plan-picked"));
-    }
+    let (message, picks) = answer_said(&s.i18n, go, &title, &words, &content, &picks);
     s.inside.answering.insert(session_id.clone(), id);
     let command = Command::AnswerPlan {
         session_id,
         index,
         go,
         message,
-        picks: if go { picks } else { Vec::new() },
+        picks,
     };
     s.send(now, Event::Write(command));
 }

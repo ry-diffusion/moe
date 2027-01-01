@@ -1,5 +1,5 @@
 //! The writes the daemon serves without a window (card #634): `Send` and `Steer` into a running turn, `Cancel`, `Stop`, `Archive`,
-//! `AnswerPermission`, `UploadBlob`, `MoveCard`, `DecideCard`, `AcknowledgeConsequences`, `CouncilOverturn` and the
+//! `AnswerPermission`, `UploadBlob`, `MoveCard`, `DecideCard`, `AcknowledgeConsequences`, `AnswerDraft`, `CouncilOverturn` and the
 //! settings of the Autopilot dialog (card #1125).
 //!
 //! Nothing here is a second rule. Each command ends in the function the desktop and the sessions MCP end in: `plan_write` and
@@ -38,6 +38,7 @@ impl Host {
             Command::MoveCard { card, lane, note, depends_on, project: _ } => self.headless_move(hub, *card, *lane, note.as_deref(), depends_on.as_deref()),
             Command::DecideCard { card, text, project: _ } => self.decide_card(*card, text).map(|message| CardNote { card: *card, message }.into()),
             Command::AcknowledgeConsequences { card, project: _ } => self.acknowledge_card(*card).map_err(board_failure).map(|message| CardNote { card: *card, message }.into()),
+            Command::AnswerDraft { card, project: _, read, go, message, picks } => self.answer_issue(*card, read, *go, message, picks.clone()).map(|()| Reply::Ack),
             Command::CouncilOverturn { decision } => self.headless_overturn(hub, *decision),
             Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => crate::settings::write_setting(cmd).map(|(project, values)| {
                 self.board_dirty();

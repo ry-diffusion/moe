@@ -3,11 +3,12 @@
 use moe_proto::client::Link;
 use moe_proto::lanes::DONE_LANE_MAX;
 use moe_proto::{CardView, Command, Event as Wire, Lane};
+use moe_ui::actions::find;
 use moe_ui::app::{State, Surface, app};
 use moe_ui::bare::Bare;
 use moe_ui::fixture::{Scenario, TestHost, board, window};
 use moe_ui::load::Load;
-use rune::{Env, Runtime};
+use rune::{Env, Key, KeyEvent, Runtime};
 
 const A: &str = "project-/exemplo/proj-a";
 const FRAME: f64 = 1.0 / 60.0;
@@ -54,6 +55,118 @@ fn a_draft_is_apart_from_the_line_and_its_parts_are_under_it() {
     let line = &all[1];
     assert!(line.lane == Lane::Inbox && !line.draft && line.cards.iter().all(|id| *id < 80));
     assert_eq!(line.count, line.cards.len());
+}
+
+/// The page of this draft, as tall as all that is on it.
+fn on_issue(id: i64) -> (TestHost, Runtime<State>) {
+    let host = TestHost::new(Scenario::Drafts);
+    let state = window(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1200.0, 2000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.1);
+    rt.update(|s, tx| {
+        s.at_row = Some(A.into());
+        find("board-open").expect("it is there").press(s, tx);
+    });
+    run(&mut rt, 1.0);
+    rt.click(&format!("card-at-{id}"));
+    run(&mut rt, 1.0);
+    (host, rt)
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    let said = |t: &Option<String>| t.as_deref().is_some_and(|t| t.contains(words));
+    rt.elements()
+        .iter()
+        .any(|e| said(&e.text) || said(&e.label))
+}
+
+fn there(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+}
+
+fn type_in(rt: &mut Runtime<State>, key: &str, words: &str) {
+    rt.click(key);
+    rt.key(KeyEvent::from(Key::Text(words.into())));
+    run(rt, 0.2);
+}
+
+fn answers(host: &TestHost) -> Vec<(i64, Option<bool>, String, Vec<String>)> {
+    let all = host.wrote().into_iter();
+    let one = |c| match c {
+        Command::AnswerDraft {
+            card,
+            go,
+            message,
+            picks,
+            ..
+        } => Some((card, go, message, picks)),
+        _ => None,
+    };
+    all.filter_map(one).collect()
+}
+
+/// MOE-1589: the draft is answered on its page, with what was picked and written there.
+#[test]
+fn a_draft_is_answered_on_its_page_with_what_was_picked_and_written() {
+    let (host, mut rt) = on_issue(81);
+    assert!(says(&rt, "Nada começa antes do seu sim."));
+    rt.click("issue-pick-0-1");
+    run(&mut rt, 0.2);
+    type_in(&mut rt, "issue-note", "sem pressa");
+    rt.click("issue-start");
+    run(&mut rt, 0.8);
+    let said = "Pode começar: \"EXA-81 Vitrine nova, com o estoque à vista\". Com isto: sem pressa\n\nO que eu escolhi:\n- Onde fica o aviso de estoque? Em cada produto";
+    assert_eq!(
+        answers(&host),
+        [(81, Some(true), said.into(), vec!["Em cada produto".into()])]
+    );
+    assert!(says(&rt, "Você aprovou às "));
+    assert!(!there(&rt, "issue-start"), "a yes is given once");
+    assert!(!says(&rt, "sem pressa"), "the Host has the words");
+}
+
+#[test]
+fn asking_for_a_change_says_it_with_the_code_and_answers_nothing() {
+    let (host, mut rt) = on_issue(81);
+    type_in(&mut rt, "issue-note", "troque a cor");
+    rt.click("issue-note-send");
+    run(&mut rt, 0.8);
+    let said = "Sobre \"EXA-81 Vitrine nova, com o estoque à vista\": troque a cor";
+    assert_eq!(answers(&host), [(81, None, said.into(), vec![])]);
+    assert!(says(&rt, "Nada começa antes do seu sim.") && !says(&rt, "troque a cor"));
+}
+
+#[test]
+fn with_no_connection_nothing_is_answered_and_the_words_stay() {
+    let (host, mut rt) = on_issue(81);
+    type_in(&mut rt, "issue-note", "sem pressa");
+    host.link(Link::Absent);
+    run(&mut rt, 0.8);
+    rt.click("issue-start");
+    rt.click("issue-no");
+    rt.click("issue-note-send");
+    run(&mut rt, 0.8);
+    assert!(answers(&host).is_empty());
+    assert!(says(&rt, "sem pressa"));
+    // Words are of their issue.
+    host.link(Link::Connected { head_seq: 1 });
+    run(&mut rt, 0.8);
+    rt.click("issue-part-82");
+    run(&mut rt, 1.0);
+    assert!(!says(&rt, "sem pressa"));
+}
+
+#[test]
+fn a_part_says_how_it_stands_and_who_does_it_and_a_press_opens_it() {
+    let (_, mut rt) = on_issue(81);
+    assert!(
+        says(&rt, "Espera por você · Ninguém ainda")
+            && says(&rt, "Ficou para depois · Orquestrador")
+            && says(&rt, "Feito · Lia")
+    );
+    rt.click("issue-part-82");
+    run(&mut rt, 1.0);
+    assert_eq!(moe_ui::board::page(&rt.state), Some(82));
 }
 
 #[test]

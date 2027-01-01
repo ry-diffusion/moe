@@ -276,6 +276,9 @@ art-plan-approved = Aprovado
 art-plan-later = Ficou para depois
 art-plan-replaced = Mudou
 art-plan-change = Mudar algo ou perguntar
+art-plan-issue = É a issue { $code }
+art-plan-issue-open = Abrir a página da issue
+card-parts = Partes
 art-plan-recommended = Recomendado
 art-plan-picked = O que eu escolhi:
 art-plan-unpicked = (não escolhi)
@@ -3254,7 +3257,7 @@ projects-issues-calls = { $n ->
    *[other] { $calls } esperam você
 }
 projects-docs = Documentos
-projects-docs-about = Definições, especificações, planos e diário
+projects-docs-about = Decisões, diário e diagramas
 projects-views-about = O que está aberto agora, ao vivo
 projects-settings-about = Agentes, limites, regras e máquina
 nav-search = Buscar

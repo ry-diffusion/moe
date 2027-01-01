@@ -30,6 +30,9 @@ pub struct Inside {
     pub answering: HashMap<String, String>,
     /// What is picked in the plan each conversation shows: of which, in which version, and the option of each of its choices.
     pub picks: HashMap<String, (String, u32, Vec<Option<usize>>)>,
+    /// What is being said of each issue on its page, and what was picked in the text it had (`issue.rs`).
+    pub issues: HashMap<i64, Words>,
+    pub issue_picks: HashMap<i64, (String, Vec<Option<usize>>)>,
     /// The plans that came beside the conversation by themselves: the conversation, the plan and its version.
     pub brought: std::collections::HashSet<(String, String, u32)>,
     pub(crate) doubt: Option<Doubt>,
@@ -155,6 +158,9 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= side::follow(s, &mut asks);
     }
     changed |= design::follow(s, &mut asks);
+    for words in s.inside.issues.values_mut() {
+        changed |= words.settle(&s.model);
+    }
     // A new tab may be of a design of the project.
     let fresh = s.views.page && s.views.fresh;
     asks.extend(

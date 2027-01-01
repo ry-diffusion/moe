@@ -17,11 +17,12 @@ use moe_kit::{
     SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, bar_h, icons, width,
 };
 use moe_proto::{CardLogEntry, DesignRef, Lane};
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, TextArea, TextInput};
 
 use super::board::{about, chips, lane_name, members, worker_of};
 use super::conversation::{bar_of, framed};
+use super::plan;
 use super::project::{ago, ends, of_read};
 use super::session::{Ask, question};
 use super::{failure, waiting_over};
@@ -145,6 +146,11 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .min_h(0.0)
         .child(ground)
         .child(inside);
+    // What is answered stays under the page, whatever is scrolled.
+    let inside = match crate::issue::asks(c) {
+        true => inside.child(answers(s, k, c)),
+        false => inside,
+    };
     let page =
         framed(s, k, "card", bar, inside).on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
             if s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
@@ -159,6 +165,75 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                 && crate::board::leave(s)
         });
     Some(page)
+}
+
+/// The yes or the "not now" of an issue in draft, or the change that is asked of it.
+fn answers(s: &State, k: &Kit, c: &Card) -> El {
+    let (i, id) = (&s.i18n, c.id);
+    let empty = TextEdit::default();
+    let words = s.inside.issues.get(&id);
+    let edit = words.map_or(&empty, |w| &w.edit);
+    let open = s.model.card.as_ref().filter(|o| o.id == id);
+    // A yes is to all of its words, and the list has only the start of them.
+    let unread = open.and_then(|o| o.full.shown()).is_none();
+    let off = s.model.cut_off() || unread || crate::issue::going(s, id);
+    let settle =
+        move |s: &mut State, tx: &mut Tx, go| crate::issue::answer(s, tx.clock(), id, Some(go));
+    let under = plan::stands(k, i, "issue", (c.answer.as_ref(), off, None), settle);
+    let all = plan::answers(
+        k,
+        i,
+        "issue",
+        (i.t("art-plan-change"), edit, off),
+        move |s: &mut State| Some(&mut s.inside.issues.entry(id).or_default().edit),
+        move |s: &mut State, tx: &mut Tx| crate::issue::answer(s, tx.clock(), id, None),
+        under,
+    );
+    let all = all.max_w(TALK_W);
+    col()
+        .key("issue-answers")
+        .w_full()
+        .items_center()
+        .child(all)
+}
+
+/// What is asked of it. One that is a draft, or was approved as one, has its choices where they are written.
+fn asked(s: &State, k: &Kit, c: &Card, spec: &str, whole: bool) -> El {
+    let markdown = |words: &str| said(k, Markdown::new(words.to_string()), false);
+    if !whole || !(c.draft || c.answer.is_some()) {
+        return markdown(spec);
+    }
+    let on = crate::issue::picks(s, c, spec);
+    let id = c.id;
+    let pick = c
+        .draft
+        .then_some(move |s: &mut State, n, o| crate::issue::pick(s, id, n, o));
+    let words = |part: usize, words: &str| markdown(words).key(format!("issue-md-{part}"));
+    let all = plan::text(k, &s.i18n, "issue", spec, &on, words, pick);
+    col().w_full().gap(SP_2).children(all)
+}
+
+/// The parts of an issue: each with how it stands and who does it. A press opens it.
+fn parts(s: &State, k: &Kit, whole: &Card) -> Vec<El> {
+    let all = crate::board::cards(s).into_iter();
+    let all = all.filter(|c| c.part_of == Some(whole.id));
+    let line = |c: Card| {
+        let i = &s.i18n;
+        let (stands, tone) = match (c.draft, &c.answer) {
+            (true, None) => (i.t("art-plan-waits"), Tone::Warning),
+            (true, Some(_)) => (i.t("art-plan-later"), Tone::Neutral),
+            _ if c.lane == Lane::Done => (lane_name(s, c.lane), Tone::Success),
+            _ => (lane_name(s, c.lane), Tone::Accent),
+        };
+        let who = crate::board::who(s, &c).unwrap_or_else(|| i.t("card-who-none"));
+        let key = format!("issue-part-{}", c.id);
+        let stands = format!("{stands} · {who}");
+        let id = c.id;
+        look::piece(k, &key, c.code, c.title, stands, tone).on_press(move |s: &mut State| {
+            crate::board::go_to(s, id);
+        })
+    };
+    all.map(line).collect()
 }
 
 /// The form and the questions about a card.
@@ -613,7 +688,7 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
     let asked = if spec.trim().is_empty() {
         quiet(i.t("card-no-spec"))
     } else {
-        said(k, Markdown::new(spec.clone()), false)
+        asked(s, k, lean, spec, full.is_some())
     };
     let slow = open.and_then(|o| {
         let keys = ("card-failed", "card-waiting");
@@ -629,6 +704,11 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
             .child(asked)
             .children(slow),
     );
+
+    let pieces = parts(s, k, lean);
+    if !pieces.is_empty() {
+        out.push(look::part(k, "card-parts", i.t("card-parts"), pieces));
+    }
 
     let note = full.map_or(&lean.note, |c| &c.note);
     if !note.trim().is_empty() {

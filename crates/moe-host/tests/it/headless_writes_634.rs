@@ -380,6 +380,112 @@ fn the_yes_to_a_draft_frees_its_parts_and_a_text_that_changed_is_read_again() {
     assert!(publish(&r, serde_json::json!({"plan": true, "card": whole})).unwrap_err().contains("is no draft"));
 }
 
+/// A draft of the project the rig's conversation works in, with one part, both with their reports.
+fn draft_here(r: &Rig, text: &'static str) -> (i64, i64) {
+    let project = moe_host::orchestra::project_key(&r.fake.dir);
+    let add = |title: &'static str, of: Option<i64>| {
+        let project = project.clone();
+        let id = moe_host::store::with("test: add", move |db| db.add_card(&moe_db::NewCard { project, title: title.into(), spec: text.into(), ..Default::default() })).unwrap();
+        let card = moe_host::store::with("test: draft", move |db| db.draft_card(id, of)).unwrap();
+        let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
+        moe_host::store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).unwrap();
+        cache(r, id);
+        id
+    };
+    let whole = add("Loja nova", None);
+    (whole, add("Vitrine", Some(whole)))
+}
+
+fn card_in_db(id: i64) -> moe_db::Card {
+    moe_host::store::flush();
+    moe_host::store::with("test: card", move |db| db.card(id)).unwrap()
+}
+
+fn on_page(card: i64, read: &str, go: Option<bool>, message: &str) -> Command {
+    let picks = if go == Some(true) { vec!["Azul".into()] } else { vec![] };
+    Command::AnswerDraft { card, project: None, read: read.into(), go, message: message.into(), picks }
+}
+
+/// A second conversation of the project, in the rig's folder.
+fn another(r: &Rig, id: u64, key: &'static str, role: &'static str) {
+    let mut s = r.fake.session(id, key);
+    s.role = role.into();
+    r.h().test_call("another", move |host| host.sessions.push(s)).unwrap();
+}
+
+fn answered(r: &Rig, sid: u64) -> Vec<Option<bool>> {
+    r.h()
+        .test_read("plans", move |host| {
+            let items = host.session(sid).map(|s| s.t.items.iter()).into_iter().flatten();
+            items.filter_map(|i| match i { Item::Artifact { plan: Some(p), .. } => Some(p.answer.as_ref().map(|a| a.go)), _ => None }).collect()
+        })
+        .unwrap()
+}
+
+/// MOE-1589: the issue is answered on its own page, and the conversations that show it are answered with it.
+#[test]
+fn an_answer_on_the_page_of_the_issue_is_the_answer_of_its_plan_in_the_conversation() {
+    let mut r = rig("moe-1589-page");
+    let (whole, part) = draft_here(&r, "Uma parte.");
+    publish(&r, serde_json::json!({"plan": true, "card": whole})).unwrap();
+    another(&r, 2, "chat-other", "chat");
+    r.h().test_call("publish", move |host| host.publish_artifact(Some(2), &serde_json::json!({"plan": true, "card": whole}))).unwrap().unwrap();
+
+    assert_eq!(code(r.ask(on_page(whole, "Outro texto.", Some(true), "Pode começar."))), ErrorCode::Conflict, "they read another text");
+    assert!(card_in_db(whole).draft && answered(&r, 1) == [None] && !r.fake.lines().contains("Pode começar."));
+
+    assert!(matches!(r.ask(on_page(whole, "Uma parte.", Some(false), "Agora não.")), Ok(Reply::Ack)));
+    assert!(card_in_db(whole).draft);
+    assert_eq!([answered(&r, 1), answered(&r, 2)], [[Some(false)], [Some(false)]]);
+
+    assert!(matches!(r.ask(on_page(whole, "Uma parte.", Some(true), "Pode começar.")), Ok(Reply::Ack)));
+    assert!(!card_in_db(whole).draft && !card_in_db(part).draft);
+    assert_eq!([answered(&r, 1), answered(&r, 2)], [[Some(true)], [Some(true)]]);
+    r.until("the agent of the conversation to read it", || r.fake.lines().contains("Pode começar."));
+    assert_eq!(code(r.ask(on_page(whole, "Uma parte.", Some(true), "Pode começar."))), ErrorCode::Conflict, "a yes is final");
+    let again = Command::AnswerPlan { session_id: "chat-634".into(), index: 0, go: true, message: "x".into(), picks: vec![] };
+    assert_eq!(code(r.ask(again)), ErrorCode::Conflict);
+    r.fake.release();
+}
+
+/// MOE-1589: the other way, and a conversation that has the same plan open is not left waiting.
+#[test]
+fn an_answer_in_a_conversation_is_the_answer_of_the_issue_and_of_the_other_conversations() {
+    let mut r = rig("moe-1589-talk");
+    let (whole, part) = draft_here(&r, "Uma parte.");
+    another(&r, 2, "chat-other", "chat");
+    for sid in [1, 2] {
+        r.h().test_call("publish", move |host| host.publish_artifact(Some(sid), &serde_json::json!({"plan": true, "card": whole}))).unwrap().unwrap();
+    }
+    assert!(matches!(r.ask(Command::AnswerPlan { session_id: "chat-other".into(), index: 0, go: true, message: "Pode começar.".into(), picks: vec![] }), Ok(Reply::Ack)));
+    assert!(!card_in_db(whole).draft && !card_in_db(part).draft);
+    assert!(card_in_db(whole).answer.is_some_and(|a| a.contains("\"go\":true")));
+    assert_eq!([answered(&r, 1), answered(&r, 2)], [[Some(true)], [Some(true)]]);
+    r.fake.release();
+}
+
+/// MOE-1589: with no conversation that shows it, the orchestrator of the project is told. Asking for a change answers nothing.
+#[test]
+fn an_issue_no_conversation_shows_is_answered_to_the_orchestrator() {
+    let mut r = rig("moe-1589-alone");
+    let (whole, part) = draft_here(&r, "Uma parte.");
+    let coordinator = r.fake.dir.to_path_buf();
+    another(&r, 2, "the-orchestrator", "coordinator");
+    assert_eq!(r.h().test_read("who", move |host| host.coordinator(&coordinator)).unwrap(), Some(2));
+
+    assert!(matches!(r.ask(on_page(whole, "", None, "Sobre a issue: troque a cor.")), Ok(Reply::Ack)));
+    r.until("the orchestrator to read it", || r.fake.lines().contains("troque a cor"));
+    let is = card_in_db(whole);
+    assert!(is.draft && is.answer.is_none());
+    r.fake.release();
+
+    assert!(matches!(r.ask(on_page(whole, "Uma parte.", Some(true), "Pode começar.")), Ok(Reply::Ack)));
+    assert!(!card_in_db(whole).draft && !card_in_db(part).draft);
+    let kept: moe_core::artifact::PlanAnswer = serde_json::from_str(&card_in_db(whole).answer.unwrap()).unwrap();
+    assert_eq!((kept.go, kept.picks), (true, vec!["Azul".to_string()]));
+    r.until("the orchestrator to read the yes", || r.fake.lines().contains("Pode começar."));
+}
+
 /// An agent says what the person answered only when the person wrote something, and those words stay with the answer.
 #[test]
 fn an_agent_cannot_answer_its_own_plan() {

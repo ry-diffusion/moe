@@ -1,17 +1,17 @@
 //! An artifact the agent made (`moe-ui`, `artifacts.rs`): its card among the items, and what is in it, which a press on the card opens in its pane.
 
-use moe_core::artifact::{Piece, Plan, pieces};
+use moe_core::artifact::Plan;
 use moe_core::steps::fence;
 use moe_core::tiles::Pane;
 use moe_core::{Artifact, parse_chart};
 use moe_kit::beside;
 use moe_kit::button::{button, quiet};
-use moe_kit::composer::{Dress, picker, tool, words};
+use moe_kit::composer::picker;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::talk as look;
-use moe_kit::{ARTIFACT_DRAWING_H, IC_SM, MENU_MODE_W, SP_1, SP_3, SP_4, icons};
+use moe_kit::{ARTIFACT_DRAWING_H, IC_SM, MENU_MODE_W, SP_4, icons};
 use rune::{El, Icon, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, Kit, TextArea};
+use rune_kit::{Button, Kit};
 
 use super::words::{Known, chart_of, copy, markdown, picture};
 use super::{Talk, acts};
@@ -21,6 +21,7 @@ use crate::artifacts::{
 };
 use crate::panel::layout_of;
 use crate::talk::{Picture, drawing};
+use crate::view::plan;
 
 pub(in crate::view) fn icon_of(kind: &str) -> &'static Icon {
     match kind {
@@ -102,7 +103,9 @@ pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) 
     let head = beside::bar("artifact-bar", head.collect());
     // Another artifact starts at its top.
     let place = format!("{place}-{}-{}", a.id, a.version);
-    let body = beside::lines(inside_of(t, at, a)).px(SP_4);
+    let of = of_issue(s, k, key, at);
+    let all = of.into_iter().chain(inside_of(t, at, a)).collect();
+    let body = beside::lines(all).px(SP_4);
     let page = row().w_full().min_h(0.0).grow(1.0).shrink();
     let whole = col().w_full().h_full().min_h(0.0).child(head);
     let whole = whole.child(page.child(beside::scrolls(&place, body)));
@@ -112,48 +115,35 @@ pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) 
 /// What the person says of it, right under it: a comment, or that the agent may go on. A plan has its own answers.
 fn answers(s: &State, k: &Kit, key: &str, at: usize, a: &Artifact) -> El {
     let i = &s.i18n;
-    let plan = plan_in(s, key, at);
-    let name = i.t(match plan {
+    let planned = plan_in(s, key, at);
+    let name = i.t(match planned {
         Some(_) => "art-plan-change",
         None => "art-note",
     });
     let empty = TextEdit::default();
     let edit = note(s, key, &a.id).unwrap_or(&empty);
     let (id, of) = (a.id.clone(), key.to_string());
-    let (submits, sends) = (of.clone(), of.clone());
-    let field = TextArea::new(edit)
-        .label(name.clone())
-        .placeholder(name)
-        .on_edit_opt(move |s: &mut State| {
+    let sends = of.clone();
+    let under = match planned {
+        Some(planned) => stands(s, k, key, at, a, planned),
+        None => row().w_full().justify_end().child(go(s, k, key)),
+    };
+    plan::answers(
+        k,
+        i,
+        "artifact",
+        (name, edit, s.model.cut_off()),
+        move |s: &mut State| {
             // Words of another one are not of this.
             let note = s.inside.notes.entry(of.clone()).or_default();
             if note.0 != id {
                 *note = (id.clone(), TextEdit::default());
             }
             Some(&mut note.1)
-        })
-        .on_submit(move |s: &mut State, tx: &mut Tx| answer(s, tx.clock(), &submits, false));
-    let field = words(k, field).key("artifact-note");
-    let off = s.model.cut_off();
-    let name = i.t("art-note-send");
-    let send = tool(
-        k,
-        "artifact-note-send",
-        &icons::ARROW_UP,
-        name.clone(),
-        Dress::Solid,
-        off || edit.text.trim().is_empty(),
-        |b| b.on_press(move |s: &mut State, tx: &mut Tx| answer(s, tx.clock(), &sends, false)),
-    );
-    let under = match plan {
-        Some(plan) => stands(s, k, key, at, a, plan),
-        None => row().w_full().justify_end().child(go(s, k, key)),
-    };
-    let many = edit.text.contains('\n');
-    let said = beside::box_of(k, "artifact-note-box", many, field, send.help(name));
-    // As under the box of the conversation: what is not writing is not in the box.
-    let all = col().w_full().padding(SP_3).gap(SP_1);
-    all.child(said).child(under)
+        },
+        move |s: &mut State, tx: &mut Tx| answer(s, tx.clock(), &sends, false),
+        under,
+    )
 }
 
 fn go(s: &State, k: &Kit, key: &str) -> El {
@@ -165,46 +155,41 @@ fn go(s: &State, k: &Kit, key: &str) -> El {
     quiet(k, "artifact-go", go).help(i.t("art-go-help"))
 }
 
-/// How the plan stands, in words, with what can still be answered.
-fn stands(s: &State, k: &Kit, key: &str, at: usize, a: &Artifact, plan: &Plan) -> El {
+/// How the plan of a conversation stands.
+fn stands(s: &State, k: &Kit, key: &str, at: usize, a: &Artifact, planned: &Plan) -> El {
     let i = &s.i18n;
     let off = s.model.cut_off() || s.model.sending(key, at);
-    let start = || {
-        let of = key.to_string();
-        let b = Button::new(i.t("art-plan-start")).disabled(off);
-        let b = b.on_press(move |s: &mut State, tx: &mut Tx| settle(s, tx.clock(), &of, true));
-        button(k, "artifact-start", b).help(i.t("art-plan-start-help"))
-    };
-    let (said, acts) = match &plan.answer {
-        Some(was) => {
-            let id = match (was.go, was.said.is_some()) {
-                (true, false) => "art-plan-was-approved",
-                (true, true) => "art-plan-was-approved-said",
-                (false, false) => "art-plan-was-later",
-                (false, true) => "art-plan-was-later-said",
-            };
-            let time = moe_core::sleep::clock(i64::try_from(was.at).unwrap_or_default(), None);
-            let words = was.said.clone().unwrap_or_default();
-            let said = i.ta(id, &[("time", time.into()), ("said", words.into())]);
-            let again = !was.go && !is_old(s, key, a);
-            (said, again.then(start).into_iter().collect())
-        }
-        None if is_old(s, key, a) => {
-            let id = a.id.clone();
-            let b = Button::new(i.t("art-plan-newer-open"));
-            let b = b.on_press(move |s: &mut State| show(s, id.clone(), None));
-            (i.t("art-plan-newer"), vec![button(k, "artifact-newer", b)])
-        }
-        None => {
-            let no = Button::new(i.t("art-plan-no")).disabled(off);
-            let of = key.to_string();
-            let no =
-                no.on_press(move |s: &mut State, tx: &mut Tx| settle(s, tx.clock(), &of, false));
-            let no = quiet(k, "artifact-no", no).help(i.t("art-plan-no-help"));
-            (i.t("art-plan-nothing-yet"), vec![no, start()])
-        }
-    };
-    beside::stands(k, said, acts)
+    let newer = is_old(s, key, a).then(|| {
+        let id = a.id.clone();
+        let b = Button::new(i.t("art-plan-newer-open"));
+        let b = b.on_press(move |s: &mut State| show(s, id.clone(), None));
+        button(k, "artifact-newer", b)
+    });
+    let of = key.to_string();
+    plan::stands(
+        k,
+        i,
+        "artifact",
+        (planned.answer.as_ref(), off, newer),
+        move |s: &mut State, tx: &mut Tx, go| settle(s, tx.clock(), &of, go),
+    )
+}
+
+/// The issue this plan is, which a press takes to its page.
+fn of_issue(s: &State, k: &Kit, key: &str, at: usize) -> Option<El> {
+    let id = plan_in(s, key, at)?.issue?;
+    let open = s.model.session(key)?;
+    let project = crate::tree::project_of(open, s.model.grouped()).to_string();
+    let code = crate::view::board::code_of(s, id);
+    let name = s.i18n.ta("art-plan-issue", &[("code", code.into())]);
+    let b = Button::new(name)
+        .leading(rune::icon(&icons::ARROW_SQUARE_OUT, IC_SM).color(k.c.icon_muted))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            crate::board::open(s, tx.clock(), project.clone());
+            crate::board::go_to(s, id);
+        });
+    let look = quiet(k, "artifact-issue", b).help(s.i18n.t("art-plan-issue-open"));
+    Some(row().w_full().child(look))
 }
 
 /// One of the two menus of the pane: which, its key and its name.
@@ -285,38 +270,18 @@ fn versions_of(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str, now: &Artifact
 
 /// What is in it. The choices of a plan are to be picked, where they are written.
 fn inside_of(t: Talk<'_>, at: usize, a: &Artifact) -> Vec<El> {
-    let Some(plan) = plan_in(t.s, t.key, at) else {
+    let Some(planned) = plan_in(t.s, t.key, at) else {
         return vec![inside(t, a)];
     };
     let (k, on) = (t.k, picks(t.s, t.key, at, a));
-    let open = plan.answer.as_ref().is_none_or(|w| !w.go) && !is_old(t.s, t.key, a);
-    let (mut out, mut n) = (Vec::new(), 0);
-    for (part, piece) in pieces(&a.content).into_iter().enumerate() {
-        let words = |words: &str| markdown(t, k, format!("artifact-md-{part}"), words, false);
-        match piece {
-            Piece::Words(said) => out.push(words(said)),
-            Piece::Ask(ask) => {
-                let of = on.get(n).copied().flatten();
-                let mut all = vec![words(&ask.asks)];
-                for (o, option) in ask.options.into_iter().enumerate() {
-                    let best = ask.recommended == Some(o);
-                    let said = best.then(|| t.i().t("art-plan-recommended"));
-                    let key = format!("artifact-pick-{n}-{o}");
-                    let row = beside::option(k, &key, option, said, of == Some(o));
-                    all.push(match open {
-                        true => {
-                            let of = t.key.to_string();
-                            row.on_press(move |s: &mut State| pick(s, &of, n, o))
-                        }
-                        false => row,
-                    });
-                }
-                out.push(beside::choice(all));
-                n += 1;
-            }
-        }
-    }
-    out
+    let open = planned.answer.as_ref().is_none_or(|w| !w.go) && !is_old(t.s, t.key, a);
+    let words =
+        |part: usize, words: &str| markdown(t, k, format!("artifact-md-{part}"), words, false);
+    let pick = open.then(|| {
+        let of = t.key.to_string();
+        move |s: &mut State, n, o| pick(s, &of, n, o)
+    });
+    plan::text(k, t.i(), "artifact", &a.content, &on, words, pick)
 }
 
 fn inside(t: Talk<'_>, a: &Artifact) -> El {

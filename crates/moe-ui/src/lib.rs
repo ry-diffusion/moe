@@ -34,6 +34,7 @@ pub mod fixture;
 pub mod group;
 mod hub;
 pub mod inside;
+mod issue;
 pub mod kept;
 pub mod load;
 mod machines;
