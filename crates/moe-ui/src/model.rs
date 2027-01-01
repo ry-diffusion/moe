@@ -91,6 +91,8 @@ pub const WATCH_AFTER: f64 = 30.0;
 pub const DEVICES_AFTER: f64 = 2.0;
 /// How long one word for "thinking" stays.
 pub const VERB_AFTER: f64 = moe_i18n::THINKING_VERB_MS as f64 / 1000.0;
+/// How long a command that ended keeps the room it had while it ran, in the style that shows it run: the time to read its end.
+pub const REST_AFTER: f64 = 8.0;
 /// The time of a turn is said in seconds.
 pub const TURN_AFTER: f64 = 1.0;
 /// It is said from its first minute on, as in the current interface.
@@ -971,8 +973,12 @@ impl Model {
             let last = c.rows().last();
             self.running()
                 && last.is_some_and(|&(from, to)| {
-                    let step = matches!(c.window().get(from), Some(Item::Tool(_)));
-                    step && to - from > 1 && to == c.end()
+                    let Some(Item::Tool(step)) = c.window().get(from) else {
+                        return false;
+                    };
+                    // With a row for each step, the one that runs says it.
+                    let many = to - from > 1 || self.steps_apart() && step.status.is_live();
+                    many && to == c.end()
                 })
         };
         if !(self.starts() || self.works_in_silence() || at_steps()) {
@@ -1078,6 +1084,21 @@ impl Model {
     pub fn chat_style(&self) -> String {
         self.own()
             .map_or_else(String::new, |p| p.chat_style.clone())
+    }
+
+    /// That style has a row for each step.
+    fn steps_apart(&self) -> bool {
+        self.own()
+            .is_some_and(|p| moe_kit::steps_apart(&p.chat_style))
+    }
+
+    /// The conversations are cut in the rows of the style, whatever it was that changed: the settings, a page, a write that was refused.
+    fn cut_by_style(&mut self) {
+        let apart = self.steps_apart();
+        let all = self.conversations.values_mut();
+        for c in all.filter_map(|f| f.load.shown_mut()) {
+            c.set_apart(apart);
+        }
     }
 
     /// The project the list is of; `None` while it is of all of them.
@@ -1266,6 +1287,8 @@ impl Model {
             self.output_at.filter(|_| !self.cut_off()),
             self.panes.due().filter(|_| !self.cut_off()),
             self.verb_at,
+            self.conversation()
+                .and_then(|(_, f)| f.load.shown()?.rests_until()),
             self.turn_at,
             self.clock_at,
             self.beside_due(),
@@ -1958,9 +1981,11 @@ impl Model {
             }
             Read::Conversation(key) => {
                 let scripts = self.view == TranscriptView::Scripts;
+                let apart = self.steps_apart();
                 let page = answer.and_then(decode::<TranscriptPage>).map(|page| {
                     let mut c = Conversation::of_page(page);
                     c.show_scripts(scripts);
+                    c.set_apart(apart);
                     c
                 });
                 let taken = self.conversations.get_mut(key).is_some_and(|f| {
@@ -2965,7 +2990,9 @@ impl Model {
         };
         let about_a_run = open && talk::is_about_a_run(&item);
         let lacks = open && c.lacks(index, &item);
+        let ends = c.is_end(index, &item);
         match c.put(index, item, appended) {
+            Put::Taken if ends => c.rest(index, now + REST_AFTER),
             Put::Taken => {}
             // While a page is on its way nothing is asked: it was cut after this item, and asking again would drop it, forever in a busy session.
             Put::Gap if !waiting => {
@@ -3205,8 +3232,11 @@ pub fn step(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         })
     );
     let effects = turn(m, now, event);
-    if !words && !effects.is_empty() {
-        m.refresh();
+    if !words {
+        m.cut_by_style();
+        if !effects.is_empty() {
+            m.refresh();
+        }
     }
     effects
 }
@@ -3561,6 +3591,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.tick_beside(now);
             changed |= m.next_verb(now);
             changed |= m.next_turn_time(now);
+            for (key, f) in &mut m.conversations {
+                let folded = f.load.shown_mut().is_some_and(|c| c.tick(now));
+                changed |= folded && m.open.as_ref() == Some(key);
+            }
             let due = m.clock(now);
             changed |= due | m.panes.tick(now);
             let machines = due && m.focused().is_some();

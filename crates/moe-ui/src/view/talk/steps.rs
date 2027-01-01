@@ -13,13 +13,13 @@ use moe_kit::button::{quiet_icon, small};
 use moe_kit::dialog::dialog;
 use moe_kit::diff::Sort;
 use moe_kit::talk::{self as look, Going, Place, Word};
-use moe_kit::{OUTPUT_H, SP_1, SP_2, SP_3, SP_5, SP_6, STEPS_H, WHOLE_W, icons};
+use moe_kit::{OUTPUT_H, SP_1, SP_2, SP_3, SP_5, SP_6, STEPS_H, WHOLE_W, chat_look, icons};
 use moe_proto::Item;
 use rune::{El, Tx, col, row, text};
 use rune_kit::{ButtonVariant, IconButton, Kit};
 
 use super::words::{copy_words, named, pictures};
-use super::{Talk, acts, turn};
+use super::{Talk, acts, boxes, turn};
 use crate::app::{State, Surface};
 use crate::model::Event;
 use crate::talk::{Mark, Picture};
@@ -27,7 +27,7 @@ use crate::talk::{Mark, Picture};
 /// How many of the pictures of closed steps show at the end of their line.
 const THUMBS: usize = 4;
 
-fn thumbs(t: Talk<'_>, images: &[&Img]) -> Option<El> {
+pub(super) fn thumbs(t: Talk<'_>, images: &[&Img]) -> Option<El> {
     let cells = images.iter().take(THUMBS);
     let cells = cells.map(|i| look::thumb(t.k, t.s.images.get(&Picture::of(i))));
     let more = images.len().saturating_sub(THUMBS);
@@ -116,6 +116,10 @@ fn helpers(t: Talk<'_>, tools: &[(usize, &Tool)]) -> Vec<El> {
 
 /// One step in a row of its own.
 pub(super) fn alone(t: Talk<'_>, at: usize, tool: &Tool) -> El {
+    let apart = chat_look(t.k).apart;
+    if let Some(shown) = apart.then(|| boxes::step(t, at, tool)).flatten() {
+        return shown;
+    }
     let line = step(t, at, tool);
     match helpers(t, &[(at, tool)]) {
         none if none.is_empty() => line,
@@ -307,7 +311,7 @@ fn as_script(t: Talk<'_>, tool: &Tool) -> bool {
 }
 
 /// Under an open step.
-fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
+pub(super) fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
     let (k, i, base) = (t.k, t.i(), t.folder());
     // In the first of the two that is there.
     let mut whole = (!in_full(t.i(), tool).is_empty()).then_some(at);
@@ -369,7 +373,14 @@ fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
             k,
             &said::fence(&output, &said::lang_for(tool, &output, false)),
         );
-        parts.push(look::scroll_box(k, format!("output-{at}"), OUTPUT_H, code));
+        // In the style that shows a command run, the open one goes on showing its end.
+        let follows = chat_look(k).apart && tool.command.is_some() && tool.status.is_live();
+        let shown = if follows {
+            look::log_box
+        } else {
+            look::scroll_box
+        };
+        parts.push(shown(k, format!("output-{at}"), OUTPUT_H, code));
     }
     // What changed and the pictures share a box.
     let mut last = None;

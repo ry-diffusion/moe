@@ -383,6 +383,104 @@ pub(super) fn steps() -> Vec<Item> {
     ]
 }
 
+/// How the commands of [`in_sight`] are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ends {
+    Runs,
+    Well,
+    Badly,
+}
+
+/// A turn by the one tool there is: a script, and its steps as tools of their own.
+pub(super) fn in_sight(ends: Ends) -> Vec<Item> {
+    use ToolStatus::{Done, Failed, Running};
+    let step = |n: u8, kind: &str, title: &str, output: &str| Tool {
+        output: output.into(),
+        ..tool(&format!("s/{n}"), kind, title, Done)
+    };
+    let script = Tool {
+        command: Some("const loja = await file('src/loja.rs').lines(1, 6);\nloja".into()),
+        name: Some("script".into()),
+        ..tool("s", "execute", "Ver como o total é somado", Done)
+    };
+    let new = "//! O frete de uma compra.\n\n/// Por quilo, em centavos.\nconst QUILO: u32 = 350;\n\npub fn frete(peso: u32, longe: bool) -> u32 {\n    let base = peso * QUILO;\n    if longe {\n        base * 2\n    } else {\n        base\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn longe_custa_o_dobro() {\n        assert_eq!(frete(2, true), 1400);\n    }\n}\n";
+    let wrote = Tool {
+        diffs: vec![changed("src/frete.rs", None, new)],
+        ..step(3, "edit", "Write /exemplo/proj-a/src/frete.rs", "")
+    };
+    let mut edited = edit();
+    edited.id = "s/4".into();
+    edited.diffs.truncate(1);
+    let built: String = (1..=14)
+        .map(|n| format!("   Compiling peca-{n} v0.1.0\n"))
+        .collect();
+    let ran = |n: u8, line: &str, output: &str, status| {
+        let id = format!("s2/{n}");
+        command(&id, line, output, status)
+    };
+    let tests =
+        "running 3 tests\ntest frete::longe_custa_o_dobro ... ok\ntest soma_os_itens ... ok";
+    let mut all = vec![
+        asked("O total não soma o frete. Arrume e rode os testes."),
+        said("Vou olhar onde o `total` é somado."),
+        Item::Tool(script),
+        Item::Tool(step(
+            1,
+            "read",
+            "Read /exemplo/proj-a/src/loja.rs (1-6)",
+            "use std::io;\n\nfn total() -> u32 {\n    let frete = 7;\n    soma() + frete\n}",
+        )),
+        Item::Tool(step(
+            2,
+            "search",
+            "Grep frete",
+            "3 lines in 2 files\nsrc/loja.rs:4:     let frete = 7;\nsrc/loja.rs:5:     soma() + frete\nsrc/tela.rs:9: // frete",
+        )),
+        Item::Tool(wrote),
+        Item::Tool(edited),
+        said("O frete agora tem conta própria. Rodo a compilação e os testes."),
+    ];
+    match ends {
+        Ends::Runs => {
+            all.push(ran(1, "cargo build --all-targets", &built, Running));
+            all.push(ran(2, "cargo test frete", "", Running));
+        }
+        Ends::Well => {
+            all.push(ran(1, "cargo build --all-targets", &built, Done));
+            all.push(ran(2, "cargo test frete", tests, Done));
+            all.push(ran(3, "cargo fmt", "", Done));
+            all.push(said(
+                "Pronto: o total soma o frete, e os três testes passam.",
+            ));
+        }
+        Ends::Badly => {
+            let why = "error[E0308]: mismatched types\n  --> src/loja.rs:99:17\n   |\n99 |     let frete = frete();\n   |                 ^^^^^^^ expected 2 arguments, found 0\n\nerror: could not compile `loja` (lib) due to 1 previous error";
+            all.push(ran(
+                1,
+                "cargo build --all-targets",
+                &format!("{built}{why}"),
+                Failed,
+            ));
+            all.push(Item::Tool(Tool {
+                status: Failed,
+                ..step(5, "read", "Read /exemplo/proj-a/src/uma/pasta/bem/comprida/com/nome/que/nao/cabe/na/linha/entrega.rs", "No such file or directory")
+            }));
+            all.push(said(
+                "Faltavam os dois argumentos. O arquivo da entrega não existe.",
+            ));
+            all.push(ran(2, "cargo test frete", tests, Done));
+            all.push(said("Ainda não compila: a loja chama `frete` sem o peso."));
+        }
+    }
+    if ends != Ends::Runs {
+        all.push(Item::TurnEnd {
+            secs: 75,
+            stop: "end_turn".into(),
+        });
+    }
+    all
+}
+
 fn on_the_board(status: ToolStatus) -> Item {
     let input = json!({"card": 12, "lane": "validating", "note": "Pronto para conferir: a lista rola sem pular."});
     Item::Tool(moe(

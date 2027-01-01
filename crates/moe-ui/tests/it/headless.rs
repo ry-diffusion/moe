@@ -63,6 +63,12 @@ const EVERY_WAY: &[&str] = &[
     "progress",
     "antigravity",
     "antigravity-asks",
+    "moe-style",
+    "moe-style-ended",
+    "moe-style-failed",
+    "moe-style-lost",
+    "moe-style-asks",
+    "moe-style-steps",
     "idea",
     "idea-plan",
     "idea-waits",
@@ -156,6 +162,12 @@ const EVERY_WAY: &[&str] = &[
 
 /// What a phone and a tablet upright have to show whole (MOE-1278).
 const PHONE: &[&str] = &[
+    "moe-style",
+    "moe-style-ended",
+    "moe-style-failed",
+    "moe-style-lost",
+    "moe-style-asks",
+    "moe-style-steps",
     "computers",
     "ready",
     "list",
@@ -219,6 +231,7 @@ fn part_of(scene: &str) -> &'static str {
         "beside"
     } else if starts(&[
         "conversation",
+        "moe-style",
         "view",
         "steps",
         "cards",
@@ -354,6 +367,17 @@ fn every_state_is_drawn(of: &str) {
         ("progress", "3", "Baixando o modelo"),
         ("antigravity", "3", "talk-column"),
         ("antigravity-asks", "3", "talk-column"),
+        // What is at the end, where the conversation opens.
+        (
+            "moe-style",
+            "3",
+            "Compiling peca-14 + Aguardando o resultado",
+        ),
+        ("moe-style-ended", "3", "14 linhas + 3 linhas + Sem saída"),
+        ("moe-style-failed", "3", "Falha ao ler + failed-step-8"),
+        ("moe-style-lost", "3", "Sem resposta"),
+        ("moe-style-asks", "3", "Permitir uma vez"),
+        ("moe-style-steps", "3", "cargo test --all"),
         ("new-menu", "3", "new-chat"),
         ("session-menu", "3", "talk-rename"),
         ("session-menu-remote", "3", "Só dá para fazer no computador"),

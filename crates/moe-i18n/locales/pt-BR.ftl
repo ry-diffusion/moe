@@ -176,9 +176,10 @@ set-appearance-system = Sistema
 set-appearance-light = Claro
 set-appearance-dark = Escuro
 set-chat-style = Estilo
-set-chat-style-hint = Como o chat de uma sessão é desenhado. O Antigravity é mais arredondado e espaçoso; o comportamento é o mesmo.
+set-chat-style-hint = Como o chat de uma sessão é desenhado. O Antigravity é mais arredondado e espaçoso. O Moe mostra cada passo no seu quadro, com o código e a saída à vista.
 set-chat-style-claude = Claude
 set-chat-style-antigravity = Antigravity
+set-chat-style-moe = Moe
 set-tasks-full = Linha de tarefas completa
 set-tasks-full-hint = Embaixo da caixa de mensagem, o item de tarefas escreve todas as filas numa linha, que pode ser cortada. Desligado, ele é curto: a tarefa principal e os quadradinhos de vagas.
 set-language = Idioma
@@ -332,6 +333,34 @@ verb-read-failed = Falha ao ler
 verb-edited = Editou
 verb-edited-live = Editando
 verb-edited-failed = Falha ao editar
+verb-wrote = Escreveu
+verb-wrote-live = Escrevendo
+verb-wrote-failed = Falha ao escrever
+# What came of a step, at the end of its line (style Moe).
+step-lines = { $n ->
+    [one] 1 linha
+   *[other] { $n } linhas
+}
+step-files = { $n ->
+    [0] Nada encontrado
+    [one] 1 arquivo
+   *[other] { $n } arquivos
+}
+step-found = { $files ->
+    [0] Nada encontrado
+    [one] { $n } em 1 arquivo
+   *[other] { $n } em { $files } arquivos
+}
+step-more-lines = { $n ->
+    [one] Mostrar mais 1 linha
+   *[other] Mostrar mais { $n } linhas
+}
+step-began = Começou
+step-lost = Sem resposta
+step-lost-hint = Parou de responder antes de terminar. Não se sabe como acabou.
+step-waits = Espera você
+step-go-failed = Ir até o passo que falhou
+step-turn = Turno: { $time }
 verb-ran = Executou
 verb-ran-live = Executando
 verb-ran-failed = Falha ao executar

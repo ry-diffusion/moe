@@ -19,7 +19,7 @@ pub enum Preference {
     Language(String),
     /// `system`, `light` or `dark`.
     Appearance(String),
-    /// `claude` or `antigravity`.
+    /// `claude`, `antigravity` or `moe`.
     ChatStyle(String),
     GroupColumn(bool),
     /// `off`, `while_agents_run` or `always`.

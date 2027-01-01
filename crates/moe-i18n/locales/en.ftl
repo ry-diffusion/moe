@@ -176,9 +176,10 @@ set-appearance-system = System
 set-appearance-light = Light
 set-appearance-dark = Dark
 set-chat-style = Style
-set-chat-style-hint = How the chat of a session is drawn. Antigravity is rounder and roomier; it behaves the same.
+set-chat-style-hint = How the chat of a session is drawn. Antigravity is rounder and roomier. Moe shows each step in a box of its own, with the code and the output in sight.
 set-chat-style-claude = Claude
 set-chat-style-antigravity = Antigravity
+set-chat-style-moe = Moe
 set-tasks-full = Full tasks line
 set-tasks-full-hint = Under the message box, the tasks item spells out every queue in one line, which may be cut. Off, it is short: the main task and the slot squares.
 set-language = Language
@@ -332,6 +333,34 @@ verb-read-failed = Failed to read
 verb-edited = Edited
 verb-edited-live = Editing
 verb-edited-failed = Failed to edit
+verb-wrote = Wrote
+verb-wrote-live = Writing
+verb-wrote-failed = Failed to write
+# What came of a step, at the end of its line (style Moe).
+step-lines = { $n ->
+    [one] 1 line
+   *[other] { $n } lines
+}
+step-files = { $n ->
+    [0] Nothing found
+    [one] 1 file
+   *[other] { $n } files
+}
+step-found = { $files ->
+    [0] Nothing found
+    [one] { $n } in 1 file
+   *[other] { $n } in { $files } files
+}
+step-more-lines = { $n ->
+    [one] Show 1 more line
+   *[other] Show { $n } more lines
+}
+step-began = Began
+step-lost = No answer
+step-lost-hint = It stopped answering before its end. Nobody knows how it ended.
+step-waits = Waits for you
+step-go-failed = Go to the step that failed
+step-turn = Turn: { $time }
 verb-ran = Ran
 verb-ran-live = Running
 verb-ran-failed = Failed to run

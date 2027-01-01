@@ -333,6 +333,11 @@ pub(super) fn sent(t: Talk<'_>, at: usize, m: Sent<'_>) -> El {
         .children(words);
     let mut parts = with_sent(t, at, &m);
     parts.extend(bubble);
+    if t.is_named() {
+        // The line over it has the time and what can be done to it.
+        let theirs = col().w_full().min_w(0.0).items_start().gap(SP_2);
+        return theirs.children(parts);
+    }
     // On a phone nothing is under a pointer, and the words need the room.
     let beside = moe_kit::width(k) != moe_kit::Width::Compact;
     // Beside the last part, not under it: a line that only shows under the pointer would leave a hole.

@@ -61,6 +61,12 @@ pub enum Scenario {
     Many,
     /// A short conversation with each kind of step, of card, and of everything else; and one where the agent has just been asked.
     Steps,
+    /// One turn with each step the style "moe" shows: two commands run; they ended well; one and a reading failed; and the agent went away
+    /// while one ran.
+    InSight,
+    InSightEnded,
+    InSightFailed,
+    InSightLost,
     Cards,
     /// A script of the agent started three others: one works, one asks and one ended.
     Helpers,
@@ -150,6 +156,9 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
     match scenario {
         Scenario::ConversationEmpty => Vec::new(),
         Scenario::Steps => kinds::steps(),
+        Scenario::InSight | Scenario::InSightLost => kinds::in_sight(kinds::Ends::Runs),
+        Scenario::InSightEnded => kinds::in_sight(kinds::Ends::Well),
+        Scenario::InSightFailed => kinds::in_sight(kinds::Ends::Badly),
         Scenario::Cards => kinds::cards(),
         Scenario::Helpers => kinds::helpers(),
         Scenario::Things | Scenario::OldThings => kinds::things(),
@@ -303,6 +312,12 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
         Scenario::Working | Scenario::ThinkingLong => {
             let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
             sessions[0].place.get_or_insert_default().turn_started = Some(ago(61));
+            (projects(), sessions)
+        }
+        Scenario::InSightEnded | Scenario::InSightFailed | Scenario::InSightLost => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            sessions[0].status = SessionStatus::Idle;
+            sessions[0].place.get_or_insert_default().turn_started = None;
             (projects(), sessions)
         }
         Scenario::Broken => {
@@ -832,6 +847,11 @@ pub(crate) fn antigravity(s: &mut State) {
     set_to(s, Scenario::Steps, |h| {
         h.kept.prefs.chat_style = "antigravity".into();
     });
+}
+
+/// A conversation in the style "moe".
+pub(crate) fn in_sight(s: &mut State, scenario: Scenario) {
+    set_to(s, scenario, |h| h.kept.prefs.chat_style = "moe".into());
 }
 
 pub(crate) fn antigravity_asks(s: &mut State) {

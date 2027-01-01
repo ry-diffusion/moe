@@ -43,7 +43,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             "set-chat-style",
             (i.t("set-chat-style"), hint("set-chat-style-hint")),
             &p.chat_style,
-            named_by(s, "set-chat-style", &["claude", "antigravity"]),
+            named_by(s, "set-chat-style", &["claude", "antigravity", "moe"]),
             |v| set(Preference::ChatStyle(v)),
         ),
         choice(
