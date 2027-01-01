@@ -1,7 +1,7 @@
 //! The plan the person answers before anything of it starts (MOE-1575, `docs/specs/2027-01-01-the-person-in-control.md`): an artifact with
 //! [`moe_core::artifact::Plan`]. A yes accepts the consequences of its cards, which no agent can do in the person's name.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use moe_core::Item;
 use moe_core::artifact::{Plan, PlanAnswer};
@@ -17,14 +17,39 @@ use crate::store;
 /// What the agent hears when its plan is on the screen.
 const WAITS: &str = " It is a plan: it is open beside the conversation and waits for the user, so end your turn now and start nothing of it. Moe tells you their answer. If they answer here in their own words, call artifact with approved: true (only for a plain yes) or approved: false.";
 
+/// What the file of a plan says. Only one of the plans of the folder the session works in.
+fn plan_file(cwd: &Path, path: Option<&str>) -> Result<String, String> {
+    let ask = "a plan is a file: write it in docs/plans/<YYYY-MM-DD>-<name>.md, commit it alone and give that path, with no content";
+    let path = path.ok_or(ask)?;
+    let folder = cwd.join("docs/plans");
+    let file = cwd.join(path);
+    let real = file.canonicalize().map_err(|e| format!("{path}: {e}. {ask}"))?;
+    let inside = folder.canonicalize().is_ok_and(|f| real.parent() == Some(&f)) && real.extension().is_some_and(|x| x == "md");
+    if !inside {
+        return Err(format!("{path} is not in docs/plans: {ask}"));
+    }
+    let words = std::fs::read_to_string(&real).map_err(|e| format!("{path}: {e}"))?;
+    if words.trim().is_empty() { Err(format!("{path} is empty")) } else { Ok(words) }
+}
+
 impl Host {
-    /// The plan `artifact` asks for, when it is one. The cards of it need their reports first: what can go wrong is in the plan.
-    pub(crate) fn plan_asked(&mut self, a: &Value) -> Result<Option<Plan>, String> {
-        let cards = a["cards"].as_array();
-        if cards.is_none() && a["plan"] != true {
+    /// The plan `artifact` asks for, when it is one, with what its file says: every plan is in `docs/plans`, so what the person answers is what
+    /// stays. The cards of it need their reports first: what can go wrong is in the plan.
+    pub(crate) fn plan_asked(&mut self, sid: u64, a: &Value) -> Result<Option<(Plan, String)>, String> {
+        let s = self.session(sid).ok_or("calling session is gone")?;
+        // The new version of a plan is a plan, of the same cards when it names none.
+        let before = a["id"].as_str().and_then(|of| {
+            s.t.items.iter().rev().find_map(|i| match i {
+                Item::Artifact { id, plan: Some(p), .. } if id == of => Some(p.cards.clone()),
+                _ => None,
+            })
+        });
+        let cards = a["cards"].as_array().map(|all| all.iter().filter_map(Value::as_i64).collect::<Vec<_>>());
+        if cards.is_none() && before.is_none() && a["plan"] != true {
             return Ok(None);
         }
-        let cards: Vec<i64> = cards.into_iter().flatten().filter_map(Value::as_i64).collect();
+        let words = plan_file(&s.cwd, a["path"].as_str())?;
+        let cards = cards.or(before).unwrap_or_default();
         for id in &cards {
             let card = self.cached_card(*id).ok_or_else(|| format!("no such card: {id}"))?;
             if matches!(card.lane.as_str(), "inbox" | "needs_you")
@@ -34,7 +59,7 @@ impl Host {
                 return Err(format!("{why} A plan says what its cards can break, so it needs the report."));
             }
         }
-        Ok(Some(Plan { cards, answer: None }))
+        Ok(Some((Plan { cards, answer: None }, words)))
     }
 
     /// Puts the plan on the artifact that was just published, and what its agent hears.
