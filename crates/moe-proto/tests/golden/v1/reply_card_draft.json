@@ -1,0 +1,27 @@
+{
+  "data": {
+    "data": {
+      "answer": {
+        "at": 1798800000,
+        "go": true,
+        "picks": [
+          "Azul"
+        ]
+      },
+      "attempts": 0,
+      "draft": true,
+      "id": 7,
+      "lane": "ready",
+      "part_of": 6,
+      "title": "t",
+      "tokens": 0,
+      "urgent": false
+    },
+    "id": "c-1",
+    "kind": "card"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}
