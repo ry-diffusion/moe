@@ -19,6 +19,7 @@ mod linux_service;
 #[cfg(unix)]
 mod local_1133;
 mod mcp_561;
+mod moves_1610;
 mod no_gpui;
 mod pair_listener;
 mod remote_546;

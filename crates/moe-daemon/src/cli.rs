@@ -46,6 +46,19 @@ pub fn account(address: &str, out: &mut impl Write) -> Result<(), String> {
     say("This computer is in the account. Restart the daemon for it to go on the line.".into())
 }
 
+/// Puts the switch of the moves of this computer as `on` says, or says how it is (MOE-1610). It is the one of the settings, for a computer with
+/// no window: a device cannot turn it on from afar, and who has a shell here can.
+pub fn moves(db: &moe_db::Db, on: Option<bool>, out: &mut impl Write) -> Result<(), String> {
+    let store = |e: String| format!("the store: {e}");
+    if let Some(on) = on {
+        db.set_setting(moe_host::moving::SETTING, if on { "1" } else { "0" }).map_err(|e| store(e.to_string()))?;
+    }
+    let is = db.setting(moe_host::moving::SETTING).map_err(|e| store(e.to_string()))?.as_deref() == Some("1");
+    let words = if is { "Conversations may move to and from this computer." } else { "Conversations do not move to or from this computer." };
+    let then = if on.is_some() { " Restart the daemon for the other computers to see it." } else { "" };
+    writeln!(out, "{words}{then}").map_err(|e| e.to_string())
+}
+
 /// A pairing code as a QR for a terminal: two rows of the code per text row.
 pub fn qr(text: &str) -> Option<String> {
     let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
