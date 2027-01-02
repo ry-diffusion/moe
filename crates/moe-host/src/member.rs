@@ -37,6 +37,8 @@ struct Ready {
     skill: Option<(String, Option<String>)>,
     pictures: Vec<String>,
     events: Vec<String>,
+    /// The round it reviews, and its change.
+    round: Option<(moe_db::review::Round, String)>,
 }
 
 /// The skill the person chose for a member of a project, or the one it starts with.
@@ -110,7 +112,7 @@ fn request(card: &Card, row: &Comment, all: &[Comment], ready: &Ready) -> String
         other => other.to_string(),
     };
     let mut out = format!("Issue {} ({}).\nTitle:\n{}\nText:\n{}", card.code(), if card.draft { "a draft, waiting for the person" } else { card.lane.as_str() }, quoted(&card.title), quoted(&clip(&card.spec, SPEC_MAX)));
-    let said: Vec<&Comment> = all.iter().filter(|c| c.state == SAID && c.id != row.id).collect();
+    let said: Vec<&Comment> = all.iter().filter(|c| c.state == SAID && c.id != row.id && ready.round.as_ref().is_none_or(|(r, _)| c.round != Some(r.n))).collect();
     if !said.is_empty() {
         out += "\n\nSaid on it so far:";
         for c in &said[said.len().saturating_sub(LAST)..] {
@@ -128,6 +130,11 @@ fn request(card: &Card, row: &Comment, all: &[Comment], ready: &Ready) -> String
         out += &format!(" The work of this issue, not yet in the project, is in {w}.");
     }
     match row.reply_to.and_then(|q| all.iter().find(|c| c.id == q)) {
+        _ if ready.round.is_some() => {
+            if let Some((round, diff)) = &ready.round {
+                out += &crate::review::member_request(card, round, diff, all);
+            }
+        }
         Some(q) => out += &format!("\n\n{} asks you:\n{}\nComment on that.", who(q), quoted(&clip(&q.text, SPEC_MAX))),
         None if row.why.starts_with("review") => out += "\n\nThe issue is marked with you, and its work is ready to be looked at. Comment on what was made.",
         None => out += "\n\nThe issue is marked with you, and it became a draft. Say what the person should know before they approve it.",
@@ -163,6 +170,7 @@ impl Host {
         let project = PathBuf::from(&c.project);
         let known = self.member_session(&all, member).is_some();
         let skill = member_skill(&project, member).filter(|_| !known);
+        let round = Self::round_of_row(&row).map(|r| (r, c.clone()));
         let read = move || {
             let events = store::read("events", |db| db.events(card)).unwrap_or_default();
             let mut events: Vec<String> = events.iter().rev().filter(|e| matches!(e.kind.as_str(), "decision" | "note")).take(10).map(|e| clip(&e.text, SAID_MAX)).collect();
@@ -171,7 +179,7 @@ impl Host {
                 let text = skill_text(&project, &s);
                 (s, text)
             });
-            Ready { skill, pictures: pictures(&project, card), events }
+            Ready { skill, pictures: pictures(&project, card), events, round: round.map(|(r, c)| (r, crate::review::change_of(&c))) }
         };
         let comment = row.id;
         let Some(me) = self.mailbox.clone() else {
@@ -236,6 +244,7 @@ impl Host {
         }
         let saved = row.clone();
         store::with("member: started", move |db| db.update_comment(&saved));
+        Self::member_seated(&row);
         let asked = request(&card, &row, &all, &ready);
         self.auto_unarchive(sid);
         self.send_prompt(sid, asked, vec![], vec![], None);
@@ -262,6 +271,9 @@ impl Host {
             self.task_note(asker, note, true);
         }
         self.talk_changed(row.card_id);
+        if Self::round_of_row(&row).is_some() {
+            self.member_seat_over(row.card_id, &row.session, "it ended with no verdict");
+        }
         self.member_next(row.card_id, &row.name);
     }
 
@@ -293,10 +305,11 @@ impl Host {
     pub fn members_ensure(&mut self, cards: &[Card]) {
         let marks = store::with("marked cards", |db| db.marked_cards()).unwrap_or_default();
         for (id, member) in marks {
-            let Some(card) = cards.iter().find(|c| c.id == id) else { continue };
+            let Some(card) = cards.iter().find(|c| c.id == id).filter(|_| council::name_of(&member).is_some()) else { continue };
             let why = match () {
                 () if card.draft => "draft".to_string(),
-                () if card.lane == "validating" => format!("review:{}", card.lease_epoch),
+                // Where the council reviews, the round calls it when the tests pass (MOE-1591).
+                () if card.lane == "validating" && !crate::review::more_on(Path::new(&card.project)) => format!("review:{}", card.lease_epoch),
                 () => continue,
             };
             if comments_of(id).iter().any(|c| c.who == MEMBER_WHO && c.name == member && c.why == why) {

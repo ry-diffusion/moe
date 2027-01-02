@@ -129,6 +129,14 @@ pub enum Reason {
     NoBranch,
     /// A sensitive card waits for the orchestrator to read its diff.
     NeedsRead,
+    /// The last round of its review did not approve it.
+    ReviewMissing,
+    /// A comment of its review is not closed.
+    CommentsOpen,
+    /// The tests of its last round did not pass.
+    TestsMissing,
+    /// Its branch conflicts with the base.
+    MergeConflict,
     /// The project's checkout is on another branch or has changes that are not committed.
     CheckoutNotReady,
     DecisionNotFound,

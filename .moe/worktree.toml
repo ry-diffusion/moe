@@ -25,6 +25,9 @@ fast_lane = true
 # runs one integrate gate on the result; a failed batch is undone and split in halves. On since 2026-12-22; remove the line (or
 # set 1) to integrate one card at a time again.
 integrate_batch = 4
+# The council and the adversary review too (ADR 0236, MOE-1591): the members the person marked an issue with, and an adversary when the issue
+# weighs or one was asked for, answer in the same round as the common reviewer. Without the line only the common one reviews.
+review_council = true
 # Staged gate (ADR 0093, card #714): the same checks as `gates` above, timed per step, with clippy, wasm and linux together (wasm and linux in
 # their own target sub-dirs) when the disk has room, then test, daemon (kept: its process tests need a build without moe-host/test-support,
 # which --workspace unifies in) and the bins build (replaces the separate `cargo build --workspace`, run last). On since card #716 (timings in the card); set `gate_steps_on` back to false to return to `gates`. A gate already running is not changed (the file is read when a run starts).

@@ -668,10 +668,14 @@ impl Host {
             // A sensitive card waits for the orchestrator's decision that it read the diff (card #618); a common one goes on as before.
             for c in open {
                 let why = self.read_hold(c);
-                if why.is_empty() {
-                    return Some(c.id);
+                if !why.is_empty() {
+                    self.read_hold_notice(project, c, &why);
+                    continue;
                 }
-                self.read_hold_notice(project, c, &why);
+                match self.missing_besides_impact(c).first() {
+                    None => return Some(c.id),
+                    Some(lacks) => tracing::debug!(card = c.id, lacks = lacks.what, "autopilot: a ready card is not integrated"),
+                }
             }
         }
         None

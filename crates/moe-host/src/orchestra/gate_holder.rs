@@ -163,6 +163,12 @@ pub fn take_up(keep: &Keep, plan: &str) -> bool {
     false
 }
 
+/// What the card's gate said up to now, while there is one.
+pub fn so_far(card: i64) -> Option<String> {
+    let r = read(card).filter(|r| state(card, r) != State::Gone)?;
+    std::fs::read_to_string(card_dir(card).join(format!("{}.out", r.id))).ok()
+}
+
 /// Stops the card's held gate, if it runs, and drops its files.
 pub fn forget(card: i64) {
     if let Some(r) = read(card)

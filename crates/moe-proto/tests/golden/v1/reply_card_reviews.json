@@ -1,0 +1,60 @@
+{
+  "data": {
+    "data": {
+      "adversary": true,
+      "card": 7,
+      "council": true,
+      "missing": [
+        {
+          "reason": "comments_open",
+          "text": "card DEMO-7 has comments of its review that are not closed: #3",
+          "what": "comments"
+        }
+      ],
+      "rounds": [
+        {
+          "commit": "3f2a1b9",
+          "ended_at": 1780000900,
+          "outcome": "changes",
+          "reviews": [
+            {
+              "at": 1780000600,
+              "line": "It does what was asked.",
+              "verdict": "approved",
+              "who": "reviewer"
+            },
+            {
+              "at": 1780000900,
+              "line": "An empty file breaks it.",
+              "proof": "test empty_file: panicked",
+              "verdict": "changes",
+              "who": "adversary"
+            },
+            {
+              "name": "ux",
+              "who": "member"
+            }
+          ],
+          "round": 2,
+          "said": "The button fits now.",
+          "started_at": 1780000000,
+          "tests": [
+            {
+              "commit": "3f2a1b9",
+              "log": "/tmp/gate.log",
+              "name": "test",
+              "secs": 40,
+              "state": "passed"
+            }
+          ]
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "card_reviews"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

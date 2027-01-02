@@ -25,6 +25,15 @@ pub struct Comment {
     pub why: String,
     /// The skill a member should have had and was not found.
     pub lacks: String,
+    /// The round of the review it is of (MOE-1591, [`crate::review`]), and the file, the line and the words of it when it is about one.
+    pub round: Option<i64>,
+    pub file: String,
+    pub line: Option<i64>,
+    pub quote: String,
+    /// What became of it: `open`, `fixed`, `disagreed` or `closed`. Empty: nobody waits for an answer.
+    pub mark: String,
+    /// The commit that fixed it, or the reason not to.
+    pub answer: String,
 }
 
 pub const SAID: &str = "said";
@@ -41,7 +50,20 @@ CREATE INDEX IF NOT EXISTS card_comments_thinking ON card_comments(card_id) WHER
 CREATE TABLE IF NOT EXISTS card_members(card_id INTEGER NOT NULL, member TEXT NOT NULL, PRIMARY KEY(card_id, member));
 ";
 
-const COLS: &str = "id, card_id, at, who, name, text, reply_to, state, session, why, lacks";
+/// What a comment of a review has more.
+pub(crate) const REVIEW_COLS: [(&str, &str); 6] =
+    [("round", "INTEGER"), ("file", "TEXT NOT NULL DEFAULT ''"), ("line", "INTEGER"), ("quote", "TEXT NOT NULL DEFAULT ''"), ("mark", "TEXT NOT NULL DEFAULT ''"), ("answer", "TEXT NOT NULL DEFAULT ''")];
+
+const COLS: &str = "id, card_id, at, who, name, text, reply_to, state, session, why, lacks, round, file, line, quote, mark, answer";
+
+pub(crate) fn insert(conn: &rusqlite::Connection, c: &Comment) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO card_comments(card_id, at, who, name, text, reply_to, state, session, why, lacks, round, file, line, quote, mark, answer)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        params![c.card_id, now(), c.who, c.name, c.text, c.reply_to, c.state, c.session, c.why, c.lacks, c.round, c.file, c.line, c.quote, c.mark, c.answer],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
 
 fn row(r: &Row<'_>) -> rusqlite::Result<Comment> {
     Ok(Comment {
@@ -56,22 +78,29 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Comment> {
         session: r.get(8)?,
         why: r.get(9)?,
         lacks: r.get(10)?,
+        round: r.get(11)?,
+        file: r.get(12)?,
+        line: r.get(13)?,
+        quote: r.get(14)?,
+        mark: r.get(15)?,
+        answer: r.get(16)?,
     })
 }
 
 impl Db {
     /// Keeps a comment; `id` and `at` of what is given are not read.
     pub fn add_comment(&self, c: &Comment) -> Result<i64> {
-        self.conn.execute(
-            "INSERT INTO card_comments(card_id, at, who, name, text, reply_to, state, session, why, lacks) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![c.card_id, now(), c.who, c.name, c.text, c.reply_to, c.state, c.session, c.why, c.lacks],
-        )?;
-        Ok(self.conn.last_insert_rowid())
+        insert(&self.conn, c)
     }
 
     /// Writes again what of a comment changes: its words, its state, who thinks about it, the skill it lacked and its hour.
     pub fn update_comment(&self, c: &Comment) -> Result<()> {
         self.conn.execute("UPDATE card_comments SET text = ?2, state = ?3, session = ?4, lacks = ?5, at = ?6 WHERE id = ?1", params![c.id, c.text, c.state, c.session, c.lacks, c.at])?;
+        Ok(())
+    }
+
+    pub fn set_comment_why(&self, id: i64, why: &str) -> Result<()> {
+        self.conn.execute("UPDATE card_comments SET why = ?2 WHERE id = ?1", params![id, why])?;
         Ok(())
     }
 

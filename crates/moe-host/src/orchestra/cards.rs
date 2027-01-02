@@ -15,7 +15,11 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
     let role = if matches!(role, "coordinator" | "chat" | "side" | "worker" | "reviewer" | moe_core::HELPER | moe_core::MEMBER | BOT | BOT_BOARD) { role } else { UNTRUSTED };
     let r = match role {
         // A member of the council (MOE-1590) reads and comments: its comment is its last message, so no tool of it writes anything.
-        moe_core::MEMBER if !matches!(tool, "board_list" | "symbols") => Err(format!("a member of the council only reads the issue and comments: it cannot call {tool}. Your last message is your comment")),
+        moe_core::MEMBER if !matches!(tool, "board_list" | "symbols" | "board_review") => Err(format!("a member of the council only reads the issue and comments: it cannot call {tool}. Your last message is your comment")),
+        // MOE-1591: a verdict is of who was called to the round, and an answer of who made the work.
+        moe_core::HELPER | BOT | BOT_BOARD | UNTRUSTED if tool.starts_with("board_review") || tool == "board_ask_review" => Err(format!("a {role} takes no part in the review of an issue: it cannot call {tool}")),
+        "worker" | "coordinator" | "chat" | "side" if tool == "board_review" => Err("a verdict is only of who was called to review the round".into()),
+        "reviewer" if matches!(tool, "board_review_answer" | "board_ask_review") => Err(format!("a reviewer only gives its verdict, with board_review: it cannot call {tool}")),
         // Card #669: a group chat is answered by the project's orchestrator and by nobody else (a chat session may do the rest, not this).
         _ if tool == "chat_reply" && role != "coordinator" => Err("only the project's orchestrator answers a group chat with chat_reply".into()),
         _ if tool == "hub_post" && role != "coordinator" => Err("only a project's orchestrator posts in the Hub".into()),
@@ -808,6 +812,10 @@ impl Host {
     /// caller's; a worker's "WRONG REPO:" hand-off is logged for the orchestrator, and any other question it escalates goes to the council.
     pub fn card_landed(&mut self, before: &Card, card: &Card, note: Option<&str>, role: &str) -> CardMoved {
         self.put_card_in_cache(card);
+        // Sent back by the orchestrator with what to fix: a round too, kept before who made it is told.
+        if matches!(role, "coordinator" | "chat" | "side") && matches!(before.lane.as_str(), "validating" | "ready") && card.lane == "building" && let Some(n) = note.filter(|n| !n.trim().is_empty()) {
+            self.sent_back_by_hand(before, n);
+        }
         let plan = self.plan_card_move(before, card, note);
         self.apply_move_plan(before, card, plan, note);
         let wrong_repo = role == "worker" && note.is_some_and(is_wrong_repo_note);
@@ -878,7 +886,7 @@ impl Host {
             && let Some(n) = note
             && let Some(worker) = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.running)).map(|s| s.id)
         {
-            let message = format!("[moe] Your card came back from validation. Fix this, then move it to validating again (epoch {}):\n{}", card.lease_epoch, short(n, 3000));
+            let message = self.asked_of_maker(card).unwrap_or_else(|| format!("[moe] Your card came back from validation. Fix this, then move it to validating again (epoch {}):\n{}", card.lease_epoch, short(n, 3000)));
             Some(SendBack { worker, message, warm: card.worktree.clone().map(PathBuf::from).zip(card.branch.clone()) })
         } else {
             None

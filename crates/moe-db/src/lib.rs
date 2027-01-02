@@ -589,6 +589,12 @@ const MIGRATIONS: &[Migration] = &[
         conn.execute_batch(comment::SCHEMA)?;
         Ok(())
     },
+    // 21 -> 22: `review_rounds`, `card_reviews`, `review_tests` and what a comment of a review has more (card MOE-1591). Additive: no issue has
+    // a round, a comment that exists is of none, and the notes stay as they were.
+    |conn| {
+        conn.execute_batch(review::SCHEMA)?;
+        comment::REVIEW_COLS.iter().try_for_each(|(col, decl)| add_column(conn, "card_comments", col, decl))
+    },
 ];
 
 fn views_table(conn: &Connection) -> Result<()> {
@@ -783,6 +789,7 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
 
 mod bundle;
 pub mod comment;
+pub mod review;
 mod draft;
 mod github;
 pub use draft::draft_refusal;
@@ -2964,6 +2971,12 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 22 {
+            conn.execute_batch("DROP TABLE review_rounds; DROP TABLE card_reviews; DROP TABLE review_tests").unwrap();
+            for (col, _) in comment::REVIEW_COLS {
+                conn.execute_batch(&format!("ALTER TABLE card_comments DROP COLUMN {col}")).unwrap();
+            }
+        }
         if v < 21 {
             conn.execute_batch("DROP TABLE card_comments; DROP TABLE card_members").unwrap();
         }
@@ -3030,7 +3043,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 21, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 22, "append a step, then update this and the rewind helper");
     }
 
     /// Card MOE-1308: the board asks this at each change; it read the log of every card to find a handful of lines.
@@ -3189,6 +3202,29 @@ mod tests {
             assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1, "ADR 0040 backup from v{v}");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// Card MOE-1591: what was written before the rounds, a note and a comment, is read as it was.
+    #[test]
+    fn the_rounds_come_to_a_database_with_notes_and_comments_and_keep_them() {
+        let dir = temp_dir("rounds");
+        let path = dir.join("moe.db");
+        let id = {
+            let old = Db::open(&path).unwrap();
+            let id = queued(&old, "reviewed");
+            old.move_card(id, "building", None, Some("fix a.rs:3")).unwrap();
+            old.add_comment(&comment::Comment { card_id: id, who: "person".into(), text: "go on".into(), state: comment::SAID.into(), ..Default::default() }).unwrap();
+            rewind_to(&old.conn, 21);
+            id
+        };
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(db.card(id).unwrap().note.as_deref(), Some("fix a.rs:3"));
+        assert!(db.events(id).unwrap().iter().any(|e| e.text.ends_with("fix a.rs:3")));
+        let said = db.comments(id).unwrap();
+        assert_eq!((said.len(), said[0].text.as_str(), said[0].round, said[0].mark.as_str()), (1, "go on", None, ""));
+        assert!(db.rounds(id).unwrap().is_empty() && db.round_open(id).unwrap().is_none());
+        assert_eq!(db.open_round(id, "abc", "", "", &[]).unwrap().n, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

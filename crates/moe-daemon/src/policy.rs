@@ -59,6 +59,7 @@ pub fn need(c: &Command) -> Need {
         | Command::GetCardLog { .. }
         // Card MOE-1590.
         | Command::GetCardTalk { .. }
+        | Command::GetCardReviews { .. }
         | Command::ListDesignFrames { .. }
         | Command::ListDesignFiles { .. }
         | Command::OpenDesignFile { .. }
@@ -395,6 +396,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::EditParts { card, .. }
         | Command::GetCardLog { card }
         | Command::GetCardTalk { card }
+        | Command::GetCardReviews { card }
         | Command::CommentCard { card, .. }
         | Command::RetryComment { card, .. }
         | Command::MarkCardMember { card, .. }
@@ -461,6 +463,7 @@ mod tests {
         let read = [
             (Command::GetCardLog { card: 7 }, "card:7"),
             (Command::GetCardTalk { card: 7 }, "card:7"),
+            (Command::GetCardReviews { card: 7 }, "card:7"),
             (Command::ListDesignFrames { project: project() }, "project:/work/demo"),
             (Command::ListWatchers { project: project() }, "project:/work/demo"),
             (Command::GetBoardSettings { project: project() }, "project:/work/demo"),

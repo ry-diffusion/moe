@@ -112,6 +112,10 @@ impl Host {
             // Notices that arrived during the compaction wait, and finished workers, are handled now.
             self.orchestra_compaction_end(sid);
         } else {
+            // The person stopped it: it waits for them, and is not asked again.
+            if !stopped && self.session(sid).is_some_and(|s| s.role == "reviewer") {
+                self.reviewer_turn_done(sid);
+            }
             self.orchestra_turn_end(sid);
         }
     }

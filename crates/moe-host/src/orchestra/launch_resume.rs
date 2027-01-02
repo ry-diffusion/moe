@@ -174,6 +174,8 @@ impl Host {
     /// The plan for a validating card, applied: regate, restart the reviewer, or hand it to a person.
     pub fn resume_validating_with(&mut self, card: Card, events: &[r::Ev], head: Option<String>, dry: bool) {
         let reviewer_live = self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some());
+        // With a round open, all it waits for (MOE-1591): one that is gone is called again, and who answered is not.
+        let reviewer_live = self.round_goes(card.id).unwrap_or(reviewer_live);
         let over_budget = moe_core::budget::over_budget(card.spent_tokens, card.budget_tokens);
         let mut plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
         // A gate that goes on (or ended unread) is not one more try: no marker, and no cap on restarts.

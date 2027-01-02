@@ -17,10 +17,10 @@ use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, mo
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 33] = [
+pub const SERVED: [&str; 36] = [
     "send_message", "list_sessions", "get_session", "artifact", "update_plan", "doing", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session", "chat_reply", "hub_post",
     // Card #561: the board and admin tools and `start_session`, served over the Host for the app and the daemon.
-    "present_files", "board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "board_comment", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
+    "present_files", "board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "board_comment", "board_review", "board_review_answer", "board_ask_review", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
     // Card #816: Moe draws its own picture.
     "snapshot_ui",
     // Card #824: run_task, for the app and the daemon alike.
@@ -268,6 +268,10 @@ async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) ->
         Ok(m) => m,
         Err(e) => return Served::text(Err(e)),
     };
+    // The move of a reviewer is its verdict (MOE-1591), held to the same rules as the one of board_review.
+    if let (true, Some(from)) = (role == "reviewer", from) {
+        return Served::text(reviewer_move(h, from, args).await);
+    }
     // git runs here, not on the actor. The person's own move is not looked at: they are over any contract.
     if args.lane == "validating"
         && let Err(e) = smol::unblock(move || crate::contract::handed_over(id)).await
@@ -290,10 +294,45 @@ async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) ->
         Some(Ok(pair)) => pair,
     };
     let role = role.to_string();
-    match h.call_async("mcp_board_move", move |host| host.card_landed(&before, &card, note.as_deref(), &role)).await {
+    match h.call_async("mcp_board_move", move |host| {
+        let moved = host.card_landed(&before, &card, note.as_deref(), &role);
+        let left = if card.lane == "ready" { host.readied_by_hand(card.id) } else { vec![] };
+        (moved, left)
+    }).await {
         None => Served::text(Err(CLOSING.into())),
-        Some(moved) => Served { text: Ok(moved_message(&moved.card)), effects: vec![UiEffect::Moved(moved)] },
+        Some((moved, left)) => {
+            let still = if left.is_empty() { String::new() } else { format!(". It does not go in yet: {}", left.join("; ")) };
+            Served { text: Ok(moved_message(&moved.card) + &still), effects: vec![UiEffect::Moved(moved)] }
+        }
     }
+}
+
+/// A reviewer that says its verdict by moving the card: ready approves, building asks for what the note says.
+async fn reviewer_move(h: &HostHandle, from: u64, args: MoveArgs) -> Result<String, String> {
+    use moe_db::review::{APPROVED, CHANGES};
+    let id = args.id;
+    let card = h.call_async("mcp_review_card", move |host| host.cached_card(id)).await.ok_or(CLOSING)?.ok_or("no such card")?;
+    if args.epoch != Some(card.lease_epoch) {
+        return Err("move refused (stale lease epoch or bad lane)".into());
+    }
+    let line = args.note.as_deref().map_or_default(crate::comment::cut);
+    let verdict = if args.lane == "ready" { APPROVED } else { CHANGES };
+    if verdict == CHANGES && line.is_empty() {
+        return Err("say in the note what has to change".into());
+    }
+    if let Some(deps) = args.deps.clone() {
+        let (role, epoch) = ("reviewer", args.epoch);
+        crate::store::call("review deps", move |db| crate::orchestra::cards::set_deps_fenced(db, role, id, epoch, &deps).map_or_else(|e| Ok(Err(e)), |()| Ok(Ok(())))).await.ok_or("could not update depends_on")??;
+    }
+    let dir = crate::orchestra::cards::card_dir(&card);
+    let head = smol::unblock(move || crate::orchestra::cards::head_of_guarded(&dir)).await.ok_or("the commit of the branch could not be read: try again")?;
+    h.call_async("mcp_review_move", move |host| {
+        host.seat_for_move(from, id, &head);
+        let commit = host.seat_of(from, id)?.1;
+        host.review_given(from, id, crate::review::Given { commit, verdict: verdict.into(), line, ..Default::default() }, Some(&head))
+    })
+    .await
+    .ok_or(CLOSING)?
 }
 
 /// The `model` and `agent` of a `board_move` (card #745): `None` when the call carries neither; an empty string clears. Only the orchestrator may

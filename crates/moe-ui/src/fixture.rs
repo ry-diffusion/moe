@@ -1622,6 +1622,11 @@ impl Inner {
                 .into())
             }
             Command::GetCardTalk { card } => Ok(self.talks.of(*card).into()),
+            Command::GetCardReviews { card } => Ok(moe_proto::CardReviews {
+                card: *card,
+                ..Default::default()
+            }
+            .into()),
             Command::GetCard { .. }
             | Command::GetCardLog { .. }
             | Command::ListDesignFrames { .. } => board::answer(cmd, &self.cards),

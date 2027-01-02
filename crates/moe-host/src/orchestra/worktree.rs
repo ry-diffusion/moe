@@ -324,11 +324,14 @@ pub struct WorktreeScripts {
     /// GB of disk each worker's heavy cargo task reserves before it takes a machine slot, on top of `min_free_gb` (card #1087).
     /// Default: no reservation.
     pub task_disk_gb: Option<u64>,
+    /// `true` lets the members of the council an issue is marked with, and an adversary when it weighs, review beside the common reviewer
+    /// (ADR 0236, MOE-1591). Default false.
+    pub review_council: Option<bool>,
 }
 
 /// Every key `WorktreeScripts` reads. Keep in step with the struct (a test checks it).
 const SCRIPT_KEYS: &[&str] = &[
-    "setup", "run", "archive", "gates", "timeout", "gates_timeout", "gate_slot_wait_factor", "max_heal_attempts", "min_free_gb", "gate_disk_queue", "sccache", "gate_steps", "gate_steps_on", "integrate_gate_steps", "gate_test_cache", "fast_lane", "integrate_batch", "prune_own_units", "task_disk_gb",
+    "setup", "run", "archive", "gates", "timeout", "gates_timeout", "gate_slot_wait_factor", "max_heal_attempts", "min_free_gb", "gate_disk_queue", "sccache", "gate_steps", "gate_steps_on", "integrate_gate_steps", "gate_test_cache", "fast_lane", "integrate_batch", "prune_own_units", "task_disk_gb", "review_council",
 ];
 
 /// Parses a `.moe/worktree.toml`. A key this build does not know (a file written for a newer Moe) is dropped with a warning
@@ -604,13 +607,13 @@ mod tests {
             let v = match *k {
                 "timeout" | "gates_timeout" | "max_heal_attempts" | "min_free_gb" | "integrate_batch" | "task_disk_gb" => "1",
                 "gate_slot_wait_factor" => "1.5",
-                "gate_disk_queue" | "sccache" | "gate_steps_on" | "gate_test_cache" | "fast_lane" | "prune_own_units" => "true",
+                "gate_disk_queue" | "sccache" | "gate_steps_on" | "gate_test_cache" | "fast_lane" | "prune_own_units" | "review_council" => "true",
                 "gate_steps" | "integrate_gate_steps" => "[['a: b']]",
                 _ => "'x'",
             };
             toml::from_str::<WorktreeScripts>(&format!("{k} = {v}")).unwrap_or_else(|e| panic!("{k}: {e}"));
         }
-        assert_eq!(SCRIPT_KEYS.len(), 19, "a new field needs a SCRIPT_KEYS entry");
+        assert_eq!(SCRIPT_KEYS.len(), 20, "a new field needs a SCRIPT_KEYS entry");
     }
 
     #[test]

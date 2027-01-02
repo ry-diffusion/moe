@@ -56,6 +56,7 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
         cmd,
         Command::GetCardLog { .. }
             | Command::GetCardTalk { .. }
+            | Command::GetCardReviews { .. }
             | Command::CommentCard { .. }
             | Command::RetryComment { .. }
             | Command::MarkCardMember { .. }
@@ -175,6 +176,7 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             Ok(CardLog { card, entries: events.into_iter().map(|e| CardLogEntry { at: e.at, kind: e.kind, text: e.text }).collect() }.into())
         }
         Command::GetCardTalk { card } => on(h, move |h| h.card_talk(card)).await.map(Into::into),
+        Command::GetCardReviews { card } => crate::review::card_reviews(h, card).await.map(Into::into),
         Command::CommentCard { card, text, reply_to } => on(h, move |h| h.comment_card(card, &text, reply_to)).await,
         Command::RetryComment { card, comment } => on(h, move |h| h.retry_comment(card, comment)).await,
         Command::MarkCardMember { card, member, on: mark } => on(h, move |h| h.mark_card_member(card, &member, mark)).await,

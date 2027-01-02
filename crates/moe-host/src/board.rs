@@ -238,6 +238,7 @@ impl Host {
         }
         self.consequences_ensure(&applied.cards, &applied.revs);
         self.members_ensure(&applied.cards);
+        self.rounds_ensure();
         self.autopilot_soon();
     }
 }

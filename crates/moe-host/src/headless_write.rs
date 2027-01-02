@@ -148,6 +148,10 @@ impl Host {
                 self.card_landed(&before, &now, note, "user")
             }
         };
+        // The person takes the issue as it is, whatever the review says.
+        if moved.card.lane == "ready" {
+            self.readied_by_person(card);
+        }
         let message = moved_message(&moved.card);
         let lane = Lane::from_code(&moved.card.lane).ok_or_else(|| ProtoError::new(ErrorCode::Internal, format!("card is in an unknown lane {}", moved.card.lane)))?;
         hub.card_changed(moved.view);

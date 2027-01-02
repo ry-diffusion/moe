@@ -315,12 +315,10 @@ impl Host {
 
     /// The checks of [`Host::request_integrate`] without the lock: the assessed revision of a card that could integrate now.
     fn batch_eligible(&self, card: &Card) -> Option<DiffRevision> {
-        let in_bundle = card.pack_id.is_some_and(|p| self.cached_card(p).is_some_and(|k| k.lane != "done"));
-        if card.lane != "ready" || card.branch.is_none() || in_bundle || super::blockers_list(card.id).is_some() {
+        if self.missing_besides_impact(card).iter().any(|m| m.what != "busy") {
             return None;
         }
-        let revision = super::consequences::ready_diff_revision(card, &self.consequences)?;
-        self.read_hold(card).is_empty().then_some(revision)
+        super::consequences::ready_diff_revision(card, &self.consequences)
     }
 
     /// The assessed revision of card `id` when it may share a batch.
@@ -413,7 +411,8 @@ impl Host {
     fn members_of(&mut self, ids: Vec<i64>) -> Vec<BatchMember> {
         let mut members = Vec::new();
         for id in ids {
-            let card = self.cached_card(id).filter(|c| c.lane == "ready" && super::blockers_list(id).is_none() && self.read_hold(c).is_empty());
+            // Its report is of the revision the batch began with, and the batch itself is what goes in now.
+            let card = self.cached_card(id).filter(|c| !self.missing_besides_impact(c).iter().any(|m| m.what != "busy"));
             let head = self.batch.as_ref().and_then(|b| b.revs.get(&id)).map(|r| r.head.clone());
             if let (Some(branch), Some(head)) = (card.and_then(|c| c.branch), head) {
                 let gated = crate::store::read("events", |db| db.events(id)).and_then(|ev| gated_tree(id, &ev));

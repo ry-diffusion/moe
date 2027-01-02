@@ -20,7 +20,7 @@ use crate::orchestra::{AdrCaller, base_branch, board_cards, cards_view, git, lis
 use crate::store;
 
 /// The tools this module answers.
-pub const BOARD_TOOLS: [&str; 11] = ["board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "board_comment", "adr", "set_base_branch", "spawn_worker", "integrate"];
+pub const BOARD_TOOLS: [&str; 14] = ["board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "board_comment", "board_review", "board_review_answer", "board_ask_review", "adr", "set_base_branch", "spawn_worker", "integrate"];
 
 /// The tools only a window can serve (a PTY, the app's own restart).
 pub const WINDOW_ONLY: [&str; 15] = ["browser_open", "browser_snapshot", "browser_console", "browser_click", "browser_type", "browser_press", "browser_select", "browser_wait", "restart_app", "run_in_terminal", "read_terminal", "open_terminal_tab", "list_terminal_tabs", "stop_terminal_tab", "terminal"];
@@ -97,6 +97,18 @@ pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>,
             None => Err("this tool only works from inside a Moe session".into()),
             Some(from) => h.call_async("mcp_board_comment", move |host| host.board_comment(from, &a)).await.unwrap_or_else(|| Err(CLOSING.into())),
         }),
+        "board_review" => plain(match from {
+            None => Err("this tool only works from inside a Moe session".into()),
+            Some(from) => board_review(&h, from, &a).await,
+        }),
+        "board_review_answer" => plain(match from {
+            None => Err("this tool only works from inside a Moe session".into()),
+            Some(from) => board_review_answer(&h, from, &a).await,
+        }),
+        "board_ask_review" => plain(match from {
+            None => Err("this tool only works from inside a Moe session".into()),
+            Some(from) => h.call_async("mcp_ask_review", move |host| host.ask_review(from, &a)).await.unwrap_or_else(|| Err(CLOSING.into())),
+        }),
         "board_list" => board_list(&h, &project, &a).await,
         "board_add" => board_add(&h, &project, given.is_some(), &a).await,
         "board_bundle" => board_bundle(&h, &project, &a).await,
@@ -121,6 +133,37 @@ pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>,
         }),
         other => plain(Err(format!("unknown board tool {other}"))),
     }
+}
+
+/// The verdict of a reviewer (MOE-1591). The commits and the lines are read by git here, off the actor.
+async fn board_review(h: &HostHandle, from: u64, a: &Value) -> Result<String, String> {
+    let (id, mut given) = (card_arg(a)?, crate::review::given(a)?);
+    let (dir, _) = h.call_async("mcp_review_seat", move |host| host.seat_of(from, id)).await.ok_or(CLOSING)??;
+    let (given, head) = smol::unblock(move || {
+        given.commit = crate::review::commit_of(&dir, &given.commit).ok_or_else(|| format!("{} is no commit of this branch", given.commit))?;
+        crate::review::quote_lines(&dir, &given.commit, &mut given.comments);
+        Ok::<_, String>((given, crate::orchestra::cards::head_of_guarded(&dir)))
+    })
+    .await?;
+    h.call_async("mcp_review", move |host| host.review_given(from, id, given, head.as_deref())).await.ok_or(CLOSING)?
+}
+
+/// What who made the work says of each comment of its review.
+async fn board_review_answer(h: &HostHandle, from: u64, a: &Value) -> Result<String, String> {
+    let (id, mut answers) = (card_arg(a)?, crate::review::answers(a)?);
+    let card = h.call_async("mcp_review_card", move |host| host.cached_card(id)).await.ok_or(CLOSING)?.ok_or("no such card")?;
+    let dir = crate::orchestra::cards::card_dir(&card);
+    let answers = smol::unblock(move || {
+        for a in &mut answers {
+            if let crate::review::Answer::Fixed(of, commit) = a {
+                let whole = crate::review::commit_of(&dir, commit).filter(|c| git(&dir, &["merge-base", "--is-ancestor", c, "HEAD"]).is_ok());
+                *commit = whole.ok_or_else(|| format!("comment {of}: {commit} is not in this branch. Commit the fix first, and give its commit"))?;
+            }
+        }
+        Ok::<_, String>(answers)
+    })
+    .await?;
+    h.call_async("mcp_review_answer", move |host| host.review_answered(from, id, answers)).await.ok_or(CLOSING)?
 }
 
 async fn board_list(h: &HostHandle, project: &std::path::Path, a: &Value) -> Served {

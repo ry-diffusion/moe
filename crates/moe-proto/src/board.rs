@@ -50,6 +50,26 @@ pub struct CardComment {
     /// The skill a member should have had and was not found.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lacks: String,
+    /// The round of the review it is of (card MOE-1591). This and what follows it come only on a comment of a review, whose `who` may also be
+    /// `reviewer` or `adversary`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<i64>,
+    /// Where in the change: the file from the project's folder, its line, and what that line said.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub quote: String,
+    /// `open`, `fixed`, `disagreed` or `closed`; empty when nobody waits for what becomes of it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mark: String,
+    /// The commit that fixed it, or why not.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answer: String,
+    /// It asks the person for a member of the council in the review: the code of the member, until they answer by marking it or not.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub asks: String,
 }
 
 /// `GetCardTalk`: the comments oldest first, who of the council the issue is marked with, and the impact while there is no report.
@@ -62,6 +82,93 @@ pub struct CardTalk {
     /// `thinking` or `failed`; absent when there is a report, or nothing to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impact: Option<String>,
+}
+
+/// `GetCardReviews`: the rounds of the review of an issue, the oldest first, and what it lacks to go in (card MOE-1591).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardReviews {
+    pub card: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<ReviewRound>,
+    /// Everything that keeps it from being integrated now, in the order the integration refuses by it. Empty: it can go in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<CardMissing>,
+    /// The project lets the council and the adversary review.
+    #[serde(default)]
+    pub council: bool,
+    /// The next round has an adversary.
+    #[serde(default)]
+    pub adversary: bool,
+}
+
+/// A round of a review. What was said of the lines is in [`CardTalk`], by `round`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewRound {
+    /// 1 is the first.
+    pub round: i64,
+    pub commit: String,
+    /// What who made it said when it was handed over.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub said: String,
+    /// Unix seconds.
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    /// `approved`, `changes`, `refused`, `person` (no agreement: the person decides), `failed`, `tests`, `moved`, `skipped` or `stopped`; empty while
+    /// it is open.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviews: Vec<ReviewVerdict>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<ReviewTest>,
+}
+
+/// Who reviews in a round and what they said.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewVerdict {
+    /// `reviewer`, `adversary`, `member` or `orchestrator`.
+    pub who: String,
+    /// The code of the member (`ux`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// `approved`, `changes`, `refused` or `failed`; empty while it reads.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub verdict: String,
+    /// The verdict in a sentence.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub line: String,
+    /// What the adversary made happen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub proof: String,
+    /// Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
+}
+
+/// A test of a round.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewTest {
+    pub name: String,
+    /// `queued`, `running`, `passed`, `failed` or `cancelled`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secs: Option<i64>,
+    /// The commit it ran on.
+    pub commit: String,
+    /// The file with its output, on the computer it ran on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub log: String,
+}
+
+/// One thing an issue lacks to go in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardMissing {
+    /// `bundle`, `lane`, `blocked`, `busy`, `branch`, `impact`, `read`, `tests`, `review`, `comments` or `conflict`.
+    pub what: String,
+    pub reason: crate::Reason,
+    /// In English, for a log.
+    pub text: String,
 }
 
 /// A frame of an open design document.

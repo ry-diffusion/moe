@@ -160,6 +160,8 @@ pub struct Host {
     pub turn_wait: crate::turn_wait::TurnWait,
     pub helpers: crate::helper::Helpers,
     pub members: crate::member::Members,
+    /// The reviewers asked once more for their verdict (MOE-1591).
+    pub review_asked: crate::review::Asked,
     pub waited: crate::run_task::host::Waited,
     /// The loop guard of messages between sessions (card #560): the Host decides, so the desktop and the daemon block the same loop.
     pub loop_guard: moe_core::loopguard::LoopGuard,
@@ -381,6 +383,7 @@ impl Host {
             turn_wait: crate::turn_wait::TurnWait::default(),
             helpers: crate::helper::Helpers::default(),
             members: crate::member::Members::default(),
+            review_asked: crate::review::Asked::default(),
             waited: crate::run_task::host::Waited::default(),
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             coord_later: HashMap::new(),

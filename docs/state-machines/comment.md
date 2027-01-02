@@ -16,13 +16,15 @@ A comment is a row of `card_comments`, apart from the log of the issue (`card_ev
 | thinking | its session is gone | failed | | |
 | failed | the person asks to try again | thinking | | the member is started again |
 
-An event that is not here changes nothing.
+An event that is not here changes nothing. A comment of a review has a state more, open until it is closed: see [review](review.md).
 
 ## What a member is
 
 An agent as the ones `agent` starts ([helper](helper.md)), with the role `member`: a name, a contract with no file and no shell, and of the tools of Moe only the ones that read. It has no server of the person's. It cannot write a comment with a tool, move the issue, decide, or start another: its last message is the comment. An `@` in that message calls nobody.
 
-Nothing a member says is an approval. A comment is no event of the log and no answer to a draft: only the person's answer is a yes (ADR 0229, [issue-draft](issue-draft.md)).
+In a [round](review.md) of an issue the person marked with it, a member also gives a verdict on the work, with `board_review`, the one tool of it that writes. That is no answer to a draft.
+
+Nothing a member says is an approval of a plan or of an impact. A comment is no event of the log and no answer to a draft: only the person's answer is a yes (ADR 0229, [issue-draft](issue-draft.md)).
 
 ## The impact
 
