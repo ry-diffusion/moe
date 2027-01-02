@@ -240,6 +240,8 @@ pub struct State {
     pub held: Held,
     /// The projects that more than one of them has.
     pub(crate) twins: crate::twins::Twins,
+    /// The conversations that go from one of them to another.
+    pub moving: crate::moving::Moving,
     pub i18n: I18n,
     pub surface: Option<Surface>,
     /// What is typed in the search of commands.
@@ -526,6 +528,7 @@ impl State {
             model: Model::default(),
             held: Held::default(),
             twins: crate::twins::Twins::default(),
+            moving: crate::moving::Moving::default(),
             i18n: speaks(lang),
             surface: None,
             query: TextEdit::default(),
@@ -832,6 +835,7 @@ impl State {
                 Effect::Redraw => redraw = true,
                 Effect::Connect(to) => {
                     self.client = InUse(None);
+                    self.moving.cut(self.model.connection);
                     self.views.forget();
                     if !self.model.aside {
                         self.leave_screen();
@@ -915,7 +919,11 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let link = s.client.0.as_ref().and_then(|c| c.link());
     let arrived = s.client.0.as_mut().map(|c| c.poll()).unwrap_or_default();
     let mut changed = s.decoded() | attach::arrived(s, now);
+    let n = s.in_use();
     for env in arrived {
+        let Some(env) = s.moving.heard(n, env) else {
+            continue;
+        };
         s.views.heard(&env);
         s.tabs.heard(&env);
         changed |= crate::views::tells(s, now);
@@ -937,6 +945,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= held::follow(s, now);
     changed |= crate::twins::follow(s, now);
+    changed |= crate::moving::follow(s, now);
     changed |= s.come_back(now);
     changed |= reading::follow(s, now, tx);
     crate::views::settle(s, tx);

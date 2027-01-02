@@ -84,6 +84,10 @@ pub const QUEUE_AFTER: f64 = 2.0;
 /// The notices are read again this long after the last answer while a progress is shown in the title bar, and after other news of the
 /// Host: no event tells of one. A window with neither does not wake for them.
 pub const NOTICES_AFTER: f64 = 3.0;
+/// While a Host is at work on a move, the other one is told this often that somebody still leads.
+pub const LEADS_AFTER: f64 = 20.0;
+/// How long until a step of a move is asked for again, when the Host is busy or the line came back.
+pub const STEP_AFTER: f64 = 2.0;
 /// How long after the list of the other Moes came it is asked for again.
 pub const PEERS_AFTER: f64 = 20.0;
 /// The pace of the current interface for the manager and what plugins draw, and for a design.

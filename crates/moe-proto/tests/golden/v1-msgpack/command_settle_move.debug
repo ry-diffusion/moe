@@ -1,0 +1,11 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: SettleMove {
+        id: "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    },
+}

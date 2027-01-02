@@ -13,9 +13,12 @@ use moe_core::{FileKind, FileRef, Img, Item, Level};
 use moe_db::Db;
 use moe_host::actor::{HostActor, HostHandle};
 use moe_host::host::{AgentCommand, Host};
-use moe_host::moving::{self, Bring, Folders, Left, Lock, Look, Place, Question, Receipt, Refused, Wait};
+use moe_host::hub::{Hub, InProcess};
+use moe_host::moving::{self, Bring, Folders, Going, Left, Lock, Look, Place, Question, Receipt, Refused, Wait};
 use moe_host::session::Session;
 use moe_host::store;
+use moe_proto::client::Client as _;
+use moe_proto::{Command as Ask, ErrorCode, Event, MOVE_PIECE, MoveAsked, MoveLook, MovePackage, MoveReceipt, MoveSide, MoveState, MoveWait, ProtoError, Reason, Reply, SecretText};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use smol::block_on;
@@ -62,6 +65,7 @@ struct Computer {
     free: u64,
     engine: bool,
     actor: Option<HostActor>,
+    hub: Hub,
 }
 
 impl Computer {
@@ -84,7 +88,7 @@ impl Computer {
         let when = "2026-01-01T00:00:00Z";
         let out = Command::new("git").arg("-C").arg(&project).args(["commit", "-q", "-m", "the house"]).env("GIT_AUTHOR_DATE", when).env("GIT_COMMITTER_DATE", when).output().unwrap();
         assert!(out.status.success());
-        let mut c = Self { dir, account: "person@example.com", falls: None, free: u64::MAX, engine: true, actor: None };
+        let mut c = Self { dir, account: "person@example.com", falls: None, free: u64::MAX, engine: true, actor: None, hub: Hub::default() };
         c.opens();
         c
     }
@@ -125,6 +129,11 @@ n=3
 while read l; do echo "$l" >> "$1"; echo '{"jsonrpc":"2.0","id":'$n',"result":{"stopReason":"end_turn"}}'; n=$((n+1)); done"#);
         host.agent_command = Some(AgentCommand { bin: "/bin/sh".into(), args: vec![agent.display().to_string(), self.root().join("told.txt").display().to_string()] });
         self.actor = Some(HostActor::start_with_budget(host, Duration::from_secs(120)));
+        self.hub = Hub::default();
+        let (h, hub, shell) = (self.actor.as_ref().unwrap().handle(), self.hub.clone(), Arc::new(Mutex::new(vec![])));
+        let wake = h.clone();
+        h.set_hook(move |host| host.serve_hub_headless(&hub, &shell));
+        self.hub.set_waker(move || wake.wake());
         self.host(|h| {
             h.startup();
             let keys: Vec<String> = h.sessions.iter().map(|s| s.key.clone()).collect();
@@ -218,7 +227,7 @@ while read l; do echo "$l" >> "$1"; echo '{"jsonrpc":"2.0","id":'$n',"result":{"
     }
 
     fn leaves(&self, key: &str, to: &Look) -> Result<Left, Refused> {
-        block_on(moving::leave(&self.h(), self.sid(key), to.clone(), None))
+        block_on(moving::leave(&self.h(), self.sid(key), going(to, None)))
     }
 
     fn receives(&self, b: &Bring) -> Result<Receipt, Refused> {
@@ -262,6 +271,10 @@ while read l; do echo "$l" >> "$1"; echo '{"jsonrpc":"2.0","id":'$n',"result":{"
         until("the turn ended", || !self.of(key, |s| s.turn_active()));
         read(&told)
     }
+}
+
+fn going(to: &Look, whole: Option<bool>) -> Going {
+    Going { by: "the window".into(), to: to.clone(), project: to.projects.first().cloned().unwrap_or_default(), profile: None, whole }
 }
 
 /// The window: it takes the package from one to the other.
@@ -558,7 +571,7 @@ fn two_that_ask_at_once_begin_one_move() {
     let key = a.talks(AgentKind::Claude, &a.project());
     let (look, sid) = (b.looks(), a.sid(&key));
     let h = a.h();
-    let (x, y) = block_on(smol::future::zip(moving::leave(&h, sid, look.clone(), None), moving::leave(&h, sid, look, None)));
+    let (x, y) = block_on(smol::future::zip(moving::leave(&h, sid, going(&look, None)), moving::leave(&h, sid, going(&look, None))));
     let (left, no) = if x.is_ok() { (x, y) } else { (y, x) };
     let left = left.unwrap();
     assert_eq!(no, Err(Refused::Already));
@@ -1037,7 +1050,7 @@ fn another_account_is_asked_and_the_answer_is_kept_on_both_sides() {
             let (look, sid) = (b.looks(), a.sid(&key));
             assert_eq!(a.leaves(&key, &look), Err(Refused::Account(asked)));
             assert_eq!(a.lock(&key), None);
-            let left = block_on(moving::leave(&a.h(), sid, look, Some(whole))).unwrap();
+            let left = block_on(moving::leave(&a.h(), sid, going(&look, Some(whole)))).unwrap();
             assert_eq!(left.whole, whole);
             let kept = |side: &'static str| {
                 let m = store::read("test", |db| db.moves()).unwrap().into_iter().find(|m| m.side == side).unwrap();
@@ -1065,4 +1078,397 @@ fn another_account_is_asked_and_the_answer_is_kept_on_both_sides() {
     let left = a.leaves(&key, &b.looks()).unwrap();
     assert!(!left.whole);
     b.receives(&carry(&a, &b, &left)).unwrap();
+}
+
+/// A window on both computers, as their commands see it.
+struct Window {
+    name: &'static str,
+    a: InProcess,
+    b: InProcess,
+}
+
+impl Window {
+    fn new(name: &'static str, who: &str, a: &Computer, b: &Computer) -> Self {
+        Self { name, a: a.hub.connect_in_process().named(who), b: b.hub.connect_in_process().named(who) }
+    }
+
+    fn ask(client: &mut InProcess, of: &Computer, cmd: Ask) -> Result<Reply, ProtoError> {
+        of.takes_the_store();
+        let (kind, id) = (cmd.kind(), client.send(cmd));
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            for env in client.poll() {
+                match env.event {
+                    Event::Reply { id: of, reply } if of == id => return Ok(reply),
+                    Event::Error { id: Some(of), error } if of == id => return Err(error),
+                    _ => {}
+                }
+            }
+            assert!(Instant::now() < end, "{kind} was never answered");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn leads(&mut self, a: &Computer, b: &Computer, id: &str) -> Result<(), ProtoError> {
+        let lead = || Ask::LeadMove { id: id.into(), window: self.name.into(), on: true };
+        let (one, two) = (lead(), lead());
+        Self::ask(&mut self.a, a, one)?;
+        Self::ask(&mut self.b, b, two).map(|_| ())
+    }
+
+    fn begins(&mut self, a: &Computer, b: &Computer, key: &str) -> MovePackage {
+        let MoveAsked { waits, repository, agent, remembers, .. } = Self::ask(&mut self.a, a, Ask::AskMove { session_id: key.into() }).unwrap().into_response().unwrap();
+        assert!(waits.is_empty() && remembers);
+        let to: MoveLook = Self::ask(&mut self.b, b, Ask::LookMove { repository, agent, profile: None }).unwrap().into_response().unwrap();
+        let project = to.projects[0].clone();
+        let left = Self::ask(&mut self.a, a, Ask::LeaveMove { session_id: key.into(), window: self.name.into(), to, project, profile: None, whole: None });
+        let left = left.unwrap().into_response().unwrap();
+        self.leads(a, b, &id_of(&left)).unwrap();
+        left
+    }
+
+    fn puts(&mut self, b: &Computer, left: &MovePackage, offset: u64, data: SecretText) -> Result<u64, ProtoError> {
+        let put = Ask::PutMove { id: left.id.clone(), offset, size: left.size, data };
+        Self::ask(&mut self.b, b, put).map(|r| r.into_response::<moe_proto::MoveHeld>().unwrap().bytes)
+    }
+
+    fn reads(&mut self, a: &Computer, left: &MovePackage, offset: u64) -> Result<SecretText, ProtoError> {
+        let read = Ask::ReadMove { id: left.id.clone(), offset };
+        Self::ask(&mut self.a, a, read).map(|r| r.into_response::<moe_proto::MovePiece>().unwrap().data)
+    }
+
+    /// Goes on from what is there.
+    fn carries(&mut self, a: &Computer, b: &Computer, left: &MovePackage) -> usize {
+        let (mut at, mut pieces) = (self.puts(b, left, 0, SecretText::default()).unwrap(), 0);
+        while at < left.size {
+            let piece = self.reads(a, left, at).unwrap();
+            let now = self.puts(b, left, at, piece).unwrap();
+            assert!(now > at);
+            (at, pieces) = (now, pieces + 1);
+        }
+        pieces
+    }
+
+    fn receives(&mut self, b: &Computer, left: &MovePackage) -> Result<MoveReceipt, ProtoError> {
+        let MovePackage { id, size, sha256, .. } = left.clone();
+        let receive = Ask::ReceiveMove { id, size, sha256, project: b.project().display().to_string(), profile: None, words: false };
+        Self::ask(&mut self.b, b, receive).map(|r| r.into_response().unwrap())
+    }
+
+    fn proof(r: Result<Reply, ProtoError>) -> SecretText {
+        r.unwrap().into_response::<moe_proto::MoveProof>().unwrap().proof
+    }
+
+    fn sides(client: &mut InProcess, of: &Computer) -> Vec<MoveSide> {
+        Self::ask(client, of, Ask::ListMoves).unwrap().into_response::<moe_proto::Moves>().unwrap().moves
+    }
+}
+
+fn id_of(left: &MovePackage) -> String {
+    left.id.clone()
+}
+
+fn why(r: Result<impl std::fmt::Debug, ProtoError>) -> (ErrorCode, Option<Reason>) {
+    let e = r.expect_err("it was done");
+    (e.code, e.reason)
+}
+
+/// Big enough for more than two pieces, and nothing git makes smaller.
+fn is_big(dir: &Path) {
+    let mut x = 1u64;
+    let noise: Vec<u8> = (0..MOVE_PIECE * 2)
+        .map(|_| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (x >> 56) as u8
+        })
+        .collect();
+    std::fs::write(dir.join("noise.bin"), noise).unwrap();
+}
+
+#[test]
+fn a_window_takes_a_conversation_by_commands_in_pieces() {
+    let _one = one();
+    let (a, b) = (Computer::new("window-a"), Computer::new("window-b"));
+    works(&a.project());
+    is_big(&a.project());
+    let key = a.talks(AgentKind::Claude, &a.project());
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    let left = w.begins(&a, &b, &key);
+    assert!(left.whole && left.stays == [".env", "build/"]);
+
+    // What is not the next piece is not written, and the answer says where that is.
+    let first = w.reads(&a, &left, 0).unwrap();
+    assert_eq!(w.puts(&b, &left, 7, first.clone()), Ok(0));
+    assert_eq!(w.puts(&b, &left, 0, first.clone()), Ok(MOVE_PIECE as u64));
+    assert_eq!(w.puts(&b, &left, 0, first.clone()), Ok(MOVE_PIECE as u64), "said twice, it is there once");
+    let over = SecretText(format!("{}AAAA", first.0));
+    assert_eq!(why(w.puts(&b, &left, MOVE_PIECE as u64, over)), (ErrorCode::BadRequest, Some(Reason::MovePackageBad)));
+    assert_eq!(why(w.puts(&b, &left, MOVE_PIECE as u64, SecretText("*".into()))), (ErrorCode::BadRequest, Some(Reason::MovePackageBad)));
+    // It falls, and another connection of the same window goes on from there.
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    assert_eq!(why(w.reads(&a, &left, 0)), (ErrorCode::Conflict, Some(Reason::MoveLed)), "it does not lead yet");
+    w.leads(&a, &b, &left.id).unwrap();
+    assert!(w.carries(&a, &b, &left) >= 2);
+    let end = w.reads(&a, &left, left.size).unwrap();
+    assert_eq!(end.0, "", "nothing after its end");
+    assert!(w.reads(&a, &left, left.size + 1).is_err());
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&b.place().inbox(&left.id).metadata().unwrap().permissions()) & 0o777, 0o600);
+
+    let receipt = w.receives(&b, &left).unwrap();
+    assert_eq!(why(w.puts(&b, &left, 0, first)), (ErrorCode::Conflict, Some(Reason::MoveWrongState)), "it came already");
+    let open = |proof| Ask::OpenMove { id: left.id.clone(), proof };
+    assert_eq!(why(Window::ask(&mut w.b, &b, open(SecretText("no".into())))), (ErrorCode::Forbidden, Some(Reason::MoveProof)));
+    let other = MoveReceipt { proof: SecretText("no".into()), ..receipt.clone() };
+    assert_eq!(why(Window::ask(&mut w.a, &a, Ask::CloseMove { receipt: other })), (ErrorCode::Forbidden, Some(Reason::MoveProof)));
+    let proof = Window::proof(Window::ask(&mut w.a, &a, Ask::CloseMove { receipt: receipt.clone() }));
+    assert_eq!(why(w.reads(&a, &left, 0)), (ErrorCode::Conflict, Some(Reason::MoveWrongState)), "the package is read only while it is packed");
+    assert!(!answers(&a, &key) && !answers(&b, &receipt.key));
+    assert_eq!(Window::ask(&mut w.b, &b, open(proof)), Ok(Reply::Ack));
+    assert_eq!(Window::ask(&mut w.a, &a, Ask::SettleMove { id: left.id.clone() }), Ok(Reply::Ack));
+    assert!(answers(&b, &receipt.key) && !answers(&a, &key));
+    has_the_work_and(&b.of(&receipt.key, |s| s.cwd.clone()), "noise.bin");
+
+    let (here, there) = (Window::sides(&mut w.a, &a), Window::sides(&mut w.b, &b));
+    let [out] = &here[..] else { panic!("{here:?}") };
+    let [came] = &there[..] else { panic!("{there:?}") };
+    assert_eq!((out.out, out.state, out.session_id.as_str(), out.other.as_str(), out.mine), (true, MoveState::Settled, key.as_str(), receipt.key.as_str(), true));
+    assert_eq!((came.out, came.state, came.session_id.as_str(), came.other.as_str()), (false, MoveState::Open, receipt.key.as_str(), key.as_str()));
+}
+
+fn has_the_work_and(dir: &Path, more: &str) {
+    assert_eq!(read(&dir.join("door.txt")), "blue\n");
+    assert!(dir.join(more).exists());
+}
+
+#[test]
+fn only_who_began_it_reads_the_package_and_one_window_leads() {
+    let _one = one();
+    let (a, b) = (Computer::new("who-a"), Computer::new("who-b"));
+    let key = a.talks(AgentKind::Claude, &a.project());
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    let left = w.begins(&a, &b, &key);
+    let sees = |c: &mut InProcess| Window::sides(c, &a).pop().map(|m| (m.state, m.mine, m.led));
+    assert_eq!(sees(&mut w.a), Some((MoveState::Packed, true, false)));
+
+    // Another window of the same device, and another device that controls.
+    let mut same = Window::new("w-2", "device-1", &a, &b);
+    let mut other = Window::new("w-3", "device-2", &a, &b);
+    assert_eq!((sees(&mut same.a), sees(&mut other.a)), (Some((MoveState::Packed, true, true)), Some((MoveState::Packed, false, true))));
+    let give_up = || Ask::GiveUpMove { id: left.id.clone() };
+    for (who, client) in [("same", &mut same), ("other", &mut other)] {
+        assert_eq!(why(client.leads(&a, &b, &left.id)), (ErrorCode::Conflict, Some(Reason::MoveLed)), "{who}");
+        assert_eq!(why(client.reads(&a, &left, 0)), (ErrorCode::Conflict, Some(Reason::MoveLed)), "{who}");
+        assert_eq!(why(client.puts(&b, &left, 0, SecretText("aGk=".into()))), (ErrorCode::Conflict, Some(Reason::MoveLed)), "{who}");
+        assert_eq!(why(Window::ask(&mut client.a, &a, give_up())), (ErrorCode::Conflict, Some(Reason::MoveLed)), "{who}");
+    }
+    // The first one closes: the others may lead, and still only who began it reads.
+    drop(w);
+    other.leads(&a, &b, &left.id).unwrap();
+    let refused = other.reads(&a, &left, 0);
+    assert!(matches!(&refused, Err(e) if e.code == ErrorCode::Forbidden && e.message.contains("began")), "{refused:?}");
+    assert_eq!(Window::ask(&mut other.a, &a, Ask::LeadMove { id: left.id.clone(), window: "w-3".into(), on: false }), Ok(Reply::Ack));
+    Window::ask(&mut other.b, &b, Ask::LeadMove { id: left.id.clone(), window: "w-3".into(), on: false }).unwrap();
+    same.leads(&a, &b, &left.id).unwrap();
+    assert!(!same.reads(&a, &left, 0).unwrap().0.is_empty());
+    // And any of them gives it up, when it leads.
+    drop(same);
+    other.leads(&a, &b, &left.id).unwrap();
+    let proof = Window::proof(Window::ask(&mut other.a, &a, give_up()));
+    assert!(Window::ask(&mut other.b, &b, Ask::DropMove { id: left.id.clone(), proof }).is_ok());
+    assert!(answers(&a, &key) && a.packages().is_empty() && b.packages().is_empty());
+    // One that says no name begins nothing and reads nothing.
+    let mut nobody = a.hub.connect_in_process();
+    assert_eq!(why(Window::ask(&mut nobody, &a, Ask::ListMoves)).0, ErrorCode::Forbidden);
+}
+
+#[test]
+fn a_window_whose_line_fell_leads_both_of_its_moves_again_while_a_step_of_one_is_at_work() {
+    let _one = one();
+    let (a, b) = (Computer::new("both-a"), Computer::new("both-b"));
+    let (one, two) = (a.talks(AgentKind::Claude, &a.project()), a.talks(AgentKind::Claude, &a.project()));
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    let (one, two) = (w.begins(&a, &b, &one), w.begins(&a, &b, &two));
+    let data = w.reads(&a, &one, 0).unwrap();
+
+    // The first piece of one is being written, for as long as the disk takes to answer.
+    let (at_work, goes_on) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let (says, waits) = (at_work.clone(), goes_on.clone());
+    let free = move |_: &Path| {
+        says.store(true, std::sync::atomic::Ordering::SeqCst);
+        let end = Instant::now() + Duration::from_secs(60);
+        while !waits.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Some(u64::MAX)
+    };
+    let place = Place { free: Arc::new(free), ..b.place() };
+    b.host(move |h| h.moving.place = place);
+    w.b.send(Ask::PutMove { id: one.id.clone(), offset: 0, size: one.size, data });
+    until("the piece is being written", || at_work.load(std::sync::atomic::Ordering::SeqCst));
+
+    // The line falls, and the same window is there again as another connection.
+    drop(w);
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    w.leads(&a, &b, &two.id).unwrap();
+    w.leads(&a, &b, &one.id).expect("nobody else leads it");
+    // Another one does not take it meanwhile.
+    let mut other = Window::new("w-2", "device-1", &a, &b);
+    assert_eq!(why(other.leads(&a, &b, &one.id)).1, Some(Reason::MoveLed));
+    goes_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    until("the piece was written", || w.puts(&b, &one, 0, SecretText::default()).is_ok_and(|held| held > 0));
+}
+
+#[test]
+fn the_list_waits_for_a_conversation_that_was_asked_to_leave_and_is_not_written_down_yet() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let _one = one();
+    for goes in [true, false] {
+        let (a, b) = (Computer::new(&format!("asked-a-{goes}")), Computer::new(&format!("asked-b-{goes}")));
+        let key = a.talks(AgentKind::Claude, &a.project());
+        let mut w = Window::new("w-1", "device-1", &a, &b);
+        let to = Ask::LookMove { repository: "example.com/people/house".into(), agent: "claude".into(), profile: None };
+        let to: MoveLook = Window::ask(&mut w.b, &b, to).unwrap().into_response().unwrap();
+
+        // Who is signed in takes long to be known. On another account it does not go without an answer.
+        let (at_work, goes_on) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (says, waits) = (at_work.clone(), goes_on.clone());
+        let account = move |_: AgentKind, _: Option<&Path>| {
+            says.store(true, SeqCst);
+            let end = Instant::now() + Duration::from_secs(60);
+            while !waits.load(SeqCst) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Some(if goes { "person@example.com" } else { "other@example.com" }.to_string())
+        };
+        let place = Place { account: Arc::new(account), ..a.place() };
+        a.host(move |h| h.moving.place = place);
+        let project = to.projects[0].clone();
+        w.a.send(Ask::LeaveMove { session_id: key.clone(), window: "w-1".into(), to, project, profile: None, whole: None });
+        until("it is being looked at", || at_work.load(SeqCst));
+
+        // The line falls and is back before that ends. To say that there is no move would be to say that nothing changed.
+        drop(w);
+        let mut w = Window::new("w-1", "device-1", &a, &b);
+        let asked = w.a.send(Ask::ListMoves);
+        let mut said = || {
+            w.a.poll().into_iter().find_map(|env| match env.event {
+                Event::Reply { id, reply } if id == asked => Some(reply.into_response::<moe_proto::Moves>().unwrap().moves),
+                Event::Error { id: Some(id), error } if id == asked => panic!("{error:?}"),
+                _ => None,
+            })
+        };
+        let end = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < end {
+            assert_eq!(said(), None, "nobody knows yet");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        goes_on.store(true, SeqCst);
+        let mut moves = None;
+        until("the list", || {
+            moves = said();
+            moves.is_some()
+        });
+        let moves = moves.unwrap();
+        if !goes {
+            assert!(moves.is_empty() && answers(&a, &key), "it did not go, and nothing changed");
+            continue;
+        }
+        assert_eq!(moves.len(), 1);
+        assert!(moves[0].mine && moves[0].session_id == key && matches!(moves[0].state, MoveState::Packing | MoveState::Packed));
+        until("it leads it", || w.leads(&a, &b, &moves[0].id).is_ok());
+        assert!(Window::ask(&mut w.a, &a, Ask::PackMove { id: moves[0].id.clone() }).is_ok());
+    }
+}
+
+#[test]
+fn off_what_moved_is_still_said() {
+    let _one = one();
+    let (a, b) = (Computer::new("off-a"), Computer::new("off-b"));
+    let key = a.talks(AgentKind::Claude, &a.project());
+    let left = a.leaves(&key, &b.looks()).unwrap();
+    let receipt = b.receives(&carry(&a, &b, &left)).unwrap();
+    let proof = block_on(moving::close(&a.h(), &left.id, &receipt)).unwrap();
+    block_on(moving::open(&b.h(), &left.id, &proof)).unwrap();
+    block_on(moving::settled(&a.h(), &left.id)).unwrap();
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    for (client, of, state, other) in [(&mut w.a, &a, MoveState::Settled, receipt.key.as_str()), (&mut w.b, &b, MoveState::Open, key.as_str())] {
+        of.takes_the_store();
+        store::set_setting("test", moving::SETTING, "0");
+        let said: moe_proto::Moves = Window::ask(client, of, Ask::ListMoves).unwrap().into_response().unwrap();
+        assert!(!said.on, "none begins");
+        assert_eq!(said.moves.iter().map(|m| (m.state, m.other.as_str())).collect::<Vec<_>>(), [(state, other)]);
+        assert_eq!(why(Window::ask(client, of, Ask::AskMove { session_id: if state == MoveState::Open { receipt.key.clone() } else { key.clone() } })).1, Some(Reason::MoveOff));
+    }
+}
+
+#[test]
+fn a_package_that_came_wrong_is_carried_again_and_a_full_disk_takes_none() {
+    let _one = one();
+    let (a, mut b) = (Computer::new("again-a"), Computer::new("again-b"));
+    let key = a.talks(AgentKind::Claude, &a.project());
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    let left = w.begins(&a, &b, &key);
+    w.carries(&a, &b, &left);
+    let at = b.place().inbox(&left.id);
+    let mut bytes = std::fs::read(&at).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&at, bytes).unwrap();
+    assert_eq!(why(w.receives(&b, &left)), (ErrorCode::BadRequest, Some(Reason::MovePackageBad)));
+    assert!(b.packages().is_empty(), "it is not kept");
+    assert_eq!(w.carries(&a, &b, &left), 1);
+    // One of another size was there.
+    std::fs::write(&at, vec![0; left.size as usize + 1]).unwrap();
+    w.carries(&a, &b, &left);
+    w.receives(&b, &left).unwrap();
+
+    let second = a.talks(AgentKind::Codex, &a.project());
+    let left = w.begins(&a, &b, &second);
+    b.free = 1000;
+    b.same_place();
+    let piece = w.reads(&a, &left, 0).unwrap();
+    assert_eq!(why(w.puts(&b, &left, 0, piece)), (ErrorCode::Conflict, Some(Reason::MoveNoRoom)));
+    assert!(b.packages().is_empty());
+}
+
+#[test]
+fn what_it_waits_for_is_said_and_off_every_command_refuses() {
+    let _one = one();
+    let (a, b) = (Computer::new("off-a"), Computer::new("off-b"));
+    let key = a.talks(AgentKind::Claude, &a.project());
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    let to = MoveLook { host: "1a".repeat(16), repository: "example.com/people/house".into(), projects: vec!["/p".into()], ..MoveLook::default() };
+    a.of(&key, |s| s.running = true);
+    let asked = Window::ask(&mut w.a, &a, Ask::AskMove { session_id: key.clone() }).unwrap().into_response::<MoveAsked>().unwrap();
+    assert_eq!(asked, MoveAsked { waits: vec![MoveWait::Turn], ..MoveAsked::default() });
+    a.of(&key, |s| s.running = false);
+
+    let (off, id) = ((ErrorCode::NotAvailable, Some(Reason::MoveOff)), "0f".repeat(16));
+    let leave = || Ask::LeaveMove { session_id: key.clone(), window: "w-1".into(), to: to.clone(), project: "/p".into(), profile: None, whole: None };
+    let turn = |c: &Computer, on: &str| {
+        c.takes_the_store();
+        store::set_setting("test", moving::SETTING, on);
+    };
+    turn(&a, "0");
+    turn(&b, "0");
+    for cmd in [Ask::ListMoves, Ask::AskMove { session_id: key.clone() }, Ask::LookMove { repository: to.repository.clone(), agent: "claude".into(), profile: None }, leave()] {
+        let kind = cmd.kind();
+        assert_eq!(why(Window::ask(&mut w.a, &a, cmd)), off, "{kind}");
+    }
+    w.leads(&a, &b, &id).unwrap();
+    let put = Ask::PutMove { id, offset: 0, size: 2, data: SecretText("aGk=".into()) };
+    assert_eq!(why(Window::ask(&mut w.b, &b, put)), off);
+    assert!(a.packages().is_empty() && b.packages().is_empty());
+
+    // One that began before it was turned off is still ended, and is said until it is.
+    turn(&a, "1");
+    turn(&b, "1");
+    let left = w.begins(&a, &b, &key);
+    turn(&a, "0");
+    turn(&b, "0");
+    assert_eq!(Window::sides(&mut w.a, &a).len(), 1);
+    assert_eq!(why(Window::ask(&mut w.b, &b, Ask::ListMoves)), off, "nothing of it came there");
+    Window::proof(Window::ask(&mut w.a, &a, Ask::GiveUpMove { id: left.id }));
+    assert_eq!(Window::sides(&mut w.a, &a)[0].state, MoveState::Undone);
+    assert!(answers(&a, &key));
 }

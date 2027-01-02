@@ -35,6 +35,7 @@ mod swipe;
 mod symbols;
 mod tabs;
 mod talk;
+mod moving;
 mod twins;
 mod ui;
 mod values;

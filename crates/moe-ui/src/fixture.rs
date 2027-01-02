@@ -26,6 +26,7 @@ pub mod beside;
 pub mod board;
 mod code_map;
 pub(crate) mod kinds;
+pub mod moving;
 pub mod overview;
 mod panels;
 pub(crate) mod pr;
@@ -1179,6 +1180,7 @@ struct Inner {
     beside: beside::Held,
     kept: settings::Kept,
     sheets: board::Sheets,
+    moving: moving::Side,
     /// The writes that arrived.
     wrote: Vec<Command>,
     /// All that was asked for, in order.
@@ -1331,6 +1333,7 @@ impl TestHost {
                 _ => settings::Kept::new(),
             },
             sheets: board::Sheets::new(scenario),
+            moving: moving::Side::default(),
             wrote: Vec::new(),
             sent: Vec::new(),
             scenario,
@@ -1435,6 +1438,7 @@ impl TestHost {
                 host.with(|h| {
                     h.waker = Some(waker);
                     h.connected += 1;
+                    h.moving.client += 1;
                     // What an older client was still owed is not for this one.
                     h.held.clear();
                     h.out.clear();
@@ -1688,6 +1692,9 @@ impl Inner {
 
     /// Does what the command says, as the real one: a list that is asked for afterwards has the change.
     fn reply(&mut self, id: RequestId, cmd: &Command) {
+        if moving::is_step(cmd) {
+            return self.step_of_move(id, cmd);
+        }
         let done = match cmd {
             _ if is_write(cmd) => {
                 self.wrote.push(cmd.clone());

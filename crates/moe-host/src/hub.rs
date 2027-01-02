@@ -120,7 +120,12 @@ struct ClientState {
     out: VecDeque<Envelope>,
     /// How many of `out` a `Resync` covers ([`resync_covers`]): what the cap counts.
     news: usize,
+    /// Who it is, for the commands that are only for who began something ([`InProcess::named`]).
+    who: Option<String>,
 }
+
+/// The name of the person's own programs on this computer, all the same one.
+pub const LOCAL: &str = "local";
 
 /// The most session and board changes that wait for one client (card #1198). A client that stops reading (the board's, while the chat is on
 /// screen) used to keep every change for ever.
@@ -426,6 +431,21 @@ impl Hub {
         self.wake();
     }
 
+    /// A side of a move of a conversation changed, or who leads it (MOE-1610). It says nothing else: who may know asks.
+    pub fn moves_changed(&self, ts: u64) {
+        self.lock().emit(ts, Event::MovesChanged, Audience::Sessions);
+        self.wake();
+    }
+
+    /// Who `cid` is, when its connection said it.
+    pub fn who(&self, cid: u64) -> Option<String> {
+        self.lock().clients.get(&cid)?.who.clone()
+    }
+
+    pub fn is_here(&self, cid: u64) -> bool {
+        self.lock().clients.contains_key(&cid)
+    }
+
     /// True while a client follows sessions: only then does the host diff them.
     pub fn sessions_watched(&self) -> bool {
         self.lock().watching_sessions()
@@ -454,6 +474,14 @@ impl InProcess {
     /// This client's id in the hub, for [`Hub::tell`].
     pub fn client_id(&self) -> u64 {
         self.cid
+    }
+
+    /// Says who this is: a device by its id, or [`LOCAL`]. Who serves the connection says it, and never the client.
+    pub fn named(self, who: &str) -> Self {
+        if let Some(c) = self.hub.lock().clients.get_mut(&self.cid) {
+            c.who = Some(who.into());
+        }
+        self
     }
 
     /// An id no command of this hub has, for one that is answered without reaching the Host.

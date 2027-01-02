@@ -228,7 +228,23 @@ pub fn need(c: &Command) -> Need {
         | Command::ListDeviceHistory { .. }
         | Command::ListConnections
         | Command::ListMachines
-        | Command::ListPlugins => Need::Control,
+        | Command::ListPlugins
+        // Card MOE-1610 (ADR 0238): every step of a move, the looks too: they show accounts, folders and commits, and the package has all of a
+        // conversation. Who is not the one that began it is refused the package by the Host.
+        | Command::ListMoves
+        | Command::AskMove { .. }
+        | Command::LookMove { .. }
+        | Command::LeadMove { .. }
+        | Command::LeaveMove { .. }
+        | Command::PackMove { .. }
+        | Command::ReadMove { .. }
+        | Command::PutMove { .. }
+        | Command::ReceiveMove { .. }
+        | Command::CloseMove { .. }
+        | Command::OpenMove { .. }
+        | Command::SettleMove { .. }
+        | Command::GiveUpMove { .. }
+        | Command::DropMove { .. } => Need::Control,
         // Card MOE-1224: writing them (ADR 0049 section 7.12).
         Command::SetPreference { .. } | Command::EditAccounts { .. } | Command::EditBots { .. } | Command::EditPermissions { .. } | Command::SetRuleFile { .. } => Need::LocalOnly,
         // Card MOE-1224: opening the door, and who may come in. A device still takes another off, or itself, with `RevokeDevice` (ADR 0064).
@@ -268,6 +284,11 @@ pub fn refusal(scope: Scope, c: &Command) -> Option<String> {
         (Need::Control, Scope::Read) => Some(format!("{} needs the control scope; this device is read-only", c.kind())),
         _ => None,
     }
+}
+
+/// A piece of a package after the first (card MOE-1610): the line of the first stands for all of them in the history, which would have nothing else.
+pub fn goes_on(c: &Command) -> bool {
+    matches!(c, Command::ReadMove { offset, .. } | Command::PutMove { offset, .. } if *offset > 0)
 }
 
 /// The directory a command asks for, when it names one a remote client may not pick freely (ADR 0049 section 7.12: free-form `cwd`).
@@ -334,6 +355,8 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::GetSideChat { session_id }
         | Command::SendSideChat { session_id, .. }
         | Command::PressAgentBand { session_id, .. }
+        | Command::AskMove { session_id }
+        | Command::LeaveMove { session_id, .. }
         | Command::GetBlastRadius { session_id } => Some(format!("session:{session_id}")),
         Command::CancelTask { task, .. } | Command::ReadTaskOutput { task, .. } | Command::OpenTaskTerminal { task, .. } => Some(format!("task:{task}")),
         Command::ListDir { path } => Some(format!("cwd:{path}")),
@@ -440,6 +463,16 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::SetPluginEnabled { name, .. } | Command::CreatePlugin { name } => Some(format!("plugin:{name}")),
         Command::EndProcess { pid, .. } => Some(format!("process:{pid}")),
         Command::PauseWatcher { id, .. } | Command::RemoveWatcher { id } => Some(format!("watcher:{id}")),
+        Command::LeadMove { id, .. }
+        | Command::PackMove { id }
+        | Command::ReadMove { id, .. }
+        | Command::PutMove { id, .. }
+        | Command::ReceiveMove { id, .. }
+        | Command::OpenMove { id, .. }
+        | Command::SettleMove { id }
+        | Command::GiveUpMove { id }
+        | Command::DropMove { id, .. } => Some(format!("move:{}", id.chars().take(40).collect::<String>())),
+        Command::CloseMove { receipt } => Some(format!("move:{}", receipt.id.chars().take(40).collect::<String>())),
         Command::UploadChunk { upload_id, .. } | Command::UploadFinish { upload_id, .. } => Some(format!("upload:{upload_id}")),
         _ => None,
     }

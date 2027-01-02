@@ -1,0 +1,20 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: MoveReceipt(
+            MoveReceipt {
+                id: "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+                key: "d4e5f6",
+                sha256: "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+                proof: <redacted>,
+            },
+        ),
+    },
+}

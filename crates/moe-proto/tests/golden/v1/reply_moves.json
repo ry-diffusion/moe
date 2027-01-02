@@ -1,0 +1,32 @@
+{
+  "data": {
+    "data": {
+      "client": 3,
+      "host": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+      "moves": [
+        {
+          "at": 1798761600,
+          "id": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+          "led": true,
+          "mine": true,
+          "other": "d4e5f6",
+          "out": true,
+          "profile": "claude-2",
+          "project": "/work/demo",
+          "session_id": "a1b2c3",
+          "sha256": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+          "size": 1048576,
+          "state": "packed",
+          "to": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+        }
+      ],
+      "on": true
+    },
+    "id": "c-1",
+    "kind": "moves"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

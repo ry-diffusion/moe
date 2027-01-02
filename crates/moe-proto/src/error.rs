@@ -293,6 +293,36 @@ pub enum Reason {
     FolderExists,
     /// Another agent at work in the folder may change one of these files; who and which is in `message`.
     FilesTaken,
+    /// Moving conversations to another computer is off (card MOE-1610).
+    MoveOff,
+    /// The same move is at work: it is asked again when that ends.
+    MoveBusy,
+    /// Another window leads the move, or this one did not say that it does.
+    MoveLed,
+    /// The conversation is going to another computer, or went.
+    MoveAlready,
+    /// Only a conversation of the person's own goes.
+    MoveStays,
+    /// Something of the conversation is at work.
+    MoveWaits,
+    /// The engine is on another account there: the person says how it goes.
+    MoveOtherAccount,
+    /// One of the two computers does not say the account of the engine: the same question.
+    MoveUnknownAccount,
+    /// The folder of the conversation is not one that goes; git's words are in `message`.
+    MoveFolder,
+    MoveOtherRepository,
+    /// The package is for another computer.
+    MoveNotForHere,
+    /// The package is not as it should be: it is carried again.
+    MovePackageBad,
+    MoveNoRoom,
+    /// The engine has a file of this conversation there already: it may still go with its summary.
+    MoveEngineFile,
+    /// The receipt or the proof is not of this move.
+    MoveProof,
+    /// The move is past that step, or not there yet.
+    MoveWrongState,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

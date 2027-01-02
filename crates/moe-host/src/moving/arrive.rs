@@ -1,6 +1,7 @@
 //! The destination of a move: it puts the conversation in its places, and opens it only with the proof that the origin stopped.
 
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -116,6 +117,56 @@ pub async fn look(h: &HostHandle, repository: &str, agent: AgentKind, profile: O
         Look { host, repository, projects, commits, engine, account: (place.account)(agent, dir.as_deref()), free: (place.free)(&place.data) }
     })
     .await)
+}
+
+/// Writes `piece` in the package of `size` bytes that arrives, when it begins where the last one ended. Says how much of it is here.
+pub async fn put(h: &HostHandle, id: &str, offset: u64, size: u64, piece: Vec<u8>) -> Result<u64, Refused> {
+    let (place, _busy) = take(h, id).await?;
+    match row(id, IN).await? {
+        Some(m) if m.state != ARRIVING => return Err(Refused::State(m.state)),
+        None if !on() => return Err(Refused::Off),
+        _ => {}
+    }
+    let id = id.to_string();
+    work(move || write_piece(&place, &id, offset, size, &piece)).await
+}
+
+fn write_piece(place: &Place, id: &str, offset: u64, size: u64, piece: &[u8]) -> Result<u64, Refused> {
+    let failed = |e: std::io::Error| Refused::Failed(format!("the package was not written: {e}"));
+    let at = place.inbox(id);
+    let here = match at.symlink_metadata() {
+        Ok(m) if !m.is_file() => return Err(Refused::Package("there is something else in its place".into())),
+        // It is of another try.
+        Ok(m) if m.len() > size => {
+            std::fs::remove_file(&at).map_err(failed)?;
+            0
+        }
+        Ok(m) => m.len(),
+        Err(_) => 0,
+    };
+    if piece.is_empty() || offset != here {
+        return Ok(here);
+    }
+    if piece.len() > super::leave::PIECE || here + piece.len() as u64 > size {
+        return Err(Refused::Package("a piece is bigger than it may be".into()));
+    }
+    // The first is refused when all of it would not fit, unpacked; the others, when the disk filled meanwhile.
+    let needs = if here == 0 { size.saturating_mul(3) } else { piece.len() as u64 }.saturating_add(MARGIN);
+    if let Some(free) = (place.free)(&place.data).filter(|free| *free < needs) {
+        return Err(Refused::NoRoom { needs, free });
+    }
+    package::private_dir(&place.dir()).map_err(failed)?;
+    let mut file = if at.exists() { std::fs::OpenOptions::new().append(true).open(&at) } else { package::private_file(&at) }.map_err(failed)?;
+    file.write_all(piece).map_err(failed)?;
+    Ok(here + piece.len() as u64)
+}
+
+/// A package that was not as it should be is carried again from its beginning.
+pub(super) async fn discard(h: &HostHandle, id: &str) {
+    if let Ok((place, _busy)) = take(h, id).await {
+        let at = place.inbox(id);
+        let _ = work(move || std::fs::remove_file(at)).await;
+    }
 }
 
 /// Puts the conversation of a package in its places. It waits there, held, until [`open`].

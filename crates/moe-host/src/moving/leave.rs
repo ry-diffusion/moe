@@ -1,10 +1,12 @@
 //! The origin of a move: it packs the conversation, and alone decides whether it closes or is given up.
 
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use moe_acp::AgentKind;
 use moe_core::{Item, Transcript};
+use moe_proto::MoveSide;
 use moe_db::moves::{self, MOVED, Move, OUT, PACKED, PACKING, SETTLED, UNDONE};
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +21,11 @@ use crate::watchers;
 #[serde(default)]
 struct Out {
     to: String,
+    /// Who asked for it: a name of the connection, that says nothing of the person.
+    by: String,
+    /// Where it goes on there: for who leads it after the one that began.
+    project: String,
+    profile: Option<String>,
     close: String,
     undo: String,
     receipt: String,
@@ -53,11 +60,29 @@ pub(super) struct Talk {
 /// An uploaded file in the transcript of a package: its name, and no folder.
 pub(super) const UPLOAD: &str = "moe-upload:";
 
+/// Where a conversation goes, and how, as who leads the move says it.
+#[derive(Clone, Debug)]
+pub struct Going {
+    /// The name of who asks. Only they read the package.
+    pub by: String,
+    pub to: Look,
+    /// The one of its projects.
+    pub project: PathBuf,
+    /// The account of the engine there.
+    pub profile: Option<String>,
+    /// The answer of the person, when they were asked or chose: all the engine remembers, or the summary.
+    pub whole: Option<bool>,
+}
+
 /// What the window needs to know to ask the other computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     pub repository: String,
     pub agent: AgentKind,
+    /// Who is signed in to the engine, when that is known. Only to be compared.
+    pub account: Option<String>,
+    /// The file the engine takes it up from is here.
+    pub remembers: bool,
     /// The names of what would not go.
     pub stays: Vec<String>,
     /// About how much would go: its files, with what was said, before git leaves out what the other computer has.
@@ -147,8 +172,10 @@ pub async fn ask(h: &HostHandle, sid: u64) -> Result<Ask, Refused> {
     let (mine, place, at) = ready(h, sid).await?;
     work(move || {
         let stays = code::stays(&at.top).map_err(Refused::Git)?;
-        let bytes = code::weigh(&at.top).map_err(Refused::Git)? + weigh(&place, &at, &mine);
-        Ok(Ask { repository: at.repository, agent: mine.agent, stays, bytes })
+        let (file, rest) = weigh(&place, &at, &mine);
+        let bytes = code::weigh(&at.top).map_err(Refused::Git)? + file.unwrap_or(0) + rest;
+        let account = (place.account)(mine.agent, mine.account.as_deref());
+        Ok(Ask { repository: at.repository, agent: mine.agent, account, remembers: file.is_some(), stays, bytes })
     })
     .await
 }
@@ -165,23 +192,28 @@ async fn ready(h: &HostHandle, sid: u64) -> Result<(Mine, Place, code::Standing)
     Ok((mine, place, at))
 }
 
-/// What goes besides the code: the text, the pictures, the uploaded files and the file of the engine.
-fn weigh(place: &Place, at: &code::Standing, mine: &Mine) -> u64 {
+/// What goes besides the code: the file of the engine, when it is found, and the text, the pictures and the uploaded files.
+fn weigh(place: &Place, at: &code::Standing, mine: &Mine) -> (Option<u64>, u64) {
     let size = |p: &Path| p.metadata().map_or(0, |m| m.len());
     let token = mine.said.resume.as_deref();
-    let engine = token.and_then(|t| engine::find(mine.agent, &place.engines.of(mine.agent, mine.account.as_deref()), &at.cwd(), t)).map_or(0, |(f, _)| size(&f));
+    let engine = token.and_then(|t| engine::find(mine.agent, &place.engines.of(mine.agent, mine.account.as_deref()), &at.cwd(), t)).map(|(f, _)| size(&f));
     let mut seen = std::collections::HashSet::new();
     let pictures = mine.said.items.iter().flat_map(Item::pictures).filter(|p| seen.insert(p.sha256().to_string()));
     let pictures: u64 = pictures.filter_map(|p| crate::store::read("picture of a move", |db| db.get_blob(p.sha256())).flatten()).map(|b| b.len() as u64).sum();
     let given: u64 = std::fs::read_dir(crate::uploads::root(&place.data).join(&mine.key)).into_iter().flatten().flatten().map(|e| size(&e.path())).sum();
-    engine + pictures + given + serde_json::to_string(&mine.said).map_or(0, |t| t.len() as u64)
+    (engine, pictures + given + serde_json::to_string(&mine.said).map_or(0, |t| t.len() as u64))
 }
 
-/// Begins: holds the conversation `sid` and packs it for the computer that said `to`. `whole` is the answer of the person, when they were
-/// asked or chose: all the engine remembers, or the summary.
-pub async fn leave(h: &HostHandle, sid: u64, to: Look, whole: Option<bool>) -> Result<Left, Refused> {
+/// Begins: holds the conversation `sid` and packs it for the computer that said `to`.
+pub async fn leave(h: &HostHandle, sid: u64, going: Going) -> Result<Left, Refused> {
+    leave_telling(h, sid, going, ()).await
+}
+
+/// The same. `begins` goes when it is known, and written down, whether it leaves.
+pub(super) async fn leave_telling<T: Send>(h: &HostHandle, sid: u64, going: Going, begins: T) -> Result<Left, Refused> {
+    let Going { by, to, project, profile, whole } = going;
     let (mine, place, at) = ready(h, sid).await?;
-    if to.repository != at.repository {
+    if to.repository != at.repository || !to.projects.contains(&project) {
         return Err(Refused::OtherRepository);
     }
     if !package::is_hex(&to.host, 32) || to.host == host_id().await? {
@@ -198,7 +230,8 @@ pub async fn leave(h: &HostHandle, sid: u64, to: Look, whole: Option<bool>) -> R
     let id = moe_mcp::new_token();
     let (place, busy) = take(h, &id).await?;
     let secret = moe_mcp::new_token;
-    let out = Out { to: to.host, close: secret(), undo: secret(), receipt: secret(), asked, answer: whole, whole: goes, known: to.commits, top: at.top, ..Out::default() };
+    let project = project.display().to_string();
+    let out = Out { by, project, profile, to: to.host, close: secret(), undo: secret(), receipt: secret(), asked, answer: whole, whole: goes, known: to.commits, top: at.top, ..Out::default() };
     // From here on nothing is sent to it. Who asked at the same time finds it held.
     h.call_async("move_hold", move |host| {
         host.may_leave(sid)?;
@@ -217,6 +250,7 @@ pub async fn leave(h: &HostHandle, sid: u64, to: Look, whole: Option<bool>) -> R
         begun?;
         return Err(Refused::Already);
     }
+    drop(begins);
     tracing::info!(id, sid, whole = goes, "a conversation goes to another computer");
     place.step("held")?;
     pack(h, &place, &busy, &id).await
@@ -361,6 +395,41 @@ fn uploads(data: &Path, key: &str, t: &mut Transcript, parts: &mut Vec<(Kind, St
             f.path = format!("{UPLOAD}{name}");
         }
     }
+}
+
+/// At most this much of a package is read, or written, at once.
+pub const PIECE: usize = moe_proto::MOVE_PIECE;
+
+/// The bytes of the package from `offset`, for `by`, who began the move. Nothing at its end.
+pub async fn read(h: &HostHandle, id: &str, by: &str, offset: u64) -> Result<Vec<u8>, Refused> {
+    let (place, _busy) = take(h, id).await?;
+    let m = row(id, OUT).await?.ok_or(Refused::Unknown)?;
+    let out: Out = super::body(&m)?;
+    if out.by.is_empty() || out.by != by {
+        return Err(Refused::NotYours);
+    }
+    if m.state != PACKED {
+        return Err(Refused::State(m.state));
+    }
+    if offset > out.sealed.size {
+        return Err(Refused::Package("it ends before that".into()));
+    }
+    let at = place.outbox(id);
+    work(move || {
+        let mut piece = vec![];
+        let mut file = std::fs::File::open(at)?;
+        file.seek(SeekFrom::Start(offset))?;
+        file.take(PIECE as u64).read_to_end(&mut piece)?;
+        Ok(piece)
+    })
+    .await
+    .map_err(|e: std::io::Error| Refused::Failed(format!("the package could not be read: {e}")))
+}
+
+/// The side of the origin, for who leads the move: where it goes, what its package is, and whether `by` began it.
+pub(super) fn said(m: &Move, by: &str, side: MoveSide) -> MoveSide {
+    let Ok(Out { to, project, profile, sealed, by: began, .. }) = super::body::<Out>(m) else { return side };
+    MoveSide { to, project, profile, size: sealed.size, sha256: sealed.sha256, mine: !began.is_empty() && began == by, ..side }
 }
 
 /// The destination has all of it: from here on the conversation is over there. The proof opens it.

@@ -1,0 +1,19 @@
+{
+  "data": {
+    "data": {
+      "id": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+      "sha256": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+      "size": 1048576,
+      "stays": [
+        ".env"
+      ],
+      "whole": true
+    },
+    "id": "c-1",
+    "kind": "move_package"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

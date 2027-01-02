@@ -1,0 +1,25 @@
+{
+  "data": {
+    "profile": "claude-2",
+    "project": "/work/demo",
+    "session_id": "a1b2c3",
+    "to": {
+      "account": "person@example.com",
+      "commits": [
+        "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b"
+      ],
+      "engine": true,
+      "free": 1073741824,
+      "host": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+      "projects": [
+        "/work/demo"
+      ],
+      "repository": "example.com/people/house"
+    },
+    "whole": false,
+    "window": "w-1"
+  },
+  "id": "c-1",
+  "type": "leave_move",
+  "v": 1
+}

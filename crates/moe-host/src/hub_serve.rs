@@ -57,6 +57,8 @@ impl Host {
                 self.serve_plugin_command(hub, cid, id, cmd);
             } else if crate::client_group::is_group_command(&cmd) {
                 self.serve_group_command(hub, cid, id, cmd);
+            } else if crate::moving::is_move_command(&cmd) {
+                self.serve_move_command(hub, cid, id, cmd);
             } else if is_shell_command(&cmd) {
                 shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((cid, id, cmd));
                 to_shell = true;

@@ -444,7 +444,11 @@ fn hears(s: &mut State, now: f64, later: &mut Vec<Effect>) -> bool {
     // Nobody looks at a view of it.
     drop(client.frames());
     let mut changed = false;
+    let n = s.in_use();
     for env in arrived {
+        let Some(env) = s.moving.heard(n, env) else {
+            continue;
+        };
         s.views.heard(&env);
         s.tabs.heard(&env);
         s.views.made = None;
@@ -463,7 +467,7 @@ fn hears(s: &mut State, now: f64, later: &mut Vec<Effect>) -> bool {
 /// The next time the clock matters to one of them.
 pub(crate) fn due(s: &State) -> f64 {
     let all = s.held.all.values().filter_map(|m| m.model.due());
-    all.fold(f64::INFINITY, f64::min)
+    all.fold(s.moving.due(), f64::min)
 }
 
 /// The list of the computers of the account came. Each keeps its number for as long as the window is open, and a number is given once: what
@@ -508,6 +512,7 @@ fn reconcile(s: &mut State, now: f64) -> bool {
         changed = true;
         // The one in use stays on the screen, off, until the person leaves it.
         if s.held.all.remove(&n).is_some() {
+            s.moving.cut(n);
             s.connections[n].peer = None;
             s.held.back.retain(|c| c.from != n && c.to != n);
             s.held.forward.retain(|c| c.from != n && c.to != n);

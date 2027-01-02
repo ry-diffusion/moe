@@ -368,7 +368,37 @@ fn commands() -> Vec<Command> {
         Command::MarkCardMember { card: 7, member: s("ux"), on: true },
         Command::SetMemberSkill { project: s("/work/demo"), member: s("ux"), skill: s("gud-ux") },
         Command::SetMemberAsk { project: s("/work/demo"), on: false },
+        Command::ListMoves,
+        Command::AskMove { session_id: s("a1b2c3") },
+        Command::LookMove { repository: s("example.com/people/house"), agent: s("claude"), profile: Some(s("claude-2")) },
+        Command::LeadMove { id: move_id(), window: s("w-1"), on: true },
+        Command::LeaveMove { session_id: s("a1b2c3"), window: s("w-1"), to: move_look(), project: s("/work/demo"), profile: Some(s("claude-2")), whole: Some(false) },
+        Command::PackMove { id: move_id() },
+        Command::ReadMove { id: move_id(), offset: 524_288 },
+        Command::PutMove { id: move_id(), offset: 524_288, size: 1_048_576, data: secret("aGk=") },
+        Command::ReceiveMove { id: move_id(), size: 1_048_576, sha256: "2c".repeat(32), project: s("/work/demo"), profile: Some(s("claude-2")), words: true },
+        Command::CloseMove { receipt: move_receipt() },
+        Command::OpenMove { id: move_id(), proof: secret("a made-up proof") },
+        Command::SettleMove { id: move_id() },
+        Command::GiveUpMove { id: move_id() },
+        Command::DropMove { id: move_id(), proof: secret("a made-up proof") },
     ]
+}
+
+fn secret(x: &str) -> SecretText {
+    SecretText(s(x))
+}
+
+fn move_id() -> String {
+    "0f".repeat(16)
+}
+
+fn move_look() -> MoveLook {
+    MoveLook { host: "1a".repeat(16), repository: s("example.com/people/house"), projects: vec![s("/work/demo")], commits: vec!["4b".repeat(20)], engine: true, account: Some(secret("person@example.com")), free: Some(1_073_741_824) }
+}
+
+fn move_receipt() -> MoveReceipt {
+    MoveReceipt { id: move_id(), key: s("d4e5f6"), sha256: "2c".repeat(32), proof: secret("a made-up receipt") }
 }
 
 fn bot() -> BotView {
@@ -696,6 +726,20 @@ fn replies() -> Vec<Reply> {
         Reply::ProjectSetup(ProjectSetup {
             steps: vec![ProjectStep { step: s("rojo"), title: s("Install Rojo"), body: s("It joins the two"), state: s("todo"), page: Some(s("https://example.com/rojo")), command: Some(s("rojo serve")) }],
         }),
+        Reply::Moves(Moves {
+            host: "1a".repeat(16),
+            on: true,
+            client: 3,
+            moves: vec![MoveSide { id: move_id(), out: true, state: MoveState::Packed, session_id: s("a1b2c3"), other: s("d4e5f6"), to: "2b".repeat(16), project: s("/work/demo"), profile: Some(s("claude-2")), size: 1_048_576, sha256: "2c".repeat(32), mine: true, led: true, at: 1_798_761_600 }],
+        }),
+        Reply::MoveAsked(MoveAsked { waits: vec![MoveWait::Turn], repository: s("example.com/people/house"), agent: s("claude"), account: Some(secret("person@example.com")), remembers: true, stays: vec![s(".env")], bytes: 1_048_576 }),
+        Reply::MoveLook(move_look()),
+        Reply::MovePackage(MovePackage { id: move_id(), size: 1_048_576, sha256: "2c".repeat(32), whole: true, stays: vec![s(".env")] }),
+        Reply::MovePiece(MovePiece { data: secret("the package") }),
+        Reply::MoveHeld(MoveHeld { bytes: 524_288 }),
+        Reply::MoveReceipt(move_receipt()),
+        Reply::MoveProof(MoveProof { proof: secret("a made-up proof") }),
+        Reply::MoveDropped(MoveDropped { folder: Some(s("/work/demo-move")) }),
         Reply::Unknown,
     ]
 }
@@ -784,6 +828,7 @@ fn events() -> Vec<Event> {
         Event::PortDetected { port: 3000, process: Some(s("node")), session: None },
         Event::ViewsChanged { views: vec![view_sample()] },
         Event::AccountChanged,
+        Event::MovesChanged,
         Event::StreamData { stream: 1, data: s("aGkK") },
         Event::StreamClosed { stream: 1, reason: Some(s("peer closed")) },
         Event::StreamCredit { stream: 1, bytes: 32_768 },
@@ -950,6 +995,20 @@ fn a_reply_of_the_wrong_kind_is_a_typed_error() {
     assert_eq!(Reply::Ack.into_response::<Done>(), Ok(Done));
 }
 
+/// Card MOE-1610: what a move carries is in no log, whoever prints a command or an answer; and a state or a wait of a newer Moe is read.
+#[test]
+fn a_move_prints_no_secret_and_reads_what_is_newer() {
+    let printed = format!("{:?} {:?}", commands(), replies());
+    for hidden in ["a made-up proof", "a made-up receipt", "person@example.com", "the package"] {
+        assert!(!printed.contains(hidden), "{hidden}");
+    }
+    let newer: MoveState = serde_json::from_str("\"flying\"").unwrap();
+    let waits: MoveWait = serde_json::from_str("\"the_rain\"").unwrap();
+    assert_eq!((newer, waits), (MoveState::Unknown, MoveWait::Unknown));
+    golden("event_error_move_waits", &ev(Event::Error { id: Some(RequestId(1)), error: ProtoError::because(ErrorCode::Conflict, Reason::MoveWaits, "it waits for a turn") }));
+    golden("command_put_move_asks", &cmd(Command::PutMove { id: move_id(), offset: 0, size: 1_048_576, data: SecretText::default() }));
+}
+
 #[test]
 fn error_codes() {
     let all = [
@@ -976,7 +1035,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
     let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "event_item_appended_view", "reply_projects_layout",
-        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code", "reply_card_draft", "reply_card_talk_review",
+        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "event_error_move_waits", "command_put_move_asks", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code", "reply_card_draft", "reply_card_talk_review",
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
         "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
         "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_set_preference_push_off", "command_set_preference_grade", "command_start_chat_group", "command_plan_project_default", "command_edit_connections_remove", "command_set_preference_heavy_slots", "command_set_preference_gate_slots", "command_set_preference_build_cores", "command_set_preference_welcomed", "command_edit_machines_edit", "command_edit_machines_remove", "reply_devices_full", "command_edit_bots_delete", "command_edit_accounts_sign_in",

@@ -62,7 +62,7 @@ fn now_ms() -> u64 {
 
 impl WindowClient {
     pub(crate) fn open(host: &HostHandle, hub: &Hub, remote: Option<&Arc<Remote>>, views: Arc<Views>, ports: Arc<Ports>, waker: Waker) -> Self {
-        let mut client = hub.connect_in_process();
+        let mut client = hub.connect_in_process().named(moe_host::hub::LOCAL);
         let (head_seq, _) = client.attach(None, now_ms());
         let open = Arc::new(());
         let doors = remote.map(|r| Doors { auth: r.auth().clone(), session: r.auth().local_session(), remote: Arc::downgrade(r) });
@@ -101,7 +101,7 @@ impl WindowClient {
 
     #[allow(clippy::wrong_self_convention)] // it sends, and turns nothing into another thing
     fn to_host(&mut self, kind: &'static str, target: Option<String>, cmd: Command) -> RequestId {
-        let read = policy::need(&cmd) == policy::Need::Read;
+        let read = policy::goes_on(&cmd) || policy::need(&cmd) == policy::Need::Read;
         let id = self.client.send(cmd);
         if !read {
             self.asked.insert(id, (kind, target));

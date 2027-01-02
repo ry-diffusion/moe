@@ -4,8 +4,10 @@
 mod arrive;
 mod code;
 mod engine;
+mod lead;
 mod leave;
 mod package;
+mod serve;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -22,10 +24,11 @@ use crate::host::Host;
 use crate::session::Session;
 use crate::store;
 
-pub use arrive::{Bring, Look, Receipt, give_up_there, look, open, receive};
+pub use arrive::{Bring, Look, Receipt, give_up_there, look, open, put, receive};
 pub use engine::Folders;
-pub use leave::{Ask, Left, ask, close, give_up, leave, pack_again, settled};
+pub use leave::{Ask, Going, Left, PIECE, ask, close, give_up, leave, pack_again, read, settled};
 pub use package::Sealed;
+pub(crate) use serve::is_move_command;
 
 /// The setting that lets a move begin. One that began goes on, or back, without it.
 pub const SETTING: &str = "move_conversations";
@@ -90,6 +93,10 @@ pub enum Refused {
     Account(Question),
     #[error("the package is not as it should be: {0}")]
     Package(String),
+    #[error("only who began the move reads its package")]
+    NotYours,
+    #[error("another window leads the move")]
+    Led,
     #[error("the package is for another computer")]
     NotForHere,
     #[error("the project is of another repository")]
@@ -250,6 +257,15 @@ pub struct State {
     pub place: Place,
     /// The ones at work now: one step of a move at a time.
     busy: Arc<Mutex<HashSet<String>>>,
+    leads: lead::Leads,
+    /// The conversations that were asked to leave, until it is written down or refused. Each closes then.
+    begins: Vec<smol::channel::Receiver<()>>,
+}
+
+impl State {
+    fn is_busy(&self, id: &str) -> bool {
+        self.busy.lock().unwrap_or_else(PoisonError::into_inner).contains(id)
+    }
 }
 
 /// A move at work, until this goes.
