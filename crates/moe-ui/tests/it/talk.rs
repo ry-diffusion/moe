@@ -180,12 +180,16 @@ fn everything_else_says_what_it_says_today() {
     );
     says(
         &rt,
-        &["Revisor", "Está certo.", "Migrado de claude pra codex"],
+        &["Revisor", "Está certo.", "Passou de claude para codex"],
     );
     says(&rt, &["Sessão compactada · economizou 130.0k tokens"]);
     says(
         &rt,
-        &["Limite de uso atingido", "resets 9pm", "Erro de conexão"],
+        &[
+            "Limite de uso atingido",
+            "Volta às 21:00.",
+            "Erro de conexão",
+        ],
     );
     says(
         &rt,

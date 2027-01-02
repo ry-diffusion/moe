@@ -500,7 +500,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "broken",
             "3",
-            "Erro de conexão + the agent exited + message-retry-4",
+            "Erro de conexão + O agente fechou antes de terminar. + message-retry-4",
         ),
         ("pictures-wait", "3", "Carregando imagem… + Imagem 3"),
         (
@@ -897,11 +897,7 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "overview-line + 2 trabalhando + 3 esperam por você + como estava há 7 min",
         ),
-        (
-            "overview-line-quiet",
-            "3",
-            "overview-line + Ninguém trabalhando",
-        ),
+        ("overview-line-quiet", "3", "go-overview"),
         (
             "docs-diary",
             "3",

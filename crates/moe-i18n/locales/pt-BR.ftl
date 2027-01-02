@@ -400,7 +400,7 @@ step-lost = Sem resposta
 step-lost-hint = Parou de responder antes de terminar. Não se sabe como acabou.
 step-interrupted = Interrompido
 step-waits = Espera você
-step-turn = Turno: { $time }
+step-turn = trabalhando há { $time }
 verb-ran = Executou
 verb-typed = No terminal
 term-open-tab = Abrir esta aba no Terminal
@@ -687,6 +687,8 @@ err-rate-limit = Limite de uso atingido
 err-connection = Erro de conexão
 err-context = Conversa longa demais para o modelo: rode /compact ou volte mais atrás no rewind
 err-generic = Algo deu errado
+err-agent-exited = O agente fechou antes de terminar.
+err-limit-back = Volta às { $at }.
 sel-count = { $n ->
     [one] 1 selecionado
    *[other] { $n } selecionados
@@ -808,7 +810,7 @@ perm-run = Executar este comando?
 perm-edit = Editar este arquivo?
 perm-mcp = Usar uma ferramenta conectada?
 perm-always-project = Sempre neste projeto
-perm-never = Nunca
+perm-never = Nunca permitir
 set-permissions-page = Permissões
 set-permissions-hint = Responda o pedido de permissão de um agente sem perguntar. Regra do projeto vence a global, e negar vence permitir.
 set-permissions-global = Global
@@ -828,7 +830,7 @@ m-migrate-workers = Executores ativos
 m-migrate-preset-claude = Tudo para Claude: Opus no orquestrador, Sonnet nos agentes
 m-migrate-preset-codex = Tudo para Codex
 m-migrate-all = Todas as sessões do projeto
-migrated-divider = Migrado de { $from } pra { $to }
+migrated-divider = Passou de { $from } para { $to }
 migrate-permission-expired = Expirada na migração
 migrate-quota-title = Cota do { $agent } acabou
 migrate-quota-body = Migrar { $n ->
@@ -3985,6 +3987,11 @@ shelf-overview-about = O que acontece no projeto agora.
 overview-waits = { $n ->
     [one] 1 espera por você
    *[other] { $n } esperam por você
+}
+# The same in the bar of a conversation with less room.
+overview-waits-short = { $n ->
+    [one] 1 espera
+   *[other] { $n } esperam
 }
 overview-sleep = { $n ->
     [one] 1 espera o limite do plano

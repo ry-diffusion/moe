@@ -529,16 +529,20 @@ fn beside_the_page_the_title_and_the_line_are_whole_and_the_line_has_its_age() {
         };
         assert!(all.iter().any(|e| is(&e)), "{words}: {line:?}");
     };
-    on_line(&rt, "2 trabalhando");
-    on_line(&rt, "3 esperam por você");
+    // The bar has room for what waits for the person, and the rest is read out.
+    on_line(&rt, "3 esperam");
+    let read = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        let line = all.iter().find(|e| e.key.as_deref() == Some("overview-line"));
+        line.and_then(|e| e.label.clone()).unwrap_or_default()
+    };
+    for words in ["2 trabalhando", "3 esperam por você"] {
+        assert!(read(&rt).contains(words), "{}", read(&rt));
+    }
     whole(&rt, "a narrow bar");
     host.link(Link::Absent);
     run(&mut rt, 1.0);
-    for words in [
-        "2 trabalhando",
-        "3 esperam por você",
-        "como estava há menos de 1 min",
-    ] {
+    for words in ["3 esperam", "visto há menos de 1 min"] {
         on_line(&rt, words);
     }
     whole(&rt, "a narrow bar with no connection");

@@ -277,14 +277,14 @@ pub(super) fn trouble(t: Talk<'_>, at: usize, said: &str) -> El {
     } else {
         ph!("warning-circle")
     };
-    let (main, notes) = say::error_parts(said);
+    let (main, notes) = say::error_said(i, said, crate::tree::unix_now());
     look::trouble(
         k,
         icons::at(icon),
         what.passes(),
         i.t(what.key()),
-        main.to_string(),
-        notes.into_iter().map(String::from).collect(),
+        main,
+        notes,
         row().gap(SP_1).children(acts::retry(t, at)).child(copy(
             t,
             &format!("copy-{at}"),

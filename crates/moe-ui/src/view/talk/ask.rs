@@ -2,11 +2,11 @@
 
 use moe_core::{Permission, ToolKind, mcp_parts, one_line, text as words_of, tool_kind};
 use moe_kit::ask::{self as look, Choice};
-use moe_kit::button::{quiet_icon, small};
-use moe_kit::{ASK_BUTTON_H, SP_5, icons};
+use moe_kit::button::{button as large, quiet_icon, small};
+use moe_kit::{ASK_BUTTON_H, SP_5, TOUCH_H, Width, icons, width};
 use moe_proto::Remember;
 use rune::{El, Icon, Key, KeyEvent, Tx};
-use rune_kit::{ButtonVariant, IconButton, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use super::{Known, Talk, words};
 use crate::app::State;
@@ -67,6 +67,11 @@ fn button(t: Talk<'_>, key: &str, name: String, main: bool, off: bool, with: Rep
     } else {
         ButtonVariant::GhostMuted
     };
+    // A yes and a no side by side, as high as a finger.
+    if width(t.k) == Width::Compact {
+        let b = Button::new(name).variant(variant).disabled(off);
+        return large(t.k, key, b.on_press(act(with)));
+    }
     small(t.k, key, name, |b| {
         b.variant(variant).disabled(off).on_press(act(with))
     })
@@ -207,7 +212,11 @@ fn form(t: Talk<'_>, at: usize, p: &Permission) -> El {
         let name = i.t(name);
         let b = IconButton::new(drawn).label(name.clone()).disabled(off);
         let b = quiet_icon(k, key, b.on_press(act(with)));
-        b.size(SP_5, SP_5).help(name)
+        let size = match width(k) {
+            Width::Compact => TOUCH_H,
+            _ => SP_5,
+        };
+        b.size(size, size).help(name)
     };
     let mut corner = Vec::new();
     if total > 1 {

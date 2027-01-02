@@ -8,7 +8,10 @@ use moe_core::text::model_label;
 use moe_kit::button::{send, small, small_tonal};
 use moe_kit::nav::Room;
 use moe_kit::overview::{self as look, At};
-use moe_kit::{BAR_LINE_AGE_W, BAR_LINE_W, SP_2, SP_5, TOUCH_H, Width, icons, width};
+use moe_kit::{
+    BAR_LINE_AGE_W, BAR_LINE_BESIDE_W, BAR_LINE_SHORT_W, BAR_LINE_W, SP_2, SP_5, TOUCH_H, Width,
+    icons, width,
+};
 use moe_proto::{DiaryEntry, PlanStatus, SessionInfo};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{ButtonVariant, IconButton, Kit, TextInput};
@@ -54,7 +57,15 @@ pub(super) fn line(s: &State, k: &Kit, of: &str, at: At) -> Option<El> {
     }
     let i = &s.i18n;
     let g = s.model.glance(of);
-    let tight = at == At::Phone || (at == At::Bar && moe_kit::nav::tight(k));
+    // In the bar, beside the name of a conversation, only the numbers may have room; what they are of is read out, and said under the pointer.
+    let room = k.ext::<Room>().0;
+    let short = at == At::Bar && room < needs(s);
+    // With less than that, one of the numbers: who waits for the person, or else who works.
+    let least = at == At::Bar && is_least(s, k);
+    if least && g.is_quiet() {
+        return None;
+    }
+    let tight = short || at == At::Phone || (at == At::Bar && moe_kit::nav::tight(k));
     let old = match at {
         At::Bar | At::Phone if tight => aged(s, "overview-seen"),
         _ => age(s),
@@ -78,6 +89,15 @@ pub(super) fn line(s: &State, k: &Kit, of: &str, at: At) -> Option<El> {
     // A phone and a tab as narrow have room for two of them, and what is old says so. What is read out is all of it.
     let two = tight && waits.is_some() && s.model.fell_at.is_some();
     let works = works.filter(|_| !two);
+    let (works, waits) = match short {
+        false => (works, waits),
+        true => (
+            works
+                .filter(|_| !least || g.waits.is_empty())
+                .map(|_| g.works.len().to_string()),
+            many("overview-waits-short", g.waits.len()),
+        ),
+    };
     let words = look::Line { works, waits, rest };
     let key = match at {
         At::Bar => "overview-line",
@@ -85,17 +105,35 @@ pub(super) fn line(s: &State, k: &Kit, of: &str, at: At) -> Option<El> {
         At::Phone => "overview-line-phone",
     };
     let of = of.to_string();
+    let help = short.then(|| label.clone());
     let line = look::line(k, key, label, at, words);
+    let line = match help {
+        Some(help) => line.help(help),
+        None => line,
+    };
     Some(line.on_press(move |s: &mut State, tx: &mut Tx| overview::go(s, tx, of.clone())))
 }
 
-/// The bar of a conversation has no room for the line beside its name and its buttons: the line goes in a row of its own under it, whole.
-pub(super) fn has_row(s: &State, k: &Kit) -> bool {
-    let needs = match s.model.fell_at {
+/// The width of a conversation whose bar has room for the whole line beside its name and its buttons.
+fn needs(s: &State) -> f32 {
+    match s.model.fell_at {
         None => BAR_LINE_W,
         Some(_) => BAR_LINE_AGE_W,
+    }
+}
+
+/// Whether the bar of a conversation has room for one of the numbers only, beside its name whole and its buttons.
+pub(super) fn is_least(s: &State, k: &Kit) -> bool {
+    let needs = match s.model.columns.all.is_empty() {
+        true => BAR_LINE_SHORT_W,
+        false => BAR_LINE_BESIDE_W,
     };
-    width(k) == Width::Compact || k.ext::<Room>().0 < needs
+    k.ext::<Room>().0 < needs
+}
+
+/// On a phone the line goes in a row of its own under the bar. Anywhere else it would cover the words that pass.
+pub(super) fn has_row(k: &Kit) -> bool {
+    width(k) == Width::Compact
 }
 
 /// What goes on in this project, in the line of a list: what waits first, and how old it is while there is no connection.

@@ -413,6 +413,10 @@ pub const FOLDER_GIVES: f32 = 100.0;
 pub const TIGHT_W: f32 = z(480.0);
 /// Under this width the bar of a conversation has no room for the line of what goes on, which goes in a row of its own.
 pub const BAR_LINE_W: f32 = z(860.0);
+/// Between this width and that one the line has its numbers only, and under this one only what waits for the person.
+pub const BAR_LINE_SHORT_W: f32 = z(600.0);
+/// The same with another tab beside it, which puts more buttons in the bar.
+pub const BAR_LINE_BESIDE_W: f32 = z(680.0);
 /// The same when the line also says how old it is.
 pub const BAR_LINE_AGE_W: f32 = z(1000.0);
 pub const LIST_DETAIL_W: f32 = z(800.0);

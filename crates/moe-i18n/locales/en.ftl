@@ -397,7 +397,7 @@ step-lost = No answer
 step-lost-hint = It stopped answering before its end. Nobody knows how it ended.
 step-interrupted = Interrupted
 step-waits = Waits for you
-step-turn = Turn: { $time }
+step-turn = working for { $time }
 verb-ran = Ran
 verb-typed = In the terminal
 term-open-tab = Open this tab in the Terminal
@@ -684,6 +684,8 @@ err-rate-limit = Usage limit reached
 err-connection = Connection error
 err-context = Conversation too long for the model: run /compact, or rewind further back
 err-generic = Something went wrong
+err-agent-exited = The agent closed before it finished.
+err-limit-back = Back at { $at }.
 sel-count = { $n ->
     [one] 1 selected
    *[other] { $n } selected
@@ -3976,6 +3978,11 @@ shelf-overview-about = What goes on in the project now.
 overview-waits = { $n ->
     [one] 1 waits for you
    *[other] { $n } wait for you
+}
+# The same in the bar of a conversation with less room.
+overview-waits-short = { $n ->
+    [one] 1 waits
+   *[other] { $n } wait
 }
 overview-sleep = { $n ->
     [one] 1 waits for the plan limit

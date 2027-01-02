@@ -11,8 +11,8 @@ use moe_kit::motion::{self, still};
 use moe_kit::nav::{Above, tight};
 use moe_kit::overview::At;
 use moe_kit::{
-    BAR_PROJECT_W, GLYPH_LG, MESSAGE_H, NEAR_TOP, SP_1, SP_2, SP_3, SP_5, TALK_W, TOUCH_H, Width,
-    above, bar_h, icons, width,
+    BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_1, SP_2, SP_3, SP_5, TALK_W, TOUCH_H, Width, above,
+    bar_h, icons, width,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -82,7 +82,7 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>, first: bool) -> El {
     // The box of the new name needs its place.
     let open = s.model.open.as_deref().filter(|_| s.renaming.is_none());
     let line = open
-        .filter(|_| !super::overview::has_row(s, k))
+        .filter(|_| !super::overview::has_row(k))
         .and_then(|key| super::overview::of_talk(s, k, key, At::Bar))
         .map(|line| toolbar(k, "bar-overview", s.i18n.t("shelf-overview"), vec![line]));
     let aside = [line, plugins.flatten()].into_iter().flatten();
@@ -149,7 +149,9 @@ fn bar_with(
     };
     // A phone says where it is, not the way there: that is the arrow.
     // Neither does a narrow column, where the name would be cut for it.
-    let short = tight(k) && !s.model.columns.all.is_empty();
+    // And where the line of what goes on is beside it: the list says the project, and the title is what is read.
+    let least = plugins.is_some() && super::overview::is_least(s, k);
+    let short = least || tight(k) && !s.model.columns.all.is_empty();
     let way = if said.len() > 2 && (width(k) == Width::Compact || short) {
         2
     } else {
@@ -165,7 +167,7 @@ fn bar_with(
                 what
             });
         }
-        let of = tabs::project(s);
+        let of = tabs::project(s).filter(|_| !least);
         said.splice(0..0, of.map(|of| super::columns::logo(s, k, &of)));
     }
     let some = !said.is_empty();
@@ -312,30 +314,28 @@ pub(super) fn one(
     } else {
         super::columns::head(s, &glass, layer, key, first)
     };
-    // On a phone, and where the bar is narrow, it has a row of its own, and the conversation starts under it.
-    let phone = width(k) == Width::Compact;
-    let (at, high) = match phone {
-        true => (At::Phone, TOUCH_H),
-        false => (At::Bar, GLYPH_LG + SP_1),
-    };
-    let pill = (super::overview::has_row(s, k) && !(active && s.finding.is_some()))
-        .then(|| super::overview::of_talk(s, &glass, key, at))
+    // On a phone it has a row of its own, and the conversation starts under it.
+    let pill = (super::overview::has_row(k) && !(active && s.finding.is_some()))
+        .then(|| super::overview::of_talk(s, &glass, key, At::Phone))
         .flatten();
     // Its place is kept when another tab becomes the active one: the words do not jump.
-    let under = if pill.is_some() { high + SP_2 } else { 0.0 };
+    let under = if pill.is_some() { TOUCH_H + SP_2 } else { 0.0 };
     let pill = pill.filter(|_| active).map(|line| {
-        let name = s.i18n.t("shelf-overview");
-        let line = match phone {
-            true => line,
-            false => toolbar(&glass, "bar-overview", name, vec![line]),
-        };
         let line = row().w_full().px(SP_2).justify_center().child(line);
         line.key("phone-overview").pb(SP_2)
     });
+    // With that row the words end under it: between the two there is no seeing them, only pieces of them.
+    let ground = chat_kit(k, &s.model.chat_style()).c.bg_base;
+    let fade = pill.is_some().then(|| edge(ground, el().w_full().h(SP_3)));
+    let top = col().w_full().child(bar).children(pill);
+    let top = match fade {
+        Some(_) => top.fill(ground),
+        None => top,
+    };
     let head = col()
         .pin(Some(0.0), Some(0.0), Some(0.0), None)
-        .child(bar)
-        .children(pill)
+        .child(top)
+        .children(fade)
         .children(active.then(|| super::trouble_under(s, k)).flatten());
     let area = col()
         .key("conversation")

@@ -252,6 +252,26 @@ pub fn error_parts(text: &str) -> (&str, Vec<&str>) {
     }
 }
 
+/// An error as the person reads it: its message and the notes after it. What Moe knows is in their language, and the rest stays as the engine
+/// said it.
+pub fn error_said(i: &I18n, text: &str, now: i64) -> (String, Vec<String>) {
+    const DAY: i64 = 24 * 60 * 60;
+    let (main, notes) = error_parts(text);
+    // Only the hour is said, so one of another day keeps the words that name it.
+    let back = crate::sleep::parse_reset(text, now, None).filter(|at| (now..now + DAY).contains(at));
+    if let Some(at) = back.filter(|_| Trouble::of(text) == Trouble::Limit) {
+        let at = crate::sleep::clock(at, None);
+        return (i.ta("err-limit-back", &[("at", at.into())]), vec![]);
+    }
+    let exited = main.strip_prefix("the ").unwrap_or(main).strip_prefix("agent exited");
+    if let Some(last) = exited {
+        let last = last.trim_start_matches(['.', ' ']);
+        let notes = std::iter::once(last).chain(notes).filter(|n| !n.is_empty());
+        return (i.t("err-agent-exited"), notes.map(String::from).collect());
+    }
+    (main.to_string(), notes.into_iter().map(String::from).collect())
+}
+
 /// The line while the context is compacted. `leaving`: who the conversation goes to then.
 pub fn compacting(i: &I18n, idle: bool, leaving: Option<&str>) -> String {
     match leaving {
@@ -363,6 +383,19 @@ pub fn sent_now(i: &I18n, at: u64) -> Option<String> {
 mod usage_tests {
     use super::*;
     use moe_i18n::Lang;
+
+    #[test]
+    fn what_is_known_of_an_error_is_in_the_words_of_the_person() {
+        let i = I18n::new(Lang::PtBr);
+        let now = crate::sleep::parse_reset("resets 9pm", 1_798_800_000, None).unwrap() - 60;
+        let said = |text| error_said(&i, text, now);
+        assert_eq!(said("You've hit your limit · resets 9pm"), ("Volta às 21:00.".into(), vec![]));
+        assert_eq!(said("agent exited. no space left"), ("O agente fechou antes de terminar.".into(), vec!["no space left".into()]));
+        assert_eq!(said("the agent exited"), ("O agente fechou antes de terminar.".into(), vec![]));
+        // One of another day names its day, and what is not known stays as it was said.
+        assert_eq!(said("Weekly limit · resets Dec 3, 9am").1, ["resets Dec 3, 9am"]);
+        assert_eq!(said("500 · req_1"), ("500".into(), vec!["req_1".into()]));
+    }
 
     #[test]
     fn the_panel_of_the_ring_is_in_words() {
