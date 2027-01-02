@@ -91,12 +91,17 @@ pub(super) fn stands(
     k: &Kit,
     i18n: &I18n,
     key: &str,
+    code: Option<&str>,
     (answer, off, newer): (Option<&PlanAnswer>, bool, Option<El>),
     settle: impl Fn(&mut State, &mut Tx, bool) + Clone + 'static,
 ) -> El {
     let start = || {
         let settle = settle.clone();
-        let b = Button::new(i18n.t("art-plan-start")).variant(ButtonVariant::Submit);
+        let name = match code {
+            Some(code) => i18n.ta("art-plan-start-issue", &[("code", code.into())]),
+            None => i18n.t("art-plan-start"),
+        };
+        let b = Button::new(name).variant(ButtonVariant::Submit);
         let b = b
             .disabled(off)
             .on_press(move |s: &mut State, tx: &mut Tx| settle(s, tx, true));

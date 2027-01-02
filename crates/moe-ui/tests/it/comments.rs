@@ -93,6 +93,40 @@ fn an_issue_nobody_said_anything_on_says_so() {
     assert!(says(&rt, "Orquestrador") && says(&rt, "Autor não guardado"));
 }
 
+/// "Começar" was drawn over the chips of its line (2027-01-02).
+#[test]
+fn what_is_done_from_a_line_is_over_none_of_its_words() {
+    for width in [1200.0, 1500.0] {
+        let host = TestHost::new(Scenario::Board);
+        let state = window(vec![host.named("Exemplo")]);
+        let mut rt = app(state).headless_runtime((width, 900.0), Env::new(false, 1.0));
+        run(&mut rt, 0.1);
+        rt.update(|s, tx| {
+            s.at_row = Some(A.into());
+            find("board-open").expect("it is there").press(s, tx);
+        });
+        run(&mut rt, 1.0);
+        let all = rt.elements();
+        for id in [14, 40, 41] {
+            let of = |key: String| {
+                all.iter()
+                    .find(|e| e.key.as_deref() == Some(&key))
+                    .map(|e| e.rect)
+            };
+            let Some([from, y, _, h]) = of(format!("card-start-{id}")) else {
+                continue;
+            };
+            let words = all.iter().filter(|e| e.text.is_some());
+            let in_line = words.filter(|e| e.rect[1] > y && e.rect[1] < y + h && e.rect[0] < from);
+            let end = in_line.map(|e| e.rect[0] + e.rect[2]).fold(0.0, f32::max);
+            assert!(
+                end > 0.0 && end <= from,
+                "{id} at {width}: {end} over {from}"
+            );
+        }
+    }
+}
+
 /// What is rarely done has one way in, by its name, and the page is there when it closes.
 #[test]
 fn the_rare_actions_are_in_a_menu_over_the_page() {

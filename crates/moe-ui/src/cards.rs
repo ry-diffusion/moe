@@ -27,6 +27,12 @@ pub fn inside(project: &str, cwd: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
 }
 
+/// What a card was noted with, for the person. The report of its consequences follows it for the agents, and has a place of its own.
+pub(crate) fn note(c: &Card) -> &str {
+    let said = c.note.split("Consequences: ").next();
+    said.unwrap_or_default().trim()
+}
+
 /// The project a conversation is about: its card's, or the one its folder is in. A session that is in none only has whole codes as links.
 pub fn project_of(cards: &Cards, s: &SessionInfo) -> Option<String> {
     let own = |c: &&Card| c.worker.as_deref() == Some(s.session_id.as_str());

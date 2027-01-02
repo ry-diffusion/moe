@@ -221,7 +221,14 @@ pub(super) fn answers(s: &State, k: &Kit, c: &Card) -> El {
     let off = s.model.cut_off() || unread || crate::issue::going(s, id);
     let settle =
         move |s: &mut State, tx: &mut Tx, go| crate::issue::answer(s, tx.clock(), id, Some(go));
-    let under = plan::stands(k, i, "issue", (c.answer.as_ref(), off, None), settle);
+    let under = plan::stands(
+        k,
+        i,
+        "issue",
+        Some(&c.code),
+        (c.answer.as_ref(), off, None),
+        settle,
+    );
     let place = col().key("issue-answers").w_full().items_center();
     // What is said of an approved one is a comment, and the page has the box for it.
     if !c.draft {
@@ -966,9 +973,9 @@ pub(super) fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec
         out.push(look::part(k, "card-parts", i.t("card-parts"), pieces));
     }
 
-    let note = full.map_or(&lean.note, |c| &c.note);
-    if !note.trim().is_empty() {
-        let note = said(k, Markdown::new(note.clone()), false);
+    let note = crate::cards::note(full.unwrap_or(lean));
+    if !note.is_empty() {
+        let note = said(k, Markdown::new(note.to_string()), false);
         out.push(look::part(k, "card-note", i.t("card-note"), [note]));
     }
     if lean.bundle {

@@ -162,11 +162,23 @@ fn chosen(i18n: &I18n, content: &str, picks: &[Option<usize>]) -> (Vec<String>, 
     (words, lines)
 }
 
+/// What is answered, after the words of the answer: an issue by its code, which is a link in the conversation, and any other by its title.
+pub(crate) fn named(code: Option<&str>, title: &str) -> String {
+    code.map_or_else(|| format!(": \"{title}\""), |code| format!(" {code}"))
+}
+
+/// The issue the plan at `at` of this conversation is, with its code.
+pub(crate) fn issue_in(s: &State, key: &str, at: usize) -> Option<(i64, String)> {
+    let id = plan_in(s, key, at)?.issue?;
+    let code = s.model.card_of(id).map(|c| c.code.clone());
+    Some((id, code.unwrap_or_else(|| moe_core::code::write(None, id))))
+}
+
 /// The yes or the "not now" in words, as the agent reads it, and what was picked of a yes.
 pub(crate) fn answer_said(
     i18n: &I18n,
     go: bool,
-    title: &str,
+    what: &str,
     note: &str,
     content: &str,
     picks: &[Option<usize>],
@@ -177,7 +189,7 @@ pub(crate) fn answer_said(
         (false, true) => "art-plan-no-said",
         (false, false) => "art-plan-no-with",
     };
-    let args = [("title", title.into()), ("note", note.into())];
+    let args = [("what", what.into()), ("note", note.into())];
     let message = i18n.ta(said, &args);
     if !go {
         return (message, Vec::new());
@@ -207,9 +219,10 @@ pub(crate) fn settle(s: &mut State, now: f64, key: &str, go: bool) {
     let session_id = key.to_string();
     let words = note(s, key, &id).map(|n| n.text.trim().to_string());
     let words = words.unwrap_or_default();
-    let (mut message, picks) = answer_said(&s.i18n, go, &title, &words, &content, &picks);
-    let issue = plan_in(s, key, index).and_then(|p| p.issue);
-    if let Some(issue) = issue.filter(|_| go) {
+    let issue = issue_in(s, key, index);
+    let what = named(issue.as_ref().map(|i| i.1.as_str()), &title);
+    let (mut message, picks) = answer_said(&s.i18n, go, &what, &words, &content, &picks);
+    if let Some((issue, _)) = issue.filter(|_| go) {
         message.push_str(&crate::board::steps_said(s, issue));
     }
     s.inside.answering.insert(session_id.clone(), id);

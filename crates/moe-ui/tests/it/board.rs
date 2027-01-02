@@ -132,7 +132,7 @@ fn a_draft_is_answered_on_its_page_with_what_was_picked_and_written() {
     type_in(&mut rt, "issue-note", "sem pressa");
     rt.click("issue-start");
     run(&mut rt, 0.8);
-    let said = "Pode começar: \"EXA-81 Vitrine nova, com o estoque à vista\". Com isto: sem pressa\n\nO que eu escolhi:\n- Onde fica o aviso de estoque? Em cada produto";
+    let said = "Pode começar EXA-81. Com isto: sem pressa\n\nO que eu escolhi:\n- Onde fica o aviso de estoque? Em cada produto";
     assert_eq!(
         answers(&host),
         [(81, Some(true), said.into(), vec!["Em cada produto".into()])]

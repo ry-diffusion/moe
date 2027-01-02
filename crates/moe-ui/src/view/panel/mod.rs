@@ -147,7 +147,7 @@ fn column(
     });
     let panes: Vec<_> = panes.collect();
     let alone = |s: &State, layer: &mut Vec<El>, pane| {
-        let head = look::head(title(s, k, pane), ends(s, k, layer, pane));
+        let head = look::head(title(s, k, key, pane), ends(s, k, layer, pane));
         framed(s, k, layer, key, pane, head)
     };
     if l.side_split || panes.iter().any(|(p, _)| l.is_tiled(*p)) {
@@ -162,8 +162,9 @@ fn column(
     };
     let tabs = panes.iter().filter_map(|(p, _)| {
         let (pane, (a, icon)) = (*p, panel::about_pane(*p)?);
+        let name = name_of(s, key, pane, a);
         let key = format!("panel-tab-{}", slug(pane));
-        let tab = look::tab(k, &key, Some(icon), a.name(&s.i18n), pane == on);
+        let tab = look::tab(k, &key, Some(icon), name, pane == on);
         Some(tab.on_press(move |s: &mut State| panel::show(s, pane)))
     });
     let tabs = look::tabs("panel-tabs", s.i18n.t("panels-open"), tabs.collect());
@@ -215,8 +216,20 @@ fn in_a_line(
     rest.unwrap_or_else(el)
 }
 
-fn title(s: &State, k: &Kit, pane: Pane) -> El {
-    panel::about_pane(pane).map_or_else(el, |(a, icon)| look::title(k, icon, a.name(&s.i18n)))
+fn title(s: &State, k: &Kit, key: &str, pane: Pane) -> El {
+    let name = |(a, icon): (&actions::Action, _)| look::title(k, icon, name_of(s, key, pane, a));
+    panel::about_pane(pane).map_or_else(el, name)
+}
+
+/// What a pane is called: the one of an issue that waits for the person is that issue.
+pub(super) fn name_of(s: &State, key: &str, pane: Pane, a: &actions::Action) -> String {
+    let shown = (pane == Pane::Artifact).then(|| crate::artifacts::shown_in(s, key));
+    let issue = shown.flatten();
+    let issue = issue.and_then(|(at, _)| crate::artifacts::issue_in(s, key, at));
+    match issue {
+        Some((_, code)) => s.i18n.ta("art-plan-issue", &[("code", code.into())]),
+        None => a.name(&s.i18n),
+    }
 }
 
 /// Where it goes, and closing it.
@@ -288,7 +301,7 @@ pub(super) fn floating(
     let popups = panel::layout_of(s, key).map(|l| l.popups.clone());
     let one = |p: moe_core::tiles::Popup| {
         let (pane, (x, y, w, h)) = (p.pane, p.frame.clamped(room));
-        let head = look::head(title(s, k, pane), ends(s, k, layer, pane));
+        let head = look::head(title(s, k, key, pane), ends(s, k, layer, pane));
         let inside = body(s, k, layer, key, pane);
         look::floating(
             k,

@@ -58,7 +58,10 @@ pub(crate) fn answer(s: &mut State, now: f64, id: i64, go: Option<bool>) {
     let (message, picks) = match go {
         Some(go) => {
             let picks = picks(s, c, &full.spec);
-            let (said, picks) = answer_said(&s.i18n, go, &title, &words, &full.spec, &picks);
+            let (said, picks) = {
+                let what = crate::artifacts::named(Some(&c.code), &c.title);
+                answer_said(&s.i18n, go, &what, &words, &full.spec, &picks)
+            };
             let steps = go.then(|| board::steps_said(s, id)).unwrap_or_default();
             (said + &steps, picks)
         }

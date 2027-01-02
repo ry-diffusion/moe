@@ -7,9 +7,10 @@ use moe_core::{Artifact, parse_chart};
 use moe_kit::beside;
 use moe_kit::button::{button, quiet};
 use moe_kit::composer::picker;
+use moe_kit::controls::Tone;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::talk as look;
-use moe_kit::{ARTIFACT_DRAWING_H, IC_SM, MENU_MODE_W, SP_4, icons};
+use moe_kit::{ARTIFACT_DRAWING_H, IC_SM, MENU_MODE_W, SP_2, SP_4, icons};
 use rune::{El, Icon, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, Kit};
 
@@ -17,7 +18,8 @@ use super::words::{Known, chart_of, copy, markdown, picture};
 use super::{Talk, acts};
 use crate::app::{State, Surface};
 use crate::artifacts::{
-    all_in, answer, newest_in, note, pick, picks, plan_in, settle, show, shown_in, versions_in,
+    all_in, answer, issue_in, newest_in, note, pick, picks, plan_in, settle, show, shown_in,
+    versions_in,
 };
 use crate::panel::layout_of;
 use crate::talk::{Picture, drawing};
@@ -37,18 +39,27 @@ pub(in crate::view) fn icon_of(kind: &str) -> &'static Icon {
 fn kind(s: &State, key: &str, at: usize, a: &Artifact) -> String {
     let i = &s.i18n;
     if let Some(plan) = plan_in(s, key, at) {
-        let stands = match &plan.answer {
-            Some(a) if a.go => "art-plan-approved",
-            _ if is_old(s, key, a) => "art-plan-replaced",
-            Some(_) => "art-plan-later",
-            None => "art-plan-waits",
+        let (stands, _) = state(s, key, a, plan);
+        let name = match issue_in(s, key, at) {
+            Some((_, code)) => i.ta("art-plan-issue", &[("code", code.into())]),
+            None => i.t("art-plan"),
         };
-        return format!("{} · {} · v{}", i.t("art-plan"), i.t(stands), a.version);
+        return format!("{name} · {} · v{}", i.t(stands), a.version);
     }
     if moe_core::artifact::KINDS.contains(&a.kind.as_str()) {
         format!("{} · v{}", i.t(&format!("art-{}", a.kind)), a.version)
     } else {
         format!("v{}", a.version)
+    }
+}
+
+/// How a plan stands, and how much that calls for the person.
+fn state(s: &State, key: &str, a: &Artifact, plan: &Plan) -> (&'static str, Tone) {
+    match &plan.answer {
+        Some(a) if a.go => ("art-plan-approved", Tone::Success),
+        _ if is_old(s, key, a) => ("art-plan-replaced", Tone::Neutral),
+        Some(_) => ("art-plan-later", Tone::Neutral),
+        None => ("art-plan-waits", Tone::Warning),
     }
 }
 
@@ -95,16 +106,34 @@ pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) 
     let browser = browser.then(|| acts::of_artifact(t, at, &icons::GLOBE_SIMPLE));
     let what = a.content.as_str().into();
     let copy = copy(t, "copy-artifact", "act-copy-content", what);
-    let name = beside::said(k, format!("{} · {}", a.title, kind(s, key, at, a)));
-    let head = [name];
-    let head = head.into_iter().chain(others(s, k, layer, key, a));
+    // An issue has its code over this line and its title under it: the line says how it stands.
+    let issue = plan_in(s, key, at).filter(|p| p.issue.is_some());
+    let head = match issue {
+        Some(plan) => {
+            let (stands, tone) = state(s, key, a, plan);
+            let chip = moe_kit::board::chip(k, None, s.i18n.t(stands), tone);
+            let room = row().grow(1.0).pl(SP_2).child(chip);
+            [Some(room), of_issue(s, k, key, at)]
+        }
+        None => {
+            let name = format!("{} · {}", a.title, kind(s, key, at, a));
+            [Some(beside::said(k, name)), None]
+        }
+    };
+    let head = head
+        .into_iter()
+        .flatten()
+        .chain(others(s, k, layer, key, a));
     let head = head.chain(versions_of(s, k, layer, key, a));
     let head = head.chain(browser.flatten()).chain([copy]);
     let head = beside::bar("artifact-bar", head.collect());
     // Another artifact starts at its top.
     let place = format!("{place}-{}-{}", a.id, a.version);
-    let of = of_issue(s, k, key, at);
-    let all = of.into_iter().chain(inside_of(t, at, a)).collect();
+    let title = issue.map(|_| {
+        let title = moe_kit::board::title(k, a.title.clone()).wrap();
+        row().w_full().pb(SP_2).child(title.w_full())
+    });
+    let all = title.into_iter().chain(inside_of(t, at, a)).collect();
     let body = beside::lines(all).px(SP_4);
     let page = row().w_full().min_h(0.0).grow(1.0).shrink();
     let whole = col().w_full().h_full().min_h(0.0).child(head);
@@ -166,10 +195,12 @@ fn stands(s: &State, k: &Kit, key: &str, at: usize, a: &Artifact, planned: &Plan
         button(k, "artifact-newer", b)
     });
     let of = key.to_string();
+    let issue = issue_in(s, key, at);
     plan::stands(
         k,
         i,
         "artifact",
+        issue.as_ref().map(|i| i.1.as_str()),
         (planned.answer.as_ref(), off, newer),
         move |s: &mut State, tx: &mut Tx, go| settle(s, tx.clock(), &of, go),
     )
@@ -177,19 +208,16 @@ fn stands(s: &State, k: &Kit, key: &str, at: usize, a: &Artifact, planned: &Plan
 
 /// The issue this plan is, which a press takes to its page.
 fn of_issue(s: &State, k: &Kit, key: &str, at: usize) -> Option<El> {
-    let id = plan_in(s, key, at)?.issue?;
+    let (id, _) = issue_in(s, key, at)?;
     let open = s.model.session(key)?;
     let project = crate::tree::project_of(open, s.model.grouped()).to_string();
-    let code = crate::view::board::code_of(s, id);
-    let name = s.i18n.ta("art-plan-issue", &[("code", code.into())]);
-    let b = Button::new(name)
-        .leading(rune::icon(&icons::ARROW_SQUARE_OUT, IC_SM).color(k.c.icon_muted))
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            crate::board::open(s, tx.clock(), project.clone());
-            crate::board::go_to(s, id);
-        });
-    let look = quiet(k, "artifact-issue", b).help(s.i18n.t("art-plan-issue-open"));
-    Some(row().w_full().child(look))
+    let name = s.i18n.t("art-plan-issue-open");
+    let open = move |s: &mut State, tx: &mut Tx| {
+        crate::board::open(s, tx.clock(), project.clone());
+        crate::board::go_to(s, id);
+    };
+    let b = Button::new(name).on_press(open);
+    Some(quiet(k, "artifact-issue", b))
 }
 
 /// One of the two menus of the pane: which, its key and its name.

@@ -513,7 +513,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "plan-review",
             "3",
-            "artifact-start + artifact-no + Dá para voltar atrás + Plano · Espera por você · v2 + Plano · Mudou · v1",
+            "artifact-start + artifact-no + Dá para voltar atrás + Issue #40 · Espera por você · v2 + Issue #40 · Mudou · v1 + Pode começar #40",
         ),
         ("plan-approved", "3", "Você aprovou às + pode ir"),
         ("artifact-drawing", "3", "artifact-open-3 + Diagrama · v1"),

@@ -908,7 +908,8 @@ fn look_of(s: &State, k: &Kit, lane: Lane, c: &Card, in_line: bool) -> look::Car
         });
     // The limit it waits for matters more than the note, and it is words: a chip would cut it.
     // A note of several lines made a row as high as all of them.
-    let note = held(s, c).or_else(|| Some(one_line(&c.note)).filter(|n| !n.is_empty()));
+    let note =
+        held(s, c).or_else(|| Some(one_line(crate::cards::note(c))).filter(|n| !n.is_empty()));
     let who = who(s, c);
     let mut said = format!("{} {}, {}", c.code, c.title, lane_name(s, lane));
     if c.lane == Lane::Ready {

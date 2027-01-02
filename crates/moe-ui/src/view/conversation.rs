@@ -414,7 +414,8 @@ fn page(
     let of = s.model.grouped();
     let words = |s: String, ink| text(s).font(k.ty.ui).color(ink).truncate();
     let project = info.map(|i| project_name(&project_of(i, of), of));
-    let name = crate::panel::about_pane(pane).map(|(a, _)| a.name(&s.i18n));
+    let name = crate::panel::about_pane(pane);
+    let name = name.map(|(a, _)| super::panel::name_of(s, key, pane, a));
     let project = project.into_iter().flat_map(|name| {
         [
             words(name, k.c.text_muted).max_w(BAR_PROJECT_W),

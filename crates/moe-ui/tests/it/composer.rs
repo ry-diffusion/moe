@@ -543,7 +543,7 @@ fn a_plan_comes_beside_the_conversation_and_is_answered_there() {
     run(&mut rt, 0.2);
     rt.click("artifact-start");
     run(&mut rt, 0.8);
-    let said = "Pode começar: \"Endereço dos pedidos antigos\". Com isto: só os de maio\n\nO que eu escolhi:\n- Avisar quem comprou? Avisar depois da troca";
+    let said = "Pode começar #40. Com isto: só os de maio\n\nO que eu escolhi:\n- Avisar quem comprou? Avisar depois da troca";
     let answer = Command::AnswerPlan {
         session_id: "s1".into(),
         index: 5,
@@ -566,7 +566,7 @@ fn a_plan_says_which_issue_it_is_and_takes_to_its_page() {
     run(&mut rt, 0.1);
     rt.click("session-s1");
     run(&mut rt, 1.8);
-    assert!(says(&rt, "É a issue "));
+    assert!(says(&rt, "Issue #40") && says(&rt, "Pode começar #40"));
     rt.click("artifact-issue");
     run(&mut rt, 1.0);
     assert_eq!(moe_ui::board::page(&rt.state), Some(40));

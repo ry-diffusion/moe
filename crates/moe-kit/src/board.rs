@@ -12,7 +12,7 @@ use crate::floating::box_surface;
 use crate::icons;
 use crate::motion::{fade, moves};
 use crate::talk::part_name;
-use crate::tree::{caret, on_hover};
+use crate::tree::{caret, off_hover, on_hover};
 use crate::values::{
     ASK_H, CARD_NOTE_INK, CODE_W, DOT, DRAG_W, DROP_LINE, FACE, GLYPH, GLYPH_LG, HEAD_FILL, Hue,
     IC_CARET, IC_SM, ISSUE_H, ISSUE_WORDS, LANE_W, LEAD_SM, LINE, PAUSED_W, PICKED_FILL, RAD_BASE,
@@ -542,15 +542,19 @@ pub fn issue(
     // Where the words are short of room, what can be done is in the menu.
     let wide = crate::nav::width(k) == crate::nav::Width::Expanded;
     let acts = if wide { c.acts } else { Vec::new() };
-    // The same words on every line are noise: they come with the pointer or the keyboard.
-    let acts = (!acts.is_empty()).then(|| {
-        // Over the end of the words: a line with nobody on it has no hole where they would be.
+    // The same words on every line are noise: they come with the pointer or the keyboard, in the place of who is on it, and over nothing.
+    let who = if acts.is_empty() {
+        who
+    } else {
+        let who = who.pin(None, Some(0.0), Some(0.0), Some(0.0));
         row()
-            .pin(None, Some(0.0), Some(0.0), Some(0.0))
-            .gap(SP_1)
+            .min_w(WHO_W)
+            .justify_end()
             .items_center()
+            .gap(SP_1)
+            .child(off_hover(who.items_center()))
             .children(acts.into_iter().map(on_hover))
-    });
+    };
     let words = row()
         .grow(1.0)
         .shrink()
@@ -559,8 +563,7 @@ pub fn issue(
         .items_center()
         .child(title)
         .children(c.chips)
-        .child(row().grow(1.0).shrink().min_w(0.0).children(note))
-        .children(acts);
+        .child(row().grow(1.0).shrink().min_w(0.0).children(note));
     let inside = row()
         .w_full()
         .gap(SP_2)
