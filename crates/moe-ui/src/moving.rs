@@ -179,6 +179,8 @@ pub struct Trip {
     pub from: usize,
     /// Unknown while no machine of this window is the one it goes to.
     pub to: Option<usize>,
+    /// The ids the two have in a move, once they said them: one that is in the account again has another number in this window.
+    hosts: [String; 2],
     /// The conversation at the origin.
     pub session: String,
     project: String,
@@ -285,7 +287,7 @@ impl Moving {
         None
     }
 
-    /// The client of this machine is another from now on: the one before answers nothing more.
+    /// The client of this machine is another from now on, or the machine is gone: the one before answers nothing more.
     pub(crate) fn cut(&mut self, machine: usize) {
         for (_, want) in self.asked.extract_if(|(n, _), _| *n == machine) {
             self.answers.push_back(Answer {
@@ -371,6 +373,7 @@ impl Trip {
             id,
             from,
             to,
+            hosts: Default::default(),
             session,
             project: String::new(),
             profile: None,
@@ -965,6 +968,7 @@ fn drive(s: &mut State, now: f64) -> bool {
         let Some(at) = s.moving.trips.iter().position(|t| t.no == no) else {
             continue;
         };
+        found_again(s, at);
         if s.moving.trips[at].to.is_none() {
             let t = &s.moving.trips[at];
             let row = s.moving.row(t.from, &t.id, true);
@@ -1005,6 +1009,22 @@ fn drive(s: &mut State, now: f64) -> bool {
         changed |= steps(s, now, at);
     }
     changed
+}
+
+/// Who left the account and is in it again is the same Host, under another number.
+fn found_again(s: &mut State, at: usize) {
+    let t = &s.moving.trips[at];
+    let (mut numbers, mut hosts) = ([Some(t.from), t.to], t.hosts.clone());
+    for (n, host) in numbers.iter_mut().zip(&mut hosts) {
+        let Some(was) = *n else { continue };
+        if s.machine(was).is_none() {
+            *n = s.moving.machine(host).or(*n);
+        } else if let Some(side) = s.moving.sides.get(&was).filter(|m| !m.host.is_empty()) {
+            host.clone_from(&side.host);
+        }
+    }
+    let t = &mut s.moving.trips[at];
+    (t.from, t.to, t.hosts) = (numbers[0].unwrap_or(t.from), numbers[1], hosts);
 }
 
 fn undone(s: &State, at: usize) -> bool {

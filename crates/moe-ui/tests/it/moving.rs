@@ -61,10 +61,10 @@ fn begin(rt: &mut Runtime<State>, from: usize, session: &str, to: usize) {
     let before = rt.state.moving.before.as_ref().expect("it was asked");
     assert_eq!(before.how(), Some(How::Whole));
     // The one of both, of a conversation that is listed.
-    let is = if session == GOES {
-        SHOP
-    } else {
+    let is = if session.contains("came") {
         "/exemplo/outro"
+    } else {
+        SHOP
     };
     assert_eq!(before.project.as_deref(), Some(is));
     assert!(moving::go(&mut rt.state, None));
@@ -310,6 +310,68 @@ fn giving_up_needs_only_the_origin_and_tells_the_other_when_it_is_back() {
     run(&mut rt, 4.0);
     assert!(rt.state.moving.trips.is_empty(), "{:?}", stop(&rt));
     assert_eq!(dois.moves()[0].state, MoveState::Undone);
+}
+
+/// The second computer leaves the account in the middle of the way, with a step asked of it that it never answers.
+fn without_the_second(from: usize) -> (TestHost, TestHost, Runtime<State>) {
+    let (um, dois) = two();
+    let mut rt = open(&um, &dois);
+    let (session, kind) = [(GOES, "put_move"), ("dois-s0", "read_move")][from];
+    dois.trouble(kind, Trouble::Holds);
+    begin(&mut rt, from, session, 1 - from);
+    run(&mut rt, 1.0);
+    assert_eq!(stop(&rt), None, "it waits for the answer");
+    um.on_the_line(&[]);
+    run(&mut rt, 25.0);
+    assert_eq!(stop(&rt), Some(Stop::Away));
+    // It does not say that it leads while it can do nothing.
+    let was = count(&um, "lead_move");
+    run(&mut rt, 45.0);
+    assert_eq!(count(&um, "lead_move"), was);
+    (um, dois, rt)
+}
+
+#[test]
+fn a_destination_that_left_the_account_keeps_nobody_from_giving_up() {
+    let (um, dois, mut rt) = without_the_second(0);
+    let id = um.moves()[0].id.clone();
+    assert!(moving::give_up(&mut rt.state, &id));
+    run(&mut rt, 1.0);
+    assert_eq!(um.moves()[0].state, MoveState::Undone);
+    assert_eq!(moving::hold(&rt.state, 0, GOES), None, "it goes on here");
+    // There is nobody to tell for now.
+    assert_eq!(stop(&rt), Some(Stop::Away));
+    um.on_the_line(&[("d-1", "Dois")]);
+    run(&mut rt, 25.0);
+    assert!(rt.state.moving.trips.is_empty(), "{:?}", stop(&rt));
+    assert_eq!(
+        count(&dois, "drop_move"),
+        1,
+        "it was told when it came back"
+    );
+
+    // And the person may put it away.
+    let (_, _, mut rt) = without_the_second(0);
+    let id = rt.state.moving.trips[0].id.clone();
+    moving::leave(&mut rt.state, &id);
+    assert!(rt.state.moving.trips.is_empty());
+}
+
+#[test]
+fn a_computer_that_is_in_the_account_again_goes_on_under_its_new_number() {
+    for from in [0, 1] {
+        let (um, dois, mut rt) = without_the_second(from);
+        um.on_the_line(&[("d-1", "Dois")]);
+        run(&mut rt, 30.0);
+        assert!(rt.state.moving.trips.is_empty(), "{from}: {:?}", stop(&rt));
+        let (origin, other) = [(&um, &dois), (&dois, &um)][from];
+        assert_eq!(states(origin), [(true, MoveState::Settled)], "{from}");
+        assert_eq!(states(other), [(false, MoveState::Open)], "{from}");
+        let Some(Ended::Went { from: a, to: b, .. }) = rt.state.moving.ended.pop() else {
+            panic!("{from}: it stayed")
+        };
+        assert_eq!((a, b), [(0, 2), (2, 0)][from]);
+    }
 }
 
 #[test]

@@ -94,7 +94,7 @@ In `moe-ui/src/moving.rs`. It keeps nothing of a move on its own disk: after any
 | drop | the destination let it go | ended | | it stays; a folder somebody changed there is said |
 | any but leave | a Host is busy, or asked for fewer requests | the last step that may be asked for again | | 2 seconds later |
 | any but leave | a Host says this window does not lead, or that the step does not fit | lead | at most 5 times | 2 seconds later |
-| any | the line to one of the two fell | away | | |
+| any | the line to one of the two fell, or it left the account | away | | what was asked of it is not waited for; one that is in the account again is known by the id of its Host |
 | away | both are reached; to give up, the origin is enough | lead | the origin has the move | |
 | away | the origin is reached and never began it | before | | the person is told that it did not go |
 | lead | another window leads | stopped | | the person is told |

@@ -512,6 +512,7 @@ fn reconcile(s: &mut State, now: f64) -> bool {
         changed = true;
         // The one in use stays on the screen, off, until the person leaves it.
         if s.held.all.remove(&n).is_some() {
+            s.moving.cut(n);
             s.connections[n].peer = None;
             s.held.back.retain(|c| c.from != n && c.to != n);
             s.held.forward.retain(|c| c.from != n && c.to != n);
