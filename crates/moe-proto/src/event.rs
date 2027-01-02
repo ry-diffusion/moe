@@ -68,6 +68,8 @@ pub enum Event {
     /// Whose account the Host's computer is in changed, or their name or photo (card MOE-1381), or where the new conversations of a project start
     /// (card MOE-1609): `ListProjects` has it, and is asked for again.
     AccountChanged,
+    /// A move of a conversation came to another state here, or another window leads it (card MOE-1610): `ListMoves` has it.
+    MovesChanged,
     StreamData {
         stream: u32,
         /// Base64 bytes.
@@ -128,7 +130,7 @@ impl Event {
     /// Every `type` string a client of this version knows, in declaration order.
     pub const KINDS: &'static [&'static str] = &[
         "session_upserted", "item_appended", "item_updated", "status_changed", "transcript_reset", "permission_requested", "card_changed", "board_version", "settings_changed", "notice",
-        "resource_sample", "term_output", "port_detected", "views_changed", "account_changed", "stream_data", "stream_closed", "stream_credit", "resync", "result", "error",
+        "resource_sample", "term_output", "port_detected", "views_changed", "account_changed", "moves_changed", "stream_data", "stream_closed", "stream_credit", "resync", "result", "error",
     ];
 
     /// The wire `type` (`"unknown"` for [`Event::Unknown`]). No wildcard, like [`crate::Command::kind`].
@@ -149,6 +151,7 @@ impl Event {
             Event::PortDetected { .. } => "port_detected",
             Event::ViewsChanged { .. } => "views_changed",
             Event::AccountChanged => "account_changed",
+            Event::MovesChanged => "moves_changed",
             Event::StreamData { .. } => "stream_data",
             Event::StreamClosed { .. } => "stream_closed",
             Event::StreamCredit { .. } => "stream_credit",

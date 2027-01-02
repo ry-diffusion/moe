@@ -1,0 +1,36 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: LeaveMove {
+        session_id: "a1b2c3",
+        window: "w-1",
+        to: MoveLook {
+            host: "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+            repository: "example.com/people/house",
+            projects: [
+                "/work/demo",
+            ],
+            commits: [
+                "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+            ],
+            engine: true,
+            account: Some(
+                <redacted>,
+            ),
+            free: Some(
+                1073741824,
+            ),
+        },
+        project: "/work/demo",
+        profile: Some(
+            "claude-2",
+        ),
+        whole: Some(
+            false,
+        ),
+    },
+}

@@ -101,7 +101,7 @@ impl WindowClient {
 
     #[allow(clippy::wrong_self_convention)] // it sends, and turns nothing into another thing
     fn to_host(&mut self, kind: &'static str, target: Option<String>, cmd: Command) -> RequestId {
-        let read = policy::need(&cmd) == policy::Need::Read;
+        let read = policy::goes_on(&cmd) || policy::need(&cmd) == policy::Need::Read;
         let id = self.client.send(cmd);
         if !read {
             self.asked.insert(id, (kind, target));

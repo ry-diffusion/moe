@@ -1,0 +1,23 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: MovePackage(
+            MovePackage {
+                id: "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+                size: 1048576,
+                sha256: "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+                whole: true,
+                stays: [
+                    ".env",
+                ],
+            },
+        ),
+    },
+}

@@ -977,6 +977,65 @@ pub enum Command {
     SetMemberSkill { project: String, member: String, skill: String },
     /// Whether the agents of a project may ask its council.
     SetMemberAsk { project: String, on: bool },
+
+    // A conversation that goes to another computer (card MOE-1610, ADR 0238). Each is one step of one of the two Hosts, asked for by the window
+    // that leads. Additive in v1.
+    /// The moves this Host has a side of. Refused while they are off and none has to be ended.
+    ListMoves,
+    /// What the person is told before the conversation goes. Nothing changes.
+    AskMove { session_id: String },
+    /// What a conversation of this repository and engine would find here. Nothing changes.
+    LookMove {
+        repository: String,
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+    },
+    /// This window leads the move from now on, or does not any more. One leads at a time, and the steps of a move that began are taken from no
+    /// other. `window` is drawn by the window, so one whose connection fell is known when it comes back.
+    LeadMove { id: String, window: String, on: bool },
+    /// The conversation begins to leave: it is held, and packed for the Host that said `to`. Who asks leads it.
+    LeaveMove {
+        session_id: String,
+        window: String,
+        to: crate::MoveLook,
+        /// The one of `to.projects` it goes on in.
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+        /// The answer of the person: all the engine remembers, or the summary.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whole: Option<bool>,
+    },
+    /// Packs again what was being packed; of what is packed, the same answer.
+    PackMove { id: String },
+    /// A piece of the package from `offset`, while it is packed, for who began the move and no other.
+    ReadMove { id: String, offset: u64 },
+    /// A piece of a package of `size` bytes. What does not begin where the last one ended is not written; the answer says where that is. With no
+    /// `data`, only the answer.
+    PutMove { id: String, offset: u64, size: u64, data: crate::SecretText },
+    /// The package is whole: the conversation is put in its places, and waits.
+    ReceiveMove {
+        id: String,
+        size: u64,
+        sha256: String,
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+        /// With its summary, though the file of the engine came.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        words: bool,
+    },
+    /// The origin stops for good, with the receipt of the destination.
+    CloseMove { receipt: crate::MoveReceipt },
+    /// The destination goes on with the conversation, with the proof that the origin closed.
+    OpenMove { id: String, proof: crate::SecretText },
+    /// The destination opened.
+    SettleMove { id: String },
+    /// The origin keeps the conversation.
+    GiveUpMove { id: String },
+    /// The destination lets go of what came, with the proof that the origin gave it up.
+    DropMove { id: String, proof: crate::SecretText },
 }
 
 impl Command {
@@ -1012,6 +1071,7 @@ impl Command {
         "list_machines", "edit_machines", "set_machine_slots", "test_machine", "get_machine_setup", "list_plugins", "set_plugin_enabled", "open_plugins_folder", "create_plugin",
         "get_group", "reply_in_group", "start_chat", "plan_project", "create_project", "get_project_setup",
         "get_card_talk", "get_card_reviews", "comment_card", "get_card_changes", "get_card_diff", "get_test_log", "refuse_card", "retry_comment", "mark_card_member", "set_member_skill", "set_member_ask",
+        "list_moves", "ask_move", "look_move", "lead_move", "leave_move", "pack_move", "read_move", "put_move", "receive_move", "close_move", "open_move", "settle_move", "give_up_move", "drop_move",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -1244,6 +1304,20 @@ impl Command {
             Command::MarkCardMember { .. } => "mark_card_member",
             Command::SetMemberSkill { .. } => "set_member_skill",
             Command::SetMemberAsk { .. } => "set_member_ask",
+            Command::ListMoves => "list_moves",
+            Command::AskMove { .. } => "ask_move",
+            Command::LookMove { .. } => "look_move",
+            Command::LeadMove { .. } => "lead_move",
+            Command::LeaveMove { .. } => "leave_move",
+            Command::PackMove { .. } => "pack_move",
+            Command::ReadMove { .. } => "read_move",
+            Command::PutMove { .. } => "put_move",
+            Command::ReceiveMove { .. } => "receive_move",
+            Command::CloseMove { .. } => "close_move",
+            Command::OpenMove { .. } => "open_move",
+            Command::SettleMove { .. } => "settle_move",
+            Command::GiveUpMove { .. } => "give_up_move",
+            Command::DropMove { .. } => "drop_move",
         }
     }
 }

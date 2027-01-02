@@ -13,6 +13,7 @@ use crate::code_map::{CodeMap, SymbolUses};
 use crate::devices::{Connections, DeviceHistory, PairingCode, Peers, RemoteAccess};
 use crate::group::{Group, ProjectCreated, ProjectPlan, ProjectSetup};
 use crate::machines::{MachineSetup, MachineTest, Machines, PluginCreated, Plugins};
+use crate::moving::{MoveAsked, MoveDropped, MoveHeld, MoveLook, MovePackage, MovePiece, MoveProof, MoveReceipt, Moves};
 use crate::panels::{BlastRadius, Changes, Design, DesignComments, DesignImage, DesignLayers, DiskSizes, FileDiff, MachineUse, PluginActed, PluginUi, PluginView, ProcessEnded, ProjectTasksReply, PullRequestPage, SideChat, TaskStarted, TermScreen, TermTabs};
 use crate::prefs::{Accounts, Preferences, RuleFileText, RuleFiles};
 use crate::{CardView, Composer, Draft, Engines, FoundItems, Item, Lane, Mentions, Places, ProtoError, SessionInfo, SettingsValues, TaskOutput, TasksReply};
@@ -125,6 +126,15 @@ pub enum Reply {
     ProjectPlan(ProjectPlan),
     ProjectCreated(ProjectCreated),
     ProjectSetup(ProjectSetup),
+    Moves(Moves),
+    MoveAsked(MoveAsked),
+    MoveLook(MoveLook),
+    MovePackage(MovePackage),
+    MovePiece(MovePiece),
+    MoveHeld(MoveHeld),
+    MoveReceipt(MoveReceipt),
+    MoveProof(MoveProof),
+    MoveDropped(MoveDropped),
     /// An answer shape from a newer daemon, or a `result` from before replies were typed.
     #[serde(other)]
     Unknown,
@@ -234,6 +244,15 @@ impl Reply {
         "project_plan",
         "project_created",
         "project_setup",
+        "moves",
+        "move_asked",
+        "move_look",
+        "move_package",
+        "move_piece",
+        "move_held",
+        "move_receipt",
+        "move_proof",
+        "move_dropped",
         "unknown",
     ];
 
@@ -341,6 +360,15 @@ impl Reply {
             Reply::ProjectPlan(_) => "project_plan",
             Reply::ProjectCreated(_) => "project_created",
             Reply::ProjectSetup(_) => "project_setup",
+            Reply::Moves(_) => "moves",
+            Reply::MoveAsked(_) => "move_asked",
+            Reply::MoveLook(_) => "move_look",
+            Reply::MovePackage(_) => "move_package",
+            Reply::MovePiece(_) => "move_piece",
+            Reply::MoveHeld(_) => "move_held",
+            Reply::MoveReceipt(_) => "move_receipt",
+            Reply::MoveProof(_) => "move_proof",
+            Reply::MoveDropped(_) => "move_dropped",
             Reply::Unknown => "unknown",
         }
     }
@@ -477,6 +505,15 @@ responses! {
     ProjectPlan(ProjectPlan) = "project_plan",
     ProjectCreated(ProjectCreated) = "project_created",
     ProjectSetup(ProjectSetup) = "project_setup",
+    Moves(Moves) = "moves",
+    MoveAsked(MoveAsked) = "move_asked",
+    MoveLook(MoveLook) = "move_look",
+    MovePackage(MovePackage) = "move_package",
+    MovePiece(MovePiece) = "move_piece",
+    MoveHeld(MoveHeld) = "move_held",
+    MoveReceipt(MoveReceipt) = "move_receipt",
+    MoveProof(MoveProof) = "move_proof",
+    MoveDropped(MoveDropped) = "move_dropped",
 }
 
 impl Response for CardView {

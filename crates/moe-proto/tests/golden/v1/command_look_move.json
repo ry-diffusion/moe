@@ -1,0 +1,10 @@
+{
+  "data": {
+    "agent": "claude",
+    "profile": "claude-2",
+    "repository": "example.com/people/house"
+  },
+  "id": "c-1",
+  "type": "look_move",
+  "v": 1
+}

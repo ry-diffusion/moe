@@ -1,0 +1,31 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: MoveLook(
+            MoveLook {
+                host: "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+                repository: "example.com/people/house",
+                projects: [
+                    "/work/demo",
+                ],
+                commits: [
+                    "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+                ],
+                engine: true,
+                account: Some(
+                    <redacted>,
+                ),
+                free: Some(
+                    1073741824,
+                ),
+            },
+        ),
+    },
+}

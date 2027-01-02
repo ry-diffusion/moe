@@ -1,0 +1,13 @@
+{
+  "data": {
+    "id": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "profile": "claude-2",
+    "project": "/work/demo",
+    "sha256": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+    "size": 1048576,
+    "words": true
+  },
+  "id": "c-1",
+  "type": "receive_move",
+  "v": 1
+}

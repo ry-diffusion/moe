@@ -1050,7 +1050,7 @@ mod server {
                                         Err(error) => Event::Error { id: Some(frame.id), error },
                                     });
                                 } else {
-                                    let quiet = session.is_local() && policy::need(&frame.command) == policy::Need::Read;
+                                    let quiet = policy::goes_on(&frame.command) || session.is_local() && policy::need(&frame.command) == policy::Need::Read;
                                     asked.remove(&frame.id);
                                     let ours = client.send(frame.command);
                                     asked.insert(ours, Pending { theirs, kind, target, digest, quiet });

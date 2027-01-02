@@ -1,0 +1,13 @@
+{
+  "data": {
+    "data": {
+      "bytes": 524288
+    },
+    "id": "c-1",
+    "kind": "move_held"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

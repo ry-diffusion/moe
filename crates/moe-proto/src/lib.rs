@@ -27,6 +27,7 @@ mod error;
 mod event;
 pub mod lanes;
 mod model;
+mod moving;
 pub mod client;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod forward;
@@ -53,6 +54,7 @@ pub use envelope::{CommandFrame, Envelope};
 pub use error::{ErrorCode, ProtoError, Reason, RequestId};
 pub use devices::*;
 pub use machines::*;
+pub use moving::*;
 pub use group::*;
 pub use event::{Event, NoticeLevel};
 pub use panels::*;

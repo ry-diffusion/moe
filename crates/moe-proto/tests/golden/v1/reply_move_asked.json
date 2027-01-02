@@ -1,0 +1,23 @@
+{
+  "data": {
+    "data": {
+      "account": "person@example.com",
+      "agent": "claude",
+      "bytes": 1048576,
+      "remembers": true,
+      "repository": "example.com/people/house",
+      "stays": [
+        ".env"
+      ],
+      "waits": [
+        "turn"
+      ]
+    },
+    "id": "c-1",
+    "kind": "move_asked"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}
