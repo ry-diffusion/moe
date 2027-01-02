@@ -437,6 +437,62 @@ fn a_control_device_runs_the_stage_2_writes_and_hears_the_reason_of_a_refusal() 
     }
 }
 
+/// Every step of a move of a conversation (card MOE-1610, ADR 0238), with what is never to be seen in a log.
+fn steps_of_a_move(session: &str) -> Vec<Command> {
+    let (id, hidden) = ("0f".repeat(16), || moe_proto::SecretText("SECRET".into()));
+    let to = moe_proto::MoveLook { host: "1a".repeat(16), repository: "example.com/people/house".into(), projects: vec!["/p".into()], account: Some(hidden()), ..Default::default() };
+    vec![
+        Command::ListMoves,
+        Command::AskMove { session_id: session.into() },
+        Command::LookMove { repository: "example.com/people/house".into(), agent: "claude".into(), profile: None },
+        Command::LeadMove { id: id.clone(), window: "w-1".into(), on: true },
+        Command::LeaveMove { session_id: session.into(), window: "w-1".into(), to, project: "/p".into(), profile: None, whole: Some(true) },
+        Command::PackMove { id: id.clone() },
+        Command::ReadMove { id: id.clone(), offset: 0 },
+        Command::PutMove { id: id.clone(), offset: 0, size: 2, data: hidden() },
+        Command::ReceiveMove { id: id.clone(), size: 2, sha256: "0".repeat(64), project: "/p".into(), profile: None, words: false },
+        Command::CloseMove { receipt: moe_proto::MoveReceipt { id: id.clone(), key: "k".into(), sha256: "0".repeat(64), proof: hidden() } },
+        Command::OpenMove { id: id.clone(), proof: hidden() },
+        Command::SettleMove { id: id.clone() },
+        Command::GiveUpMove { id: id.clone() },
+        Command::DropMove { id, proof: hidden() },
+    ]
+}
+
+#[test]
+fn a_read_only_device_takes_no_step_of_a_move_and_the_history_has_no_secret() {
+    let rig = Rig::new("moe-1610-ws");
+    let (mut watcher, mut boss) = (rig.pair(Scope::Read, "watcher"), rig.pair(Scope::Control, "boss"));
+    moe_host::store::set_setting("test", moe_host::moving::SETTING, "1");
+    let all = steps_of_a_move("chat-634");
+    let every: Vec<&str> = Command::KINDS.iter().copied().filter(|k| k.ends_with("_move") || *k == "list_moves").collect();
+    let mut here: Vec<&str> = all.iter().map(Command::kind).collect();
+    here.sort_unstable();
+    let mut want = every.clone();
+    want.sort_unstable();
+    assert_eq!(here, want, "a step is not tried here");
+    for cmd in all {
+        let kind = cmd.kind();
+        let e = watcher.ask(cmd).expect_err(kind);
+        assert!(e.code == ErrorCode::Forbidden && e.message.contains("read-only"), "{kind}: {e}");
+        assert_eq!(rig.audit_of("watcher", kind).iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["denied"], "{kind}");
+    }
+    assert_eq!(moe_host::store::read("test", |db| db.moves()).unwrap(), [], "nothing began");
+    assert!(rig.actor.handle().test_read("lock", |h| h.session(1).unwrap().moving.is_none()).unwrap());
+
+    // A device that controls is heard by the Host, which refuses what is of no move; the first piece is in the history and the others are not.
+    for cmd in steps_of_a_move("nobody") {
+        let kind = cmd.kind();
+        let r = boss.ask(cmd);
+        assert!(!matches!(&r, Err(e) if e.code == ErrorCode::Forbidden && e.message.contains("read-only")), "{kind}: {r:?}");
+        assert_eq!(rig.audit_of("boss", kind).len(), 1, "{kind}");
+    }
+    let _ = boss.ask(Command::ReadMove { id: "0f".repeat(16), offset: 9 });
+    assert_eq!(rig.audit_of("boss", "read_move").len(), 1, "one line for a package");
+    let lines = format!("{:?}", rig.auth.audit_lines(500));
+    assert!(lines.contains("move:0f0f") && !lines.contains("SECRET"), "{lines}");
+}
+
 /// Card #1150: the conversation and composer commands a control device may send, on a session, project or folder that does not exist.
 fn talk_control(session: &str) -> Vec<Command> {
     let id = || session.to_string();
