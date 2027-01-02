@@ -2490,6 +2490,11 @@ fn ago(minutes: i64) -> i64 {
     since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0)) - minutes * 60
 }
 
+/// The same, and still today: a run soon after midnight has no yesterday in it.
+fn today(minutes: i64) -> i64 {
+    ago(minutes).max(moe_core::say::day_start(ago(0)))
+}
+
 fn code_at(copy: Option<&str>, path: &str, (from, to): (u32, u32), wrote: bool) -> CodeAt {
     CodeAt {
         copy: copy.map(String::from),
