@@ -244,6 +244,9 @@ pub struct CardView {
     pub depends_on: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consequences: Option<Consequences>,
+    /// The person accepted them as they are now. Additive in v1.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub accepted: bool,
     /// Nothing of it starts before the person's yes (card MOE-1588). This and the two after it are additive in v1.
     #[serde(default, skip_serializing_if = "is_false")]
     pub draft: bool,

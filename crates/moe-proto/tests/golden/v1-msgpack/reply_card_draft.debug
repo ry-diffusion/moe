@@ -24,6 +24,7 @@ Envelope {
                 tokens: 0,
                 depends_on: [],
                 consequences: None,
+                accepted: false,
                 draft: true,
                 answer: Some(
                     PlanAnswer {

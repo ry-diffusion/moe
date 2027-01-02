@@ -34,6 +34,7 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         tokens: u64::try_from(c.spent_tokens).unwrap_or(0),
         depends_on: vec![],
         consequences: None,
+        accepted: false,
         draft: c.draft,
         answer: c.answer.as_deref().and_then(|a| serde_json::from_str(a).ok()),
         part_of: c.part_of,
@@ -77,6 +78,8 @@ impl Host {
         }
         v.persona = self.personas_by_card.get(&c.id).map(|p| moe_proto::PersonaRef { name: p.name.clone(), character: p.character.clone(), lessons: u32::try_from(p.lessons).unwrap_or(u32::MAX) });
         v.consequences = crate::orchestra::shown_report(c).map(|(_, r)| r);
+        // Only where the yes is asked for: of the others nobody needs to know, and it is a read.
+        v.accepted = matches!(c.lane.as_str(), "inbox" | "needs_you") && crate::orchestra::is_accepted(c);
         if c.lane == "inbox" && crate::orchestra::queue::queue_enabled(std::path::Path::new(&c.project)) {
             v.queue_place = self.queue_place_of(std::path::Path::new(&c.project), c.id).and_then(|n| u32::try_from(n).ok());
         }

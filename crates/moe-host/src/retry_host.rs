@@ -256,6 +256,10 @@ impl Host {
             self.retry_probing = false;
             return;
         };
+        // A test answers by hand, and not after the network of its machine.
+        if cfg!(test) {
+            return;
+        }
         self.runtime
             .spawn(async move {
                 let online = smol::unblock(reachable).await;

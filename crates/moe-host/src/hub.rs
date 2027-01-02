@@ -648,6 +648,7 @@ mod tests {
             tokens: 0,
             depends_on: vec![],
             consequences: None,
+            accepted: false,
             project: "/p".into(),
             created_at: id,
             external_id: None,

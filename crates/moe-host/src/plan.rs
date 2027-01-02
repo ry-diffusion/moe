@@ -318,6 +318,8 @@ impl Host {
         if held {
             let moved = self.move_card_planned(id, "inbox", Some(how))?;
             self.park_card_moved(moved);
+        } else {
+            self.talk_changed(id);
         }
         Ok((said, held))
     }

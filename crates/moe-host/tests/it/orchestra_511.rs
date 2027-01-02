@@ -177,7 +177,10 @@ fn the_consequences_report_holds_a_high_card_until_the_person_accepts() {
     let (without, with) = h.test_call("gate", move |host| {
         host.put_card_in_cache(&c0);
         host.put_card_in_cache(&c1);
+        let shown = |host: &Host, c| host.card_view(c, &moe_host::orchestra::Shown::Lean).accepted;
+        assert!(!shown(host, &c1));
         host.acknowledge_card(c1.id).expect("accepted");
+        assert!(shown(host, &c1) && !shown(host, &c0), "who looks at it sees that it was accepted");
         moe_host::store::flush();
         (host.consequences_gate(&c0), host.consequences_gate(&c1))
     }).unwrap();
@@ -185,8 +188,8 @@ fn the_consequences_report_holds_a_high_card_until_the_person_accepts() {
     assert!(reply.contains("only they can accept"), "{reply}");
     assert_eq!(with, Ok(None), "accepted: the card starts");
     let done = h.test_read("take", Host::take_done).unwrap();
-    assert_eq!(done.card_moves.len(), 1, "only the card nobody accepted was held");
-    assert_eq!((done.card_moves[0].card.id, done.card_moves[0].card.lane.as_str()), (held, "needs_you"));
+    let told: Vec<_> = done.card_moves.iter().map(|m| (m.card.id, m.card.lane.as_str())).collect();
+    assert_eq!(told, [(free, "inbox"), (held, "needs_you")], "the accepted one is shown again where it is, and only the other is held");
 }
 
 /// A card that goes on without its report tells the orchestrator once (card #512: the Host queues the notice for the coordinator itself).

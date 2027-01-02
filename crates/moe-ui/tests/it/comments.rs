@@ -93,6 +93,16 @@ fn an_issue_nobody_said_anything_on_says_so() {
     assert!(says(&rt, "Orquestrador") && says(&rt, "Autor não guardado"));
 }
 
+/// The button that asks for it stayed there after the person had pressed it (2027-01-02).
+#[test]
+fn what_was_accepted_says_so_and_is_not_asked_for_again() {
+    let mut rt = on_page(&TestHost::new(Scenario::Board), 14);
+    assert!(!there(&rt, "card-accepted"));
+    press(&mut rt, "open-card-accept");
+    press(&mut rt, "card-accept-yes");
+    assert!(there(&rt, "card-accepted") && !there(&rt, "open-card-accept"));
+}
+
 #[test]
 fn a_member_that_thinks_is_not_a_failure_and_its_answer_takes_the_place() {
     let host = TestHost::new(Scenario::Board);

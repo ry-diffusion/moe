@@ -176,6 +176,26 @@ fn the_menu_of_a_row_asks_where_it_opens() {
     assert!(places(&rt).contains(&"issues"), "the list is still beside");
 }
 
+/// An issue that waits in the inbox is edited from its own tab, with another page beside it.
+#[test]
+fn an_issue_is_edited_from_its_tab() {
+    let host = leads(Scenario::Board);
+    let mut rt = project(&host, WIDE);
+    press(&mut rt, "go-board");
+    run(&mut rt, 0.5);
+    press_with(&mut rt, "card-at-41", Mods::CMD);
+    run(&mut rt, 0.5);
+    press(&mut rt, "open-card-edit");
+    run(&mut rt, 1.0);
+    press(&mut rt, "card-title");
+    types(&mut rt, " hoje");
+    press(&mut rt, "card-edit-save");
+    run(&mut rt, 1.0);
+    let title = |rt: &Runtime<State>| rt.state.model.card_of(41).map(|c| c.title.clone());
+    assert!(title(&rt).is_some_and(|t| t.ends_with(" hoje")));
+    assert!(!there(&rt, "edit-card-dialog"));
+}
+
 /// MOE-1621: on a phone one tab shows at a time. A finger that stays on a line opens it in another, and a button has the list of them.
 #[test]
 fn a_phone_has_one_tab_at_a_time_and_a_button_with_all() {

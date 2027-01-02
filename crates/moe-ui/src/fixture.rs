@@ -2579,6 +2579,7 @@ pub fn cards() -> Vec<CardView> {
         tokens: 0,
         depends_on: vec![],
         consequences: None,
+        accepted: false,
         created_at: 0,
         external_id: None,
         blockers: vec![],

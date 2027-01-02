@@ -92,7 +92,8 @@ pub fn record_ack(c: &Card, report: &Report, stored: bool) -> bool {
     if stored || !(report.irreversible || report.max_axis() >= cq::GATE_AT) {
         return false;
     }
-    crate::store::log_card("ack", c.id, "decision", &ack_mark(c));
+    // Waited for: the card is shown again at once, and says that it was accepted.
+    crate::store::with("ack", |db| db.log_by(c.id, "decision", &ack_mark(c), crate::comment::PERSON, ""));
     true
 }
 
@@ -107,7 +108,16 @@ pub fn acknowledge_consequences(c: &Card) -> Result<String, String> {
 
 /// Whether the card waits for the user's go-ahead on its consequences.
 pub fn needs_acknowledgement(c: &Card) -> bool {
-    gate_report(c).is_some_and(|r| (r.irreversible || r.max_axis() >= cq::GATE_AT) && !ack_stored(c))
+    asks_for_it(c) && !ack_stored(c)
+}
+
+/// Whether the person gave the go-ahead its consequences ask for.
+pub fn is_accepted(c: &Card) -> bool {
+    asks_for_it(c) && ack_stored(c)
+}
+
+fn asks_for_it(c: &Card) -> bool {
+    gate_report(c).is_some_and(|r| r.irreversible || r.max_axis() >= cq::GATE_AT)
 }
 
 pub fn spec_report(c: &Card) -> Option<Report> {

@@ -737,7 +737,7 @@ pub(crate) fn stops(c: &Card) -> bool {
 pub(crate) fn waits_accept(c: &Card) -> bool {
     let high = |r: &Report| r.max_axis() >= GATE_AT || r.irreversible;
     let lane = matches!(c.lane, Lane::Inbox | Lane::NeedsYou);
-    lane && c.consequences.as_ref().is_some_and(high)
+    lane && !c.accepted && c.consequences.as_ref().is_some_and(high)
 }
 
 /// What is asked does not change under a worker.

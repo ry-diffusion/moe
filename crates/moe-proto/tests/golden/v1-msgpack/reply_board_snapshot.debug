@@ -71,6 +71,7 @@ Envelope {
                                 line: None,
                             },
                         ),
+                        accepted: false,
                         draft: false,
                         answer: None,
                         part_of: None,

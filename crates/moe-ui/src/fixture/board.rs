@@ -1144,7 +1144,7 @@ pub(super) fn write(
         }
         Command::AcknowledgeConsequences { card, .. } => {
             if let Some(c) = cards.get_mut(card) {
-                c.lane = Lane::Inbox;
+                (c.lane, c.accepted) = (Lane::Inbox, true);
             }
         }
         Command::AnswerDraft {

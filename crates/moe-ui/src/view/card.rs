@@ -891,7 +891,7 @@ pub(super) fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec
         props.push(look::part(k, "card-frames", i.t("panel-design"), body));
     }
     if let Some(r) = &lean.consequences {
-        out.push(consequences(s, k, r));
+        out.push(consequences(s, k, r, lean.accepted));
     }
     // Only after a check that did not pass is there one to run again.
     let log_of = open.and_then(|o| o.log.shown());
@@ -906,7 +906,7 @@ pub(super) fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec
 }
 
 /// The report behind the sentence under the title, closed until it is asked for: it is written for the agents.
-fn consequences(s: &State, k: &Kit, r: &Report) -> El {
+fn consequences(s: &State, k: &Kit, r: &Report, accepted: bool) -> El {
     let i = &s.i18n;
     let open = s.board.report;
     let name = match open {
@@ -916,8 +916,18 @@ fn consequences(s: &State, k: &Kit, r: &Report) -> El {
     let turn = small(k, "card-report", i.t(name), |b| {
         b.on_press(|s: &mut State| s.board.report = !s.board.report)
     });
-    let ends = act(s, k, "card-accept").into_iter().chain([turn]);
-    let ends = row().w_full().flex_wrap().gap(SP_2).children(ends);
+    let yes = accepted.then(|| {
+        let said = i.t("card-log-ack");
+        look::chip(k, Some(&icons::CHECK), said, Tone::Success).key("card-accepted")
+    });
+    let ends = act(s, k, "card-accept").into_iter().chain(yes);
+    let ends = ends.chain([turn]);
+    let ends = row()
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .gap(SP_2)
+        .children(ends);
     let body = open.then(|| report(s, k, r)).into_iter().flatten();
     let body = body.chain([ends]);
     look::part(k, "card-consequences", i.t("consequences-title"), body)
@@ -975,6 +985,15 @@ fn moved(s: &State, e: &CardLogEntry) -> String {
             }
         };
         return s.i18n.t(id);
+    }
+    if let Some(lane) = e.text.strip_prefix("created in ")
+        && let Some(lane) = Lane::ALL.into_iter().find(|l| l.code() == lane)
+    {
+        let lane = lane_name(s, lane);
+        return s.i18n.ta("card-log-created", &[("lane", lane.into())]);
+    }
+    if e.text.starts_with("edited by the user: ") {
+        return s.i18n.t("card-log-edited");
     }
     match lanes_of(s, e) {
         Some((moved, "")) => moved,
