@@ -37,7 +37,7 @@ A review is a round of an issue: a commit, the tests of it, who reads it and wha
 | reading | it approves | approved | the commit it names is the one of the round | its comments are only remarks: they hold nothing |
 | reading | it asks for changes | changes | the same | each comment is open. With no comment, its sentence is the comment |
 | reading | it refuses | refused | the same, and it is not the adversary | |
-| reading | the adversary asks for changes with no proof | changes | | its comments are only remarks, and its verdict holds nothing |
+| reading | the adversary asks for changes with no proof | reading | | nothing is kept, and it is told to give the proof or to approve |
 | reading | its turn ends with no verdict, and nothing of it goes on | reading | the first time | it is asked once more |
 | reading | its turn ends with no verdict, and nothing of it goes on | failed | the second time, or a member of the council | a common reviewer that failed is called again once |
 | reading | its session is gone | failed | | |
