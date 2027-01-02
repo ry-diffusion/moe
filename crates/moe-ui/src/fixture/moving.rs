@@ -125,9 +125,8 @@ impl Side {
                 profile,
                 ..
             } => {
-                let goes = |m: &MoveSide| {
-                    m.out && m.session_id == session_id && m.state != M::Undone
-                };
+                let goes =
+                    |m: &MoveSide| m.out && m.session_id == session_id && m.state != M::Undone;
                 if self.rows.iter().any(goes) {
                     return Err(no(ErrorCode::Conflict, Reason::MoveAlready));
                 }
@@ -328,7 +327,13 @@ impl Inner {
         if matches!(trouble, Some(Trouble::FallsAfter)) {
             return self.falls(id);
         }
-        let quiet = ["list_moves", "ask_move", "look_move", "read_move", "put_move"];
+        let quiet = [
+            "list_moves",
+            "ask_move",
+            "look_move",
+            "read_move",
+            "put_move",
+        ];
         if done.is_ok() && !quiet.contains(&cmd.kind()) {
             self.push(0, Event::MovesChanged);
         }
@@ -411,6 +416,11 @@ impl TestHost {
             }
             h.push(0, Event::MovesChanged);
         });
+    }
+
+    /// The window that led closed, and nobody is told.
+    pub fn leader_goes(&self, id: &str) {
+        self.with(|h| h.moving.leads.remove(id));
     }
 
     /// It opens again: who led is forgotten.

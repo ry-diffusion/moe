@@ -61,7 +61,11 @@ fn begin(rt: &mut Runtime<State>, from: usize, session: &str, to: usize) {
     let before = rt.state.moving.before.as_ref().expect("it was asked");
     assert_eq!(before.how(), Some(How::Whole));
     // The one of both, of a conversation that is listed.
-    let is = if session == GOES { SHOP } else { "/exemplo/outro" };
+    let is = if session == GOES {
+        SHOP
+    } else {
+        "/exemplo/outro"
+    };
     assert_eq!(before.project.as_deref(), Some(is));
     assert!(moving::go(&mut rt.state, None));
 }
@@ -352,9 +356,10 @@ fn another_window_that_leads_is_not_disturbed() {
     moving::leave(&mut rt.state, &id);
     let halves = moving::halves(&rt.state);
     assert!(halves.len() == 1 && halves[0].led);
-    um.led_by_another(&id, false);
-    dois.led_by_another(&id, false);
-    run(&mut rt, 0.5);
+    // It closed, and no Host tells it.
+    um.leader_goes(&id);
+    dois.leader_goes(&id);
+    run(&mut rt, 22.0);
     assert!(!moving::halves(&rt.state)[0].led);
     assert!(moving::finish(&mut rt.state, &id, false));
     run(&mut rt, 1.0);

@@ -68,6 +68,44 @@ In the memory of each Host, by move. It keeps two windows from doing the same wo
 | a window | its connection ends, or it asks for nothing in 60 seconds | nobody | no step of it is at work | |
 | any | a step from who does not lead | the same | | refused |
 
+## The window
+
+In `moe-ui/src/moving.rs`. It keeps nothing of a move on its own disk: after any fall it asks both Hosts where they are, and decides from that alone. What it carries is dropped when the next request leaves. Each step is asked for when the one before was answered.
+
+| Step | Event | Next | Condition | Effect |
+| --- | --- | --- | --- | --- |
+| before | go | leave | both said how it would go, and nothing has to be waited for | |
+| leave | the origin has the package | lead | | |
+| leave | the origin refuses | before | | the person is told why |
+| lead | both Hosts let it lead | look | | their lists are asked for again |
+| look | both lists came | pack | origin packing or packed; destination none or arriving | |
+| look | both lists came | receive | origin packed or moved; destination waiting | |
+| look | both lists came | settle | origin moved; destination open | |
+| look | both lists came | give up | origin undone, or the person gave up before it closed | |
+| look | both lists came | stopped | they do not fit together | the person is told |
+| pack | the package is there | carry | | asks the destination how much it has |
+| carry | a piece was written | carry | some is missing | reads the next from there |
+| carry | all is there | receive | | |
+| receive | the receipt | close | the person did not give up | from here there is no way back |
+| close | the proof of closing | open | | |
+| open | it opened | settle | | |
+| settle | the origin knows, or refuses | ended | | it goes on there |
+| give up | the proof of giving up | drop | | |
+| drop | the destination let it go | ended | | it stays; a folder somebody changed there is said |
+| any but leave | a Host is busy, or asked for fewer requests | the last step that may be asked for again | | 2 seconds later |
+| any but leave | a Host says this window does not lead, or that the step does not fit | lead | at most 5 times | 2 seconds later |
+| any | the line to one of the two fell | away | | |
+| away | both are reached; to give up, the origin is enough | lead | the origin has the move | |
+| away | the origin is reached and never began it | before | | the person is told that it did not go |
+| lead | another window leads | stopped | | the person is told |
+| any but leave | another refusal | stopped | | it does not lead any more, and the person is told |
+| stopped | finish, or give up | lead | | |
+| before close | give up | give up | | after the answer to the step at work |
+
+While a step is at work, who leads is said again to both every 20 seconds. Where another window leads, the list is asked for again every 20 seconds, for no Host tells that a window went away.
+
+A window that opens tells of each move that no window ended, and offers to finish it or to give it up. One that is moved at the origin and open at the destination is not one of these: it ended, and only the origin was not told.
+
 ## The conversation
 
 | Row of the move | It is | Takes messages, starts an agent, is cleared, rewound, deleted or sent to another engine |

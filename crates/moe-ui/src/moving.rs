@@ -50,6 +50,8 @@ struct Side {
     asking: bool,
     /// Not before this.
     again: f64,
+    /// When to ask though nothing was said: no Host tells that a window that led went away.
+    led: Option<f64>,
     /// It answered, so moves are on there, or one has to be ended.
     on: bool,
     host: String,
@@ -123,7 +125,10 @@ pub enum Stop {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Packing,
-    Carrying { done: u64, of: u64 },
+    Carrying {
+        done: u64,
+        of: u64,
+    },
     Arriving,
     /// The origin stops, and the destination goes on.
     Ending,
@@ -235,7 +240,10 @@ pub struct Half {
 pub enum Hold {
     Leaving,
     /// It goes on there, when that machine is one of this window.
-    Moved { machine: Option<usize>, session: String },
+    Moved {
+        machine: Option<usize>,
+        session: String,
+    },
     Waiting,
 }
 
@@ -259,11 +267,13 @@ impl Moving {
         }
         let (id, lost, answer) = match env.event {
             Event::Reply { id, reply } => (id, false, Ok(reply)),
-            Event::Error { id: Some(id), error } => {
+            Event::Error {
+                id: Some(id),
+                error,
+            } => {
                 // A Host that refuses with this code says why.
-                let lost = env.seq == 0
-                    && error.code == ErrorCode::NotAvailable
-                    && error.reason.is_none();
+                let lost =
+                    env.seq == 0 && error.code == ErrorCode::NotAvailable && error.reason.is_none();
                 (id, lost, Err(error))
             }
             _ => return None,
@@ -293,6 +303,11 @@ impl Moving {
         }
     }
 
+    /// How many machines said that moves are on there.
+    pub fn on(&self) -> usize {
+        self.sides.values().filter(|s| s.on).count()
+    }
+
     fn row(&self, machine: usize, id: &str, out: bool) -> Option<&MoveSide> {
         let side = self.sides.get(&machine)?;
         side.moves.iter().find(|m| m.out == out && m.id == id)
@@ -312,8 +327,13 @@ impl Moving {
             (_, None | Some(Stop::Away), Some(_)) => t.waits,
             _ => f64::INFINITY,
         };
-        let sides = self.sides.values().filter(|s| !s.fresh && !s.asking);
-        let all = self.trips.iter().map(trip).chain(sides.map(|s| s.again));
+        let side = |s: &Side| match (s.fresh, s.asking) {
+            (true, _) => s.led.unwrap_or(f64::INFINITY),
+            (false, false) => s.again,
+            (false, true) => f64::INFINITY,
+        };
+        let sides = self.sides.values().map(side);
+        let all = self.trips.iter().map(trip).chain(sides);
         all.filter(|at| *at > self.looked)
             .fold(f64::INFINITY, f64::min)
     }
@@ -478,14 +498,22 @@ pub fn go(s: &mut State, whole: Option<bool>) -> bool {
     let (Some(Ok(look)), Some(project), true) = (&b.look, &b.project, waits) else {
         return false;
     };
-    if s.moving.trips.iter().any(|t| (t.from, &t.session) == (b.from, &b.session)) {
+    if s.moving
+        .trips
+        .iter()
+        .any(|t| (t.from, &t.session) == (b.from, &b.session))
+    {
         return false;
     }
     b.refused = None;
     let mut trip = Trip::of(b.no, String::new(), b.from, Some(b.to), b.session.clone());
     (trip.project, trip.profile) = (project.clone(), b.profile.clone());
     trip.next = Some(Step::Leave(Box::new(look.clone()), whole));
-    tracing::info!(from = b.from, to = b.to, "a conversation goes to another machine");
+    tracing::info!(
+        from = b.from,
+        to = b.to,
+        "a conversation goes to another machine"
+    );
     s.moving.trips.push(trip);
     true
 }
@@ -552,20 +580,26 @@ fn take_on(s: &mut State, id: &str) -> Option<usize> {
     let row = s.moving.row(from, id, true)?;
     let to = half.to.map(|t| t.0).or_else(|| s.moving.machine(&row.to));
     s.moving.count += 1;
-    s.moving.trips.push(Trip::of(s.moving.count, id.into(), from, to, session));
+    s.moving
+        .trips
+        .push(Trip::of(s.moving.count, id.into(), from, to, session));
     Some(s.moving.trips.len() - 1)
 }
 
 /// The moves that were left in the middle, by this window or another, and what may be done about each.
 pub fn halves(s: &State) -> Vec<Half> {
-    let mut all: BTreeMap<&str, (Option<(usize, &MoveSide)>, Option<(usize, &MoveSide)>)> = BTreeMap::new();
+    let mut all: BTreeMap<&str, (Option<(usize, &MoveSide)>, Option<(usize, &MoveSide)>)> =
+        BTreeMap::new();
     for (n, side) in &s.moving.sides {
         for m in &side.moves {
             let both = all.entry(&m.id).or_default();
             *(if m.out { &mut both.0 } else { &mut both.1 }) = Some((*n, m));
         }
     }
-    let of = |(id, (out, into)): (&str, (Option<(usize, &MoveSide)>, Option<(usize, &MoveSide)>))| {
+    let of = |(id, (out, into)): (
+        &str,
+        (Option<(usize, &MoveSide)>, Option<(usize, &MoveSide)>),
+    )| {
         use MoveState as M;
         let of_trip = |t: &Trip| {
             let packs = out.is_some_and(|o| (o.0, &o.1.session_id) == (t.from, &t.session));
@@ -579,7 +613,10 @@ pub fn halves(s: &State) -> Vec<Half> {
         let comes = matches!(there, Some(M::Arriving | M::Waiting));
         let (finish, give_up) = match here {
             // Only who began it reads the package; once it is there, nobody has to.
-            Some(M::Packing | M::Packed) => (out.is_some_and(|o| o.1.mine) || there == Some(M::Waiting), true),
+            Some(M::Packing | M::Packed) => (
+                out.is_some_and(|o| o.1.mine) || there == Some(M::Waiting),
+                true,
+            ),
             Some(M::Moved) if matches!(there, Some(M::Open)) => return None,
             Some(M::Moved) => (there == Some(M::Waiting), false),
             Some(M::Undone) if comes => (false, true),
@@ -654,9 +691,9 @@ fn ask_sides(s: &mut State, now: f64) -> bool {
     let changed = s.moving.sides.len() != was;
     for (n, on) in all {
         let side = s.moving.sides.entry(n).or_default();
-        if !on {
-            side.fresh = false;
-        } else if !side.fresh && !side.asking && side.again <= now {
+        side.fresh &= on && side.led.is_none_or(|at| at > now);
+        if on && !side.fresh && !side.asking && side.again <= now {
+            side.led = None;
             (side.fresh, side.asking) = (true, true);
             send(s, n, Command::ListMoves, Want::Sides);
         }
@@ -685,6 +722,8 @@ fn takes(s: &mut State, now: f64, a: Answer) {
                         let host: String = all.host.chars().take(16).collect();
                         s.moving.window = format!("{host}-{}-{}", all.client, unix_now());
                     }
+                    let led = all.moves.iter().any(|m| m.led);
+                    side.led = led.then_some(now + BEAT);
                     (side.on, side.host, side.moves) = (true, all.host, all.moves);
                 }
                 // What it said before is still what is known.
@@ -769,7 +808,9 @@ fn went(s: &mut State, now: f64, at: usize, reply: Reply) {
             (t.size, t.sha256) = (p.size, p.sha256);
             Step::Held
         }),
-        At::Held => reply.into_response::<MoveHeld>().map(|h| carries(t, h.bytes)),
+        At::Held => reply
+            .into_response::<MoveHeld>()
+            .map(|h| carries(t, h.bytes)),
         At::Put(was) => reply.into_response::<MoveHeld>().map(|h| {
             t.tries = if h.bytes > was { 0 } else { t.tries + 1 };
             carries(t, h.bytes)
@@ -783,7 +824,9 @@ fn went(s: &mut State, now: f64, at: usize, reply: Reply) {
             t.there.clone_from(&r.key);
             Step::Close(r)
         }),
-        At::Close => reply.into_response::<MoveProof>().map(|p| Step::Open(p.proof)),
+        At::Close => reply
+            .into_response::<MoveProof>()
+            .map(|p| Step::Open(p.proof)),
         At::Open => Ok(Step::Settle),
         At::Settle => return end(s, at, None),
         At::GiveUp => match reply.into_response::<MoveProof>() {
@@ -1128,9 +1171,15 @@ fn plans(s: &mut State, at: usize) -> Plan {
         // The line fell before the origin said the id.
         let side = s.moving.sides.get(&t.from);
         let began = |m: &&MoveSide| {
-            m.out && m.mine && m.session_id == t.session && matches!(m.state, M::Packing | M::Packed)
+            m.out
+                && m.mine
+                && m.session_id == t.session
+                && matches!(m.state, M::Packing | M::Packed)
         };
-        let Some(id) = side.and_then(|m| m.moves.iter().find(began)).map(|m| m.id.clone()) else {
+        let Some(id) = side
+            .and_then(|m| m.moves.iter().find(began))
+            .map(|m| m.id.clone())
+        else {
             return Plan::Never;
         };
         s.moving.trips[at].id = id;

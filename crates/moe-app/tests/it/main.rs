@@ -9,6 +9,8 @@ mod desk;
 #[cfg(unix)]
 mod local_channel;
 #[cfg(unix)]
+mod moving;
+#[cfg(unix)]
 mod owner;
 mod real_host;
 #[cfg(unix)]
