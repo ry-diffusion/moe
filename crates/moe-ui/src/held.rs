@@ -314,8 +314,10 @@ impl State {
         self.settings.page = page;
         self.github = Default::default();
         self.surface.take_if(|open| {
-            matches!(open, Surface::Row | Surface::Delete | Surface::Replace)
-                || open.is_of_talk()
+            matches!(
+                open,
+                Surface::Row | Surface::Delete | Surface::Replace | Surface::MoveTo
+            ) || open.is_of_talk()
                 || project::is_about(*open)
                 || board::is_about(*open)
                 || settings::form::is_about(*open)

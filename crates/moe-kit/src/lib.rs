@@ -29,6 +29,7 @@ pub mod lens;
 mod loader_shapes;
 pub mod menu;
 pub mod motion;
+pub mod moving;
 pub mod nav;
 pub mod overview;
 pub mod panel;

@@ -11,10 +11,10 @@ use moe_proto::{
     BoardSnapshotReply, BranchesReply, CardView, CodeAt, Command, Composer, Delivered, Draft,
     Envelope, ErrorCode, Event, FoundItems, GithubBoard, GithubPreview, GithubStatus, GroupMember,
     HubMark, IndexedItem, Item, Lane, LayoutOp, Markdown, Mentions, MessageReply, Notice,
-    NoticesReply, PROTOCOL, Peer, Peers, Places, PlanStatus, PlanStep, ProjectsReply, ProtoError,
-    QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits,
-    SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply,
-    SidebarLayout, TaskOutput, TranscriptPage, Watch,
+    NoticesReply, PROTOCOL, Peer, Peers, Places, PlanStatus, PlanStep, Preference, ProjectsReply,
+    ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit,
+    SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus,
+    SessionsReply, SidebarLayout, TaskOutput, TranscriptPage, Watch,
 };
 use rune::Waker;
 
@@ -26,6 +26,7 @@ pub mod beside;
 pub mod board;
 mod code_map;
 pub(crate) mod kinds;
+pub(crate) mod moves;
 pub mod moving;
 pub mod overview;
 mod panels;
@@ -1802,6 +1803,13 @@ impl Inner {
         // Both have it: the page of the settings and the pane of the changes.
         if let Command::SetBlastRadius { .. } = cmd {
             self.side.write(cmd);
+        }
+        if let Command::SetPreference {
+            preference: Preference::MoveConversations(on),
+        } = cmd
+        {
+            self.moving.put(*on);
+            self.push(0, Event::MovesChanged);
         }
         if let Some(done) = self.kept.write(cmd) {
             return done;

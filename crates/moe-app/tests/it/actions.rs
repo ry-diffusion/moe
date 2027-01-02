@@ -306,6 +306,8 @@ fn scenario() {
         .extend(["account-page", "account-join", "account-leave"]);
     // Of a project that two machines have: the tests of the card MOE-1609, in `moe-ui`, have both.
     p.did.insert("project-runs-on");
+    // To another computer: the tests of the card MOE-1610, in `moe-ui`, have both, and the ones of the Host do each step.
+    p.did.insert("session-move-to");
     let missing: Vec<_> = ACTIONS.iter().map(|a| a.id).collect();
     let missing: Vec<_> = missing.iter().filter(|id| !p.did.contains(*id)).collect();
     assert!(missing.is_empty(), "never done over the Host: {missing:?}");

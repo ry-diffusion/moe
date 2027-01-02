@@ -38,7 +38,8 @@ pub(super) struct Side {
     leads: BTreeMap<String, (String, u64)>,
     /// What came of each package.
     inbox: BTreeMap<String, String>,
-    troubles: Vec<(String, Trouble)>,
+    /// Each with how many commands of its kind go well before it.
+    troubles: Vec<(String, usize, Trouble)>,
     asked: MoveAsked,
     look: MoveLook,
     /// The folder that stays there when one is dropped.
@@ -67,8 +68,18 @@ pub(super) fn is_step(cmd: &Command) -> bool {
 impl Side {
     /// What is to happen with this command, once.
     pub(super) fn trouble(&mut self, cmd: &Command) -> Option<Trouble> {
-        let at = self.troubles.iter().position(|(k, _)| k == cmd.kind())?;
-        Some(self.troubles.remove(at).1)
+        let at = self.troubles.iter().position(|t| t.0 == cmd.kind())?;
+        let left = &mut self.troubles[at].1;
+        if *left > 0 {
+            *left -= 1;
+            return None;
+        }
+        Some(self.troubles.remove(at).2)
+    }
+
+    /// The switch of the settings.
+    pub(super) fn put(&mut self, on: bool) {
+        self.off = !on;
     }
 
     fn row(&mut self, id: &str, out: bool) -> Result<&mut MoveSide, ProtoError> {
@@ -285,7 +296,7 @@ impl Side {
     }
 }
 
-fn side(id: &str, state: MoveState, session_id: String) -> MoveSide {
+pub(super) fn side(id: &str, state: MoveState, session_id: String) -> MoveSide {
     MoveSide {
         id: id.into(),
         out: false,
@@ -397,7 +408,17 @@ impl TestHost {
 
     /// This happens to the next command of this kind.
     pub fn trouble(&self, kind: &str, what: Trouble) {
-        self.with(|h| h.moving.troubles.push((kind.into(), what)));
+        self.trouble_after(kind, 0, what);
+    }
+
+    /// The same, once this many of them went well.
+    pub fn trouble_after(&self, kind: &str, well: usize, what: Trouble) {
+        self.with(|h| h.moving.troubles.push((kind.into(), well, what)));
+    }
+
+    /// It has this side of a move, from before the window opened.
+    pub fn has_move(&self, side: MoveSide) {
+        self.with(|h| h.moving.rows.push(side));
     }
 
     /// The sides it has of moves.

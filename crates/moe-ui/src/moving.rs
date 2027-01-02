@@ -5,7 +5,7 @@
 //! The package, the receipt and the proofs are here only between the answer that brings them and the request that takes them. None is written in
 //! the log, and a step that has to be asked for again begins where they are given again.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use moe_proto::{
     Command, Envelope, ErrorCode, Event, MoveAsked, MoveDropped, MoveHeld, MoveLook, MovePackage,
@@ -16,7 +16,7 @@ use moe_proto::{
 use crate::app::State;
 use crate::held::Health;
 use crate::model::{LEADS_AFTER, STEP_AFTER};
-use crate::tree::unix_now;
+use crate::tree::{Going, Goings, unix_now};
 
 /// The most times in a row a piece may bring nothing, and the steps be decided again, before the person is told.
 const TRIES: u32 = 5;
@@ -64,11 +64,18 @@ pub struct Moving {
     answers: VecDeque<Answer>,
     /// What the person is told before one goes.
     pub before: Option<Before>,
+    /// The person went on from where it goes to how it goes, and sees the names of what stays.
+    pub(crate) sure: bool,
+    pub(crate) unfolded: bool,
     /// The ones this window leads.
     pub trips: Vec<Trip>,
     /// How the last ones ended, until somebody takes it.
     pub ended: Vec<Ended>,
+    /// How many of them the person was told of.
+    said: usize,
     count: u64,
+    /// The moves that ended here, each with the machines whose list still says the time before.
+    past: HashMap<String, Vec<usize>>,
     /// When it last looked at everything: what was due by then waits for an answer or for a machine, and not for the clock.
     looked: f64,
 }
@@ -87,6 +94,14 @@ pub struct Before {
     pub project: Option<String>,
     /// Why it did not begin, when the person said to go. Nothing changed.
     pub refused: Option<ProtoError>,
+    /// The question to the origin is on its way.
+    asking: bool,
+    /// When to ask it again: something of the conversation is at work, or the line fell.
+    again: Option<f64>,
+    /// The last time the destination was asked: an answer from before is of another computer, or of another account.
+    looked: u64,
+    /// One of the two could not take part since they were asked, so what they said does not hold.
+    cut: bool,
 }
 
 /// How a conversation would go.
@@ -246,6 +261,41 @@ pub enum Hold {
     Waiting,
 }
 
+/// How a conversation that a move holds is, for who looks at it on one of the two computers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Is {
+    /// `key` and `phase` are of the move this window leads; without them, another one does.
+    Goes {
+        to: Option<usize>,
+        key: Option<String>,
+        phase: Option<Phase>,
+        may_stay: bool,
+    },
+    Stuck(Stuck),
+    Went {
+        machine: Option<usize>,
+        session: String,
+    },
+    Came,
+}
+
+/// A move that waits for the person, or for a computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stuck {
+    pub key: String,
+    /// The other of the two computers, when this window has it.
+    pub other: Option<usize>,
+    /// The one that is looked at is where it goes to.
+    pub arrives: bool,
+    /// `None`: nobody is at it, as when Moe closed in the middle.
+    pub why: Option<Stop>,
+    /// The origin gave it away already: it does not come back.
+    pub closed: bool,
+    /// What may be done now from here.
+    pub finish: bool,
+    pub give_up: bool,
+}
+
 fn lost() -> ProtoError {
     ProtoError::new(ErrorCode::NotAvailable, "not connected")
 }
@@ -332,7 +382,9 @@ impl Moving {
             (false, true) => f64::INFINITY,
         };
         let sides = self.sides.values().map(side);
-        let all = self.trips.iter().map(trip).chain(sides);
+        let before = self.before.as_ref().filter(|b| !b.asking);
+        let before = before.and_then(|b| b.again);
+        let all = self.trips.iter().map(trip).chain(sides).chain(before);
         all.filter(|at| *at > self.looked)
             .fold(f64::INFINITY, f64::min)
     }
@@ -475,8 +527,210 @@ pub fn look(s: &mut State, from: usize, session: String, to: usize) {
         look: None,
         project: None,
         refused: None,
+        asking: true,
+        again: None,
+        looked: 0,
+        cut: false,
     });
     send(s, from, ask, Want::Asked(no));
+}
+
+/// The other computer it would go to. What the origin said holds.
+pub fn choose(s: &mut State, to: usize) {
+    if let Some(b) = s.moving.before.as_mut() {
+        (b.to, b.refused) = (to, None);
+        with_profile(s, None);
+    }
+}
+
+/// The person goes away from the question. Nothing began.
+pub fn forget(s: &mut State) {
+    if !begins(s) {
+        s.moving.before = None;
+    }
+}
+
+/// The person said to go, and the origin did not answer yet.
+pub fn begins(s: &State) -> bool {
+    let before = s.moving.before.as_ref();
+    before.is_some_and(|b| s.moving.trips.iter().any(|t| t.no == b.no))
+}
+
+/// The project of this conversation, when it is one that may go: the person's own, which no move holds.
+fn goes_from(s: &State, n: usize, session: &str) -> Option<String> {
+    let m = s.machine(n)?;
+    let info = m.session(session)?;
+    let own = info.parent.is_none() && !crate::view::is_group(info);
+    let own = own && !crate::tree::in_chats(info);
+    let place = info.place.as_ref();
+    let own = own && place.is_some_and(|p| p.role == "chat" && p.card.is_none() && p.hub.is_none());
+    let free = own && m.going(session).is_none();
+    free.then(|| crate::tree::project_of(info, m.grouped()))
+}
+
+/// Where this conversation could go. Empty when it is not one that goes.
+pub fn around_of(s: &State, n: usize, session: &str) -> Vec<Place> {
+    let of = goes_from(s, n, session);
+    of.map_or_else(Vec::new, |project| around(s, n, &project))
+}
+
+/// Asks the person where this conversation goes, with the first computer that is there picked.
+pub(crate) fn ask(s: &mut State, now: f64, session: String) {
+    let from = s.in_use();
+    let all = around_of(s, from, &session).into_iter();
+    let Some(to) = all.filter(|p| p.barred.is_none()).map(|p| p.machine).next() else {
+        return;
+    };
+    (s.moving.sure, s.moving.unfolded) = (false, false);
+    look(s, from, session, to);
+    s.surface = Some(crate::app::Surface::MoveTo);
+    for n in [from, to] {
+        who_is_in(s, now, n);
+    }
+}
+
+/// Who is signed in to the engines of that computer, for the question about the account.
+fn who_is_in(s: &mut State, now: f64, n: usize) {
+    use crate::model::{Event, Read};
+    use crate::settings::Ask;
+    let unread = s.machine(n).is_some_and(|m| m.set.accounts.load.is_idle());
+    if unread && is_on(s, n) {
+        s.send_to(now, n, Event::Again(Read::Settings(Ask::Accounts)));
+    }
+}
+
+/// The person picks another computer.
+pub(crate) fn pick(s: &mut State, now: f64, to: usize) {
+    if s.moving.before.as_ref().is_some_and(|b| b.to != to) && !begins(s) {
+        choose(s, to);
+        who_is_in(s, now, to);
+    }
+}
+
+/// This conversation came here by a move, and this computer has not the agent that runs it, as its engines say.
+pub(crate) fn lacks_agent(s: &State, id: &str) -> bool {
+    let agent = s.model.session(id).map(|i| i.agent.as_str());
+    let all = s.model.set.accounts.shown();
+    came(s, id)
+        && all.is_some_and(|a| {
+            a.engines
+                .iter()
+                .any(|e| agent == Some(&e.agent) && e.path.is_none())
+        })
+}
+
+fn came(s: &State, id: &str) -> bool {
+    let side = s.moving.sides.get(&s.in_use());
+    let here = |m: &MoveSide| !m.out && m.state == MoveState::Open && m.session_id == id;
+    side.is_some_and(|side| side.moves.iter().any(here))
+}
+
+/// Asks which engines are here while a conversation that came is on screen, before the person writes to an agent that is not.
+fn looks_for_agents(s: &mut State, now: f64) {
+    let m = &s.model;
+    let shown = m.columns.all.iter().map(|c| c.key.as_str());
+    if shown.chain(m.open.as_deref()).any(|id| came(s, id)) {
+        who_is_in(s, now, s.in_use());
+    }
+}
+
+/// Asks both again, when one of them did not say.
+pub(crate) fn look_again(s: &mut State) {
+    if let Some(b) = s.moving.before.as_ref().filter(|_| !begins(s)) {
+        let (from, session, to) = (b.from, b.session.clone(), b.to);
+        look(s, from, session, to);
+    }
+}
+
+/// Closes the question when the conversation goes, and tells what happened while the person looked at something else.
+pub(crate) fn settle(s: &mut State, now: f64) -> bool {
+    use crate::app::Surface;
+    looks_for_agents(s, now);
+    let mut changed = false;
+    let open = s.surface == Some(Surface::MoveTo);
+    if open && s.moving.before.is_none() {
+        s.surface = None;
+        changed = true;
+    }
+    if !open
+        && !begins(s)
+        && let Some(b) = s.moving.before.take()
+    {
+        if let Some(error) = b.refused {
+            if let Some(m) = s.machine_mut(b.from) {
+                m.not_moved(error);
+            }
+            changed = true;
+        }
+    }
+    let first = s.moving.said.min(s.moving.ended.len());
+    for end in s.moving.ended[first..].to_vec() {
+        // The card of the conversation says it to who looks at it.
+        let seen = |n: usize, key: &str| n == s.in_use() && s.model.open.as_deref() == Some(key);
+        match end {
+            Ended::Went { from, session, .. } if !seen(from, &session) => {
+                s.machine_mut(from).map(|m| m.moved(None));
+            }
+            Ended::Stayed {
+                from,
+                folder: Some(folder),
+                ..
+            } => {
+                s.machine_mut(from).map(|m| m.moved(Some(folder)));
+            }
+            _ => {}
+        }
+        changed = true;
+    }
+    s.moving.said = s.moving.ended.len();
+    changed
+}
+
+/// The line to one of the two fell, so nothing is known of why.
+pub fn is_lost(error: &ProtoError) -> bool {
+    error.code == ErrorCode::NotAvailable && error.reason.is_none()
+}
+
+/// A computer that has the same project, and why a conversation does not go there now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub machine: usize,
+    /// The folder of the project there.
+    pub folder: String,
+    pub barred: Option<Barred>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Barred {
+    /// It is not reached.
+    Away,
+    /// The switch of moves is off there.
+    Off,
+}
+
+/// Where the conversations of this project could go: every other computer that has it. Empty while the switch is off here.
+pub fn around(s: &State, from: usize, project: &str) -> Vec<Place> {
+    if !is_on(s, from) || !is_allowed(s, from) {
+        return Vec::new();
+    }
+    let all = crate::twins::places(s, from, project).into_iter();
+    let all = all.filter(|p| p.0 != from);
+    let all = all.map(|(machine, folder, _)| Place {
+        machine,
+        folder,
+        barred: match () {
+            () if !is_on(s, machine) => Some(Barred::Away),
+            () if !is_allowed(s, machine) => Some(Barred::Off),
+            () => None,
+        },
+    });
+    all.collect()
+}
+
+/// Whether conversations may leave this machine and come to it, as its switch is.
+pub fn is_allowed(s: &State, n: usize) -> bool {
+    let put = s.machine(n).and_then(|m| m.puts_moves());
+    put.unwrap_or_else(|| s.moving.sides.get(&n).is_some_and(|m| m.on))
 }
 
 /// The machines this conversation may go to: the ones that are there, have the same project, and where moves are on, as here.
@@ -491,7 +745,8 @@ pub fn places(s: &State, from: usize, project: &str) -> Vec<usize> {
 
 /// It goes, as the person saw. `whole` is their answer, when they were asked or chose. False when there is nothing to begin.
 pub fn go(s: &mut State, whole: Option<bool>) -> bool {
-    let Some(b) = s.moving.before.as_mut() else {
+    let out = s.moving.before.as_ref().map(|b| barred(s, b).is_some());
+    let Some(b) = s.moving.before.as_mut().filter(|_| out == Some(false)) else {
         return false;
     };
     let waits = matches!(&b.asked, Some(Ok(a)) if a.waits.is_empty());
@@ -520,19 +775,88 @@ pub fn go(s: &mut State, whole: Option<bool>) -> bool {
 
 /// Looks at the other account of the engine there.
 pub fn with_profile(s: &mut State, profile: Option<String>) {
+    let Some(b) = s.moving.before.as_mut() else {
+        return;
+    };
+    b.profile = profile;
+    (b.look, b.project, b.looked) = (None, None, 0);
+    // The answer of the origin asks the destination.
+    if !b.asking {
+        looks(s);
+    }
+}
+
+/// Asks the destination, once the origin said that nothing has to be waited for.
+fn looks(s: &mut State) {
     s.moving.count += 1;
     let no = s.moving.count;
     let Some(b) = s.moving.before.as_mut() else {
         return;
     };
-    b.profile = profile;
-    let Some(Ok(asked)) = &b.asked else {
+    let Some(Ok(asked)) = b
+        .asked
+        .as_ref()
+        .filter(|a| matches!(a, Ok(a) if a.waits.is_empty()))
+    else {
         return;
     };
-    let look = b.looks(asked);
-    (b.no, b.look, b.project) = (no, None, None);
-    let to = b.to;
+    let (to, look) = (b.to, b.looks(asked));
+    b.looked = no;
     send(s, to, look, Want::Look(no));
+}
+
+/// Why it cannot begin now, whatever the two said before: one of them, with what it lacks.
+pub(crate) fn barred(s: &State, b: &Before) -> Option<(usize, Barred)> {
+    let all = [b.from, b.to];
+    let away = all.into_iter().find(|n| !is_on(s, *n));
+    let off = || all.into_iter().find(|n| !is_allowed(s, *n));
+    let away = away.map(|n| (n, Barred::Away));
+    away.or_else(|| off().map(|n| (n, Barred::Off)))
+}
+
+/// What the two said is of before one of them was out, so they are asked again when both are there. The person says again what goes.
+fn asks_anew(s: &mut State) -> bool {
+    let Some(b) = s.moving.before.as_ref().filter(|_| !begins(s)) else {
+        return false;
+    };
+    let (out, cut) = (barred(s, b).is_some(), b.cut);
+    if !out && cut {
+        let refused = b.refused.clone();
+        look_again(s);
+        s.moving.sure = false;
+        if let Some(b) = s.moving.before.as_mut() {
+            b.refused = refused;
+        }
+    } else if let Some(b) = s.moving.before.as_mut() {
+        b.cut = out;
+    }
+    out != cut
+}
+
+/// It did not go. Who said to go is told in the question, or in a notice when that one is over or is of another conversation by now.
+fn stayed(s: &mut State, t: &Trip, error: ProtoError) {
+    match s.moving.before.as_mut().filter(|b| b.no == t.no) {
+        Some(b) => b.refused = Some(error),
+        None => {
+            if let Some(m) = s.machine_mut(t.from) {
+                m.not_moved(error);
+            }
+        }
+    }
+}
+
+/// Asks the origin again what it waits for, so that the question is of now.
+fn ask_again(s: &mut State, now: f64) {
+    let waits = |b: &&mut Before| b.again.is_some_and(|at| now >= at) && !b.asking;
+    let Some(b) = s.moving.before.as_mut().filter(waits) else {
+        return;
+    };
+    (b.asking, b.again) = (true, None);
+    let ask = Command::AskMove {
+        session_id: b.session.clone(),
+    };
+    let (from, no) = (b.from, b.no);
+    send(s, from, ask, Want::Asked(no));
 }
 
 /// Finishes one that was left in the middle, or that stopped. `words`: with its summary, when what the engine remembers cannot be put there.
@@ -662,6 +986,121 @@ pub fn hold(s: &State, machine: usize, session: &str) -> Option<Hold> {
     out.or_else(into)
 }
 
+/// How a move holds this conversation, when one does. `halves` is what [`halves`] says.
+fn how(s: &State, halves: &[Half], machine: usize, session: &str) -> Option<Is> {
+    let here = |t: &&Trip| (t.from, t.session.as_str()) == (machine, session);
+    let there = |t: &&Trip| t.to == Some(machine) && !t.there.is_empty() && t.there == session;
+    let trips = || s.moving.trips.iter();
+    let trip = trips().find(here).or_else(|| trips().find(there));
+    if let Some(t) = trip {
+        let arrives = !here(&t);
+        let led = t.stop == Some(Stop::Led);
+        return Some(match &t.stop {
+            None | Some(Stop::Led) if arrives => Is::Came,
+            None | Some(Stop::Led) => Is::Goes {
+                to: t.to,
+                key: (!led).then(|| t.key().to_string()),
+                phase: (!led).then(|| t.phase()),
+                may_stay: !led && t.may_stay(),
+            },
+            Some(why) => {
+                let reached = |n: Option<usize>| n.is_some_and(|n| is_on(s, n));
+                let both = reached(Some(t.from)) && reached(t.to);
+                Is::Stuck(Stuck {
+                    key: t.key().into(),
+                    other: if arrives { Some(t.from) } else { t.to },
+                    arrives,
+                    why: Some(why.clone()),
+                    closed: t.closes,
+                    finish: both && !t.gives_up,
+                    give_up: !t.closes && reached(Some(t.from)),
+                })
+            }
+        });
+    }
+    let of = |side: &Option<(usize, String)>| {
+        let side = side.as_ref();
+        side.is_some_and(|(n, key)| (*n, key.as_str()) == (machine, session))
+    };
+    let half = halves.iter().find(|h| of(&h.from) || of(&h.to));
+    if let Some(h) = half.filter(|h| !s.moving.past.contains_key(&h.id)) {
+        let arrives = !of(&h.from);
+        let other = if arrives { &h.from } else { &h.to };
+        let other = other.as_ref().map(|o| o.0);
+        let row = h.from.as_ref();
+        let row = row.and_then(|(n, _)| s.moving.row(*n, &h.id, true));
+        let to = || s.moving.machine(&row?.to);
+        return Some(match h.led {
+            true if arrives => Is::Came,
+            true => Is::Goes {
+                to: other.or_else(to),
+                key: None,
+                phase: None,
+                may_stay: false,
+            },
+            false => Is::Stuck(Stuck {
+                key: h.id.clone(),
+                other: if arrives { other } else { other.or_else(to) },
+                arrives,
+                why: None,
+                closed: row.is_some_and(|m| m.state == MoveState::Moved),
+                finish: h.finish,
+                give_up: h.give_up,
+            }),
+        });
+    }
+    Some(match hold(s, machine, session)? {
+        Hold::Leaving => Is::Goes {
+            to: None,
+            key: None,
+            phase: None,
+            may_stay: false,
+        },
+        Hold::Moved { machine, session } => Is::Went { machine, session },
+        Hold::Waiting => Is::Came,
+    })
+}
+
+/// How a move holds this conversation, when one does.
+pub fn is(s: &State, machine: usize, session: &str) -> Option<Is> {
+    s.machine(machine)?.going(session)?;
+    how(s, &halves(s), machine, session)
+}
+
+/// Says to each machine which of its conversations a move holds, so that its lists, what it counts and its box have it.
+fn tell(s: &mut State) -> bool {
+    let mut changed = false;
+    let halves = halves(s);
+    let names = crate::connection::names(s);
+    let all: Vec<usize> = s.machines().iter().map(|m| m.0).collect();
+    for n in all {
+        let mut held: BTreeSet<&str> = BTreeSet::new();
+        for t in &s.moving.trips {
+            held.extend((t.from == n).then_some(t.session.as_str()));
+            held.extend((t.to == Some(n) && !t.there.is_empty()).then_some(t.there.as_str()));
+        }
+        let side = s.moving.sides.get(&n).into_iter();
+        held.extend(side.flat_map(|m| &m.moves).map(|m| m.session_id.as_str()));
+        let going = |key: &str| {
+            Some(match how(s, &halves, n, key)? {
+                Is::Goes { .. } => Going::Goes,
+                Is::Stuck(_) => Going::Stuck,
+                Is::Came => Going::Came,
+                Is::Went { machine, .. } => {
+                    let name = machine.and_then(|n| names.get(n).cloned());
+                    Going::Went(name.unwrap_or_else(|| s.i18n.t("move-elsewhere")))
+                }
+            })
+        };
+        let now: Goings = held
+            .into_iter()
+            .filter_map(|key| Some((key.to_string(), going(key)?)))
+            .collect();
+        changed |= s.machine_mut(n).is_some_and(|m| m.goes(now));
+    }
+    changed
+}
+
 /// Before each frame, after what came from every machine: takes the answers, asks for what comes next, and never waits. True when what is told
 /// of a move changed.
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
@@ -673,6 +1112,8 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
             changed = true;
             takes(s, now, answer);
         }
+        changed |= asks_anew(s);
+        ask_again(s, now);
         changed |= ask_sides(s, now);
         let went = drive(s, now);
         changed |= went;
@@ -680,7 +1121,7 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
             break;
         }
     }
-    changed
+    changed | tell(s)
 }
 
 fn ask_sides(s: &mut State, now: f64) -> bool {
@@ -722,10 +1163,20 @@ fn takes(s: &mut State, now: f64, a: Answer) {
                         let host: String = all.host.chars().take(16).collect();
                         s.moving.window = format!("{host}-{}-{}", all.client, unix_now());
                     }
+                    // One that changed since it was asked for is asked again.
+                    if side.fresh {
+                        s.moving.past.retain(|_, of| {
+                            of.retain(|n| *n != machine);
+                            !of.is_empty()
+                        });
+                    }
                     let led = all.moves.iter().any(|m| m.led);
                     side.led = led.then_some(now + LEADS_AFTER);
                     (side.on, side.host, side.moves) = (all.on, all.host, all.moves);
                     late(s, machine);
+                    if let Some(m) = s.machine_mut(machine) {
+                        m.set.moves = None;
+                    }
                 }
                 // What it said before is still what is known.
                 // A conversation may be leaving there, or too much was asked for.
@@ -740,17 +1191,19 @@ fn takes(s: &mut State, now: f64, a: Answer) {
             let Some(b) = s.moving.before.as_mut().filter(|b| b.no == no) else {
                 return;
             };
-            b.asked = Some(read::<MoveAsked>(answer));
-            if let Some(Ok(asked)) = &b.asked
-                && asked.waits.is_empty()
-            {
-                let (to, look) = (b.to, b.looks(asked));
-                send(s, to, look, Want::Look(no));
-            }
+            let answer = read::<MoveAsked>(answer);
+            let waits = match &answer {
+                Ok(asked) => !asked.waits.is_empty(),
+                Err(error) => lost || is_busy(error),
+            };
+            b.again = waits.then_some(now + STEP_AFTER);
+            b.refused.take_if(|e| e.reason == Some(Reason::MoveWaits));
+            (b.asking, b.asked) = (false, Some(answer));
+            looks(s);
         }
         Want::Look(no) => {
             let look = read::<MoveLook>(answer);
-            let Some(b) = s.moving.before.as_ref().filter(|b| b.no == no) else {
+            let Some(b) = s.moving.before.as_ref().filter(|b| b.looked == no) else {
                 return;
             };
             let (from, to) = (b.from, b.to);
@@ -866,13 +1319,15 @@ fn is_busy(e: &ProtoError) -> bool {
 /// A request that was on its way when the line fell may get there after the person was told that it did not go. What is said of it then is that
 /// it was left in the middle.
 fn late(s: &mut State, machine: usize) {
+    // The same while its answer is missing: with the other computer out too, nothing else would say that it began.
+    let begins = begins(s);
     let Some(side) = s.moving.sides.get(&machine) else {
         return;
     };
     let goes = |b: &mut Before| {
         let mut all = side.moves.iter().filter(|m| m.out && m.mine);
         b.from == machine
-            && b.refused.is_some()
+            && (b.refused.is_some() || begins)
             && all.any(|m| {
                 m.session_id == b.session
                     && matches!(m.state, MoveState::Packing | MoveState::Packed)
@@ -911,8 +1366,10 @@ fn did_not(s: &mut State, now: f64, at: usize, lost: bool, error: ProtoError) {
         (At::Leave, _) => {
             let t = s.moving.trips.remove(at);
             if let Some(b) = s.moving.before.as_mut().filter(|b| b.no == t.no) {
-                b.refused = Some(error);
+                // Something of it began since it was asked.
+                b.again = (error.reason == Some(Reason::MoveWaits)).then_some(now);
             }
+            stayed(s, &t, error);
         }
         // It is open there already, and all that is missing is to say it.
         (At::Settle, _) => end(s, at, None),
@@ -969,6 +1426,10 @@ fn end(s: &mut State, at: usize, folder: Option<String>) {
     let t = s.moving.trips.remove(at);
     tracing::info!(id = t.id, gave_up = t.gives_up, "a move ended");
     let (from, session) = (t.from, t.session);
+    if !t.id.is_empty() {
+        let both = [Some(from), t.to].into_iter().flatten();
+        s.moving.past.insert(t.id, both.collect());
+    }
     s.moving.ended.push(match t.to {
         Some(to) if !t.gives_up => Ended::Went {
             from,
@@ -1095,9 +1556,7 @@ fn steps(s: &mut State, now: f64, at: usize) -> bool {
             }
             Plan::Never => {
                 let t = s.moving.trips.remove(at);
-                if let Some(b) = s.moving.before.as_mut().filter(|b| b.no == t.no) {
-                    b.refused = Some(lost());
-                }
+                stayed(s, &t, lost());
                 return true;
             }
         }
@@ -1223,7 +1682,11 @@ fn plans(s: &mut State, at: usize) -> Plan {
         else {
             return Plan::Never;
         };
-        s.moving.trips[at].id = id;
+        let t = &mut s.moving.trips[at];
+        t.id = id;
+        // The answer was lost and it began all the same: the question is over, as with the answer.
+        let no = t.no;
+        s.moving.before.take_if(|b| b.no == no);
         return Plan::Do(Step::LeadFrom);
     }
     let Some(out) = s.moving.row(t.from, &t.id, true).cloned() else {

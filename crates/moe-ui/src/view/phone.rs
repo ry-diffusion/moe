@@ -118,7 +118,10 @@ pub(super) fn places(s: &State, k: &Kit, under: f32) -> Option<El> {
         icon,
         on: to == on,
         waits: match to {
-            To::Home => s.machines().iter().any(|(_, m)| m.in_projects().any(|g| !g.waits.is_empty())),
+            To::Home => s
+                .machines()
+                .iter()
+                .any(|(_, m)| m.in_projects().any(|g| !g.waits.is_empty())),
             To::Hub => hub,
             _ => false,
         },

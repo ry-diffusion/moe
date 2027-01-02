@@ -34,6 +34,7 @@ use crate::changes;
 use crate::columns::Columns;
 use crate::commands::on_key;
 use crate::design;
+use crate::fixture::moves::{self, Show};
 use crate::fixture::overview::{Goes, Shows};
 use crate::fixture::{self, Scenario};
 use crate::held::{self, Held};
@@ -128,6 +129,8 @@ pub enum Surface {
     /// On which machine the new conversations of a project start, and what waits for the one that is off.
     RunsOn,
     Waits,
+    /// Where a conversation goes: another computer with the same project.
+    MoveTo,
     EditProject,
     /// The question before a project leaves the list.
     RemoveProject,
@@ -948,6 +951,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= crate::moving::follow(s, now);
     changed |= s.come_back(now);
     changed |= reading::follow(s, now, tx);
+    changed |= crate::moving::settle(s, now);
     crate::views::settle(s, tx);
     if !s.model.rows.is_empty()
         && let Some(act) = s.once_listed.take()
@@ -1055,6 +1059,22 @@ pub fn app(state: State) -> App<State> {
             }),
             ("twins-off", |s| fixture::twin_off(s, true)),
             ("twins-waits", |s| fixture::twin_off(s, false)),
+            ("move-ask", |s| moves::scene(s, Show::Ask)),
+            ("move-names", |s| moves::scene(s, Show::Names)),
+            ("move-waits", |s| moves::scene(s, Show::Waits)),
+            ("move-account", |s| moves::scene(s, Show::Account)),
+            ("move-gone", |s| moves::scene(s, Show::Gone)),
+            ("move-lacks", |s| moves::scene(s, Show::Lacks)),
+            ("move-no-engine", |s| moves::scene(s, Show::NoEngine)),
+            ("move-refused", |s| moves::scene(s, Show::Refused)),
+            ("move-no-project", |s| moves::scene(s, Show::NoProject)),
+            ("move-goes", |s| moves::scene(s, Show::Goes)),
+            ("move-went", |s| moves::scene(s, Show::Went)),
+            ("move-away", |s| moves::scene(s, Show::Away)),
+            ("move-left", |s| moves::scene(s, Show::Left)),
+            ("move-closed", |s| moves::scene(s, Show::Closed)),
+            ("move-came", |s| moves::scene(s, Show::Came)),
+            ("move-menu", |s| moves::scene(s, Show::Menu)),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
             ("view", |s| fixture::scene(s, Scenario::Views, true)),
             ("card", |s| {

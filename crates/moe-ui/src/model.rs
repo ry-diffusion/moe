@@ -759,6 +759,8 @@ pub struct Model {
     pub(crate) glances: Glances,
     /// The projects that another machine of the window has too, which `crate::twins` says, and their conversations here.
     twins: tree::Twinned,
+    /// The conversations that go to another computer, went, or came.
+    goings: tree::Goings,
     pub(crate) talks: BTreeMap<String, tree::Talks>,
     /// Counts the times the lists may have changed.
     pub(crate) turns: u64,
@@ -883,6 +885,7 @@ impl Default for Model {
             narrowed: false,
             glances: Glances::new(),
             twins: tree::Twinned::default(),
+            goings: tree::Goings::default(),
             talks: BTreeMap::new(),
             turns: 0,
             asides_to_come: HashSet::new(),
@@ -1320,7 +1323,28 @@ impl Model {
             live: &self.live_views,
             saved: self.saved_views(),
             twins: &self.twins,
+            goings: &self.goings,
         }
+    }
+
+    /// Which conversations a move holds here. True when that changed.
+    pub(crate) fn goes(&mut self, now: tree::Goings) -> bool {
+        let other = self.goings != now;
+        if other {
+            self.goings = now;
+            self.refresh();
+        }
+        other
+    }
+
+    /// What a move does to this one. While it does anything, nobody answers in it here.
+    pub fn going(&self, session: &str) -> Option<&tree::Going> {
+        self.goings.get(session)
+    }
+
+    pub(crate) fn mark_of(&self, s: &SessionInfo) -> tree::Mark {
+        let mark = tree::mark(s, self.cards.shown(), &self.finished);
+        tree::mark_going(mark, self.going(&s.session_id))
     }
 
     /// Which projects another machine has too. True when that changed.
@@ -1420,7 +1444,10 @@ impl Model {
         }
         self.start_narrow();
         let talks = self.listed().iter();
-        let talks = talks.filter_map(|s| glance::Talk::listed(s, self.grouped()));
+        let talks = talks.filter_map(|s| {
+            let going = self.goings.get(&s.session_id);
+            glance::Talk::listed(s, self.grouped(), going)
+        });
         let issues = self.board_cards().into_iter().flat_map(|c| c.values());
         let issues = issues.filter_map(glance::Issue::listed);
         self.glances = glance::by_project(&talks.collect::<Vec<_>>(), &issues.collect::<Vec<_>>());
@@ -2808,6 +2835,22 @@ impl Model {
     /// The last run of the app ended by itself. It stays until the person closes it.
     pub(crate) fn fell(&mut self, at: String) {
         self.tell(0, None, "app-fell", End::Fell(at));
+    }
+
+    /// A conversation that was to go to another computer did not, and the person looks at something else by now.
+    pub(crate) fn not_moved(&mut self, error: ProtoError) {
+        self.tell(0, None, "write-move-to", End::Refused(error));
+    }
+
+    /// One of them went; or it came back, and this folder stays there because somebody changed it.
+    pub(crate) fn moved(&mut self, folder: Option<String>) {
+        match folder {
+            None => self.tell(0, None, "write-move-to", End::Done { undo: None }),
+            Some(name) => {
+                let end = End::Downloaded { name, done: true };
+                self.tell(0, None, "write-move-back", end);
+            }
+        }
     }
 
     fn tell(&mut self, write: u64, until: Option<f64>, what: &'static str, end: End) {

@@ -33,6 +33,9 @@ use crate::view::talk_key;
 use crate::writes::{self, End};
 use crate::{create, group};
 
+/// Another computer for a conversation. Nothing says it while the switch of moves is off.
+pub const MOVE_TO: &str = "session-move-to";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Sessions,
@@ -254,6 +257,31 @@ const CHAT: Need = Need {
     why: "why-not-a-chat",
     shown: false,
 };
+/// Another computer has the same project, and conversations may move.
+const ELSEWHERE: Need = Need {
+    met: |s| !around(s).is_empty(),
+    why: "act-one-machine",
+    shown: false,
+};
+const ONE_IS_ON: Need = Need {
+    met: |s| {
+        let off = Some(crate::moving::Barred::Away);
+        around(s).iter().any(|p| p.barred != off)
+    },
+    why: "act-move-off",
+    shown: true,
+};
+const ONE_LETS: Need = Need {
+    met: |s| around(s).iter().any(|p| p.barred.is_none()),
+    why: "act-move-barred",
+    shown: true,
+};
+
+fn around(s: &State) -> Vec<crate::moving::Place> {
+    let one = session::one(s);
+    one.map_or_else(Vec::new, |id| crate::moving::around_of(s, s.in_use(), &id))
+}
+
 const AT_WORK: Need = Need {
     met: |s| session::subject(s).iter().any(|i| running(i)),
     why: "act-not-working",
@@ -703,7 +731,7 @@ impl Action {
             "create-app" | "detail-thinking" => &icons::LIGHTBULB,
             "project-add" | "folder-files" => &icons::FOLDER_SIMPLE,
             "group-new" | "project-move" => &icons::FOLDERS,
-            "project-runs-on" => &icons::LAPTOP,
+            "project-runs-on" | MOVE_TO => &icons::LAPTOP,
             "project-branch" => &icons::GIT_BRANCH,
             "project-migrate" | "card-move" => &icons::ARROWS_LEFT_RIGHT,
             "project-remove" => &icons::X,
@@ -820,6 +848,11 @@ impl Action {
     /// Whether its menu has it now, even if it cannot be done.
     pub fn is_listed(&self, s: &State) -> bool {
         self.needs.iter().all(|n| n.shown || (n.met)(s))
+    }
+
+    /// It is of something the person did not turn on, so nothing says that it is there.
+    pub fn is_hidden(&self, s: &State) -> bool {
+        self.id == MOVE_TO && !crate::moving::is_allowed(s, s.in_use())
     }
 
     /// The same from the large picture, which stays open.
@@ -1082,6 +1115,18 @@ pub static ACTIONS: &[Action] = &[
         &["talk-more", "talk-orchestrator"],
         &[ABOUT, ONE, CHAT],
         session::promote,
+    ),
+    act(
+        MOVE_TO,
+        Group::Session,
+        "",
+        &["talk-more", "talk-move-to"],
+        &[ABOUT, ONE, CHAT, ELSEWHERE, ONE_IS_ON, ONE_LETS],
+        |s, tx| {
+            if let Some(id) = session::one(s) {
+                crate::moving::ask(s, tx.clock(), id);
+            }
+        },
     ),
     act(
         "session-stop",

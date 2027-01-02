@@ -78,8 +78,13 @@ In `moe-ui/src/moving.rs`. It keeps nothing of a move on its own disk: after any
 | Step | Event | Next | Condition | Effect |
 | --- | --- | --- | --- | --- |
 | before | go | leave | both said how it would go, and nothing has to be waited for | |
+| before | 2 seconds went by | before | the origin has something to wait for, or the line to it fell | it is asked again, so the question is of now |
+| before | the question is closed | | the person did not say to go | nothing began, and nothing is kept |
+| before | one of the two is not reached, or its switch is off | before | | nothing can begin from what they said before; when both are there they are asked again, and the person says again what goes |
+| leave | the question is closed | leave | | the move goes on: its card, over the box of the conversation, has the way to stop it |
+| leave | give up | give up | | after the origin answers |
 | leave | the origin has the package | lead | | |
-| leave | the origin refuses | before | | the person is told why |
+| leave | the origin refuses | before | | the person is told why: in the question, or in a notice when that one was closed or is of another conversation by now |
 | lead | both Hosts let it lead | look | | their lists are asked for again |
 | look | both lists came | pack | origin packing or packed; destination none or arriving | |
 | look | both lists came | receive | origin packed or moved; destination waiting | |
@@ -100,6 +105,7 @@ In `moe-ui/src/moving.rs`. It keeps nothing of a move on its own disk: after any
 | any | the line to one of the two fell, or it left the account | away | | what was asked of it is not waited for; one that is in the account again is known by the id of its Host |
 | away | both are reached; to give up, the origin is enough | lead | the origin has the move | |
 | away | the origin is reached and never began it | before | | the person is told that it did not go |
+| away | the origin is reached and has it: only its answer was lost | lead | | the question is closed, as with the answer |
 | before | the origin has the move after all: the request came late | left in the middle | | the person is not told any more that it did not go; they finish it or give it up |
 | lead | another window leads | stopped | | the person is told |
 | any but leave | another refusal | stopped | | it does not lead any more, and the person is told |

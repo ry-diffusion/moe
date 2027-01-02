@@ -118,6 +118,8 @@ pub enum Preference {
     BuildCores(u32),
     /// The person saw how to begin. `false` shows it again.
     Welcomed(bool),
+    /// Conversations may leave this computer for another and come to it (MOE-1610). It is read in `ListMoves`.
+    MoveConversations(bool),
 }
 
 /// `GetPreferences`: every setting as it is in force. The choices are the codes of [`Preference`].

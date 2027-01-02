@@ -175,6 +175,7 @@ pub enum Row {
         archived: bool,
         /// It is under a project whose row is of another machine.
         on: Option<Elsewhere>,
+        going: Option<Going>,
     },
     /// The board's workers of a project that are left out until this row is opened. `count` is how many.
     Workers {
@@ -310,6 +311,21 @@ pub struct Twin {
     pub up: Option<Mark>,
 }
 
+/// What a move to another computer does to a conversation (MOE-1610).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Going {
+    Goes,
+    /// It stopped in the middle, and nobody answers in it until the person says what to do.
+    Stuck,
+    /// It goes on at the computer of this name.
+    Went(String),
+    /// It is there, and waits for the other computer to let it go.
+    Came,
+}
+
+/// By the conversation.
+pub type Goings = BTreeMap<String, Going>;
+
 /// What the conversations of a project tell the row they are under, and their rows.
 pub type Talks = (Mark, Vec<Row>);
 
@@ -334,6 +350,7 @@ pub struct Look<'a> {
     pub live: &'a [ViewInfo],
     pub saved: &'a [SavedView],
     pub twins: &'a Twinned,
+    pub goings: &'a Goings,
 }
 
 impl<'a> Look<'a> {
@@ -410,6 +427,16 @@ pub fn mark(s: &SessionInfo, cards: Option<&Cards>, finished: &HashSet<String>) 
         Mark::Finished
     } else {
         Mark::Quiet
+    }
+}
+
+/// The same of a conversation that goes to another computer, or went: whose turn it is there says nothing here.
+pub fn mark_going(mark: Mark, going: Option<&Going>) -> Mark {
+    match going {
+        None => mark,
+        Some(Going::Stuck) => Mark::Waiting,
+        Some(Going::Goes | Going::Came) => Mark::Working,
+        Some(Going::Went(_)) => Mark::Quiet,
     }
 }
 
@@ -532,12 +559,14 @@ fn sorted(look: &Look) -> BTreeMap<String, Under> {
         mark,
         archived: archived(s),
         on: None,
+        going: look.goings.get(&s.session_id).cloned(),
     };
     // The Host's order holds inside each project; folders of no project go by name, so they do not move around.
     let mut of: BTreeMap<String, Under> = BTreeMap::new();
     let listed = |path: &String| look.projects.is_some_and(|p| p.projects.contains(path));
     for s in look.sessions.iter().filter(|s| !hidden(s)) {
         let mark = mark(s, look.cards, look.finished);
+        let mark = mark_going(mark, look.goings.get(&s.session_id));
         // The conversations about no project are reached from the Hub.
         if in_chats(s) || !keeps(look.filter, s, mark) {
             continue;

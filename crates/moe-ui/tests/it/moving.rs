@@ -2,7 +2,7 @@
 
 use moe_proto::client::Link;
 use moe_proto::{Command, ErrorCode, Event, MoveState, MoveWait, ProtoError, Reason, SecretText};
-use moe_ui::app::{State, app};
+use moe_ui::app::{State, Surface, app};
 use moe_ui::fixture::moving::{PACKAGE, Trouble};
 use moe_ui::fixture::{Scenario, TestHost, window};
 use moe_ui::moving::{self, Ended, Hold, How, Phase, Stop};
@@ -55,8 +55,14 @@ fn up(host: &TestHost) {
     host.link(Link::Connected { head_seq: 1 });
 }
 
+/// As the person asks it: one whose question is off the screen is forgotten.
+fn look(s: &mut State, from: usize, session: String, to: usize) {
+    moving::look(s, from, session, to);
+    s.surface = Some(Surface::MoveTo);
+}
+
 fn begin(rt: &mut Runtime<State>, from: usize, session: &str, to: usize) {
-    moving::look(&mut rt.state, from, session.into(), to);
+    look(&mut rt.state, from, session.into(), to);
     run(rt, 0.3);
     let before = rt.state.moving.before.as_ref().expect("it was asked");
     assert_eq!(before.how(), Some(How::Whole));
@@ -579,7 +585,7 @@ fn the_two_computers_say_how_it_would_go() {
     let mut rt = open(&um, &dois);
     let mut how = |um: &TestHost| {
         let _ = um;
-        moving::look(&mut rt.state, 0, GOES.into(), 1);
+        look(&mut rt.state, 0, GOES.into(), 1);
         run(&mut rt, 0.3);
         rt.state.moving.before.as_ref().unwrap().how()
     };

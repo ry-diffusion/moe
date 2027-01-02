@@ -565,6 +565,11 @@ fn all(page: Page) -> Vec<One> {
                 set(Preference::AutoContinue(true)),
             ),
             (&[], &["set-io-warning"], set(Preference::IoWarning(true))),
+            (
+                &[],
+                &["set-move-conversations"],
+                set(Preference::MoveConversations(true)),
+            ),
         ],
     }
 }
@@ -671,6 +676,30 @@ fn a_setting_is_shown_as_it_was_put_before_the_host_answers() {
     host.set(Scenario::HoldsWrites);
     w.settings(|s, now| form::write(s, now, set(Preference::Notifications(false))));
     assert!(!w.model.preferences().unwrap().notifications);
+}
+
+#[test]
+fn the_switch_of_moves_is_as_it_was_put_and_then_as_the_computer_says() {
+    use moe_ui::moving::is_allowed;
+    let host = TestHost::new(Scenario::Ready).moves_as("aaaa");
+    host.moves_off(true);
+    let mut w = bare(&host, Page::Advanced);
+    w.turn();
+    assert!(!is_allowed(&w, 0));
+    host.set(Scenario::HoldsWrites);
+    w.settings(|s, now| form::write(s, now, set(Preference::MoveConversations(true))));
+    assert!(is_allowed(&w, 0), "before the answer");
+    host.release(false);
+    for _ in 0..4 {
+        w.turn();
+    }
+    assert!(is_allowed(&w, 0), "after it");
+    // Somebody puts it off from elsewhere.
+    host.moves_off(true);
+    for _ in 0..4 {
+        w.turn();
+    }
+    assert!(!is_allowed(&w, 0));
 }
 
 #[test]

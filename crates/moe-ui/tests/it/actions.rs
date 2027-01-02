@@ -192,11 +192,16 @@ fn ready_for(id: &str) -> Runtime<State> {
         _ => {}
     }
     // The project is on another machine of the window too.
-    let twins = (id == "project-runs-on").then(|| {
-        let of = |host: TestHost| host.of_repository("/exemplo/proj-a", "exemplo.test/ana/loja");
-        let far = of(TestHost::new(Scenario::Ready).of("b"));
-        vec![of(host.clone()).named("a"), far.named("b")]
-    });
+    let twins = ["project-runs-on", "session-move-to"]
+        .contains(&id)
+        .then(|| {
+            let of = |host: TestHost, moves: &str| {
+                let host = host.of_repository("/exemplo/proj-a", "exemplo.test/ana/loja");
+                host.moves_as(moves)
+            };
+            let far = of(TestHost::new(Scenario::Ready).of("b"), "b");
+            vec![of(host.clone(), "a").named("a"), far.named("b")]
+        });
     let mut rt = open(window(twins.unwrap_or_else(|| vec![host.named("a")])));
     if of_item || ["conversation-script", "conversation-renew"].contains(&id) {
         // Its agent rests.
@@ -706,7 +711,9 @@ fn the_help_has_every_action_under_its_group_with_its_shortcut() {
     run(&mut rt, 1.0);
     assert_eq!(rt.state.surface, Some(Surface::Help));
     let i = I18n::new(Lang::PtBr);
-    for a in ACTIONS {
+    // One is of a switch that is off here, and nothing says that it is there.
+    assert!(get(&rt, "help-session-move-to").is_none());
+    for a in ACTIONS.iter().filter(|a| a.id != "session-move-to") {
         let key = format!("help-{}", a.id);
         assert!(says(&rt, &key, &a.name(&i)), "{key} has no name");
         assert!(says(&rt, &key, &a.help(&i)), "{key} has no explanation");

@@ -20,7 +20,7 @@ use crate::load::LoadError;
 use crate::model::{Event, Model, Patience, Read};
 use crate::panes::Ask;
 use crate::term;
-use crate::tree::{Mark, card_of, mark, project_name, project_of};
+use crate::tree::{Going, Mark, card_of, project_name, project_of};
 use crate::writes::End;
 
 mod board;
@@ -41,6 +41,7 @@ pub mod github;
 mod group;
 mod home;
 mod inbox;
+mod moving;
 pub(crate) mod overview;
 mod panel;
 pub(crate) mod phone;
@@ -300,6 +301,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     twins::over(s, &k, &mut layer, cx.window_size());
+    moving::over(s, &k, &mut layer, cx.window_size());
     contract::over(s, &k, &mut layer, cx.window_size());
     code::over(s, &k, &mut layer, cx.window_size());
     panel::over(s, &k, &mut layer, cx.window_size());
@@ -338,7 +340,23 @@ pub(crate) fn state_of(s: &State, info: &SessionInfo) -> String {
 
 /// The same of a conversation of this machine.
 pub(crate) fn state_in(s: &State, m: &Model, info: &SessionInfo) -> String {
-    mark_name(s, mark(info, m.cards.shown(), &m.finished))
+    match m.going(&info.session_id) {
+        Some(going) => going_name(s, going),
+        None => mark_name(s, m.mark_of(info)),
+    }
+}
+
+/// What a move to another computer does to a conversation, in a word.
+pub(crate) fn going_name(s: &State, going: &Going) -> String {
+    match going {
+        Going::Goes => s.i18n.t("move-mark-goes"),
+        Going::Stuck => s.i18n.t("move-mark-stuck"),
+        Going::Came => s.i18n.t("move-mark-came"),
+        Going::Went(name) => {
+            let name = name.as_str().into();
+            s.i18n.ta("move-mark-went", &[("name", name)])
+        }
+    }
 }
 
 fn mark_name(s: &State, mark: Mark) -> String {
@@ -662,6 +680,22 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::DecisionNotFound) => s.i18n.t("why-decision-gone"),
         Some(Reason::AlreadyOverturned) => s.i18n.t("why-decision-overturned"),
         Some(Reason::AdrNotFound) => s.i18n.t("why-adr-gone"),
+        Some(Reason::MoveOff) => s.i18n.t("why-move-off"),
+        Some(Reason::MoveBusy) => s.i18n.t("why-move-busy"),
+        Some(Reason::MoveLed) => s.i18n.t("why-move-led"),
+        Some(Reason::MoveAlready) => s.i18n.t("why-move-already"),
+        Some(Reason::MoveStays) => s.i18n.t("why-move-stays"),
+        Some(Reason::MoveWaits) => s.i18n.t("why-move-waits"),
+        Some(Reason::MoveOtherAccount) => s.i18n.t("why-move-other-account"),
+        Some(Reason::MoveUnknownAccount) => s.i18n.t("why-move-unknown-account"),
+        Some(Reason::MoveFolder) => s.i18n.t("why-move-folder"),
+        Some(Reason::MoveOtherRepository) => s.i18n.t("why-move-other-project"),
+        Some(Reason::MoveNotForHere) => s.i18n.t("why-move-not-for-here"),
+        Some(Reason::MovePackageBad) => s.i18n.t("why-move-damaged"),
+        Some(Reason::MoveNoRoom) => s.i18n.t("why-move-no-room"),
+        Some(Reason::MoveEngineFile) => s.i18n.t("why-move-engine-file"),
+        Some(Reason::MoveProof) => s.i18n.t("why-move-proof"),
+        Some(Reason::MoveWrongState) => s.i18n.t("why-move-step"),
         // Which line is wrong is only in what the Host says.
         Some(Reason::RulesInvalid) => format!("{} {said}", s.i18n.t("why-rules")),
         _ => said.to_string(),

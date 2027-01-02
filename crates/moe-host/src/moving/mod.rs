@@ -37,6 +37,10 @@ pub fn on() -> bool {
     store::setting(SETTING).as_deref() == Some("1")
 }
 
+pub fn set_on(on: bool) {
+    store::set_setting("moving conversations", SETTING, if on { "1" } else { "0" });
+}
+
 /// What a conversation waits for before it may go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wait {

@@ -820,22 +820,27 @@ pub fn usage<S: 'static>(
 
 /// Over the box while the agent's account sleeps: when it wakes, and the button that wakes it.
 pub fn sleeps(k: &Kit, words: String, wake: El) -> El {
+    line_over(k, "composer-sleeps", &icons::CLOCK, words, wake)
+}
+
+/// Over the box while the computer has not the agent of the conversation: that one is to be chosen, and the button that lists them.
+pub fn lacks(k: &Kit, words: String, choose: El) -> El {
+    line_over(k, "composer-lacks", &icons::WARNING_CIRCLE, words, choose)
+}
+
+fn line_over(k: &Kit, key: &str, sign: &'static Icon, words: String, act: El) -> El {
     let c = &k.c;
     let said = text(words).font(k.ty.text_small).color(c.text_muted);
     row()
-        .key("composer-sleeps")
+        .key(key.to_string())
         .w_full()
         .gap(SP_2)
         .px(SP_3)
         .py(SP_2)
         .items_center()
-        .child(
-            icon(&icons::CLOCK, IC_CLOCK)
-                .color(c.warning.fg)
-                .a11y_hidden(),
-        )
+        .child(icon(sign, IC_CLOCK).color(c.warning.fg).a11y_hidden())
         .child(said.wrap().grow(1.0).min_w(0.0))
-        .child(wake)
+        .child(act)
 }
 
 /// A thin bar of how much of a work is done, from 0 to 1.

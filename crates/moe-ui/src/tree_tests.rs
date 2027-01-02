@@ -11,6 +11,7 @@ struct Seen {
     live: Vec<ViewInfo>,
     saved: Vec<SavedView>,
     twins: Twinned,
+    goings: Goings,
 }
 
 fn seen() -> Seen {
@@ -24,6 +25,7 @@ fn seen() -> Seen {
         live: Vec::new(),
         saved: Vec::new(),
         twins: Twinned::default(),
+        goings: Goings::new(),
     }
 }
 
@@ -46,6 +48,7 @@ impl Seen {
             live: &self.live,
             saved: &self.saved,
             twins: &self.twins,
+            goings: &self.goings,
         }
     }
 
@@ -250,6 +253,7 @@ fn without_the_projects_the_sessions_are_under_their_folders() {
         live: &[],
         saved: &[],
         twins: &Twinned::default(),
+        goings: &Goings::new(),
     });
     let folders = ["project-proj-a", "project-proj-b", "project-proj-c"];
     assert_eq!(order(&rows), folders);

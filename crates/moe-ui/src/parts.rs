@@ -222,6 +222,7 @@ const OTHERS: &[Part] = &[
     Part::theirs("composer-model"),
     Part::new("composer-mode"),
     Part::new("composer-wake"),
+    Part::new("composer-lacks-choose"),
     // What the agent asks. The names of a permission's options are the agent's.
     Part::new("perm-always-project"),
     Part::new("perm-never"),
@@ -327,6 +328,14 @@ const MANY: &[Part] = &[
     // What waits for a machine that is off, and where a project runs.
     Part::theirs("waits-"),
     Part::new("runs-on-"),
+    // A conversation that goes to another computer: the question before it, and what its box says.
+    Part::new("move-to-"),
+    Part::new("move-stop"),
+    Part::theirs("move-to-stays"),
+    Part::new("move-open"),
+    Part::new("move-finish"),
+    Part::new("move-finish-words"),
+    Part::new("move-back"),
     Part::new("page-close"),
     Part::new("project-set-up"),
     Part::new("project-back"),

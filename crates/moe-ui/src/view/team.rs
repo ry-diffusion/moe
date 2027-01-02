@@ -18,7 +18,7 @@ use crate::app::{State, Surface};
 use crate::machines::title_of;
 use crate::model::Event;
 use crate::settings::{Page, form};
-use crate::tree::{Mark, Tool, archived, folder, hidden, in_chats, mark, project_of};
+use crate::tree::{Mark, Tool, archived, folder, hidden, in_chats, project_of};
 use crate::writes::orchestrates;
 
 /// How many of the tasks that run on a machine are listed.
@@ -89,7 +89,7 @@ fn team<'a>(s: &'a State, project: &str) -> Vec<(&'a SessionInfo, Mark)> {
     let of = m.listed().iter().filter(|i| {
         !hidden(i) && !archived(i) && !in_chats(i) && project_of(i, m.grouped()) == project
     });
-    let of = of.map(|i| (i, mark(i, m.cards.shown(), &m.finished)));
+    let of = of.map(|i| (i, m.mark_of(i)));
     let mut all: Vec<_> = of
         .filter(|(i, is)| orchestrates(i) || matches!(is, Mark::Working | Mark::Waiting))
         .collect();
