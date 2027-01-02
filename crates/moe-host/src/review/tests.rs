@@ -268,6 +268,24 @@ fn a_disagreement_is_heard_and_three_rounds_of_it_go_to_the_person_with_both_sid
     assert!(r.h.review_lacks(id).is_empty());
 }
 
+/// What was asked is settled each time and another thing is found: the work goes on by itself, and only after many the person looks.
+#[test]
+fn rounds_that_settle_what_was_asked_are_no_disagreement() {
+    let mut r = rig(false);
+    for n in 1..=MOST {
+        let (sid, head) = (r.seat(REVIEWER), r.head());
+        let closes: Vec<i64> = r.open_comments().iter().map(|c| c.id).collect();
+        r.says(sid, json!({"commit": head, "verdict": "changes", "say": format!("Falta o {n}."), "closes": closes})).unwrap();
+        assert_eq!(r.lane(), if n < MOST { "building" } else { "needs_you" }, "round {n}");
+        if n < MOST {
+            let commit = r.commit(&format!("conserto {n}"));
+            r.answer(json!([{"comment": r.open_comments()[0].id, "fixed": commit}])).unwrap();
+            r.validate();
+        }
+    }
+    assert!(r.card().note.unwrap().contains(&MOST.to_string()));
+}
+
 #[test]
 fn who_opened_a_comment_closes_it_and_what_they_leave_is_open_again() {
     let mut r = rig(false);

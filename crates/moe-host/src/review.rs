@@ -24,8 +24,10 @@ pub const REVIEWER: &str = "reviewer";
 /// The one that tries to break the change.
 pub const ADVERSARY: &str = "adversary";
 
-/// The rounds without an agreement after which the person decides.
+/// The rounds one point stays unsettled before the person decides it.
 const ROUNDS: usize = 3;
+/// The rounds in a row that ask for changes, each for something new, before the person looks: reviewers that always find one more thing cost.
+const MOST: usize = 6;
 /// How much of a line a comment keeps.
 pub(crate) const QUOTE_MAX: usize = 300;
 /// The common reviewers of a round that may fail.
@@ -87,9 +89,16 @@ pub fn outcome(reviews: &[Review]) -> Option<&'static str> {
     })
 }
 
-/// The rounds in changes since the last agreement, or since the person decided.
-fn in_a_row(rounds: &[Round]) -> usize {
-    rounds.iter().rev().take_while(|r| !matches!(r.outcome.as_str(), APPROVED | PERSON | REFUSED | SKIPPED | FAILED)).filter(|r| r.outcome == CHANGES).count()
+/// The rounds in changes since the last agreement, or since the person decided, from round `first` on.
+fn in_a_row(rounds: &[Round], first: i64) -> usize {
+    rounds.iter().rev().take_while(|r| !matches!(r.outcome.as_str(), APPROVED | PERSON | REFUSED | SKIPPED | FAILED)).filter(|r| r.outcome == CHANGES && r.n >= first).count()
+}
+
+/// Whether a round that asks for changes goes to the person: something asked before it is still not settled after [`ROUNDS`], or there were
+/// [`MOST`] in a row. Rounds that settle what was asked and find another thing are the work going on, and no disagreement (MOE-1610).
+fn no_agreement(rounds: &[Round], now: i64, comments: &[Comment]) -> bool {
+    let oldest = comments.iter().filter(|c| waits(c)).filter_map(|c| c.round).filter(|n| *n < now).min();
+    oldest.is_some_and(|n| in_a_row(rounds, n) + 1 >= ROUNDS) || in_a_row(rounds, 0) + 1 >= MOST
 }
 
 /// What the last round that judged the issue says against it. `None`: nothing, or nobody judged it.
@@ -543,10 +552,10 @@ impl Host {
         let (round, reviews) = open_of(id)?;
         let mut end = outcome(&reviews)?;
         let rounds = store::with("rounds", |db| db.rounds(id)).unwrap_or_default();
-        if end == CHANGES && in_a_row(&rounds) + 1 >= ROUNDS {
+        let comments = comments_of(id);
+        if end == CHANGES && no_agreement(&rounds, round.n, &comments) {
             end = PERSON;
         }
-        let comments = comments_of(id);
         let said = self.summary(&round, &reviews, &comments);
         if store::with("round ends", move |db| db.end_round(id, end)) != Some(true) {
             tracing::error!(card = id, "the end of the round was not kept");
@@ -557,7 +566,7 @@ impl Host {
             APPROVED => self.move_card_parked(id, "ready", Some(&said)),
             CHANGES => self.move_card_parked(id, "building", Some(&said)),
             PERSON => {
-                let note = self.two_sides(&round, &reviews, &comments);
+                let note = self.two_sides(&round, in_a_row(&rounds, 0) + 1, &reviews, &comments);
                 self.move_card_parked(id, "needs_you", Some(&format!("{note}\n\n{said}")));
             }
             REFUSED => self.card_refused(id, &said),
@@ -581,12 +590,12 @@ impl Host {
     }
 
     /// Each side in a sentence, when the rounds did not agree.
-    fn two_sides(&self, round: &Round, reviews: &[Review], comments: &[Comment]) -> String {
+    fn two_sides(&self, round: &Round, n: usize, reviews: &[Review], comments: &[Comment]) -> String {
         let asked = reviews.iter().filter(|r| holds(r)).map(|r| if r.line.is_empty() { comments.iter().find(|c| c.round == Some(round.n) && c.who == r.who).map_or_default(|c| c.text.clone()) } else { r.line.clone() });
         let asks = asked.map(|t| sentence(&t)).collect::<Vec<_>>().join(" ");
         let made = comments.iter().rev().find(|c| c.round == Some(round.n) && c.who == AGENT && c.reply_to.is_some()).or_else(|| comments.iter().rev().find(|c| c.who == AGENT && c.round.is_some()));
         let made = sentence(made.map_or(round.said.as_str(), |c| &c.text));
-        self.i18n.ta("review-two-sides", &[("n", ROUNDS.into()), ("review", asks.into()), ("made", if made.is_empty() { self.i18n.t("review-said-nothing") } else { made }.into())])
+        self.i18n.ta("review-two-sides", &[("n", n.into()), ("review", asks.into()), ("made", if made.is_empty() { self.i18n.t("review-said-nothing") } else { made }.into())])
     }
 
     /// The way is wrong: a draft again, and who made it stops. A bundle is no draft, so it waits for the person as it is.
