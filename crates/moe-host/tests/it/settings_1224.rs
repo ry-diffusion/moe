@@ -3,8 +3,9 @@
 //! (`moe-daemon/tests/it/writes_634.rs`).
 
 use moe_host::agent_event::UiEffect;
+use moe_host::hub::Client as _;
 use moe_host::settings::{Settings, home_dir};
-use moe_proto::{AccountEdit, Accounts, BotEdit, BotView, Command, ErrorCode, PermRule, Preference, Preferences, Reason, Reply, RuleFileText, SecretText, Verdict};
+use moe_proto::{AccountEdit, Accounts, BotEdit, BotView, Command, ErrorCode, Event, PermRule, Preference, Preferences, Reason, Reply, RuleFileText, SecretText, Verdict};
 
 use crate::stage2_1124::{Rig, rig, s};
 
@@ -68,6 +69,7 @@ fn changes(project: &str) -> Vec<Preference> {
         Preference::HeavySlots(3),
         Preference::GateSlots(2),
         Preference::BuildCores(5),
+        Preference::MoveConversations(true),
     ]
 }
 
@@ -76,6 +78,7 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
     for window in [true, false] {
         let mut r = rig(&format!("1224-set-{window}"), window);
         let project = r.path("proj-a");
+        assert!(!moe_host::moving::on(), "off until somebody turns it on");
         for p in changes(&project) {
             r.ok(set(p));
         }
@@ -89,6 +92,9 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
         assert_eq!((p.project_signatures[&project].as_str(), &p.unbatched_projects, p.notice_minutes), ("none", &vec![project.clone()], 7));
         use moe_host::{jobserver, orchestra, store};
         assert_eq!((orchestra::heavy::heavy_slots(), orchestra::gates::gate_slots(), store::setting(jobserver::TOKENS_KEY).as_deref()), (3, 2, Some("5")));
+        assert!(moe_host::moving::on());
+        r.ok(set(Preference::MoveConversations(false)));
+        assert!(!moe_host::moving::on());
         // The window hears of what it keeps in memory.
         let told = std::mem::take(&mut r.done.lock().unwrap().ui_effects).into_iter().filter(|e| matches!(e, UiEffect::Preference(_))).count();
         assert!(!window || told >= 14, "{told}");
@@ -99,6 +105,24 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
         r.ok(set(Preference::PushAddress(None)));
         let p = prefs(&mut r);
         assert!(p.project_signatures.is_empty() && p.unbatched_projects.is_empty() && !p.push && p.roles["worker"].agent.is_none(), "{p:?}");
+    }
+}
+
+/// MOE-1610: who shows the switch of the moves, or a conversation that may go, is told that it changed.
+#[test]
+fn the_switch_of_the_moves_is_told_to_every_window() {
+    let mut r = rig("1610-switch", true);
+    r.client.follow_sessions();
+    let id = r.client.send(set(Preference::MoveConversations(true)));
+    let (mut done, mut told) = (false, false);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !(done && told) {
+        for e in r.client.poll() {
+            done |= matches!(e.event, Event::Reply { id: i, reply: Reply::Ack } if i == id);
+            told |= matches!(e.event, Event::MovesChanged);
+        }
+        assert!(std::time::Instant::now() < end, "done {done}, told {told}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 

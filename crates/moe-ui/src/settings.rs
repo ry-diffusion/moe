@@ -153,6 +153,7 @@ impl Page {
                 "set-run-task",
                 "set-auto-continue",
                 "set-io-warning",
+                "set-move-conversations",
                 "set-notices",
             ],
             Page::Account => &[
@@ -305,6 +306,8 @@ pub struct Known {
     pub at_machine: Option<String>,
     pub paired: Option<Paired>,
     devices_at: Option<f64>,
+    /// How the switch of moves was put, until the list of moves of this machine says it.
+    pub(crate) moves: Option<bool>,
     /// The page of the machines is open: what runs on them changes with no event that tells.
     pub(crate) watches: bool,
     workers_at: Option<f64>,
@@ -554,6 +557,9 @@ impl Known {
                 if let Some(prefs) = self.prefs.load.shown_mut() {
                     apply(preference, prefs);
                 }
+                if let Preference::MoveConversations(on) = preference {
+                    self.moves = Some(*on);
+                }
             }
             (Command::SetBlastRadius { on }, _) => {
                 if let Some(prefs) = self.prefs.load.shown_mut() {
@@ -716,6 +722,8 @@ pub(crate) fn apply(change: &Preference, p: &mut Preferences) {
         // These are of the computer, and the list of machines has them.
         Preference::HeavySlots(_) | Preference::GateSlots(_) | Preference::BuildCores(_) => {}
         Preference::Welcomed(on) => p.welcome = !on,
+        // `ListMoves` has it.
+        Preference::MoveConversations(_) => {}
     }
 }
 
@@ -833,6 +841,17 @@ impl Model {
     /// One like this is on its way.
     pub(crate) fn any_leaves(&self, like: impl Fn(&Command) -> bool) -> bool {
         self.pending.iter().any(|p| like(&p.command))
+    }
+
+    /// How the person put the switch of moves, while the list of moves does not say it.
+    pub(crate) fn puts_moves(&self) -> Option<bool> {
+        let ahead = self.pending.iter().rev().find_map(|p| match p.command {
+            Command::SetPreference {
+                preference: Preference::MoveConversations(on),
+            } => Some(on),
+            _ => None,
+        });
+        ahead.or(self.set.moves)
     }
 
     /// The settings as the person sees them: with what is on its way to the Host.

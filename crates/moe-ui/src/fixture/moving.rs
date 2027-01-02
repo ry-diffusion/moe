@@ -71,6 +71,11 @@ impl Side {
         Some(self.troubles.remove(at).1)
     }
 
+    /// The switch of the settings.
+    pub(super) fn put(&mut self, on: bool) {
+        self.off = !on;
+    }
+
     fn row(&mut self, id: &str, out: bool) -> Result<&mut MoveSide, ProtoError> {
         let mut all = self.rows.iter_mut();
         all.find(|m| m.id == id && m.out == out)

@@ -479,6 +479,12 @@ pub fn look(s: &mut State, from: usize, session: String, to: usize) {
     send(s, from, ask, Want::Asked(no));
 }
 
+/// Whether conversations may leave this machine and come to it, as its switch is.
+pub fn is_allowed(s: &State, n: usize) -> bool {
+    let put = s.machine(n).and_then(|m| m.puts_moves());
+    put.unwrap_or_else(|| s.moving.sides.get(&n).is_some_and(|m| m.on))
+}
+
 /// The machines this conversation may go to: the ones that are there, have the same project, and where moves are on, as here.
 pub fn places(s: &State, from: usize, project: &str) -> Vec<usize> {
     let on = |n: usize| s.moving.sides.get(&n).is_some_and(|m| m.on) && is_on(s, n);
@@ -726,6 +732,9 @@ fn takes(s: &mut State, now: f64, a: Answer) {
                     side.led = led.then_some(now + LEADS_AFTER);
                     (side.on, side.host, side.moves) = (all.on, all.host, all.moves);
                     late(s, machine);
+                    if let Some(m) = s.machine_mut(machine) {
+                        m.set.moves = None;
+                    }
                 }
                 // What it said before is still what is known.
                 // A conversation may be leaving there, or too much was asked for.

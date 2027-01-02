@@ -42,6 +42,15 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
             }
         }),
     ];
+    let talks = vec![setting(
+        s,
+        k,
+        "set-move-conversations",
+        crate::moving::is_allowed(s, s.in_use()),
+        |on| Command::SetPreference {
+            preference: Preference::MoveConversations(on),
+        },
+    )];
     let joins = projects(s).into_iter().map(|(project, name)| {
         let on = !p.unbatched_projects.contains(&project);
         let key = format!("set-of-notices-{project}");
@@ -66,6 +75,7 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
             None,
             recovery,
         ),
+        group(k, "set-grp-talks", i.t("set-grp-talks"), None, talks),
     ];
     stale.into_iter().chain(groups).chain(notices).collect()
 }

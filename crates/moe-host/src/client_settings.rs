@@ -28,6 +28,7 @@ use crate::host::Host;
 use crate::hub::Hub;
 use crate::keep_awake::KeepAwakeMode;
 use crate::limits::PlanLimits;
+use crate::moving;
 use crate::jobserver;
 use crate::orchestra::{self, gates, heavy, notices, picks};
 use crate::rule_files::{self, Saved};
@@ -66,7 +67,13 @@ impl Host {
                 if let Err(e) = &r {
                     tracing::info!(%id, kind = cmd.kind(), code = ?e.code, reason = ?e.reason, message = %e.message, "settings command refused");
                 }
-                me.post_named("settings_command", move |_| hub.reply(cid, id, r, ts()));
+                let moves = r.is_ok() && matches!(cmd, Command::SetPreference { preference: Preference::MoveConversations(_) });
+                me.post_named("settings_command", move |_| {
+                    hub.reply(cid, id, r, ts());
+                    if moves {
+                        hub.moves_changed(ts());
+                    }
+                });
             })
             .detach();
     }
@@ -406,7 +413,8 @@ fn in_the_file(p: &Preference) -> Result<Option<(&'static str, Value, Apply)>, P
         | Preference::HeavySlots(_)
         | Preference::GateSlots(_)
         | Preference::BuildCores(_)
-        | Preference::Welcomed(_) => return Ok(None),
+        | Preference::Welcomed(_)
+        | Preference::MoveConversations(_) => return Ok(None),
     }))
 }
 
@@ -553,6 +561,10 @@ async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError>
         }
         Preference::Welcomed(on) => {
             crate::store::set_setting("welcomed", WELCOMED, if on { "on" } else { "off" });
+            Ok(())
+        }
+        Preference::MoveConversations(on) => {
+            moving::set_on(on);
             Ok(())
         }
         // Answered above: they are in the settings file.
