@@ -123,7 +123,7 @@ impl Host {
     /// Whether a session about to connect may spawn a holder: not when it is connected or a reattach is in flight.
     pub fn connect_allowed(&self, sid: u64) -> bool {
         let Some(s) = self.session(sid) else { return true };
-        if s.rewinding {
+        if s.rewinding || s.moving.is_some() {
             return false;
         }
         let verdict = decide(moe_acp::hold::alive(&s.key), s.reattaching, s.client.is_some());
@@ -351,7 +351,7 @@ impl Host {
         let s = self.session_mut(sid)?;
         // One attach per session (card #565): the launch's resume and a transcript load both ask, and a second attach would replace the
         // first one's connection while its replay is still arriving. `reattaching` is the guard: set here, cleared when the attach lands (ADR 0033).
-        if s.reattaching || !s.transcript_loaded || s.client.is_some() || s.acp_id.is_none() || !moe_acp::hold::alive(&s.key) {
+        if s.moving.is_some() || s.reattaching || !s.transcript_loaded || s.client.is_some() || s.acp_id.is_none() || !moe_acp::hold::alive(&s.key) {
             return None;
         }
         let generation = s.connection.advance();

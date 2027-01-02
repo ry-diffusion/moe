@@ -82,6 +82,9 @@ impl Host {
         if !user && self.session(id).is_some_and(|s| self.is_group_chat(s)) {
             return Err("that is a chat with the user, not an agent: post in the Hub with hub_post".into());
         }
+        if let Some(lock) = self.session(id).and_then(|s| s.moving) {
+            return Err(lock.why().into());
+        }
         if wake {
             self.auto_unarchive(id);
         }

@@ -197,7 +197,7 @@ impl Host {
     /// bookkeeping, so nothing re-seeds or resurrects them) and the queues (ADR 0038) forgotten.
     pub fn delete_sessions(&mut self, mut ids: Vec<u64>) -> Deleted {
         // There is always one Hub.
-        ids.retain(|id| Some(*id) != self.hub_id());
+        ids.retain(|id| Some(*id) != self.hub_id() && self.session(*id).is_none_or(|s| s.moving.is_none()));
         for id in &ids {
             if let Some(s) = self.session_mut(*id) {
                 if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
@@ -287,7 +287,7 @@ impl Host {
     /// Rewinds the conversation to user message `idx` (ADR 0020): the agent stops, its resume token goes, the later
     /// items go. Returns the message's text and images for the composer.
     pub fn rewind_session(&mut self, sid: u64, idx: usize) -> Option<UserMessage> {
-        let s = self.session_mut(sid)?;
+        let s = self.session_mut(sid).filter(|s| s.moving.is_none())?;
         let message = user_message(&s.t, idx)?;
         s.halt_agent();
         s.t.resume = None;
@@ -313,6 +313,9 @@ impl Host {
         };
         if self.session(sid).is_some_and(|s| s.rewinding) {
             return done(self, Err(RewindRefusal::Files("the files are going back already".into())));
+        }
+        if let Some(lock) = self.session(sid).and_then(|s| s.moving) {
+            return done(self, Err(RewindRefusal::Files(lock.why().into())));
         }
         if !files {
             let r = self.rewind_session(sid, idx).ok_or(RewindRefusal::NotAMessage);
@@ -390,7 +393,7 @@ impl Host {
     /// `/clear`: empties the conversation and stops the agent. An orchestrator starts over with fresh instructions and the board as it is
     /// now, sent with the next message, and the notices held for it go too. False when there is no such session.
     pub fn clear_session(&mut self, sid: u64) -> bool {
-        let Some(s) = self.session(sid) else { return false };
+        let Some(s) = self.session(sid).filter(|s| s.moving.is_none()) else { return false };
         let instructions = (s.role == "coordinator").then(|| s.cwd.clone()).map(|cwd| {
             let board = crate::orchestra::cards_json(&crate::orchestra::board_cards(&cwd), &self.sessions);
             crate::orchestra::coordinator_prompt(&cwd, &board)
@@ -465,7 +468,7 @@ impl Host {
         if !left.is_empty() {
             said = self.i18n.ta("script-stopped", &[("said", said.into()), ("what", left.clone().into())]);
         }
-        let Some(s) = self.session_mut(sid) else { return };
+        let Some(s) = self.session_mut(sid).filter(|s| s.moving.is_none()) else { return };
         if crate::script_only::of(&s.key, s.t.resume.is_none()) == on {
             return;
         }

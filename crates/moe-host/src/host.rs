@@ -341,6 +341,8 @@ pub struct Host {
     /// The lease epoch each expired card was last told to the coordinator and the plugins at (card #562): the same expiry applied twice
     /// is a no-op, so a notice is never sent twice.
     pub expiry_told: std::collections::HashMap<i64, i64>,
+    /// The conversations that go to another computer (MOE-1610).
+    pub moving: crate::moving::State,
     /// The launch resume ran (card #562): once per Host, so the app and the daemon never resume a card twice.
     pub resumed_at_launch: bool,
     /// The workers whose brief the launch resume sent again (card #562): what a test, or a log reader, checks for #558.
@@ -478,6 +480,7 @@ impl Host {
             closes_tabs: false,
             notices: vec![],
             expiry_told: std::collections::HashMap::new(),
+            moving: crate::moving::State::default(),
             resumed_at_launch: false,
             launch_resumed_workers: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
