@@ -312,7 +312,7 @@ impl Host {
         let asked = needs_acknowledgement(&c);
         let said = acknowledge_consequences(&c)?;
         if asked {
-            store::log_card("ack", id, "decision", how);
+            store::log_decision("ack", id, how, crate::comment::PERSON, "");
         }
         let held = asked && c.lane == "needs_you" && c.session_key.is_none();
         if held {

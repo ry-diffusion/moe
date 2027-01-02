@@ -108,14 +108,18 @@ impl Host {
         }
     }
 
+    /// Who the agent of `session` is on an issue: the orchestrator or another, and the name it is called by.
+    pub(crate) fn writes_as(&self, session: &crate::session::Session) -> (&'static str, String) {
+        (if session.role == "coordinator" { ORCHESTRATOR } else { AGENT }, self.name_of(session).unwrap_or_default())
+    }
+
     /// The tool `board_comment`: an agent writes on an issue, and "@Conselho/UX" in its words asks that member. It returns at once; the answer
     /// comes to it as a message.
     pub(crate) fn board_comment(&mut self, from: u64, args: &Value) -> Result<String, String> {
         let id = args["card"].as_i64().ok_or("card is required")?;
         let card = store::with("comment: card", |db| db.card(id)).ok_or("no such card")?;
         let session = self.session(from).ok_or("calling session is gone")?;
-        let (key, who) = (session.key.clone(), if session.role == "coordinator" { ORCHESTRATOR } else { AGENT });
-        let name = self.name_of(session).unwrap_or_default();
+        let (key, (who, name)) = (session.key.clone(), self.writes_as(session));
         if self.project_of(from).is_none_or(|p| project_key(&p) != card.project) {
             return Err(format!("{} is of another project", card.code()));
         }

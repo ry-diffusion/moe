@@ -53,8 +53,19 @@ impl Made {
                     at: ago(90),
                     kind: "move".into(),
                     text: "inbox → building".into(),
+                    who: "orchestrator".into(),
+                    name: String::new(),
                 };
-                let entries = std::iter::once(moved)
+                let words = "O cupom entra no carrinho e some quando o total cai.\n\n- Testes: 2 de 2.\n- Não vi no telefone.";
+                let gave = CardLogEntry {
+                    at: ago(41),
+                    kind: "move".into(),
+                    text: format!("building → validating: {words}"),
+                    who: "agent".into(),
+                    name: "Lia".into(),
+                };
+                let entries = [moved, gave]
+                    .into_iter()
                     .chain(self.log.iter().cloned())
                     .collect();
                 Some(
@@ -343,6 +354,7 @@ fn gate(minutes: i64, text: &str) -> CardLogEntry {
         at: ago(minutes),
         kind: "gate".into(),
         text: text.into(),
+        ..CardLogEntry::default()
     }
 }
 

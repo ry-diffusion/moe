@@ -279,8 +279,12 @@ async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) ->
         return Served::text(Err(e));
     }
     let (role_w, note) = (role.to_string(), args.note.clone());
+    let (who, name) = crate::mcp_board::written_by(h, from).await;
     let written = crate::store::call("move card", move |db| {
         let moved = move_write(db, &role_w, &args)?;
+        if moved.is_ok() {
+            db.moved_by(args.id, who, &name)?;
+        }
         // In the same write, so the card the Host caches already carries the model.
         match (moved, &model_set) {
             (Ok((before, _)), Some((model, agent))) => Ok(Ok((before, db.set_card_model(args.id, model.as_deref(), agent.as_deref())?))),

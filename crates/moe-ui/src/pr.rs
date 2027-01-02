@@ -274,6 +274,8 @@ pub(crate) fn who_said(s: &State, who: &str, name: &str) -> String {
         "orchestrator" => i.t("orchestrator"),
         "reviewer" => i.t("issue-reviewer"),
         "adversary" => i.t("issue-adversary"),
+        "impact" => i.t("consequences-title"),
+        "" => i.t("comment-by-unknown"),
         "member" => i.ta(
             "comment-by-council",
             &[("role", i.t(&format!("council-role-{name}")).into())],

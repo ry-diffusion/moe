@@ -418,7 +418,7 @@ mod tests {
         let notes = comment_notes(&[&f], &cs, &[]);
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].starts_with("[figcraft /d.figcraft#9.0]") && notes[1].starts_with("[figcraft /d.figcraft#9.2]"));
-        let seen: Vec<_> = notes.iter().map(|t| CardEvent { id: 0, card_id: 1, at: 0, kind: "note".into(), text: t.clone() }).collect();
+        let seen: Vec<_> = notes.iter().map(|t| CardEvent { id: 0, card_id: 1, at: 0, kind: "note".into(), text: t.clone(), ..CardEvent::default() }).collect();
         assert_eq!(comment_notes(&[&f], &cs, &seen).len(), 0);
         let more = [thread(9, 3, "Ana", &[("Moe worker #1 (agent)", "done"), ("Ana", "thanks"), ("Bo", "also this")])];
         assert_eq!(comment_notes(&[&f], &more, &seen).len(), 1);
@@ -436,7 +436,7 @@ mod tests {
     fn a_deleted_reply_does_not_hide_the_next_one() {
         let f = frame("/d.figcraft", 3, 7);
         let with = |replies: &[(i64, &str)]| Comment { replies: replies.iter().map(|(t, a)| moe_figcraft::Reply { author: (*a).into(), text: "x".into(), created: *t }).collect(), created: 100, ..thread(9, 3, "Ana", &[]) };
-        let seen: Vec<_> = comment_notes(&[&f], &[with(&[(200, "Bo"), (300, "Cy")])], &[]).into_iter().map(|t| CardEvent { id: 0, card_id: 1, at: 0, kind: "note".into(), text: t }).collect();
+        let seen: Vec<_> = comment_notes(&[&f], &[with(&[(200, "Bo"), (300, "Cy")])], &[]).into_iter().map(|t| CardEvent { id: 0, card_id: 1, at: 0, kind: "note".into(), text: t, ..CardEvent::default() }).collect();
         let after = comment_notes(&[&f], &[with(&[(300, "Cy"), (400, "Di")])], &seen);
         assert_eq!(after.len(), 1);
         assert!(after[0].starts_with("[figcraft /d.figcraft#9.400]"));
@@ -492,7 +492,7 @@ mod tests {
         let s = format_section(&[(f.clone(), ("{ctx}".into(), "{map}".into()))]);
         assert!(s.contains("### Home") && s.contains("{ctx}") && s.contains("{map}"));
         assert!(review_instructions(&[f]).contains("compare_design") && review_instructions(&[]).is_empty());
-        let ev = |t: &str| moe_db::CardEvent { id: 0, card_id: 1, at: 0, kind: "decision".into(), text: t.into() };
+        let ev = |t: &str| moe_db::CardEvent { id: 0, card_id: 1, at: 0, kind: "decision".into(), text: t.into(), ..Default::default() };
         assert!(design_checked(&[ev("Design match: Home")]) && !design_checked(&[ev("other")]));
         assert!(parse_refs(&json!([{"doc": "/a", "frame": "x"}])).is_err());
     }

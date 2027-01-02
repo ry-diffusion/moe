@@ -906,7 +906,7 @@ mod tests {
 
     #[test]
     fn gated_tree_comes_from_the_latest_gate_pass_line() {
-        let ev = |at, text: &str| moe_db::CardEvent { id: at, card_id: 4, at, kind: "gate".into(), text: text.into() };
+        let ev = |at, text: &str| moe_db::CardEvent { id: at, card_id: 4, at, kind: "gate".into(), text: text.into(), ..Default::default() };
         assert_eq!(gated_tree(4, &[ev(1, "gates passed at a tree t1"), ev(2, "gates passed at b tree t2"), ev(3, "gates passed; clean-context review started")]), Some(GatedTree { card: 4, tree: "t2".into(), at: 2 }));
         assert_eq!(gated_tree(4, &[ev(1, "gates passed at a")]), None);
     }
@@ -1416,7 +1416,7 @@ mod tests {
     /// A decision made before the card last moved (sent back and made ready again) does not release it.
     #[test]
     fn a_read_record_older_than_the_last_move_does_not_count() {
-        let ev = |id, kind: &str, text: &str| moe_db::CardEvent { id, card_id: 3, at: 0, kind: kind.into(), text: text.into() };
+        let ev = |id, kind: &str, text: &str| moe_db::CardEvent { id, card_id: 3, at: 0, kind: kind.into(), text: text.into(), ..Default::default() };
         let flagged = moe_core::consequences::Report { sensitive: Some(true), ..common_report() };
         let events = [ev(1, "decision", "leu o diff #3: ok"), ev(2, "move", "building → ready")];
         assert_eq!(read_hold_for(Some(&flagged), &events, 3), ["the report flags it sensitive"]);

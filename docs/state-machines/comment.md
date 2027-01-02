@@ -2,7 +2,7 @@
 
 MOE-1590, and the ADR on comments and the council called by name. In the code: `moe_core::member` (who the members are, the calls, the limits), `moe-db/src/comment.rs` (the two tables), `moe_host::comment` (who writes, who is called, who hears) and `moe_host::member` (the agent that answers).
 
-A comment is a row of `card_comments`, apart from the log of the issue (`card_events`). The page shows both in one list, by the hour. A comment is by the person, the orchestrator, another agent, a member of the council or the reading of the impact.
+A comment is a row of `card_comments`, apart from the log of the issue (`card_events`). The page shows both in one list, by the hour, each with who said it: a line of the log keeps it too (`who`, `name`), and one from before that was kept says that its author is not known. What somebody wrote when they moved the issue is theirs as a comment is; a move with nobody is Moe's own. A comment is by the person, the orchestrator, another agent, a member of the council or the reading of the impact.
 
 | State | Event | Next | Condition | Effect |
 | --- | --- | --- | --- | --- |

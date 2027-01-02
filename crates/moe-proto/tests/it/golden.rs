@@ -545,7 +545,7 @@ fn replies() -> Vec<Reply> {
         Reply::Markdown(Markdown { markdown: s("# Fix the parser\n\n**You:** Go on.\n\n") }),
         Reply::Branches(BranchesReply { current: Some(s("main")), branches: vec![s("main"), s("fix/parser")] }),
         Reply::Notices(NoticesReply { notices: vec![notice()] }),
-        Reply::CardLog(CardLog { card: 7, entries: vec![CardLogEntry { at: 1_780_000_000, kind: s("decision"), text: s("Use a flag.") }] }),
+        Reply::CardLog(CardLog { card: 7, entries: vec![CardLogEntry { at: 1_780_000_000, kind: s("decision"), text: s("Use a flag."), ..Default::default() }, CardLogEntry { at: 1_780_000_060, kind: s("decision"), text: s("Go left."), who: s("agent"), name: s("Ana") }] }),
         Reply::CardReviews(CardReviews {
             card: 7,
             rounds: vec![ReviewRound {

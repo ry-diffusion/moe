@@ -283,6 +283,7 @@ pub(super) fn answer(cmd: &Command, all: &[CardView]) -> Result<Reply, ProtoErro
             let mut entries = vec![
                 ("note", 180, "O pedido veio de quem atende a loja."),
                 ("move", 120, "inbox → building"),
+                ("decision", 100, "A loja usa a mesma cor no botão."),
                 ("decision", 90, "Fica com a cor que já existe."),
             ];
             if c.draft {
@@ -299,6 +300,12 @@ pub(super) fn answer(cmd: &Command, all: &[CardView]) -> Result<Reply, ProtoErro
                 at: ago(minutes),
                 kind: kind.into(),
                 text: text.into(),
+                // The first of them is from before Moe kept who said it.
+                who: (kind == "decision" && minutes < 100)
+                    .then_some("orchestrator")
+                    .unwrap_or_default()
+                    .into(),
+                ..CardLogEntry::default()
             };
             Ok(CardLog {
                 card: *card,

@@ -13,13 +13,18 @@ pub struct DesignRef {
 }
 
 /// One line of a card's log.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardLogEntry {
     /// Unix seconds.
     pub at: i64,
     /// `move`, `note`, `decision`, `gate`, `brief`, ...
     pub kind: String,
     pub text: String,
+    /// Who said it, as in [`CardComment::who`]. Additive in v1: none for what Moe wrote itself, and for a line from before it was kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub who: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 
 /// `GetCardLog`, oldest first.

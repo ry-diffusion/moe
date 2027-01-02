@@ -925,6 +925,7 @@ pub(super) fn mark(s: &State, c: &CardComment) -> Option<(String, Tone)> {
 
 fn note(s: &State, k: &Kit, all: &[CardComment], c: &CardComment) -> El {
     let mut head = vec![
+        super::comments::face_of(s, k, &c.who, &c.name),
         look::name(k, who_said(s, &c.who, &c.name)),
         look::rest(k, ago(s, c.at)),
     ];
@@ -937,15 +938,13 @@ fn note(s: &State, k: &Kit, all: &[CardComment], c: &CardComment) -> El {
         of.push(look::quiet(k, c.answer.clone()).w_full());
     }
     for r in all.iter().filter(|r| r.reply_to == Some(c.id)) {
-        let name = format!("{} · {}", who_said(s, &r.who, &r.name), ago(s, r.at));
+        let head = row().w_full().gap(SP_2).items_center().children([
+            super::comments::face_of(s, k, &r.who, &r.name),
+            look::name(k, who_said(s, &r.who, &r.name)),
+            look::rest(k, ago(s, r.at)),
+        ]);
         let words = moe_kit::talk::said(k, Markdown::new(r.text.clone()), false);
-        of.push(
-            col()
-                .w_full()
-                .pl(SP_4)
-                .child(look::name(k, name))
-                .child(words),
-        );
+        of.push(col().w_full().pl(SP_4).child(head).child(words));
     }
     look::sheet(k, of).key(format!("issue-note-{}", c.id))
 }

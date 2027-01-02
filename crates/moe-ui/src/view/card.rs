@@ -976,21 +976,39 @@ fn moved(s: &State, e: &CardLogEntry) -> String {
         };
         return s.i18n.t(id);
     }
+    match lanes_of(s, e) {
+        Some((moved, "")) => moved,
+        Some((moved, why)) => format!("{moved}. {why}"),
+        None => e.text.clone(),
+    }
+}
+
+/// From where to where a card went, by the names of the lanes, and what was said with it.
+fn lanes_of<'a>(s: &State, e: &'a CardLogEntry) -> Option<(String, &'a str)> {
     let name = |code: &str| {
         let lane = Lane::ALL.into_iter().find(|l| l.code() == code.trim());
         lane.map(|l| lane_name(s, l))
     };
-    let both = e.text.split_once('→').filter(|_| e.kind == "move");
-    let both = both.and_then(|(from, to)| {
-        // Who moved it may have said why.
-        let (to, why) = to.split_once(':').unwrap_or((to, ""));
-        let moved = format!("{} → {}", name(from)?, name(to)?);
-        Some(match why.trim() {
-            "" => moved,
-            why => format!("{moved}. {why}"),
-        })
-    });
-    both.unwrap_or_else(|| e.text.clone())
+    let (from, to) = e.text.split_once('→').filter(|_| e.kind == "move")?;
+    let (to, why) = to.split_once(':').unwrap_or((to, ""));
+    Some((format!("{} → {}", name(from)?, name(to)?), why.trim()))
+}
+
+/// A move somebody made, under their name: what they said with it is theirs as any comment is. What is a comment already is said once.
+fn moved_by(s: &State, k: &Kit, id: i64, e: &CardLogEntry) -> Option<El> {
+    let (moved, why) = lanes_of(s, e).filter(|_| !e.who.is_empty())?;
+    if why.is_empty() || comments::has(s, id, why) {
+        let who = crate::pr::who_said(s, &e.who, &e.name);
+        return Some(look::logged(k, ago(s, e.at), who, moved, false));
+    }
+    let chip = look::chip(k, None, moved, Tone::Neutral);
+    let words = said(k, Markdown::new(why.to_string()), false);
+    let body = col()
+        .w_full()
+        .gap(SP_2)
+        .child(row().child(chip))
+        .child(words);
+    Some(comments::by(s, k, e.at, (&e.who, &e.name), body))
 }
 
 fn is_check(e: &CardLogEntry) -> bool {
@@ -1051,7 +1069,9 @@ fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     let mut lines: Vec<El> = older.into_iter().collect();
     for e in all {
         // The instructions a worker got, and who holds the card inside Moe, are not something that happened to it.
-        let tested = parts && ["gate", "pass"].contains(&e.kind.as_str());
+        // The mark of an accepted report is for Moe to find: the words of the person are in a line of their own.
+        let mark = e.kind == "decision" && e.text.starts_with("consequences acknowledged ");
+        let tested = mark || parts && ["gate", "pass"].contains(&e.kind.as_str());
         if tested || ["brief", "lease"].contains(&e.kind.as_str()) || (whole && e.kind == "council")
         {
             continue;
@@ -1063,9 +1083,14 @@ fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
             lines.push(block);
         }
         let when = ago(s, e.at);
-        lines.push(if is_said(e) {
+        lines.push(if let Some(by) = moved_by(s, k, id, e) {
+            by
+        } else if is_said(e) {
             let words = said(k, Markdown::new(e.text.clone()), false);
-            look::remark(k, when, kind(e), words)
+            match e.kind.as_str() {
+                "council" => look::remark(k, look::seat(k, &icons::SHIELD), kind(e), when, words),
+                _ => comments::by(s, k, e.at, (&e.who, &e.name), words),
+            }
         } else {
             look::logged(k, when, kind(e), moved(s, e), failed(e))
         });

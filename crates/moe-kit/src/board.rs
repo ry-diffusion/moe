@@ -14,7 +14,7 @@ use crate::motion::{fade, moves};
 use crate::talk::part_name;
 use crate::tree::{caret, on_hover};
 use crate::values::{
-    ASK_H, CARD_NOTE_INK, CODE_W, DOT, DRAG_W, DROP_LINE, GLYPH, GLYPH_LG, HEAD_FILL, Hue,
+    ASK_H, CARD_NOTE_INK, CODE_W, DOT, DRAG_W, DROP_LINE, FACE, GLYPH, GLYPH_LG, HEAD_FILL, Hue,
     IC_CARET, IC_SM, ISSUE_H, ISSUE_WORDS, LANE_W, LEAD_SM, LINE, PAUSED_W, PICKED_FILL, RAD_BASE,
     RAD_LG, RAD_MD, RAD_SM, RESET_ICON, ROW_MAIN, RULE, SP_1, SP_2, SP_3, SP_4, SP_5, TINT_LINE,
     TXT_HEAD, WHO_W, chat_look, hue, roles,
@@ -879,14 +879,27 @@ pub fn notice(k: &Kit, key: &str, title: String, last: String, why: El) -> El {
     pressable(key, k.overlay_state(line, State::Rest, false, true))
 }
 
-/// Something that was said of a card, whole.
-pub fn remark(k: &Kit, when: String, who: String, words: El) -> El {
-    let small = |said: String, ink| text(said).font(k.ty.small).color(ink);
+/// The round mark of one who has no name of their own on a card, only a part in it.
+pub fn seat(k: &Kit, i: &'static Icon) -> El {
+    row()
+        .size(FACE, FACE)
+        .center()
+        .radius(FACE / 2.0)
+        .fill(k.c.layer_03)
+        .child(icon(i, IC_SM).color(k.c.icon_base))
+        .a11y_hidden()
+}
+
+/// Something that was said of a card, whole, under the face and the name of who said it.
+pub fn remark(k: &Kit, face: El, who: String, when: String, words: El) -> El {
+    let name = text(who).font(k.ty.ui_medium).color(k.c.text_base);
     let head = row()
         .w_full()
         .gap(SP_2)
-        .child(small(who, k.c.text_base).font(k.ty.small_medium))
-        .child(small(when, k.c.text_faint));
+        .items_center()
+        .child(face)
+        .child(name.truncate().min_w(0.0).shrink())
+        .child(text(when).font(k.ty.small).color(k.c.text_faint).nowrap());
     crate::containers::card(k, col().w_full().gap(SP_2).child(head).child(words))
 }
 

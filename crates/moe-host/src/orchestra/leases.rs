@@ -110,21 +110,19 @@ impl Host {
         true
     }
 
-    /// The card of a worker/reviewer moved: its automatically archived sessions come back if it needs them.
+    /// The card of a worker moved: the automatically archived session that has it comes back if it is needed. A card may have had others
+    /// before, one for each part of it: with nobody on the card, the last one comes.
     pub fn auto_unarchive_for_card(&mut self, card_id: i64, lane: &str) -> bool {
-        let ids: Vec<u64> = self
-            .sessions
-            .iter()
-            .filter(|s| s.card_id == Some(card_id) && s.archived && should_auto_unarchive(&s.role, Some(lane), archive_flag(&s.key).as_deref() == Some("auto")))
-            .map(|s| s.id)
-            .collect();
-        ids.into_iter().fold(false, |any, id| self.auto_unarchive(id) | any)
+        let holder = self.cached_card(card_id).and_then(|c| c.session_key);
+        let fit = self.sessions.iter().filter(|s| s.card_id == Some(card_id) && s.archived && holder.as_ref().is_none_or(|h| *h == s.key));
+        let one = fit.filter(|s| should_auto_unarchive(&s.role, Some(lane), archive_flag(&s.key).as_deref() == Some("auto"))).max_by_key(|s| s.last_activity).map(|s| s.id);
+        one.is_some_and(|id| self.auto_unarchive(id))
     }
 }
 
 // ---- the host's half of the lease tick (card #451, group leases) ----
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -409,6 +407,7 @@ impl Host {
         let gone: HashSet<u64> = self.sessions.iter().filter(|s| s.archived).map(|s| s.id).collect();
         // One that goes on by itself later, when the plan has room or after an error, did not end.
         let goes: HashSet<u64> = self.sessions.iter().filter(|s| matches!(s.role.as_str(), HELPER | moe_core::MEMBER) && self.helper_goes(s.id)).map(|s| s.id).collect();
+        let seen: HashMap<String, SystemTime> = self.sessions.iter().filter(|s| !s.archived && s.role == "worker").map(|s| (s.key.clone(), s.last_activity)).collect();
         for s in &mut self.sessions {
             if !matches!(s.role.as_str(), "worker" | "reviewer" | HELPER | moe_core::MEMBER) {
                 continue;
@@ -417,6 +416,9 @@ impl Host {
                 continue;
             }
             let lane = s.card_id.and_then(|cid| cards.get(&cid).map(|c| c.lane.clone()).or_else(|| store::read("card", |db| db.card(cid)).map(|c| c.lane)));
+            // A worker that came after has the card: what this one did on it is over.
+            let holder = s.card_id.and_then(|cid| cards.get(&cid)?.session_key.as_ref()).filter(|h| s.role == "worker" && **h != s.key);
+            let lane = if holder.and_then(|h| seen.get(h)).is_some_and(|at| *at > s.last_activity) { Some("done".to_string()) } else { lane };
             if s.client.is_some() && should_stop_finished_agent(&s.role, lane.as_deref(), s.running, s.connecting, s.t.tasks_running(), s.t.awake.is_some(), !s.queued.is_empty()) {
                 tracing::info!(sid = s.id, key = %s.key, role = %s.role, card = ?s.card_id, lane = ?lane, "stopping finished worker/reviewer agent process");
                 s.halt_agent();
@@ -536,6 +538,32 @@ mod host_tests {
         assert_eq!(h.stop_finished_pass(Some(7), true), (false, vec![1]));
         assert!(h.sessions[0].archived && !h.sessions[1].archived, "the session on screen stays");
         assert_eq!(h.stop_finished_pass(Some(8), true), (false, vec![]), "another card is not touched");
+    }
+
+    /// A card done in parts has a worker for each: three of the same name were in the list (2027-01-02).
+    #[test]
+    fn only_the_worker_that_has_the_card_stays_and_comes_back() {
+        let mut h = Host::new();
+        cached(&mut h, 7_001, "building", Some("host-leases-p3"));
+        let part = |id: u64, ago: u64| {
+            let mut s = session(id, &format!("host-leases-p{id}"), "worker", 7_001);
+            s.last_activity = SystemTime::now() - std::time::Duration::from_secs(ago);
+            s
+        };
+        h.sessions = vec![part(1, 300), part(2, 200), part(3, 100), part(4, 50)].into();
+        assert_eq!(h.stop_finished_pass(Some(7_001), true), (false, vec![1, 2]), "one that began after who has it is starting: it stays");
+        h.sessions.truncate(3);
+        for s in &mut h.sessions {
+            s.archived = true;
+            set_archive_flag(&s.key, "auto");
+        }
+        assert!(h.auto_unarchive_for_card(7_001, "building"));
+        assert_eq!(h.sessions.iter().map(|s| s.archived).collect::<Vec<_>>(), [true, true, false]);
+        h.sessions[2].archived = true;
+        set_archive_flag("host-leases-p3", "auto");
+        cached(&mut h, 7_001, "needs_you", None);
+        assert!(h.auto_unarchive_for_card(7_001, "needs_you"));
+        assert_eq!(h.sessions.iter().map(|s| s.archived).collect::<Vec<_>>(), [true, true, false], "with nobody on it, the last one");
     }
 
     #[test]

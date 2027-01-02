@@ -77,22 +77,25 @@ pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>,
         None => String::new(),
     };
     match tool {
-        "board_decide" => plain(card_arg(&a).and_then(|id| {
-            let text = a["text"].as_str().ok_or("text is required")?;
-            // `leu o diff <card>: ...` releases a held card (card #618): only the orchestrator writes it, about the card it names.
-            if text.trim_start().get(..moe_core::consequences::READ_MARK.len()).is_some_and(|h| h.eq_ignore_ascii_case(moe_core::consequences::READ_MARK)) {
-                match moe_core::consequences::parse_read_record(text) {
-                    Some((card, _)) if card.id != id || card.code.is_some() && moe_core::code::parse(&code).as_ref() != Some(&card) => {
-                        return Err(format!("the record names card {} but the card argument is {code}", moe_core::code::write(card.code.as_deref(), card.id)));
+        "board_decide" => {
+            let (who, name) = written_by(&h, from).await;
+            plain(card_arg(&a).and_then(|id| {
+                let text = a["text"].as_str().ok_or("text is required")?;
+                // `leu o diff <card>: ...` releases a held card (card #618): only the orchestrator writes it, about the card it names.
+                if text.trim_start().get(..moe_core::consequences::READ_MARK.len()).is_some_and(|h| h.eq_ignore_ascii_case(moe_core::consequences::READ_MARK)) {
+                    match moe_core::consequences::parse_read_record(text) {
+                        Some((card, _)) if card.id != id || card.code.is_some() && moe_core::code::parse(&code).as_ref() != Some(&card) => {
+                            return Err(format!("the record names card {} but the card argument is {code}", moe_core::code::write(card.code.as_deref(), card.id)));
+                        }
+                        Some(_) if role == "coordinator" => {}
+                        Some(_) => return Err("only the orchestrator records that it read the diff".into()),
+                        None => return Err(format!("a read record looks like: {}", moe_core::consequences::read_record(&code, "<your decision>"))),
                     }
-                    Some(_) if role == "coordinator" => {}
-                    Some(_) => return Err("only the orchestrator records that it read the diff".into()),
-                    None => return Err(format!("a read record looks like: {}", moe_core::consequences::read_record(&code, "<your decision>"))),
                 }
-            }
-            store::log_card("decision", id, "decision", text);
-            Ok(format!("decision logged on card {code}"))
-        })),
+                store::log_decision("decision", id, text, who, &name);
+                Ok(format!("decision logged on card {code}"))
+            }))
+        }
         "board_comment" => plain(match from {
             None => Err("this tool only works from inside a Moe session".into()),
             Some(from) => h.call_async("mcp_board_comment", move |host| host.board_comment(from, &a)).await.unwrap_or_else(|| Err(CLOSING.into())),
@@ -386,6 +389,12 @@ async fn board_design_reply(h: &HostHandle, from: Option<u64>, role: &str, a: &V
     Served { text: Ok(format!("replying to FigCraft thread {thread} as the agent; a failure shows up as a note on card {code}")), effects: vec![UiEffect::BoardChanged { after: Some(rx) }] }
 }
 
+/// Who `from` is on an issue. A caller that is no conversation is an agent with no name.
+pub(crate) async fn written_by(h: &HostHandle, from: Option<u64>) -> (&'static str, String) {
+    let known = h.call_async("mcp_written_by", move |host| from.and_then(|f| host.session(f)).map(|s| host.writes_as(s))).await;
+    known.flatten().unwrap_or((crate::comment::AGENT, String::new()))
+}
+
 async fn adr(h: &HostHandle, project: &std::path::Path, from: Option<u64>, role: &str, a: Value) -> Served {
     let base = base_branch(project);
     let project = project.to_path_buf();
@@ -429,7 +438,8 @@ async fn adr(h: &HostHandle, project: &std::path::Path, from: Option<u64>, role:
         Err(e) => return plain(Err(e)),
     };
     if let Some(c) = card {
-        store::log_card("decision", c, "decision", &format!("ADR {}", rec.file.display()));
+        let (who, name) = written_by(h, from).await;
+        store::log_decision("decision", c, &format!("ADR {}", rec.file.display()), who, &name);
     }
     let reserved = format!("Numbers reserved so far (unreleased): {held}.");
     let Some(commit) = rec.commit else {

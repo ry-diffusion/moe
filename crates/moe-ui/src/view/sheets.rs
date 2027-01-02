@@ -15,7 +15,7 @@ use moe_kit::{
 use moe_proto::{
     BoardSettings, Command, CouncilDecisionView, Engine, MigrateScope, TeamPick, WatcherView,
 };
-use rune::{El, Tx, col, el, row, text};
+use rune::{El, Icon, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Switch, TextArea, TextInput};
 
 use super::project::{ago, of_read};
@@ -336,6 +336,19 @@ fn engines(s: &State, only: &[&'static str]) -> Vec<(String, String)> {
     )
 }
 
+/// The drawing of a role of the team.
+pub(super) fn role_icon(role: &str) -> &'static Icon {
+    match role {
+        "orchestrator" => &icons::TREE_STRUCTURE,
+        "worker" => &icons::LIGHTNING,
+        "reviewer" => &icons::CHECK_CIRCLE,
+        "product" => &icons::BOOKMARK_SIMPLE,
+        "engineering" => &icons::WRENCH,
+        "ux" => &icons::EYE,
+        _ => &icons::SHIELD,
+    }
+}
+
 /// Who does this role: the engine, and its profile.
 fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick, of: &BoardSettings) -> El {
     let i = &s.i18n;
@@ -347,15 +360,6 @@ fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick, of: &BoardSetti
         role => format!("council-role-{role}"),
     });
     let drawn = is.agent.as_deref().and_then(icons::engine);
-    let role_of = match role {
-        "orchestrator" => &icons::TREE_STRUCTURE,
-        "worker" => &icons::LIGHTNING,
-        "reviewer" => &icons::CHECK_CIRCLE,
-        "product" => &icons::BOOKMARK_SIMPLE,
-        "engineering" => &icons::WRENCH,
-        "ux" => &icons::EYE,
-        _ => &icons::SHIELD,
-    };
     let next = of.next.get(role).cloned();
     let profile = match role {
         "worker" => who::Profile::Effort,
@@ -363,7 +367,7 @@ fn member(s: &State, k: &Kit, role: &'static str, is: &TeamPick, of: &BoardSetti
     };
     let who = who::Role {
         key: format!("team-{role}"),
-        mark: drawn.unwrap_or(role_of),
+        mark: drawn.unwrap_or(role_icon(role)),
         title,
         does: i.t(&format!("team-about-{role}")),
         engines: engines(s, if council { &COUNCIL_ENGINES } else { &ENGINES }),

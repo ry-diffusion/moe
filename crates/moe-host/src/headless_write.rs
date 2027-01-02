@@ -151,10 +151,18 @@ impl Host {
             self.sent_back_by_hand(&before, asked, crate::comment::PERSON);
         }
         let moved = match deps {
-            None => self.move_card_planned(card, lane.code(), note).map_err(board_failure)?,
+            None => self.move_card_as(card, lane.code(), note, crate::comment::PERSON).map_err(board_failure)?,
             Some(deps) => {
                 let args = MoveArgs { id: card, lane: lane.code().to_string(), epoch: None, note: note.map(str::to_string), deps: Some(deps.to_vec()) };
-                let (before, now) = store::with("move card", |db| move_write(db, "user", &args)).ok_or_else(closing)?.map_err(board_failure)?;
+                let (before, now) = store::with("move card", |db| {
+                    let moved = move_write(db, "user", &args)?;
+                    if moved.is_ok() {
+                        db.moved_by(card, crate::comment::PERSON, "")?;
+                    }
+                    Ok(moved)
+                })
+                .ok_or_else(closing)?
+                .map_err(board_failure)?;
                 self.card_landed(&before, &now, note, "user")
             }
         };
@@ -193,7 +201,7 @@ impl Host {
         Ok(Overturned { decision: id, overturned: true }.into())
     }
 
-    /// `board_decide` and `DecideCard`: a decision on the card's log. The card must exist, and the record that releases a sensitive card
+    /// `DecideCard`: a decision of the person on the card's log. The card must exist, and the record that releases a sensitive card
     /// (ADR 0085, `leu o diff #<card>: ...`) is the orchestrator's alone, so no command can write it.
     pub fn decide_card(&self, id: i64, text: &str) -> Result<String, ProtoError> {
         if self.cached_card(id).is_none() {
@@ -203,7 +211,7 @@ impl Host {
         if text.trim_start().get(..mark.len()).is_some_and(|h| h.eq_ignore_ascii_case(mark)) {
             return Err(ProtoError::because(ErrorCode::Forbidden, Reason::OrchestratorOnly, "only the orchestrator records that it read the diff"));
         }
-        store::log_card("decision", id, "decision", text);
+        store::log_decision("decision", id, text, crate::comment::PERSON, "");
         Ok(format!("decision logged on card {id_code}", id_code = store::code_of(id)))
     }
 }

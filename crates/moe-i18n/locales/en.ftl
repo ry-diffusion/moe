@@ -2971,6 +2971,7 @@ team-more = { $n } more
 card-activity = Comments and activity
 comment-by-you = You
 comment-by-agent = An agent
+comment-by-unknown = Author not kept
 comment-by-council = { $role } council
 comment-thinking = Thinking…
 comment-failed = It could not answer.

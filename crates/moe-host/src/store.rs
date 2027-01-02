@@ -868,6 +868,12 @@ pub fn log_card(what: &'static str, card: i64, kind: &str, text: &str) {
     send(what, move |db| db.log(card, &kind, &text));
 }
 
+/// A decision on a card's log, with who took it (`who` and `name` of [`moe_db::CardEvent`]).
+pub fn log_decision(what: &'static str, card: i64, text: &str, who: &'static str, name: &str) {
+    let (text, name) = (text.to_string(), name.to_string());
+    send(what, move |db| db.log_by(card, "decision", &text, who, &name));
+}
+
 #[allow(dead_code)] // callers arrive with #281, #283 and #285
 type ReadWork = Box<dyn FnOnce(&Db) + Send>;
 

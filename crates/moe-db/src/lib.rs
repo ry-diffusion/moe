@@ -401,6 +401,15 @@ pub struct CardEvent {
     /// decision | move | lease | gate | note
     pub kind: String,
     pub text: String,
+    /// Who said it, in the words of [`comment::Comment::who`]. Empty: Moe's own line, or one from before it was kept.
+    pub who: String,
+    pub name: String,
+}
+
+const EVENT_COLS: &str = "id, card_id, at, kind, text, who, name";
+
+fn event_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CardEvent> {
+    Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)?, who: r.get(5)?, name: r.get(6)? })
 }
 
 const SCHEMA: &str = "
@@ -600,6 +609,19 @@ const MIGRATIONS: &[Migration] = &[
         conn.execute_batch(moves::SCHEMA)?;
         Ok(())
     },
+    // 23 -> 24: who said each line of a card's log. Of those from before, two kinds say it: the record of a read diff, which the orchestrator
+    // alone writes, and the note a card goes to its validation with, which is of who works on it.
+    |conn| {
+        add_column(conn, "card_events", "who", "TEXT NOT NULL DEFAULT ''")?;
+        add_column(conn, "card_events", "name", "TEXT NOT NULL DEFAULT ''")?;
+        conn.execute("UPDATE card_events SET who = 'orchestrator' WHERE who = '' AND kind = 'decision' AND lower(text) LIKE ?1 || '%'", [moe_core::consequences::READ_MARK])?;
+        conn.execute(
+            "UPDATE card_events SET who = 'agent', name = COALESCE((SELECT name FROM personas WHERE personas.card_id = card_events.card_id LIMIT 1), '')
+             WHERE who = '' AND kind = 'move' AND text LIKE 'building → validating: %'",
+            [],
+        )?;
+        Ok(())
+    },
 ];
 
 fn views_table(conn: &Connection) -> Result<()> {
@@ -642,7 +664,7 @@ pub const DESIGN_MATCH: &str = "Design match:";
 /// every event of the cards.
 fn events_of_kind_sql(n: usize, kind: &str, prefix: &str) -> String {
     let by = if (kind, prefix) == ("decision", DESIGN_MATCH) { " INDEXED BY card_events_design" } else { "" };
-    format!("SELECT id, card_id, at, kind, text FROM card_events{by} WHERE card_id IN ({}) AND {} ORDER BY id", placeholders(n), kind_and_prefix(kind, prefix))
+    format!("SELECT {EVENT_COLS} FROM card_events{by} WHERE card_id IN ({}) AND {} ORDER BY id", placeholders(n), kind_and_prefix(kind, prefix))
 }
 
 /// A condition written out: SQLite takes a partial index only when the query has its very words, not parameters.
@@ -1906,7 +1928,18 @@ impl Db {
 
     /// Appends to the card's history; `kind` "decision" is the decision log.
     pub fn log(&self, card_id: i64, kind: &str, text: &str) -> Result<()> {
-        self.conn.execute("INSERT INTO card_events(card_id, at, kind, text) VALUES(?1, ?2, ?3, ?4)", params![card_id, now(), kind, text])?;
+        self.log_by(card_id, kind, text, "", "")
+    }
+
+    /// [`Db::log`], of something somebody said.
+    pub fn log_by(&self, card_id: i64, kind: &str, text: &str, who: &str, name: &str) -> Result<()> {
+        self.conn.execute("INSERT INTO card_events(card_id, at, kind, text, who, name) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![card_id, now(), kind, text, who, name])?;
+        Ok(())
+    }
+
+    /// Who made the last move of a card, once it was written. What Moe moves by itself has nobody.
+    pub fn moved_by(&self, card_id: i64, who: &str, name: &str) -> Result<()> {
+        self.conn.execute("UPDATE card_events SET who = ?2, name = ?3 WHERE id = (SELECT MAX(id) FROM card_events WHERE card_id = ?1 AND kind = 'move')", params![card_id, who, name])?;
         Ok(())
     }
 
@@ -1916,18 +1949,18 @@ impl Db {
     }
 
     pub fn events(&self, card_id: i64) -> Result<Vec<CardEvent>> {
-        let mut st = self.conn.prepare("SELECT id, card_id, at, kind, text FROM card_events WHERE card_id = ?1 ORDER BY id")?;
-        let rows = st.query_map([card_id], |r| Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)? }))?;
+        let mut st = self.conn.prepare(&format!("SELECT {EVENT_COLS} FROM card_events WHERE card_id = ?1 ORDER BY id"))?;
+        let rows = st.query_map([card_id], event_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The last moves and decisions of all the cards of a project, the last one first: what its diary is made of.
     pub fn diary(&self, project: &str, most: usize) -> Result<Vec<CardEvent>> {
         let mut st = self.conn.prepare(
-            "SELECT e.id, e.card_id, e.at, e.kind, e.text FROM card_events e JOIN cards c ON c.id = e.card_id
+            "SELECT e.id, e.card_id, e.at, e.kind, e.text, e.who, e.name FROM card_events e JOIN cards c ON c.id = e.card_id
              WHERE c.project = ?1 AND e.kind IN ('move', 'decision') ORDER BY e.id DESC LIMIT ?2",
         )?;
-        let rows = st.query_map(params![project, i64::try_from(most).unwrap_or(i64::MAX)], |r| Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)? }))?;
+        let rows = st.query_map(params![project, i64::try_from(most).unwrap_or(i64::MAX)], event_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -1946,8 +1979,8 @@ impl Db {
     pub fn events_for(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<CardEvent>>> {
         let mut out: std::collections::HashMap<i64, Vec<CardEvent>> = std::collections::HashMap::new();
         for chunk in ids.chunks(IN_CHUNK) {
-            let mut st = self.conn.prepare(&format!("SELECT id, card_id, at, kind, text FROM card_events WHERE card_id IN ({}) ORDER BY id", placeholders(chunk.len())))?;
-            let rows = st.query_map(rusqlite::params_from_iter(chunk), |r| Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)? }))?;
+            let mut st = self.conn.prepare(&format!("SELECT {EVENT_COLS} FROM card_events WHERE card_id IN ({}) ORDER BY id", placeholders(chunk.len())))?;
+            let rows = st.query_map(rusqlite::params_from_iter(chunk), event_row)?;
             for e in rows {
                 let e = e?;
                 out.entry(e.card_id).or_default().push(e);
@@ -1962,7 +1995,7 @@ impl Db {
         let mut out: std::collections::HashMap<i64, Vec<CardEvent>> = std::collections::HashMap::new();
         for chunk in ids.chunks(IN_CHUNK) {
             let mut st = self.conn.prepare(&events_of_kind_sql(chunk.len(), kind, text_prefix.unwrap_or("")))?;
-            let rows = st.query_map(rusqlite::params_from_iter(chunk), |r| Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)? }))?;
+            let rows = st.query_map(rusqlite::params_from_iter(chunk), event_row)?;
             for e in rows {
                 let e = e?;
                 out.entry(e.card_id).or_default().push(e);
@@ -2977,6 +3010,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 24 {
+            conn.execute_batch("ALTER TABLE card_events DROP COLUMN who; ALTER TABLE card_events DROP COLUMN name").unwrap();
+        }
         if v < 23 {
             conn.execute_batch("DROP TABLE moves").unwrap();
         }
@@ -3052,7 +3088,33 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 23, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 24, "append a step, then update this and the rewind helper");
+    }
+
+    #[test]
+    fn a_log_from_before_says_who_only_where_that_is_known() {
+        let dir = temp_dir("said-by");
+        let path = dir.join("moe.db");
+        {
+            let old = Db::open(&path).unwrap();
+            rewind_to(&old.conn, 23);
+            let log = |kind: &str, text: &str| old.conn.execute("INSERT INTO card_events(card_id, at, kind, text) VALUES(7, 1, ?1, ?2)", params![kind, text]).unwrap();
+            log("decision", "leu o diff #7: ok");
+            log("decision", "use a flag");
+            log("note", "leu o diff #7: ok");
+            old.conn.execute("INSERT INTO personas(project, name, character, created_at, card_id) VALUES('/p', 'Lia', '', 1, 7)", []).unwrap();
+            log("move", "building → validating: it works");
+            log("move", "validating → building: gates failed");
+        }
+        let db = Db::open(&path).unwrap();
+        db.log_by(7, "decision", "go left", "agent", "Ana").unwrap();
+        db.log(7, "move", "inbox → building").unwrap();
+        db.log(7, "note", "it began").unwrap();
+        db.moved_by(7, "person", "").unwrap();
+        let all = db.events(7).unwrap();
+        let by: Vec<_> = all.iter().map(|e| (e.who.as_str(), e.name.as_str())).collect();
+        assert_eq!(by, [("orchestrator", ""), ("", ""), ("", ""), ("agent", "Lia"), ("", ""), ("agent", "Ana"), ("person", ""), ("", "")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Card MOE-1610: a database of the version before is copied, gets the empty table and keeps every row as it was.

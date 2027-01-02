@@ -787,7 +787,15 @@ impl Host {
     /// A move from the UI, whole on the actor: the cards cache changes, the write is queued on moe-io, the plan of what follows is made and
     /// run, in one message (card #559). The refusal is the one [`Self::move_card_unfenced`] gives (no such card, bad lane), and changes nothing.
     pub fn move_card_planned(&mut self, id: i64, lane: &str, note: Option<&str>) -> Result<CardMoved, String> {
+        self.move_card_as(id, lane, note, "")
+    }
+
+    /// [`Self::move_card_planned`], with who moved it on the log: [`crate::comment::PERSON`], or nobody when it is Moe.
+    pub(crate) fn move_card_as(&mut self, id: i64, lane: &str, note: Option<&str>, who: &'static str) -> Result<CardMoved, String> {
         let (before, card) = self.move_card_unfenced(id, lane, note)?;
+        if !who.is_empty() {
+            crate::store::send("who moved", move |db| db.moved_by(id, who, ""));
+        }
         let plan = self.plan_card_move(&before, &card, note);
         self.apply_move_plan(&before, &card, plan, note);
         let view = self.card_view(&card, &super::Shown::Lean);

@@ -7,6 +7,13 @@
           "at": 1780000000,
           "kind": "decision",
           "text": "Use a flag."
+        },
+        {
+          "at": 1780000060,
+          "kind": "decision",
+          "name": "Ana",
+          "text": "Go left.",
+          "who": "agent"
         }
       ]
     },

@@ -37,6 +37,8 @@ fn a_tool_takes_the_four_forms_and_refuses_the_code_of_another_project() {
     assert!(wrong.contains(&format!("ZED-{b}")) && wrong.contains(&format!("LAN-{b}")), "{wrong}");
     moe_host::store::flush();
     assert!(moe_host::store::read("test: events", move |db| db.events(b)).unwrap().iter().all(|e| e.kind != "decision"), "nothing was written on the other card");
+    let said = moe_host::store::read("test: events", move |db| db.events(a)).unwrap();
+    assert!(said.iter().filter(|e| e.kind == "decision").all(|e| e.who == "orchestrator"), "each says who took it");
     assert!(call(&h, "board_move", json!({"card": "ZED", "lane": "building"})).unwrap_err().contains("is not a card"));
 }
 

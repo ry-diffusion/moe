@@ -177,7 +177,7 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
         Command::GetCardLog { card } => {
             on(h, move |h| h.card(card)).await?;
             let events = store::read_async("card log", move |db| db.events(card)).await.ok_or_else(closing)?;
-            Ok(CardLog { card, entries: events.into_iter().map(|e| CardLogEntry { at: e.at, kind: e.kind, text: e.text }).collect() }.into())
+            Ok(CardLog { card, entries: events.into_iter().map(|e| CardLogEntry { at: e.at, kind: e.kind, text: e.text, who: e.who, name: e.name }).collect() }.into())
         }
         Command::GetCardTalk { card } => on(h, move |h| h.card_talk(card)).await.map(Into::into),
         Command::GetCardReviews { card } => crate::review::card_reviews(h, card).await.map(Into::into),

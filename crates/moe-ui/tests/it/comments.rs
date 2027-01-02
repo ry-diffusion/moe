@@ -89,6 +89,8 @@ fn an_issue_nobody_said_anything_on_says_so() {
     // What was said before there were comments is in the log, and is not "nobody said anything".
     let rt = on_issue(&TestHost::new(Scenario::Board));
     assert!(says(&rt, "Fica com a cor que já existe.") && !there(&rt, "card-talk-empty"));
+    // Each says who wrote it, and the one from before that was kept says that.
+    assert!(says(&rt, "Orquestrador") && says(&rt, "Autor não guardado"));
 }
 
 #[test]

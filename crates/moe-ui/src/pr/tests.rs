@@ -9,6 +9,7 @@ fn log(all: &[(&str, &str)]) -> Vec<CardLogEntry> {
         at: 0,
         kind: (*kind).into(),
         text: (*text).into(),
+        ..CardLogEntry::default()
     };
     all.iter().map(of).collect()
 }

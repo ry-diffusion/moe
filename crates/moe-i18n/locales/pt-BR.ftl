@@ -2980,6 +2980,7 @@ team-more = Mais { $n }
 card-activity = Comentários e atividade
 comment-by-you = Você
 comment-by-agent = Um agente
+comment-by-unknown = Autor não guardado
 comment-by-council = Conselho de { $role }
 comment-thinking = Pensando…
 comment-failed = Não conseguiu responder.

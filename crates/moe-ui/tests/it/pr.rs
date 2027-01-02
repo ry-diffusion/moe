@@ -97,6 +97,14 @@ fn an_issue_with_no_review_has_the_page_it_had() {
 }
 
 #[test]
+fn what_was_handed_over_is_of_who_did_it_and_not_a_change_of_state() {
+    let rt = scene("issue-talk", (1200.0, 3000.0));
+    assert!(says(&rt, "O cupom entra no carrinho") && says(&rt, "Fazendo → Verificando"));
+    assert!(!says(&rt, "Mudou de estado"), "both moves of it have who made them");
+    assert!(says(&rt, "Orquestrador") && says(&rt, "Entrada → Fazendo"));
+}
+
+#[test]
 fn the_chosen_part_stays_when_the_issue_is_closed_and_opened() {
     let mut rt = scene("issue-talk", TALL);
     assert!(!there(&rt, "issue-integrate"));

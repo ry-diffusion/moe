@@ -7,14 +7,17 @@ use moe_kit::button::small;
 use moe_kit::controls::Tone;
 use moe_kit::feedback::loading_line;
 use moe_kit::talk::said;
-use moe_kit::{SP_1, SP_2, SP_5};
+use moe_kit::tree::letter;
+use moe_kit::{FACE, SP_1, SP_2, SP_5, icons};
 use moe_proto::{CardComment, CardTalk};
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Markdown};
 
 use super::project::ago;
+use super::sheets::role_icon;
 use crate::app::State;
 use crate::cards::Card;
+use crate::pr::who_said;
 
 /// The comments an issue shows before the person asks for the older ones: whole exchanges, the newest.
 const SHOWN: usize = 20;
@@ -27,6 +30,11 @@ fn talk(s: &State, card: i64) -> Option<&CardTalk> {
         .and_then(|o| o.talk.shown())
 }
 
+/// Whether these words are a comment of the issue.
+pub(super) fn has(s: &State, card: i64, words: &str) -> bool {
+    talk(s, card).is_some_and(|t| t.comments.iter().any(|c| c.text.trim() == words))
+}
+
 fn quiet(k: &Kit, key: &str, words: String) -> El {
     text(words)
         .font(k.ty.small)
@@ -36,22 +44,27 @@ fn quiet(k: &Kit, key: &str, words: String) -> El {
         .key(key.to_string())
 }
 
-/// Who said it, as the person reads it.
-fn who(s: &State, c: &CardComment) -> String {
-    let i = &s.i18n;
-    match c.who.as_str() {
-        "person" => i.t("comment-by-you"),
-        "orchestrator" => i.t("orchestrator"),
-        "reviewer" => i.t("issue-reviewer"),
-        "adversary" => i.t("issue-adversary"),
-        "impact" => i.t("consequences-title"),
-        "member" => i.ta(
-            "comment-by-council",
-            &[("role", i.t(&format!("council-role-{}", c.name)).into())],
-        ),
-        _ if c.name.is_empty() => i.t("comment-by-agent"),
-        _ => c.name.clone(),
+/// The round mark of who said something: their photo or their letter, and the drawing of the part of who has no name of their own.
+pub(super) fn face_of(s: &State, k: &Kit, who: &str, name: &str) -> El {
+    match who {
+        "person" => {
+            let own = crate::commands::own_names(s).into_iter().next();
+            let own = own.unwrap_or_else(|| who_said(s, who, name));
+            crate::commands::own_face(s, k, &own, FACE)
+        }
+        "agent" if !name.is_empty() => letter(k, name, FACE),
+        "agent" => look::seat(k, &icons::ROBOT),
+        "impact" => look::seat(k, &icons::WARNING_CIRCLE),
+        "" => look::seat(k, &icons::USER),
+        "member" => look::seat(k, role_icon(name)),
+        role => look::seat(k, role_icon(role)),
     }
+}
+
+/// What was said, in its box, under who said it (`who` and `name` of [`CardComment`]) and when.
+pub(super) fn by(s: &State, k: &Kit, at: i64, (who, name): (&str, &str), words: El) -> El {
+    let said = who_said(s, who, name);
+    look::remark(k, face_of(s, k, who, name), said, ago(s, at), words)
 }
 
 /// What a comment has under its name.
@@ -116,7 +129,7 @@ fn body(s: &State, k: &Kit, card: i64, c: &CardComment) -> El {
 }
 
 fn line(s: &State, k: &Kit, card: i64, c: &CardComment) -> El {
-    look::remark(k, ago(s, c.at), who(s, c), body(s, k, card, c))
+    by(s, k, c.at, (&c.who, &c.name), body(s, k, card, c))
 }
 
 /// The comment everything under it answers, however deep.

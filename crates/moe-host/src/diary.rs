@@ -95,7 +95,7 @@ mod tests {
     use super::*;
 
     fn event(at: i64, card_id: i64, kind: &str, text: &str) -> CardEvent {
-        CardEvent { id: at, card_id, at, kind: kind.into(), text: text.into() }
+        CardEvent { id: at, card_id, at, kind: kind.into(), text: text.into(), ..CardEvent::default() }
     }
 
     #[test]

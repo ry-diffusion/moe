@@ -1347,7 +1347,7 @@ mod host_tests {
     }
 
     fn dec(at: i64, text: &str) -> moe_db::CardEvent {
-        moe_db::CardEvent { id: 0, card_id: 1, at, kind: "decision".into(), text: text.into() }
+        moe_db::CardEvent { card_id: 1, at, kind: "decision".into(), text: text.into(), ..Default::default() }
     }
 
     #[test]

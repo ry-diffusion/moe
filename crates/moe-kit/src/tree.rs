@@ -174,6 +174,19 @@ pub(crate) fn initial(k: &Kit, folder: &str, size: f32) -> El {
     )
 }
 
+/// The round initial of an agent, in the colour that is always of its name.
+pub fn letter(k: &Kit, name: &str, size: f32) -> El {
+    let first = name.chars().next().map(|c| c.to_uppercase().to_string());
+    letters(
+        size,
+        size / 2.0,
+        first.unwrap_or_default(),
+        TextStyle::new(size * 0.45, 600.0).lh(size),
+        Color::WHITE,
+        initial_fill(k.dark, name),
+    )
+}
+
 /// The logo of a project, or the initial of its folder while it has none.
 pub fn project_mark(k: &Kit, folder: &str, image: Option<&Image>, size: f32) -> El {
     image
