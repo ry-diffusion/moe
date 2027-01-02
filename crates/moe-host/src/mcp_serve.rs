@@ -315,7 +315,7 @@ async fn reviewer_move(h: &HostHandle, from: u64, args: MoveArgs) -> Result<Stri
     if args.epoch != Some(card.lease_epoch) {
         return Err("move refused (stale lease epoch or bad lane)".into());
     }
-    let line = args.note.as_deref().map(crate::comment::cut).unwrap_or_default();
+    let line = args.note.as_deref().map_or_default(crate::comment::cut);
     let verdict = if args.lane == "ready" { APPROVED } else { CHANGES };
     if verdict == CHANGES && line.is_empty() {
         return Err("say in the note what has to change".into());

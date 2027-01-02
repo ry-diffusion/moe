@@ -222,13 +222,13 @@ pub fn tests_ended(card: i64, commit: &str, names: &[Vec<String>], ok: bool, out
 
 /// The verdict of a call of `board_review`. The commit is as the agent wrote it.
 pub fn given(a: &Value) -> Result<Given, String> {
-    let text = |k: &str| a[k].as_str().map(cut).unwrap_or_default();
+    let text = |k: &str| a[k].as_str().map_or_default(cut);
     let verdict = match a["verdict"].as_str() {
         Some(v @ (APPROVED | CHANGES | REFUSED)) => v.to_string(),
         _ => return Err("verdict is approved, changes or refused".into()),
     };
     let commit = a["commit"].as_str().map(str::trim).filter(|c| !c.is_empty()).ok_or("commit is required: the one you read")?.to_string();
-    let listed = a["comments"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let listed = a["comments"].as_array().map_or_default(Vec::as_slice);
     if listed.len() > COMMENTS_MAX {
         return Err(format!("at most {COMMENTS_MAX} comments: keep the ones that matter"));
     }
@@ -276,7 +276,7 @@ pub fn quote_lines(dir: &Path, commit: &str, comments: &mut [Comment]) {
     for c in comments {
         let Some(n) = c.line.and_then(|n| usize::try_from(n).ok()) else { continue };
         let text = git(dir, &["show", &format!("{commit}:{}", c.file)]).unwrap_or_default();
-        c.quote = text.lines().nth(n.saturating_sub(1)).map(|l| short(l, 300)).unwrap_or_default();
+        c.quote = text.lines().nth(n.saturating_sub(1)).map_or_default(|l| short(l, 300));
     }
 }
 
@@ -367,7 +367,7 @@ impl Host {
         let title = if who == ADVERSARY { format!("{} {}", card.code(), self.label(who, "")) } else { format!("{} {}", card.code(), card.title) };
         self.edit(sid, SessionEdit::Assign(Assign { role: Some("reviewer"), model: runs.model, level: Some(moe_core::Level::Off), card_id: Some(card.id), title: Some(title), ..Assign::default() }));
         self.save(sid);
-        let key = self.session(sid).map(|s| s.key.clone()).unwrap_or_default();
+        let key = self.session(sid).map_or_default(|s| s.key.clone());
         store::with("call reviewer", move |db| db.call_reviewer(of, who, "", &key));
         tracing::info!(card = card.id, sid, who, round = round.n, "a reviewer is called to the round");
         let earlier = still_open(&comments_of(card.id));
@@ -386,7 +386,7 @@ impl Host {
     fn seat(&self, from: u64, card: i64) -> Result<(Round, Review), String> {
         let key = self.session(from).map(|s| s.key.clone()).ok_or("calling session is gone")?;
         let (round, all) = open_of(card).ok_or("no round of this issue is open: there is nothing to review, end your turn")?;
-        let mine = all.into_iter().filter(|r| r.session == key).next_back().ok_or("you were not called to review this round")?;
+        let mine = all.into_iter().rfind(|r| r.session == key).ok_or("you were not called to review this round")?;
         if mine.verdict.is_empty() { Ok((round, mine)) } else { Err("you gave your verdict in this round already".into()) }
     }
 
@@ -454,15 +454,12 @@ impl Host {
         tracing::info!(card = id, round = round.n, who = review.who, verdict, "a verdict is given");
         self.talk_changed(id);
         let unproved = if verdict == CHANGES && !held { " You gave no proof, so it is only a comment and holds nothing." } else { "" };
-        Ok(match self.round_settle(id) {
-            Some(end) => {
-                let lane = self.cached_card(id).map_or_default(|c| c.lane);
-                format!("your verdict is kept.{unproved} Round {} ended: {end}. card {} is now in {lane}", round.n, card.code())
-            }
-            None => {
-                let left = open_of(id).map_or(0, |(_, all)| all.iter().filter(|r| r.verdict.is_empty()).count());
-                format!("your verdict is kept.{unproved} The round waits for {left} more: nothing of it is told before. End your turn")
-            }
+        Ok(if let Some(end) = self.round_settle(id) {
+            let lane = self.cached_card(id).map_or_default(|c| c.lane);
+            format!("your verdict is kept.{unproved} Round {} ended: {end}. card {} is now in {lane}", round.n, card.code())
+        } else {
+            let left = open_of(id).map_or(0, |(_, all)| all.iter().filter(|r| r.verdict.is_empty()).count());
+            format!("your verdict is kept.{unproved} The round waits for {left} more: nothing of it is told before. End your turn")
         })
     }
 
@@ -619,12 +616,11 @@ impl Host {
         let (id, text) = (before.id, cut(note));
         let row = Comment { card_id: id, who: ORCHESTRATOR.into(), text: text.clone(), state: SAID.into(), mark: OPEN.into(), ..Comment::default() };
         store::with("sent back", move |db| {
-            let round = match db.round_open(id)? {
-                Some((round, _)) => round,
-                None => {
-                    let last = db.rounds(id)?.pop().unwrap_or_default();
-                    db.open_round(id, &last.commit, &last.tree, "", &[])?
-                }
+            let round = if let Some((round, _)) = db.round_open(id)? {
+                round
+            } else {
+                let last = db.rounds(id)?.pop().unwrap_or_default();
+                db.open_round(id, &last.commit, &last.tree, "", &[])?
             };
             let seat = db.call_reviewer(round.id, ORCHESTRATOR, "", "")?;
             db.give_review(&Review { id: seat, verdict: CHANGES.into(), line: text, ..Review::default() }, &[Comment { round: Some(round.n), ..row }], &[])?;

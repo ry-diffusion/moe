@@ -123,12 +123,11 @@ impl Db {
                 end(&tx, r.id, MOVED)?;
             }
         }
-        let id = match kept {
-            Some(id) => id,
-            None => {
-                tx.execute("INSERT INTO review_rounds(card_id, n, commit_id, tree, said, started_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![card, n, commit, tree, said, now()])?;
-                tx.last_insert_rowid()
-            }
+        let id = if let Some(id) = kept {
+            id
+        } else {
+            tx.execute("INSERT INTO review_rounds(card_id, n, commit_id, tree, said, started_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![card, n, commit, tree, said, now()])?;
+            tx.last_insert_rowid()
         };
         for name in tests {
             tx.execute(

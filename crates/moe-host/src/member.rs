@@ -112,7 +112,7 @@ fn request(card: &Card, row: &Comment, all: &[Comment], ready: &Ready) -> String
         other => other.to_string(),
     };
     let mut out = format!("Issue {} ({}).\nTitle:\n{}\nText:\n{}", card.code(), if card.draft { "a draft, waiting for the person" } else { card.lane.as_str() }, quoted(&card.title), quoted(&clip(&card.spec, SPEC_MAX)));
-    let said: Vec<&Comment> = all.iter().filter(|c| c.state == SAID && c.id != row.id && !ready.round.as_ref().is_some_and(|(r, _)| c.round == Some(r.n))).collect();
+    let said: Vec<&Comment> = all.iter().filter(|c| c.state == SAID && c.id != row.id && ready.round.as_ref().is_none_or(|(r, _)| c.round != Some(r.n))).collect();
     if !said.is_empty() {
         out += "\n\nSaid on it so far:";
         for c in &said[said.len().saturating_sub(LAST)..] {
