@@ -667,6 +667,11 @@ pub(crate) fn comments(s: &mut State, state: &str) {
 /// The page in parts of the made-up issue, as this state leaves it, at this part. Not `here`: on a computer that is not the one of the
 /// Host.
 pub(crate) fn review(s: &mut State, state: &str, part: crate::pr::Part) {
+    issue_page(s, state, part);
+}
+
+/// The same, with the Host that answers it, for a test to drive.
+pub fn issue_page(s: &mut State, state: &str, part: crate::pr::Part) -> TestHost {
     let host = TestHost::new(Scenario::Board);
     let made = pr::made(state);
     host.with(|h| {
@@ -684,6 +689,22 @@ pub(crate) fn review(s: &mut State, state: &str, part: crate::pr::Part) {
     s.model.issue_parts = true;
     s.pr.part.insert(pr::CARD, part);
     s.once_listed = Some(|s, now| board::issue(s, now, pr::CARD));
+    host
+}
+
+/// The issue in a narrow column, with the conversation of who makes it beside.
+pub(crate) fn review_beside(s: &mut State) {
+    review(s, "waiting", crate::pr::Part::Review);
+    s.once_listed = Some(|s, now| {
+        use crate::model::Event;
+        let of = PROJECTS[0].to_string();
+        s.send(now, Event::Open(session_key(0)));
+        s.send(now, Event::Focus(Some(of.clone())));
+        s.send(now, Event::PageAt(1, None));
+        s.model.focus = Some(of.clone());
+        crate::board::open(s, now, of);
+        crate::board::go_to(s, pr::CARD);
+    });
 }
 
 /// The same page with one of its boxes for writing open.
@@ -697,7 +718,12 @@ pub(crate) fn review_writing(s: &mut State, on: &str) {
     review(s, state, part);
     match on {
         "line" => {
-            s.pr.line = Some((pr::CARD, pr::FILE.into(), 14));
+            s.pr.line = Some(crate::pr::Spot {
+                card: pr::CARD,
+                file: pr::FILE.into(),
+                line: 14,
+                quote: String::new(),
+            });
             s.pr.words = rune::TextEdit::new("Falta o caso do frete zero.");
         }
         "change" => {

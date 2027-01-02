@@ -1,10 +1,13 @@
 //! The page of an issue in parts (MOE-1592): it is off until it is asked for, what is chosen stays chosen, and what the person does from
 //! it, with the pointer and with the keys alone.
 
+use moe_proto::Command;
+use moe_proto::client::Link;
 use moe_ui::actions::find;
 use moe_ui::app::{State, Surface, app};
-use moe_ui::fixture::{Scenario, TestHost, state, window};
+use moe_ui::fixture::{Scenario, TestHost, issue_page, state, window};
 use moe_ui::kept;
+use moe_ui::pr::Part;
 use rune::{Env, Key, KeyEvent, Runtime};
 
 const CARD: i64 = 12;
@@ -75,7 +78,7 @@ fn press_with_keys(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
-fn the_parts_are_off_until_they_are_asked_for() {
+fn an_issue_with_no_review_has_the_page_it_had() {
     let host = TestHost::new(Scenario::Board);
     let s = window(vec![host.named("Exemplo")]);
     let mut rt = app(s).headless_runtime(TALL, Env::new(false, 1.0));
@@ -89,7 +92,7 @@ fn the_parts_are_off_until_they_are_asked_for() {
     assert!(!there(&rt, "issue-tabs") && !there(&rt, "issue-turn"));
     rt.update(|s, tx| find("issue-parts").expect("it is there").press(s, tx));
     run(&mut rt, 1.0);
-    // With no round of review there is nothing to part: the page stays the one it was.
+    // With no round of review there is nothing to part, with the parts on or off.
     assert!(!there(&rt, "issue-tabs"));
 }
 
@@ -230,6 +233,107 @@ fn a_comment_is_written_on_a_line_with_the_keys_alone() {
         says(&rt, "Falta o caso do zero."),
         "the comment is not on the line"
     );
+}
+
+/// A state of the page with the Host that answers it, which a test can make refuse.
+fn with_host(state: &str, part: Part) -> (TestHost, Runtime<State>) {
+    let mut s = window(vec![TestHost::new(Scenario::Ready).named("Exemplo")]);
+    let host = issue_page(&mut s, state, part);
+    let mut rt = app(s).headless_runtime(TALL, Env::new(false, 1.0));
+    run(&mut rt, 3.0);
+    (host, rt)
+}
+
+fn first_comment_button(rt: &Runtime<State>) -> String {
+    let first = rt.elements().iter().find_map(|e| {
+        let key = e.key.as_deref()?;
+        key.starts_with("issue-comment-").then(|| key.to_string())
+    });
+    first.expect("a line takes a comment")
+}
+
+#[test]
+fn a_comment_the_host_refuses_stays_in_its_box_and_says_which_words_it_was_on() {
+    let (host, mut rt) = with_host("waiting", Part::Code);
+    let line = first_comment_button(&rt);
+    press(&mut rt, &line);
+    write(&mut rt, "Falta o caso do zero.");
+    host.set(Scenario::Refuses);
+    press(&mut rt, "issue-line-save");
+    assert!(there(&rt, "issue-line-save") && says(&rt, "Falta o caso do zero."));
+    let quoted = host.sent().into_iter().any(|c| {
+        matches!(c, Command::CommentCard { quote: Some(q), line: Some(_), .. } if !q.is_empty())
+    });
+    assert!(quoted, "the words of the line did not go with it");
+    host.set(Scenario::Board);
+    press(&mut rt, "issue-line-save");
+    assert!(!there(&rt, "issue-line-save"), "it was taken");
+}
+
+#[test]
+fn a_change_the_host_refuses_keeps_what_was_asked() {
+    let (host, mut rt) = with_host("ready", Part::Review);
+    press(&mut rt, "open-card-ask-change");
+    write(&mut rt, "O mínimo é sobre os produtos.");
+    host.set(Scenario::Refuses);
+    press(&mut rt, "issue-change-send");
+    assert!(there(&rt, "issue-change-send") && says(&rt, "O mínimo é sobre os produtos."));
+}
+
+#[test]
+fn a_refusal_the_host_does_not_take_is_still_written_when_asked_again() {
+    let (host, mut rt) = with_host("ready", Part::Review);
+    press(&mut rt, "open-card-refuse");
+    press(&mut rt, "card-refuse-why");
+    write(&mut rt, "O caminho é outro.");
+    host.set(Scenario::Refuses);
+    press(&mut rt, "card-refuse-yes");
+    press(&mut rt, "open-card-refuse");
+    assert!(says(&rt, "O caminho é outro."));
+}
+
+#[test]
+fn with_no_link_the_refusal_stays_open_with_its_words() {
+    let (host, mut rt) = with_host("ready", Part::Review);
+    press(&mut rt, "open-card-refuse");
+    press(&mut rt, "card-refuse-why");
+    write(&mut rt, "O caminho é outro.");
+    host.link(Link::Absent);
+    run(&mut rt, 1.0);
+    rt.key(KeyEvent::from(Key::Enter));
+    run(&mut rt, 1.0);
+    assert_eq!(rt.state.surface, Some(Surface::CardRefuse));
+    assert!(says(&rt, "O caminho é outro."));
+}
+
+#[test]
+fn asking_for_a_change_from_another_part_opens_the_one_with_the_box() {
+    let (_host, mut rt) = with_host("ready", Part::Talk);
+    rt.update(|s, tx| find("card-ask-change").expect("it is there").press(s, tx));
+    run(&mut rt, 1.0);
+    assert!(there(&rt, "issue-change-send"));
+}
+
+#[test]
+fn an_issue_opened_again_on_its_code_shows_it_again() {
+    let (_host, mut rt) = with_host("waiting", Part::Code);
+    first_comment_button(&rt);
+    press(&mut rt, "card-close");
+    press(&mut rt, &format!("card-at-{CARD}"));
+    first_comment_button(&rt);
+}
+
+#[test]
+fn the_name_of_who_makes_it_opens_their_conversation_beside_and_the_narrow_page_still_integrates() {
+    let (_host, mut rt) = with_host("waiting", Part::Review);
+    rt.set_viewport((1200.0, 900.0), 1.0);
+    run(&mut rt, 1.0);
+    assert!(!there(&rt, "composer"));
+    press(&mut rt, "issue-worker");
+    assert!(there(&rt, "composer"), "no conversation beside");
+    assert!(there(&rt, "issue-integrate"), "the button left the screen");
+    press(&mut rt, "issue-box-title");
+    assert!(there(&rt, "issue-held-list"), "the list does not open");
 }
 
 #[test]

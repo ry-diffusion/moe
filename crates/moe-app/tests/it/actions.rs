@@ -1400,6 +1400,8 @@ fn reviews(p: &mut Person, moe: &Moe, id: i64) {
     };
     store::with("test: comment", move |db| db.add_comment(&open)).unwrap();
     p.w.board.at = Some(id);
+    // They are on from the start: off and on again.
+    p.does("issue-parts");
     p.does("issue-parts");
     let open = |p: &mut Person, action: &str| {
         let lane = |c: &cards::Card| c.lane == Lane::NeedsYou;
@@ -1417,6 +1419,12 @@ fn reviews(p: &mut Person, moe: &Moe, id: i64) {
     assert_eq!(stored(id).lane, "ready");
     p.w.leave_card();
 
+    // The review gave it to the person: what they ask is a round of it.
+    let given = move |db: &mut moe_db::Db| {
+        db.open_round(id, "c2", "t2", "", &[])?;
+        db.end_round(id, "person")
+    };
+    store::with("test: given to the person", given).unwrap();
     asks();
     open(p, "card-ask-change");
     p.starts("card-ask-change");
@@ -1424,6 +1432,8 @@ fn reviews(p: &mut Person, moe: &Moe, id: i64) {
     p.w.ask_change();
     p.taken("card-ask-change");
     assert_eq!(stored(id).lane, "building");
+    let rounds = store::with("test: rounds", move |db| db.rounds(id)).unwrap();
+    assert_eq!(rounds.last().map(|r| r.outcome.as_str()), Some("changes"));
     p.w.leave_card();
 
     asks();

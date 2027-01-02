@@ -26,6 +26,8 @@ pub const ADVERSARY: &str = "adversary";
 
 /// The rounds without an agreement after which the person decides.
 const ROUNDS: usize = 3;
+/// How much of a line a comment keeps.
+pub(crate) const QUOTE_MAX: usize = 300;
 /// The common reviewers of a round that may fail.
 const TRIES: usize = 2;
 /// The letters of each side when the issue goes to the person.
@@ -87,7 +89,7 @@ pub fn outcome(reviews: &[Review]) -> Option<&'static str> {
 
 /// The rounds in changes since the last agreement, or since the person decided.
 fn in_a_row(rounds: &[Round]) -> usize {
-    rounds.iter().rev().take_while(|r| !matches!(r.outcome.as_str(), APPROVED | PERSON | REFUSED | SKIPPED)).filter(|r| r.outcome == CHANGES).count()
+    rounds.iter().rev().take_while(|r| !matches!(r.outcome.as_str(), APPROVED | PERSON | REFUSED | SKIPPED | FAILED)).filter(|r| r.outcome == CHANGES).count()
 }
 
 /// What the last round that judged the issue says against it. `None`: nothing, or nobody judged it.
@@ -279,7 +281,7 @@ pub fn quote_lines(dir: &Path, commit: &str, comments: &mut [Comment]) {
     for c in comments {
         let Some(n) = c.line.and_then(|n| usize::try_from(n).ok()) else { continue };
         let text = git(dir, &["show", &format!("{commit}:{}", c.file)]).unwrap_or_default();
-        c.quote = text.lines().nth(n.saturating_sub(1)).map_or_default(|l| short(l, 300));
+        c.quote = text.lines().nth(n.saturating_sub(1)).map_or_default(|l| short(l, QUOTE_MAX));
     }
 }
 
@@ -657,6 +659,17 @@ impl Host {
         });
     }
 
+    /// Whether a note that takes an issue out of needs_you is a change the person asks for: the review put it there, or they wrote on lines
+    /// of the code what nobody was asked to do yet. Any other note answers a question of who made it.
+    pub(crate) fn change_is_asked(&self, id: i64) -> bool {
+        store::read("asked from needs_you", |db| {
+            let Some(last) = db.rounds(id)?.pop() else { return Ok(false) };
+            let remark = |c: &Comment| c.who == PERSON_WHO && c.mark.is_empty() && !c.file.is_empty() && c.reply_to.is_none() && c.round == Some(last.n);
+            Ok(matches!(last.outcome.as_str(), PERSON | FAILED) || db.comments(id)?.iter().any(remark))
+        })
+        .unwrap_or_default()
+    }
+
     /// The orchestrator moved an issue to ready: what it asked for itself is settled, and what a reviewer asked for is not. What is left.
     pub(crate) fn readied_by_hand(&mut self, id: i64) -> Vec<String> {
         store::with("readied", move |db| {
@@ -729,6 +742,14 @@ impl Host {
         let left: Vec<String> = now.iter().filter(|c| c.mark == OPEN).map(|c| c.id.to_string()).collect();
         let rest = if left.is_empty() { "every comment has an answer: move the card to validating for the next round".to_string() } else { format!("with no answer yet: {}", left.join(", ")) };
         Ok(format!("{count} answered on {}; {rest}", card.code()))
+    }
+
+    /// Sends who made the issue what its last round asked for.
+    pub(crate) fn tell_maker(&mut self, card: &Card) {
+        let worker = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker")).map(|s| s.id);
+        if let Some((worker, message)) = worker.zip(self.asked_of_maker(card)) {
+            self.send_system(worker, message, "note");
+        }
     }
 
     /// Everything the last round asked for, for who made the issue. `None`: it did not ask for changes.

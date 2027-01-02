@@ -1,6 +1,9 @@
 {
   "data": {
     "card": 7,
+    "file": "src/a.rs",
+    "line": 3,
+    "quote": "let a = 1;",
     "reply_to": 1,
     "text": "@Conselho/UX does it fit?"
   },

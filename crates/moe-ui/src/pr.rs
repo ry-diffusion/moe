@@ -44,6 +44,8 @@ pub struct Data {
     pub diff: Option<(String, Fetch<Diff>)>,
     /// What one test of a round wrote, while it is shown.
     pub log: Option<((i64, String), Fetch<TestLog>)>,
+    /// The first file of the code was opened: one the person closed does not come back by itself.
+    opened: bool,
 }
 
 impl Data {
@@ -114,6 +116,22 @@ impl Part {
     }
 }
 
+/// The line a comment is being written on.
+#[derive(Clone)]
+pub(crate) struct Spot {
+    pub card: i64,
+    pub file: String,
+    pub line: u32,
+    /// The words of the line as the person saw it, which the branch may change before the comment arrives.
+    pub quote: String,
+}
+
+/// What was sent from a box. The box keeps its words until the Host takes them.
+pub(crate) struct Sent {
+    write: u64,
+    words: String,
+}
+
 /// What the window remembers of these pages.
 #[derive(Default)]
 pub struct Form {
@@ -121,18 +139,22 @@ pub struct Form {
     pub(crate) part: HashMap<i64, Part>,
     /// The older round that was opened: of which issue and which one.
     pub(crate) unfolded: Option<(i64, i64)>,
-    /// The line a comment is being written on: of which issue, file and line, and its words.
-    pub(crate) line: Option<(i64, String, u32)>,
+    /// The line a comment is being written on, and its words.
+    pub(crate) line: Option<Spot>,
     pub words: TextEdit,
     /// The issue whose change is being asked, and what is asked of it.
     pub(crate) asking: Option<i64>,
     pub note: TextEdit,
     /// Why it is refused.
     pub why: TextEdit,
+    /// The issue those words are about.
+    why_of: Option<i64>,
+    /// What is on its way from the box of the line, of the change and of the refusal.
+    pub(crate) sent_line: Option<Sent>,
+    pub(crate) sent_note: Option<Sent>,
+    pub(crate) sent_why: Option<Sent>,
     /// The person pressed to integrate and it cannot: what is missing is said.
     pub(crate) told: Option<i64>,
-    /// The issue whose first file was opened: one the person closed does not come back by itself.
-    pub(crate) first_opened: Option<i64>,
     /// When the log of an integration that runs is read again.
     pub(crate) again_at: f64,
 }
@@ -232,17 +254,76 @@ pub(crate) fn open_comments(all: &[CardComment]) -> (usize, usize) {
     (of().filter(|c| c.mark == "open").count(), of().count())
 }
 
-/// The sentence at the top: its text id with what goes in it, and whose turn it is.
+/// The sentence at the top and whose turn it is.
 pub(crate) struct Headline {
     pub words: String,
     pub turn: String,
+    /// The turn is of who makes it.
+    pub theirs: bool,
+}
+
+/// The name of one who reviews or commented.
+pub(crate) fn who_said(s: &State, who: &str, name: &str) -> String {
+    let i = &s.i18n;
+    match who {
+        "person" => i.t("comment-by-you"),
+        "orchestrator" => i.t("orchestrator"),
+        "reviewer" => i.t("issue-reviewer"),
+        "adversary" => i.t("issue-adversary"),
+        "member" => i.ta(
+            "comment-by-council",
+            &[("role", i.t(&format!("council-role-{name}")).into())],
+        ),
+        _ if name.is_empty() => i.t("comment-by-agent"),
+        _ => name.to_string(),
+    }
+}
+
+/// Where a round stands, by who reviews it: "Engineering approved, Risk is still reviewing."
+fn standing(s: &State, r: &ReviewRound) -> String {
+    let i = &s.i18n;
+    // In a sentence a member of the council is its role.
+    let name = |v: &moe_proto::ReviewVerdict| match v.who.as_str() {
+        "member" => i.t(&format!("council-role-{}", v.name)),
+        _ => who_said(s, &v.who, &v.name),
+    };
+    let listed = |mut names: Vec<String>| {
+        let last = names.pop().unwrap_or_default();
+        match names.is_empty() {
+            true => last,
+            false => i.ta(
+                "issue-and",
+                &[("a", names.join(", ").into()), ("b", last.into())],
+            ),
+        }
+    };
+    let said: Vec<String> = [
+        ("approved", "issue-said-approved"),
+        ("changes", "issue-said-changes"),
+        ("refused", "issue-said-refused"),
+        ("failed", "issue-said-failed"),
+        ("", "issue-said-reading"),
+    ]
+    .into_iter()
+    .filter_map(|(verdict, id)| {
+        let of = r.reviews.iter().filter(|v| v.verdict == verdict);
+        let names: Vec<String> = of.map(name).collect();
+        let n = names.len();
+        (n > 0).then(|| i.ta(id, &[("who", listed(names).into()), ("n", n.into())]))
+    })
+    .collect();
+    format!("{}.", said.join(", "))
 }
 
 pub(crate) fn headline(s: &State, c: &Card) -> Headline {
     let i = &s.i18n;
     let id = c.id;
     let who = crate::board::who(s, c).unwrap_or_else(|| i.t("comment-by-agent"));
-    let say = |words: String, turn: String| Headline { words, turn };
+    let say = |words: String, turn: String| Headline {
+        words,
+        turn,
+        theirs: false,
+    };
     let you = || i.t("issue-turn-you");
     let theirs = || i.ta("issue-turn-of", &[("who", who.clone().into())]);
     let reviews = reviews(s, id);
@@ -301,7 +382,10 @@ pub(crate) fn headline(s: &State, c: &Card) -> Headline {
                     ],
                 ),
             };
-            say(words, theirs())
+            Headline {
+                theirs: true,
+                ..say(words, theirs())
+            }
         }
         Lane::Validating => {
             let Some(r) = round.filter(|r| r.outcome.is_empty()) else {
@@ -311,11 +395,10 @@ pub(crate) fn headline(s: &State, c: &Card) -> Headline {
             if said == 0 && running(r) {
                 return say(i.t("issue-head-tests"), i.t("issue-turn-moe"));
             }
-            let words = i.ta(
-                "issue-head-reviewing",
-                &[("said", said.into()), ("all", r.reviews.len().into())],
-            );
-            say(words, i.t("issue-turn-reviewers"))
+            if r.reviews.is_empty() {
+                return say(i.t("issue-head-checking"), i.t("issue-turn-moe"));
+            }
+            say(standing(s, r), i.t("issue-turn-reviewers"))
         }
         _ => say(String::new(), you()),
     }
@@ -340,66 +423,124 @@ pub(crate) fn approvable(s: &State, c: &Card) -> bool {
     reviewable(s, c) && c.lane != Lane::Ready && lacks
 }
 
+/// What was sent is still on its way.
+pub(crate) fn sending(s: &State, sent: &Option<Sent>) -> bool {
+    let pending = |x: &Sent| s.model.pending.iter().any(|p| p.id == x.write);
+    sent.as_ref().is_some_and(pending)
+}
+
+fn send(s: &mut State, now: f64, command: Command, words: String) -> Option<Sent> {
+    let write = crate::board::write(s, now, command);
+    Some(Sent { write, words })
+}
+
+/// Empties the boxes whose words the Host took. The words of the ones it did not take stay where they were typed, as do the ones
+/// that were changed while they were on their way.
+fn settle(s: &mut State) {
+    let took = |s: &State, sent: &Option<Sent>, now: &TextEdit| {
+        let x = sent.as_ref().filter(|_| !sending(s, sent))?;
+        Some(!crate::board::refused(s, x.write) && now.text.trim() == x.words)
+    };
+    if let Some(took) = took(s, &s.pr.sent_line, &s.pr.words) {
+        s.pr.sent_line = None;
+        if took {
+            (s.pr.line, s.pr.words) = (None, TextEdit::default());
+        }
+    }
+    if let Some(took) = took(s, &s.pr.sent_note, &s.pr.note) {
+        s.pr.sent_note = None;
+        if took {
+            (s.pr.asking, s.pr.note) = (None, TextEdit::default());
+        }
+    }
+    if let Some(took) = took(s, &s.pr.sent_why, &s.pr.why) {
+        s.pr.sent_why = None;
+        if took {
+            s.pr.why = TextEdit::default();
+        }
+    }
+}
+
 /// Writes what is typed on the line that was picked.
 pub(crate) fn comment_line(s: &mut State, tx: &mut Tx) {
     let words = s.pr.words.text.trim().to_string();
-    let Some((card, file, line)) = s.pr.line.clone() else {
+    let Some(at) = s.pr.line.clone() else {
         return;
     };
-    if words.is_empty() || s.model.cut_off() {
+    if words.is_empty() || s.model.cut_off() || sending(s, &s.pr.sent_line) {
         return;
     }
     let command = Command::CommentCard {
-        card,
-        text: words,
+        card: at.card,
+        text: words.clone(),
         reply_to: None,
-        file: Some(file),
-        line: Some(line.into()),
+        file: Some(at.file),
+        line: Some(at.line.into()),
+        quote: Some(at.quote),
     };
-    crate::board::write(s, tx.clock(), command);
-    (s.pr.line, s.pr.words) = (None, TextEdit::default());
+    s.pr.sent_line = send(s, tx.clock(), command, words);
 }
 
 /// Opens the box on a line. What was typed on another one is not lost: it is where the box is.
-pub(crate) fn edit_line(s: &mut State, tx: &mut Tx, card: i64, file: String, line: u32) {
-    s.pr.line = Some((card, file, line));
+pub(crate) fn edit_line(s: &mut State, tx: &mut Tx, at: Spot) {
+    s.pr.line = Some(at);
     tx.focus(LINE_FIELD, true);
 }
 
 /// Asks who made it for a change: the note is a round of the review, and takes the comments on the lines with it.
 pub(crate) fn ask_change(s: &mut State, tx: &mut Tx) {
-    let note = s.pr.note.text.trim().to_string();
+    let words = s.pr.note.text.trim().to_string();
     let Some(card) = s.pr.asking else { return };
-    if note.is_empty() || s.model.cut_off() {
+    if words.is_empty() || s.model.cut_off() || sending(s, &s.pr.sent_note) {
         return;
     }
     let command = Command::MoveCard {
         card,
         lane: Lane::Building,
-        note: Some(note),
+        note: Some(words.clone()),
         depends_on: None,
         project: None,
     };
-    crate::board::write(s, tx.clock(), command);
-    (s.pr.asking, s.pr.note) = (None, TextEdit::default());
+    s.pr.sent_note = send(s, tx.clock(), command, words);
 }
 
-/// Opens the box of the change that is asked for, of the open issue.
+/// Opens the box of the change that is asked for, of the open issue, in the part where it is drawn.
 pub(crate) fn asks_change(s: &mut State, tx: &mut Tx) {
-    if let Some(id) = crate::board::card(s).map(|c| c.id) {
-        s.pr.asking = Some(id);
-        tx.focus(NOTE_FIELD, true);
+    let Some(id) = crate::board::card(s).map(|c| c.id) else {
+        return;
+    };
+    if s.pr.asking != Some(id) {
+        s.pr.note = TextEdit::default();
     }
+    pick(s, id, Part::Review);
+    s.pr.asking = Some(id);
+    tx.focus(NOTE_FIELD, true);
+}
+
+/// Asks why the open issue is refused. A reason that was not taken is still there.
+pub(crate) fn asks_refusal(s: &mut State) {
+    let id = crate::board::card(s).map(|c| c.id);
+    if s.pr.why_of != id {
+        (s.pr.why, s.pr.why_of) = (TextEdit::default(), id);
+    }
+    crate::board::show(s, Surface::CardRefuse);
 }
 
 /// The way of it is wrong: it is a draft again, with the reason.
 pub(crate) fn refuse(s: &mut State, now: f64) {
     let why = s.pr.why.text.trim().to_string();
-    if why.is_empty() {
+    let Some(card) = crate::board::card(s).map(|c| c.id) else {
+        return;
+    };
+    // The question stays open, with its words, until there is who to answer it to.
+    if why.is_empty() || s.model.cut_off() || sending(s, &s.pr.sent_why) {
         return;
     }
-    crate::board::write_one(s, now, |c| Command::RefuseCard { card: c.id, why });
-    s.pr.why = TextEdit::default();
+    let command = Command::RefuseCard {
+        card,
+        why: why.clone(),
+    };
+    s.pr.sent_why = send(s, now, command, why);
     crate::board::shut(s);
 }
 
@@ -435,16 +576,20 @@ pub(crate) fn undo(s: &mut State, tx: &mut Tx, id: i64) {
 
 /// Reads the log of an integration that runs again, while its page is on the screen.
 pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    // Whatever is on the screen: the answer may come after the page is left.
+    settle(s);
     let shown = crate::board::page(s).filter(|id| has_parts(s, *id));
     let Some(id) = shown else { return false };
     let mut changed = false;
     // The first file of the code that is shown opens by itself.
-    let first = (part(s, id) == Part::Code && s.pr.first_opened != Some(id))
-        .then(|| data(s, id).filter(|d| d.diff.is_none()))
+    let first = (part(s, id) == Part::Code)
+        .then(|| data(s, id).filter(|d| !d.opened && d.diff.is_none()))
         .flatten()
         .and_then(|d| d.changes.shown()?.files.first().map(|f| f.path.clone()));
     if let Some(path) = first {
-        s.pr.first_opened = Some(id);
+        if let Some(open) = s.model.card.as_mut() {
+            open.pr.opened = true;
+        }
         changed |= s.send(now, Event::CardFile(Some(path)));
     }
     if !matches!(merge_of(s, id), Merge::Runs(_)) {

@@ -356,7 +356,9 @@ fn refusal(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             .on_submit(|s: &mut State, tx: &mut Tx| crate::pr::refuse(s, tx.clock()))
             .autofocus();
         let no = Button::new(i.t("ask-cancel")).on_press(|s: &mut State| crate::board::shut(s));
-        let off = s.pr.why.text.trim().is_empty() || s.model.cut_off();
+        let off = s.pr.why.text.trim().is_empty()
+            || s.model.cut_off()
+            || crate::pr::sending(s, &s.pr.sent_why);
         let yes = Button::new(i.t("act-card-refuse"))
             .disabled(off)
             .on_press(|s: &mut State, tx: &mut Tx| crate::pr::refuse(s, tx.clock()));

@@ -210,6 +210,11 @@ const PHONE: &[&str] = &[
     "issue-review",
     "issue-ready",
     "issue-landed",
+    "issue-no-code",
+    "issue-reviewing",
+    "issue-refused",
+    "issue-disagreement",
+    "issue-line",
     "settings-general",
     "settings-inside",
 ];
@@ -1128,18 +1133,14 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "queue-switch + autopilot-switch + council-switch + Ligue o Autopilot também + set-in-limit- + board-team",
         ),
-        ("issue-talk", "3", "issue-tabs + issue-turn + Rodada 1"),
+        ("issue-talk", "3", "issue-tabs + issue-worker + Rodada 1"),
         ("issue-code", "3", "issue-code + Esta linha mudou + Revisor"),
         (
             "issue-review",
             "3",
             "issue-integrate + issue-fold-1 + Pediu mudança + Rodar de novo + Para integrar faltam 4 coisas",
         ),
-        (
-            "issue-reviewing",
-            "3",
-            "Em revisão: 1 de 2 já responderam. + Rodando",
-        ),
+        ("issue-reviewing", "3", "ainda revisa. + Rodando"),
         (
             "issue-ready",
             "3",
@@ -1153,6 +1154,7 @@ fn every_state_is_drawn(of: &str) {
             "3",
             "issue-undo + 3.8.0 + 9d4e2aa + Como chegou aqui",
         ),
+        ("issue-beside", "3", "issue-box-title + issue-integrate"),
         ("issue-no-tests", "3", "Este projeto não tem testes."),
         ("issue-disagreement", "3", "issue-integrate"),
         (

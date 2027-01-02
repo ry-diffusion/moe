@@ -10,7 +10,7 @@ use moe_proto::{CardChanges, CardFile, CardLanded, ErrorCode, FileDiff, ProtoErr
 use crate::actor::HostHandle;
 use crate::client_board::on;
 use crate::client_write::refuse;
-use crate::orchestra::{base_branch, git};
+use crate::orchestra::{base_branch, git, short};
 use crate::store;
 
 /// As the changes of a session.
@@ -161,8 +161,8 @@ pub(crate) async fn test_log(h: &HostHandle, id: i64, round: i64, test: String) 
     .await
 }
 
-/// The commit a comment of the person is about, with the words of its line. Blocks.
-pub(crate) fn place(card: &Card, file: &str, line: Option<i64>) -> Result<(String, Option<i64>, String), ProtoError> {
+/// Where a comment of the person is, with the words of its line: the ones they saw, when the screen says them. Blocks.
+pub(crate) fn place(card: &Card, file: &str, line: Option<i64>, seen: Option<String>) -> Result<(String, Option<i64>, String), ProtoError> {
     let file = file.trim().trim_start_matches("./").to_string();
     if file.is_empty() || file.starts_with('/') || file.split('/').any(|p| p == "..") {
         return Err(refuse(ErrorCode::BadRequest, Reason::FileNotListed, "the file is not one of the project"));
@@ -172,5 +172,6 @@ pub(crate) fn place(card: &Card, file: &str, line: Option<i64>) -> Result<(Strin
     let mut one = [moe_db::comment::Comment { file, line: line.filter(|n| *n > 0), ..Default::default() }];
     super::quote_lines(&s.root, &s.to, &mut one);
     let [c] = one;
-    Ok((c.file, c.line, c.quote))
+    let quote = seen.map_or(c.quote, |words| short(&words, super::QUOTE_MAX));
+    Ok((c.file, c.line, quote))
 }

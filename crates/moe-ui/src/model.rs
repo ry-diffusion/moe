@@ -711,7 +711,7 @@ pub struct Model {
     pub(crate) saved: Saved,
     /// The card that is open, over the board or over a conversation.
     pub card: Option<OpenCard>,
-    /// The page of an issue has its conversation, its code and its review in parts. Off until the person turns it on, and kept by the
+    /// The page of an issue has its conversation, its code and its review in parts. On until the person turns it off, and kept by the
     /// window.
     pub issue_parts: bool,
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
@@ -855,7 +855,7 @@ impl Default for Model {
             live_views: Vec::new(),
             saved: Saved::default(),
             card: None,
-            issue_parts: false,
+            issue_parts: true,
             cards_rev: 0,
             github: Fetch::default(),
             dry_run: Fetch::default(),

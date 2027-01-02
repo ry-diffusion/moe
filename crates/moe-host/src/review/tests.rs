@@ -584,9 +584,14 @@ fn what_the_person_asks_to_change_is_a_round_with_what_they_wrote_on_the_lines()
     r.verdict(REVIEWER, APPROVED, json!([]));
     assert_eq!(r.lane(), "ready");
     let card = r.card();
-    let place = read::place(&card, "./a.txt", Some(2)).unwrap();
+    let place = read::place(&card, "./a.txt", Some(2), None).unwrap();
     assert_eq!(place, ("a.txt".to_string(), Some(2), "two".to_string()));
-    assert!(read::place(&card, "../a.txt", Some(2)).is_err());
+    assert!(read::place(&card, "../a.txt", Some(2), None).is_err());
+    // What the person saw is what is kept, also when the branch moved on, and no longer than a line that is quoted.
+    let seen = read::place(&card, "a.txt", Some(2), Some("as it was".into())).unwrap();
+    assert_eq!(seen.2, "as it was");
+    let long = read::place(&card, "a.txt", Some(2), Some("x".repeat(super::QUOTE_MAX * 2))).unwrap();
+    assert!(long.2.chars().count() <= super::QUOTE_MAX + 1, "{}", long.2.len());
     r.h.comment_card(r.card, "Isto é três.", None, Some(place)).unwrap();
     assert!(r.open_comments().is_empty() && r.lacks().iter().all(|l| *l != "comments"), "a remark holds nothing");
 
@@ -596,6 +601,54 @@ fn what_the_person_asks_to_change_is_a_round_with_what_they_wrote_on_the_lines()
     let maker = r.h.asked_of_maker(&card).unwrap();
     assert!(maker.contains("Isto é três.") && maker.contains("Arruma a conta."), "{maker}");
     assert_eq!(r.rounds(), [APPROVED, CHANGES]);
+}
+
+/// The issue is in needs_you, its last round having come to `outcome`, and the person sends it back with this note.
+fn sent_back_from_needs_you(r: &mut Rig, outcome: &'static str, note: &str) {
+    let id = r.card;
+    store::with("test: end", move |db| db.end_round(id, outcome));
+    let moved = store::with("test: needs you", move |db| Ok(db.move_card(id, "needs_you", None, Some("?")).map(|c| c.lane).map_err(|e| e.to_string()))).unwrap();
+    assert_eq!(moved.as_deref(), Ok("needs_you"));
+    r.card();
+    r.h.agent_command = Some(crate::host::AgentCommand { bin: "/bin/cat".into(), args: vec![] });
+    let command = moe_proto::Command::MoveCard { card: id, lane: moe_proto::Lane::Building, note: Some(note.into()), depends_on: None, project: None };
+    let _ = r.h.headless_write(&crate::hub::Hub::default(), &command);
+    assert_eq!(r.lane(), "building");
+}
+
+#[test]
+fn a_change_asked_of_an_issue_the_review_gave_to_the_person_is_a_round_that_its_maker_reads_once() {
+    let mut r = rig(false);
+    sent_back_from_needs_you(&mut r, PERSON, "Arruma a conta.");
+    assert_eq!(r.rounds(), [PERSON, CHANGES]);
+    assert_eq!(r.open_comments().into_iter().map(|c| c.text).collect::<Vec<_>>(), ["Arruma a conta."]);
+    let read = r.read_by(r.worker);
+    assert_eq!(read.matches("Arruma a conta.").count(), 1, "{read}");
+}
+
+#[test]
+fn an_answer_to_a_question_of_who_makes_it_is_no_round() {
+    let mut r = rig(false);
+    sent_back_from_needs_you(&mut r, STOPPED, "A segunda opção.");
+    assert_eq!(r.rounds(), [STOPPED]);
+    assert!(r.open_comments().is_empty());
+    // It goes on as any answer does, with nothing of a review.
+    assert!(!r.read_by(r.worker).contains("asks for changes"));
+}
+
+#[test]
+fn lines_left_commented_go_with_the_note_from_needs_you() {
+    let mut r = rig(false);
+    let card = r.card();
+    let place = read::place(&card, "a.txt", Some(2), None).unwrap();
+    r.h.comment_card(r.card, "Isto é três.", None, Some(place)).unwrap();
+    sent_back_from_needs_you(&mut r, STOPPED, "Vê a linha.");
+    assert_eq!(r.rounds(), [STOPPED, CHANGES]);
+    // The comment itself already told them: what comes after it is the round, once, with the line.
+    let read = r.read_by(r.worker);
+    assert_eq!(read.matches("asks for changes").count(), 1, "{read}");
+    assert_eq!(read.matches("Vê a linha.").count(), 1, "{read}");
+    assert!(read.split("asks for changes").nth(1).is_some_and(|round| round.contains("Isto é três.")), "{read}");
 }
 
 #[test]

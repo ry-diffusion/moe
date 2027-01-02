@@ -11,7 +11,7 @@ const OTHERS: &[Part] = &[
     Part::new("card-issues"),
     Part::new("card-report"),
     // The page of an issue in parts: whose turn it is, the parts, the box to integrate and what is written.
-    Part::theirs("issue-turn"),
+    Part::theirs("issue-worker"),
     Part::new("issue-tabs"),
     Part::theirs("issue-box-title"),
     Part::new("issue-integrate"),

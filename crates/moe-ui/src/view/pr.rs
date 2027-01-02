@@ -21,7 +21,7 @@ use super::project::ago;
 use crate::app::State;
 use crate::cards::Card;
 use crate::model::Event;
-use crate::pr::{self, Merge, Part};
+use crate::pr::{self, Merge, Part, Spot, who_said};
 use crate::tabs as window;
 
 /// How many lines are coloured at once, as in the changes of a folder.
@@ -60,7 +60,7 @@ pub(super) fn page(
         .w_full()
         .gap(SP_3)
         .child(title)
-        .child(head(s, k, c, compact))
+        .child(head(s, k, c, narrow))
         .child(picks(s, k, c.id, part));
     let content: Vec<El> = match part {
         Part::Talk => {
@@ -70,7 +70,7 @@ pub(super) fn page(
             first.into_iter().chain(own_props).chain(all).collect()
         }
         Part::Code => code_part(s, k, c),
-        Part::Review => review_part(s, k, c, compact, narrow),
+        Part::Review => review_part(s, k, c, narrow),
     };
     let main = col().w_full().gap(SP_4).child(head).children(content);
     // The code takes all the room there is.
@@ -91,7 +91,7 @@ pub(super) fn page(
     let main = window::scrolls(s, &format!("card-{}", part.slug()), scrolls(main))
         .grow(1.0)
         .shrink();
-    let foot = foot(s, k, c, part, compact);
+    let foot = foot(s, k, c, part, narrow);
     let column = col()
         .grow(1.0)
         .shrink()
@@ -141,7 +141,7 @@ fn picks(s: &State, k: &Kit, id: i64, on: Part) -> El {
     row().w_full().child(all)
 }
 
-fn head(s: &State, k: &Kit, c: &Card, compact: bool) -> El {
+fn head(s: &State, k: &Kit, c: &Card, narrow: bool) -> El {
     let said = pr::headline(s, c);
     let draft = c.draft.then(|| (s.i18n.t("lane-draft"), Tone::Warning));
     let lane = draft.unwrap_or_else(|| {
@@ -163,26 +163,32 @@ fn head(s: &State, k: &Kit, c: &Card, compact: bool) -> El {
         .chain(ready)
         .map(|(said, tone)| moe_kit::board::chip(k, None, said, tone))
         .collect();
-    // A press on whose turn it is opens the conversation of who made it in the column beside.
+    let turn = || look::turn(k, said.turn.clone()).key("issue-turn");
+    // The name of who makes it opens their conversation in the column beside. When it is their turn, it says so too.
     let turn = match super::board::worker_of(s, c) {
         Some(worker) => {
             let session = worker.session_id.clone();
             let who = crate::board::who(s, c).unwrap_or_default();
-            let help = s.i18n.ta("issue-open-talk", &[("who", who.into())]);
-            let open = small(k, "issue-worker", said.turn, |b| {
+            let help = s.i18n.ta("issue-open-talk", &[("who", who.clone().into())]);
+            let words = if said.theirs { said.turn.clone() } else { who };
+            let open = small(k, "issue-worker", words, |b| {
                 b.on_press(move |s: &mut State, tx: &mut Tx| {
                     crate::columns::beside(s, tx, session.clone());
                 })
-            });
-            open.help(help)
+            })
+            .help(help);
+            match said.theirs {
+                true => open,
+                false => row().gap(SP_2).items_center().child(turn()).child(open),
+            }
         }
-        None => look::turn(k, said.turn),
+        None => turn(),
     };
-    look::head(k, chips, said.words, turn.key("issue-turn"), compact)
+    look::head(k, chips, said.words, turn, narrow)
 }
 
 /// What stays under the part, whatever is scrolled.
-fn foot(s: &State, k: &Kit, c: &Card, part: Part, compact: bool) -> Option<El> {
+fn foot(s: &State, k: &Kit, c: &Card, part: Part, narrow: bool) -> Option<El> {
     match part {
         Part::Talk => {
             let writing = !c.draft || s.board.commenting == Some(c.id);
@@ -205,28 +211,11 @@ fn foot(s: &State, k: &Kit, c: &Card, part: Part, compact: bool) -> Option<El> {
                 .children(answers);
             Some(all)
         }
-        Part::Review if compact => {
+        Part::Review => {
             let reviews = pr::reviews(s, c.id)?;
-            let open = s.pr.told == Some(c.id);
-            (c.lane != Lane::Done).then(|| held_integrate(s, k, c, reviews, open))
+            (c.lane != Lane::Done).then(|| held_integrate(s, k, c, reviews, narrow))
         }
         _ => None,
-    }
-}
-
-fn who_said(s: &State, who: &str, name: &str) -> String {
-    let i = &s.i18n;
-    match who {
-        "person" => i.t("comment-by-you"),
-        "orchestrator" => i.t("orchestrator"),
-        "reviewer" => i.t("issue-reviewer"),
-        "adversary" => i.t("issue-adversary"),
-        "member" => i.ta(
-            "comment-by-council",
-            &[("role", i.t(&format!("council-role-{name}")).into())],
-        ),
-        _ if name.is_empty() => i.t("comment-by-agent"),
-        _ => name.to_string(),
     }
 }
 
@@ -308,6 +297,8 @@ fn tests(s: &State, k: &Kit, c: &Card, r: &ReviewRound, head: &str, compact: boo
             let shown = pr::data(s, id).and_then(|d| d.log.as_ref());
             let shown = shown.filter(|l| l.0.0 == r.round && l.0.1 == t.name);
             let time = t.secs.map(|n| secs(s, n));
+            // Only what failed asks to be looked into.
+            let filled = t.state == "failed" && !old;
             let log = (!t.log.is_empty()).then(|| {
                 let (round, name) = (r.round, t.name.clone());
                 let open = shown.is_some();
@@ -318,7 +309,11 @@ fn tests(s: &State, k: &Kit, c: &Card, r: &ReviewRound, head: &str, compact: boo
                 };
                 let key = format!("issue-log-{}-{}", r.round, t.name);
                 small(k, &key, s.i18n.t(words), |b| {
-                    b.on_press(move |s: &mut State, tx: &mut Tx| {
+                    let look = match filled {
+                        true => ButtonVariant::default(),
+                        false => ButtonVariant::GhostMuted,
+                    };
+                    b.variant(look).on_press(move |s: &mut State, tx: &mut Tx| {
                         let of = (!open).then(|| (round, name.clone()));
                         s.send(tx.clock(), Event::TestLog(of));
                     })
@@ -706,14 +701,35 @@ fn title_of(s: &State, id: i64, missing: usize) -> String {
     }
 }
 
-fn integrate_box(s: &State, k: &Kit, c: &Card, all: &CardReviews, compact: bool) -> El {
+/// The foot of the review: how it stands, the button and why. In a narrow place the list of what it looks at opens from it.
+fn held_integrate(s: &State, k: &Kit, c: &Card, all: &CardReviews, narrow: bool) -> El {
     let checks = checks(s, c, all);
     let lacking = checks.iter().filter(|c| !c.ok).count();
     let (said, bad) = why(s, c, all, &checks);
-    let title = look::title(k, title_of(s, c.id, lacking), lacking == 0).key("issue-box-title");
-    let hint = look::rest(k, said.clone()).key("issue-why");
+    let id = c.id;
+    let told = s.pr.told == Some(id);
+    let title = title_of(s, id, lacking);
+    let mut of = Vec::new();
+    if narrow {
+        let words = look::sentence(k, title.clone()).grow(1.0).shrink();
+        let fold = look::fold(k, "issue-box-title", title, told, vec![words]);
+        of.push(fold.on_press(move |s: &mut State| {
+            s.pr.told = (s.pr.told != Some(id)).then_some(id);
+        }));
+        of.extend(told.then(|| {
+            col()
+                .key("issue-held-list")
+                .w_full()
+                .max_h(TEST_LOG_H)
+                .scroll(ScrollSpec::default())
+                .child(check_lines(s, k, &checks, true))
+        }));
+    } else {
+        of.push(look::title(k, title, lacking == 0).key("issue-box-title"));
+    }
+    let hint = look::rest(k, said).key("issue-why");
     // Pressed while it cannot: what is missing is read out too.
-    let hint = match s.pr.told == Some(c.id) && bad {
+    let hint = match told && bad {
         true => hint.role("alert"),
         false => hint,
     };
@@ -723,50 +739,11 @@ fn integrate_box(s: &State, k: &Kit, c: &Card, all: &CardReviews, compact: bool)
         .items_center()
         .child(integrate_button(s, k, c, all))
         .child(hint);
-    col()
-        .key("issue-integrate-box")
-        .w_full()
-        .gap(SP_2)
-        .child(title)
-        .child(check_lines(s, k, &checks, compact))
-        .child(end)
-}
-
-/// The foot of a phone: how it stands and the button, with the list of what is missing one press away.
-fn held_integrate(s: &State, k: &Kit, c: &Card, all: &CardReviews, open: bool) -> El {
-    let checks = checks(s, c, all);
-    let lacking = checks.iter().filter(|c| !c.ok).count();
-    let (said, _) = why(s, c, all, &checks);
-    let id = c.id;
-    let title = title_of(s, id, lacking);
-    let fold = look::fold(
-        k,
-        "issue-box-title",
-        title.clone(),
-        open,
-        vec![look::sentence(k, title).grow(1.0).shrink()],
-    )
-    .on_press(move |s: &mut State| {
-        s.pr.told = (s.pr.told != Some(id)).then_some(id);
-    });
-    let list = open.then(|| {
-        col()
-            .key("issue-held-list")
-            .w_full()
-            .max_h(TEST_LOG_H)
-            .scroll(ScrollSpec::default())
-            .child(check_lines(s, k, &checks, true))
-    });
-    let end = row()
-        .w_full()
-        .gap(SP_3)
-        .items_center()
-        .child(integrate_button(s, k, c, all))
-        .child(look::rest(k, said).key("issue-why"));
-    let mut of = vec![fold];
-    of.extend(list);
     of.push(end);
-    look::held(k, of).key("issue-integrate-box")
+    let inside = col().w_full().max_w(TALK_W).gap(SP_2).children(of);
+    look::held(k, vec![inside])
+        .items_center()
+        .key("issue-integrate-box")
 }
 
 /// What the person does about it: accept it as it is, ask for a change or say it is the wrong way.
@@ -811,7 +788,11 @@ fn change_box(s: &State, k: &Kit) -> El {
         .on_submit(pr::ask_change);
     let send = small(k, "issue-change-send", i.t("issue-change-send"), |b| {
         b.variant(ButtonVariant::Submit)
-            .disabled(s.pr.note.text.trim().is_empty() || s.model.cut_off())
+            .disabled(
+                s.pr.note.text.trim().is_empty()
+                    || s.model.cut_off()
+                    || pr::sending(s, &s.pr.sent_note),
+            )
             .on_press(pr::ask_change)
     });
     let cancel = small(k, "issue-change-cancel", i.t("ask-cancel"), |b| {
@@ -876,7 +857,7 @@ fn landed(s: &State, k: &Kit, c: &Card, all: &CardReviews) -> Vec<El> {
     vec![sheet, title, look::list(history)]
 }
 
-fn review_part(s: &State, k: &Kit, c: &Card, compact: bool, narrow: bool) -> Vec<El> {
+fn review_part(s: &State, k: &Kit, c: &Card, narrow: bool) -> Vec<El> {
     let Some(all) = pr::reviews(s, c.id) else {
         return Vec::new();
     };
@@ -896,9 +877,10 @@ fn review_part(s: &State, k: &Kit, c: &Card, compact: bool, narrow: bool) -> Vec
             .children(rounds(s, k, c, all, &head, narrow)),
     ];
     if c.lane != Lane::Done {
-        // A phone holds it at its foot.
-        if !compact {
-            out.push(integrate_box(s, k, c, all, narrow));
+        // The button is held at the foot. Where there is room, all it looks at is here too; where not, one press away from it.
+        if !narrow {
+            let all = check_lines(s, k, &checks(s, c, all), false);
+            out.push(all.key("issue-checks"));
         }
         out.extend(opinion(s, k, c, all));
     }
@@ -1110,11 +1092,17 @@ fn diff_line(s: &State, k: &Kit, id: i64, n: usize) -> El {
     };
     let can = matches!(l.kind, Kind::Add | Kind::Ctx) && !s.model.cut_off();
     let add = can.then(|| {
-        let (file, no) = (file.clone(), l.no);
+        let no = l.no;
+        let at = Spot {
+            card: id,
+            file: file.clone(),
+            line: no,
+            quote: l.text.get(1..).unwrap_or_default().to_string(),
+        };
         let name = s.i18n.ta("issue-comment-line", &[("n", no.into())]);
         let b = IconButton::new(&icons::PLUS).label(name.clone()).on_press(
             move |s: &mut State, tx: &mut Tx| {
-                pr::edit_line(s, tx, id, file.clone(), no);
+                pr::edit_line(s, tx, at.clone());
             },
         );
         moe_kit::talk::on_hover(quiet_icon(k, &format!("issue-comment-{n}"), b).help(name))
@@ -1154,7 +1142,7 @@ fn diff_line(s: &State, k: &Kit, id: i64, n: usize) -> El {
         && s.pr
             .line
             .as_ref()
-            .is_some_and(|at| at.0 == id && at.1 == *file && at.2 == l.no)
+            .is_some_and(|at| at.card == id && at.file == *file && at.line == l.no)
     {
         under.push(code::under(editor(s, k)));
     }
@@ -1200,7 +1188,7 @@ fn editor(s: &State, k: &Kit) -> El {
         .on_submit(pr::comment_line);
     let save = small(k, "issue-line-save", i.t("issue-comment-send"), |b| {
         b.variant(ButtonVariant::Submit)
-            .disabled(s.pr.words.text.trim().is_empty())
+            .disabled(s.pr.words.text.trim().is_empty() || pr::sending(s, &s.pr.sent_line))
             .on_press(pr::comment_line)
     });
     let cancel = small(k, "issue-line-cancel", i.t("ask-cancel"), |b| {

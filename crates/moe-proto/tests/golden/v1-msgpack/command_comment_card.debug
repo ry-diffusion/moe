@@ -11,7 +11,14 @@ CommandFrame {
         reply_to: Some(
             1,
         ),
-        file: None,
-        line: None,
+        file: Some(
+            "src/a.rs",
+        ),
+        line: Some(
+            3,
+        ),
+        quote: Some(
+            "let a = 1;",
+        ),
     },
 }

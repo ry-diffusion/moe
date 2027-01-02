@@ -954,6 +954,9 @@ pub enum Command {
         file: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<i64>,
+        /// The words of that line as the person saw them, which the branch may no longer have there. Without it, they are read from its tip.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quote: Option<String>,
     },
     /// What the branch of a card changes (card MOE-1592), and one file of it as `git diff` writes it, which comes as `GetFileDiff` does.
     GetCardChanges { card: i64 },

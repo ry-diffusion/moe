@@ -307,7 +307,7 @@ pub fn read(s: &mut State, kept: &str) {
     if s.split_left.is_some() {
         s.pages_left = left;
     }
-    s.model.issue_parts = v["issue_parts"] == true;
+    s.model.issue_parts = v["issue_parts"] != false;
     let parts = v["issue_part"].as_object().into_iter().flatten();
     let parts = parts.filter_map(|(id, p)| Some((id.parse().ok()?, Part::of(p.as_str()?)?)));
     s.pr.part = parts.collect();

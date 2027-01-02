@@ -141,7 +141,13 @@ impl Host {
             return Err(board_failure("no such card".into()));
         };
         // The person asks for changes: a round too (MOE-1592), kept before who made it is told.
-        if let Some(asked) = note.filter(|n| !n.trim().is_empty() && lane == Lane::Building && matches!(before.lane.as_str(), "validating" | "ready") && before.branch.is_some()) {
+        let asked = note.filter(|n| !n.trim().is_empty() && lane == Lane::Building && before.branch.is_some());
+        let asked = asked.filter(|_| match before.lane.as_str() {
+            "validating" | "ready" => true,
+            "needs_you" => self.change_is_asked(card),
+            _ => false,
+        });
+        if let Some(asked) = asked {
             self.sent_back_by_hand(&before, asked, crate::comment::PERSON);
         }
         let moved = match deps {
@@ -155,6 +161,10 @@ impl Host {
         // The person takes the issue as it is, whatever the review says.
         if moved.card.lane == "ready" {
             self.readied_by_person(card);
+        }
+        // The plan of a move tells who made it only of what comes back from its validation.
+        if asked.is_some() && before.lane == "needs_you" && moved.card.lane == "building" {
+            self.tell_maker(&moved.card);
         }
         let message = moved_message(&moved.card);
         let lane = Lane::from_code(&moved.card.lane).ok_or_else(|| ProtoError::new(ErrorCode::Internal, format!("card is in an unknown lane {}", moved.card.lane)))?;

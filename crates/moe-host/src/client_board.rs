@@ -181,12 +181,12 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
         }
         Command::GetCardTalk { card } => on(h, move |h| h.card_talk(card)).await.map(Into::into),
         Command::GetCardReviews { card } => crate::review::card_reviews(h, card).await.map(Into::into),
-        Command::CommentCard { card, text, reply_to, file, line } => {
+        Command::CommentCard { card, text, reply_to, file, line, quote } => {
             let place = match file {
                 None => None,
                 Some(file) => {
                     let of = on(h, move |h| h.card(card)).await?;
-                    Some(smol::unblock(move || crate::review::read::place(&of, &file, line)).await?)
+                    Some(smol::unblock(move || crate::review::read::place(&of, &file, line, quote)).await?)
                 }
             };
             on(h, move |h| h.comment_card(card, &text, reply_to, place)).await

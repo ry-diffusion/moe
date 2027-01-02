@@ -359,7 +359,7 @@ fn commands() -> Vec<Command> {
         Command::GetProjectSetup { project: s("/work/my-bakery") },
         Command::GetCardTalk { card: 7 },
         Command::GetCardReviews { card: 7 },
-        Command::CommentCard { card: 7, text: s("@Conselho/UX does it fit?"), reply_to: Some(1), file: None, line: None },
+        Command::CommentCard { card: 7, text: s("@Conselho/UX does it fit?"), reply_to: Some(1), file: Some(s("src/a.rs")), line: Some(3), quote: Some(s("let a = 1;")) },
         Command::GetCardChanges { card: 7 },
         Command::GetCardDiff { card: 7, path: s("src/a.rs") },
         Command::GetTestLog { card: 7, round: 2, test: s("test") },

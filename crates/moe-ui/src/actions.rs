@@ -1510,7 +1510,7 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["open-card-refuse"],
         &[CARD, CARD_REVIEWED],
-        |s, _| board::show(s, Surface::CardRefuse),
+        |s, _| crate::pr::asks_refusal(s),
     ),
     act(
         "issue-parts",

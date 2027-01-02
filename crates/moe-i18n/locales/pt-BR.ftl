@@ -4052,7 +4052,27 @@ issue-head-building = { $who } está fazendo.
 issue-head-fixing = { $who } está arrumando { $open } de { $all } comentários.
 issue-head-checking = Verificando.
 issue-head-tests = Rodando os testes.
-issue-head-reviewing = Em revisão: { $said } de { $all } já responderam.
+issue-and = { $a } e { $b }
+issue-said-approved = { $n ->
+    [one] { $who } aprovou
+   *[other] { $who } aprovaram
+}
+issue-said-changes = { $n ->
+    [one] { $who } pediu mudança
+   *[other] { $who } pediram mudança
+}
+issue-said-refused = { $n ->
+    [one] { $who } recusou
+   *[other] { $who } recusaram
+}
+issue-said-failed = { $n ->
+    [one] { $who } não conseguiu revisar
+   *[other] { $who } não conseguiram revisar
+}
+issue-said-reading = { $n ->
+    [one] { $who } ainda revisa
+   *[other] { $who } ainda revisam
+}
 issue-open-talk = Abrir a conversa de { $who } ao lado
 issue-reviewer = Revisor
 issue-adversary = Adversário

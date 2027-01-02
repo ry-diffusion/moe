@@ -16,7 +16,7 @@ A review is a round of an issue: a commit, the tests of it, who reads it and wha
 | reading | a reviewer gives its verdict, or fails | reading | another one did not answer yet | the reviewer hears how many are missing, and nothing of what they said |
 | reading | a verdict comes and the branch moved since | moved | | the verdict is refused, and a round of the new commit begins with its tests |
 | reading | the last one answers | refused | one of them refused | the issue is a draft again with the reason, and what the person answered to the old plan is gone |
-| reading | the last one answers | changes | one asked for changes, and fewer than 3 rounds ended so since the last agreement | the issue is building, and who made it gets every comment at once |
+| reading | the last one answers | changes | one asked for changes, and fewer than 3 rounds ended so since the last agreement, or since it last went to the person | the issue is building, and who made it gets every comment at once |
 | reading | the last one answers | person | the same, for the third time | the issue is in needs_you, with each side in a sentence |
 | reading | the last one answers | approved | the common reviewer approved, and nobody asked for more | every comment is closed; the issue is ready |
 | reading | the last one answers | failed | the common reviewer failed twice | the issue is in needs_you: nobody judged the code |
@@ -24,8 +24,8 @@ A review is a round of an issue: a commit, the tests of it, who reads it and wha
 | none | the orchestrator moves the issue to ready | none | | its own comments are closed, and its own round of one comment with them. What a reviewer asked for still holds, and it is told so |
 | none | the person moves the issue to ready | skipped | a round judged it and did not approve | every comment is closed: they take it as it is |
 | none | the orchestrator sends the issue back with a note, from validating or ready | changes | | a round of one comment, the note. It moves the issue where it said, whatever the count |
-
 | none | the person sends the issue back with a note, from validating or ready | changes | | a round of their note, and of what they wrote on lines of the code in the last rounds (MOE-1592) |
+| none | the person sends the issue back with a note, from needs_you | changes | the last round ended in person or failed, or a line has a comment of theirs that nobody was asked to fix | the same, and who makes it reads it once. With neither, the note answers a question of who makes it: no round |
 | any | the person refuses the issue, before it is done | stopped, when it was open | it has a reason, and is not in a bundle | the issue is a draft again with the reason, as when a reviewer refuses |
 
 `skipped`, `tests`, `moved`, `refused`, `changes`, `person`, `approved`, `failed` and `stopped` are ends. A round that ended never opens again.

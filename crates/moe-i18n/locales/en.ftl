@@ -4043,7 +4043,15 @@ issue-head-building = { $who } is on it.
 issue-head-fixing = { $who } is fixing { $open } of { $all } comments.
 issue-head-checking = Checking.
 issue-head-tests = Running the tests.
-issue-head-reviewing = In review: { $said } of { $all } have answered.
+issue-and = { $a } and { $b }
+issue-said-approved = { $who } approved
+issue-said-changes = { $who } asked for a change
+issue-said-refused = { $who } refused it
+issue-said-failed = { $who } could not review it
+issue-said-reading = { $n ->
+    [one] { $who } is still reviewing
+   *[other] { $who } are still reviewing
+}
 issue-open-talk = Open { $who }'s conversation beside
 issue-reviewer = Reviewer
 issue-adversary = Adversary

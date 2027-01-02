@@ -1098,6 +1098,7 @@ pub fn app(state: State) -> App<State> {
             ("issue-remote", |s| {
                 fixture::review(s, "remote", crate::pr::Part::Review)
             }),
+            ("issue-beside", |s| fixture::review_beside(s)),
             ("issue-line", |s| fixture::review_writing(s, "line")),
             ("issue-ask-change", |s| fixture::review_writing(s, "change")),
             ("issue-refuse", |s| fixture::review_writing(s, "refuse")),
