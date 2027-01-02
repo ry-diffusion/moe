@@ -1714,15 +1714,16 @@ fn is_ready(p: &mut Person, moe: &Moe, dir: &Path) -> i64 {
     let rev = DiffRevision::for_branches(dir, "outra", "feat").unwrap();
     let (key, json) = (rev.key(), serde_json::to_string(&report).unwrap());
     let put = move |db: &mut moe_db::Db| {
+        // The Host looks at the board by itself too: a ready card with no branch there has nothing to read, and that answer, when it was
+        // late, took away what is put below (MOE-1625).
+        db.lease(id, "nobody", Some("feat"), None, Duration::from_secs(60))?;
+        db.release(id)?;
         db.move_card(id, "ready", None, None)?;
         db.set_consequences(id, "diff", &key, &json)
     };
     store::with("test: ready", put).unwrap();
     moe.board();
-    let card = Card {
-        branch: Some("feat".into()),
-        ..stored(id)
-    };
+    let card = stored(id);
     let hub = moe.hub.clone();
     let tell = move |h: &mut Host| {
         h.put_card_in_cache(&card);
