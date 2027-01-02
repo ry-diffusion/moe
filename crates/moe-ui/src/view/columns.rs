@@ -21,7 +21,7 @@ use crate::columns::{self, MOST};
 use crate::commands::{action_button, menu_button, to_the_side};
 use crate::panel;
 use crate::tabs;
-use crate::tree::{Mark, in_chats, mark, project_name, project_of};
+use crate::tree::{Mark, in_chats, project_name, project_of};
 
 /// The element a column is in, which is what the sizes of its parts are asked by.
 pub(crate) fn key_of(key: &str) -> String {
@@ -320,7 +320,7 @@ fn mark_of(s: &State, key: &str) -> Option<Mark> {
     let info = s.model.session(key)?;
     Some(match crate::artifacts::plan_waits(s, key) {
         true => Mark::Waiting,
-        false => mark(info, s.model.cards.shown(), &s.model.finished),
+        false => s.model.mark_of(info),
     })
 }
 

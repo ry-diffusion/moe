@@ -180,7 +180,7 @@ fn asks(s: &State, k: &Kit, w: &Wait) -> Option<El> {
             let last = moe_core::text::clean_status_line(last).0;
             let go = to(
                 &format!("overview-answer-{id}"),
-                "inbox-answer",
+                super::inbox::asks_for(&s.model, info),
                 Place::Talk(id.clone()),
             );
             let key = format!("overview-wait-{id}");

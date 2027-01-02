@@ -145,7 +145,13 @@ impl Model {
             .conversation()
             .is_some_and(|(_, f)| f.load.shown().is_some());
         let ready = |d: &Draft| !d.is_empty() && d.reading.is_empty();
-        read && self.draft().is_some_and(ready)
+        read && !self.is_held() && self.draft().is_some_and(ready)
+    }
+
+    /// A move to another computer holds the open conversation: nobody answers in it here.
+    pub(crate) fn is_held(&self) -> bool {
+        let open = self.open.as_ref();
+        open.is_some_and(|id| self.going(id).is_some())
     }
 
     /// Sends what is in the box. While the agent works it joins the turn, or waits for its end when `later`.
@@ -189,7 +195,11 @@ impl Model {
 
     /// Says something the person asked for elsewhere, like of a deliverable. While the agent works it joins the turn.
     pub(crate) fn say(&mut self, now: f64, message: String) -> Effects<Effect> {
-        let Some(session_id) = self.open.clone().filter(|_| !self.cut_off()) else {
+        let Some(session_id) = self
+            .open
+            .clone()
+            .filter(|_| !self.cut_off() && !self.is_held())
+        else {
             return Effects::none();
         };
         let command = Command::Send {

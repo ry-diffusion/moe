@@ -26,6 +26,7 @@ pub mod beside;
 pub mod board;
 mod code_map;
 pub(crate) mod kinds;
+pub(crate) mod moves;
 pub mod moving;
 pub mod overview;
 mod panels;

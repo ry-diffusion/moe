@@ -595,6 +595,33 @@ fn full_tasks(s: &State, k: &Kit, a: &'static actions::Action, all: &SessionTask
     Some(line.on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx)))
 }
 
+/// A conversation that came from another computer, and its agent is not on this one.
+pub(super) fn lacks(s: &State, k: &Kit, on: Of<'_>) -> Option<El> {
+    if !crate::moving::lacks_agent(s, on.key()) {
+        return None;
+    }
+    let agent = crate::talk::agent_name(&on.info()?.agent).to_string();
+    let words = s.i18n.ta("composer-lacks", &[("agent", agent.into())]);
+    let id = on.key().to_string();
+    let choose = small(
+        k,
+        "composer-lacks-choose",
+        s.i18n.t("composer-lacks-choose"),
+        |b| {
+            b.variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    crate::columns::enter_talk(s, tx.clock(), &id);
+                    s.surface = Some(Surface::Model);
+                })
+        },
+    );
+    Some(look::lacks(
+        k,
+        words,
+        choose.h(ASK_BUTTON_H).press_on_return(),
+    ))
+}
+
 /// Over the box while the agent's account sleeps.
 pub(super) fn sleeps(s: &State, k: &Kit, on: Of<'_>) -> Option<El> {
     let until = on.about().as_ref()?.asleep_until?;

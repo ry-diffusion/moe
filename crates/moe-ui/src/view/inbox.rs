@@ -15,7 +15,7 @@ use crate::cards::Card;
 use crate::glance::{Glance, Wait};
 use crate::model::{Event, Model};
 use crate::project;
-use crate::tree::{Mark, archived, hidden, in_chats, mark, project_of};
+use crate::tree::{Mark, archived, hidden, in_chats, project_of};
 
 /// What waits, by why it does.
 #[derive(Default)]
@@ -48,7 +48,7 @@ pub(super) fn waits<'a>(m: &'a Model, of: Option<&str>) -> Waits<'a> {
         } else if works(i) {
             all.works.push(i);
         } else {
-            match mark(i, m.cards.shown(), &m.finished) {
+            match m.mark_of(i) {
                 Mark::Finished => all.ended.push(i),
                 Mark::Quiet if i.place.as_ref().is_some_and(|p| p.failed) => all.failed.push(i),
                 _ => {}
@@ -63,6 +63,14 @@ pub(super) fn waits<'a>(m: &'a Model, of: Option<&str>) -> Waits<'a> {
     all.cards
         .sort_unstable_by_key(|c| (!c.urgent, std::cmp::Reverse(c.id)));
     all
+}
+
+/// What the person does about one that waits: an answer, or the end of its way to another computer.
+pub(super) fn asks_for(m: &Model, info: &SessionInfo) -> &'static str {
+    match m.going(&info.session_id) {
+        Some(_) => "inbox-move",
+        None => "inbox-answer",
+    }
 }
 
 pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
@@ -107,7 +115,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
     let asks = all
         .asks
         .iter()
-        .map(|t| talk(t, Tone::Warning, i.t("inbox-answer")));
+        .map(|t| talk(t, Tone::Warning, i.t(asks_for(&s.model, t))));
     let failed = all
         .failed
         .iter()

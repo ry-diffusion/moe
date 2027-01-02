@@ -30,7 +30,7 @@ use rune_kit::{Button, IconButton, Kit};
 use super::board::board_in;
 use super::project::{branch_button, branch_of, more_button, more_of};
 use super::session::{new_button, new_in, selection};
-use super::{failure, mark_name, waiting, waiting_over};
+use super::{failure, going_name, mark_name, waiting, waiting_over};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::columns::{Place, open_place};
@@ -41,7 +41,7 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Model, Patience, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{Filter, Mark, Part, Row, Times, Tool, ViewId, drop_on, folder, unix_now};
+use crate::tree::{Filter, Going, Mark, Part, Row, Times, Tool, ViewId, drop_on, folder, unix_now};
 use crate::views;
 
 const FILTER: &str = "filter";
@@ -1297,9 +1297,13 @@ fn draw(
             mark,
             archived,
             on,
+            going,
             ..
         } => {
-            let words = mark_name(s, *mark);
+            let words = match going {
+                Some(going) => going_name(s, going),
+                None => mark_name(s, *mark),
+            };
             let leads = on.as_ref().is_some_and(|o| o.leads);
             let title = if leads {
                 i.t("orchestrator")
@@ -1358,18 +1362,27 @@ fn draw(
             // and the name read out keeps the word.
             let failed = *worker && times.failed && !matches!(mark, Mark::Working | Mark::Waiting);
             // In the list of one project the part it is in says so already.
-            let calls = (waits && s.model.focused().is_none())
-                .then_some(words)
+            let calls = (waits && (going.is_some() || s.model.focused().is_none()))
+                .then(|| words.clone())
                 .or_else(|| failed.then(|| i.t("ui-failed-mark")));
+            // It goes on by itself, or at another computer, whose name says enough.
+            let (goes, note) = match going {
+                Some(Going::Goes | Going::Came) => (Some(words), None),
+                Some(Going::Went(name)) => (None, Some(name.clone())),
+                _ => (None, note),
+            };
+            let away = matches!(going, Some(Going::Went(_)));
             let note = note.filter(|_| calls.is_none() && reset.is_none());
             TreeRow {
                 failed,
-                sign: sign.or(Some(Sign::Dot(still))),
+                sign: sign.or(Some(Sign::Dot(still))).filter(|_| !away),
                 model,
                 reset: reset.clone(),
-                ago: ago.clone(),
+                ago: ago.clone().filter(|_| going.is_none()),
                 note,
                 calls,
+                goes,
+                away,
                 ..TreeRow::new(of, title)
             }
         }

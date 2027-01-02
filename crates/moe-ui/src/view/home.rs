@@ -277,7 +277,10 @@ fn lines(s: &State, k: &Kit, id: &str, all: Vec<El>) -> Option<El> {
 
 fn calling(s: &State, k: &Kit, all: &All) -> Option<El> {
     let talks = all.mixed(|w| w.asks.clone()).into_iter();
-    let talks = talks.map(|(n, t)| talk(s, k, n, t, Tone::Warning, "inbox-answer"));
+    let talks = talks.map(|(n, t)| {
+        let asks = s.machine(n).map(|m| super::inbox::asks_for(m, t));
+        talk(s, k, n, t, Tone::Warning, asks.unwrap_or("inbox-answer"))
+    });
     let cards = all.mixed(|w| w.cards.clone()).into_iter().map(|(n, c)| {
         let id = c.id;
         let title = format!("{} · {}", c.code, c.title);

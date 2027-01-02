@@ -43,6 +43,10 @@ pub(super) fn composer(
     // Under the box there is no surface: those words keep their colours.
     let (ground, k) = (k, &on_glass(k));
     let of = s.model.of(id);
+    if s.model.going(id).is_some() {
+        let pieces = of.draft().map(|d| pieces(s, k, d)).unwrap_or_default();
+        return super::moving::held(s, k, ground, id, under_h, pieces);
+    }
     let draft = of.draft()?;
     // Each box is of its own conversation, whichever is the active one when something happens to it.
     let own = |id: &str| id.to_string();
@@ -160,6 +164,7 @@ pub(super) fn composer(
     let asked = ask::asked(s, k, &Known::new(s, id), id);
     let asked = asked.map(|card| look::above(k, card));
     let sleeps = super::chin::sleeps(s, k, of);
+    let lacks = super::chin::lacks(s, k, of);
     let chin = (!wide).then(|| {
         // A phone has no toolbar for them at the top.
         let small = width(k) == Width::Compact;
@@ -170,7 +175,12 @@ pub(super) fn composer(
     let replying = replying.map(|quote| group::replying(s, k, id, quote));
     let told = super::plugins::notices(s, k, id).into_iter();
     let contract = super::contract::lines(s, k, id);
-    let lines: Vec<El> = told.chain(contract).chain(sleeps).chain(replying).collect();
+    let lines: Vec<El> = told
+        .chain(contract)
+        .chain(lacks)
+        .chain(sleeps)
+        .chain(replying)
+        .collect();
     let strip = (!lines.is_empty()).then(|| look::strip(k, lines));
     // What "/" and "@" list is for who is writing, which is only in the active one.
     let offered = of.is_active().then(|| offered(s, k)).flatten();

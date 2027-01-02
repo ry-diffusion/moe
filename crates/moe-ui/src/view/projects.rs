@@ -18,7 +18,7 @@ use crate::columns::Place;
 use crate::files::{self, Shelf};
 use crate::model::Event;
 use crate::project;
-use crate::tree::{Mark, Tool, archived, hidden, in_chats, mark, project_of, times_of};
+use crate::tree::{Mark, Tool, archived, hidden, in_chats, project_of, times_of};
 
 /// The conversations of a project, before the search has the rest.
 const TALKS: usize = 40;
@@ -246,7 +246,7 @@ fn stays(s: &mut State, of: &str) {
 }
 
 fn dot(s: &State, k: &Kit, info: &SessionInfo) -> Option<Color> {
-    match mark(info, s.model.cards.shown(), &s.model.finished) {
+    match s.model.mark_of(info) {
         Mark::Waiting => Some(k.c.warning.fg),
         Mark::Working => Some(k.c.text_accent),
         Mark::Finished => Some(k.c.success.fg),
@@ -263,7 +263,7 @@ fn talks(s: &State, k: &Kit, of: &str) -> Option<El> {
         plain && Some(i.session_id.as_str()) != boss && project_of(i, groups) == of
     };
     let mut all: Vec<&SessionInfo> = s.model.listed().iter().filter(here).collect();
-    let rank = |i: &SessionInfo| match mark(i, s.model.cards.shown(), &s.model.finished) {
+    let rank = |i: &SessionInfo| match s.model.mark_of(i) {
         Mark::Waiting => 0,
         Mark::Working => 1,
         Mark::Finished => 2,

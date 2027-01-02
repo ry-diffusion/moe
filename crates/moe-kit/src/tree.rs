@@ -65,6 +65,10 @@ pub struct TreeRow {
     pub sign: Option<Sign>,
     /// A few words at the end, in the colour of what waits for the person.
     pub calls: Option<String>,
+    /// A few words at the end about something that goes on by itself.
+    pub goes: Option<String>,
+    /// What is done here is only to be read: it goes on elsewhere.
+    pub away: bool,
     /// Quiet words at the end; an agent's are on its second line.
     pub note: Option<String>,
     /// The model of a card's agent, first on its second line.
@@ -94,6 +98,8 @@ impl TreeRow {
             folded: None,
             sign: None,
             calls: None,
+            goes: None,
+            away: false,
             note: None,
             model: None,
             reset: None,
@@ -390,7 +396,8 @@ pub fn tree_row(
     } else {
         k.c.warning.fg
     };
-    let calls = r.calls.as_ref().map(|s| small(s, called));
+    let goes = r.goes.as_ref().map(|s| small(s, k.c.text_accent));
+    let calls = r.calls.as_ref().map(|s| small(s, called)).or(goes);
     let note = r.note.as_ref().map(|s| small(s, k.c.text_faint));
     let sign = r.sign.map(|s| sign(k, s));
     let faint = if r.selected || r.picked {
@@ -519,7 +526,7 @@ pub fn tree_row(
     };
     let base = base
         .children(mark)
-        .child(k.disabled_dim(inside, r.saving))
+        .child(k.disabled_dim(inside, r.saving || r.away))
         .children(over)
         .hover_delays(REST, REST_AWAY);
     pressable(key, base)

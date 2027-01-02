@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use moe_proto::{Diary, DiaryEntry, Lane, ProjectsReply, SessionInfo};
 
 use crate::cards::Card;
-use crate::tree::{archived, hidden, in_chats, project_of, running};
+use crate::tree::{Going, archived, hidden, in_chats, project_of, running};
 
 /// What an agent is stopped at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,7 +46,11 @@ pub struct Talk {
 
 impl Talk {
     /// `None`: no list shows it.
-    pub(crate) fn listed(s: &SessionInfo, projects: Option<&ProjectsReply>) -> Option<Self> {
+    pub(crate) fn listed(
+        s: &SessionInfo,
+        projects: Option<&ProjectsReply>,
+        going: Option<&Going>,
+    ) -> Option<Self> {
         if hidden(s) || archived(s) {
             return None;
         }
@@ -55,9 +59,14 @@ impl Talk {
             id: s.session_id.clone(),
             project: (!in_chats(s)).then(|| project_of(s, projects)),
             card: place.and_then(|p| p.card),
-            works: running(s),
-            asleep: place.is_some_and(|p| p.asleep_until.is_some()),
-            asks: Asks::of(place.is_some_and(|p| p.waiting), running(s)),
+            works: running(s) && going.is_none(),
+            asleep: going.is_none() && place.is_some_and(|p| p.asleep_until.is_some()),
+            asks: match going {
+                None => Asks::of(place.is_some_and(|p| p.waiting), running(s)),
+                // The person says whether it goes on or comes back.
+                Some(Going::Stuck) => Asks::Answer,
+                Some(_) => Asks::Nothing,
+            },
         })
     }
 }

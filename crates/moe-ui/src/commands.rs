@@ -21,9 +21,7 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Model, Patience, Read};
 use crate::session;
 use crate::talk::Picture;
-use crate::tree::{
-    Mark, archived, hidden, mark, project_key, project_name, project_of, session_key,
-};
+use crate::tree::{Mark, archived, hidden, project_key, project_name, project_of, session_key};
 use crate::view::{key_in, state_in};
 
 /// The button of an action that is always on screen, keyed as its path says. The name and the shortcut show when the pointer rests on it.
@@ -362,7 +360,7 @@ pub(crate) fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
     });
     dialog(k, layer, window, "help", &title("help"), helping, |d| {
         let groups = Group::ALL.map(|g| {
-            let rows = ACTIONS.iter().filter(|a| a.group == g).map(|a| {
+            let rows = ACTIONS.iter().filter(|a| a.group == g && !a.is_hidden(s)).map(|a| {
                 let keys = a.keycaps(KeyPlatform::current());
                 let key = format!("help-{}", a.id);
                 described(k, &key, a.name(&s.i18n), a.help(&s.i18n), &keys)
@@ -432,6 +430,7 @@ fn lines(s: &State) -> Vec<Line> {
     }
     if !s.only_sessions || !words.is_empty() {
         let mut found = actions::search(i, words);
+        found.retain(|a| !a.is_hidden(s));
         // What cannot be done now is last, with the reason.
         found.sort_by_key(|a| a.blocked(s).is_some());
         add(
@@ -516,9 +515,7 @@ fn sessions<'a>(s: &'a State, words: &str) -> Vec<(usize, &'a SessionInfo)> {
     };
     if words.is_empty() {
         let now = || all().filter(|(_, _, i)| !archived(i));
-        let waits = |(_, m, i): &(usize, &Model, &SessionInfo)| {
-            mark(i, m.cards.shown(), &m.finished) == Mark::Waiting
-        };
+        let waits = |(_, m, i): &(usize, &Model, &SessionInfo)| m.mark_of(i) == Mark::Waiting;
         let waiting = now().filter(waits).take(USEFUL);
         let recent = machines.iter().flat_map(|(n, m)| {
             let all = m.recent().into_iter();

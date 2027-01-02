@@ -78,6 +78,8 @@ In `moe-ui/src/moving.rs`. It keeps nothing of a move on its own disk: after any
 | Step | Event | Next | Condition | Effect |
 | --- | --- | --- | --- | --- |
 | before | go | leave | both said how it would go, and nothing has to be waited for | |
+| before | 2 seconds went by | before | the origin has something to wait for, or the line to it fell | it is asked again, so the question is of now |
+| before | the question is closed | | the person did not say to go | nothing began, and nothing is kept |
 | leave | the origin has the package | lead | | |
 | leave | the origin refuses | before | | the person is told why |
 | lead | both Hosts let it lead | look | | their lists are asked for again |
