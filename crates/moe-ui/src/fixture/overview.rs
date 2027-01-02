@@ -173,6 +173,20 @@ pub fn host(goes: Goes) -> TestHost {
     host
 }
 
+/// The same with a second project, which has its own conversation (`s9`) and its own delivery.
+pub fn host_of_two() -> TestHost {
+    let host = host(Goes::Busy);
+    host.with(|h| {
+        let mut other = rests(9);
+        other.title = "Rever os avisos".into();
+        other.cwd = PROJECTS[1].into();
+        h.sessions.push(other);
+        let all = super::cards().into_iter();
+        h.cards.extend(all.filter(|c| c.project == PROJECTS[1]));
+    });
+    host
+}
+
 /// Where a scene is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shows {
@@ -181,6 +195,8 @@ pub(crate) enum Shows {
     Page,
     /// The page, after the connection fell.
     Lost,
+    /// The conversation, after the connection fell.
+    LostTalk,
 }
 
 pub(crate) fn scene(s: &mut State, goes: Goes, shows: Shows) {
@@ -190,6 +206,11 @@ pub(crate) fn scene(s: &mut State, goes: Goes, shows: Shows) {
         Shows::Page => on_page,
         Shows::Lost => |s, now| {
             on_page(s, now);
+            drops(s, now);
+            s.model.fell_at = Some(ago(7));
+        },
+        Shows::LostTalk => |s, now| {
+            in_project(s, now);
             drops(s, now);
             s.model.fell_at = Some(ago(7));
         },

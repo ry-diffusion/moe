@@ -756,6 +756,22 @@ impl Sheets {
                 SourceFile { text, changed, was }.into()
             }
             Command::GetDiary { .. } if self.is_new => Diary::default().into(),
+            Command::GetDiary { project } if project != PROJECTS[0] => {
+                let entry = DiaryEntry {
+                    at: ago(20),
+                    day_only: false,
+                    kind: "done".into(),
+                    text: "Os avisos estão em duas línguas.".into(),
+                    card: Some(31),
+                    path: None,
+                };
+                let entries = vec![entry];
+                Diary {
+                    entries,
+                    more: false,
+                }
+                .into()
+            }
             Command::GetDiary { .. } => diary(),
             Command::GetProjectRules { .. } => ProjectRules {
                 text: self.rules.clone(),

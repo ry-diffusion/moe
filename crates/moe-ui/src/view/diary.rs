@@ -41,13 +41,13 @@ fn kind_of(s: &State, kind: &str) -> (String, Tone) {
 }
 
 /// The search, the kinds and who, with how many there are of each. A second press on one lets it go.
-pub(super) fn filters(s: &State, k: &Kit) -> El {
+pub(super) fn filters(s: &State, k: &Kit, of: &str) -> El {
     let i = &s.i18n;
     let find = TextInput::new(&s.files.query)
         .on_edit(|s: &mut State| &mut s.files.query)
         .on_change(|s: &mut State, _: &mut Tx| diary::look(s));
     let find = search(k, "diary-search", i.t("diary-search"), find);
-    let Some(diary) = s.model.sheets.diary.shown() else {
+    let Some(diary) = s.model.sheets.diary(of).and_then(|d| d.shown()) else {
         return col().w_full().child(find);
     };
     let all = diary::all(s, diary);
@@ -83,7 +83,7 @@ pub(super) fn filters(s: &State, k: &Kit) -> El {
 /// What happened, the last day first.
 pub(super) fn days(s: &State, k: &Kit, of: &str) -> El {
     let i = &s.i18n;
-    let asked = Some(&s.model.sheets.diary);
+    let asked = s.model.sheets.diary(of);
     let words = ("diary-failed", "diary-wait");
     of_read(s, k, asked, words, Read::Diary(of.into()), |diary| {
         let all = diary::all(s, diary);

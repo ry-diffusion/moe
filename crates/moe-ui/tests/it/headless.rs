@@ -179,6 +179,7 @@ const EVERY_WAY: &[&str] = &[
 const PHONE: &[&str] = &[
     "overview",
     "overview-line",
+    "overview-line-lost",
     "overview-many",
     "columns",
     "tabs",
@@ -786,6 +787,11 @@ fn every_state_is_drawn(of: &str) {
             "overview-age + como estava há 7 min + Quem trabalhava",
         ),
         ("overview-line", "3", "overview-line + 3 esperam por você"),
+        (
+            "overview-line-lost",
+            "3",
+            "overview-line + 2 trabalhando + 3 esperam por você + como estava há 7 min",
+        ),
         (
             "overview-line-quiet",
             "3",

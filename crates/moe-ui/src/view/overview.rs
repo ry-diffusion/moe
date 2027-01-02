@@ -5,10 +5,10 @@ use std::collections::HashSet;
 
 use moe_core::say::{day_now, day_start, hour_now};
 use moe_core::text::model_label;
-use moe_kit::button::{send, small};
+use moe_kit::button::{send, small, small_tonal};
 use moe_kit::nav::Room;
 use moe_kit::overview::{self as look, At};
-use moe_kit::{BAR_LINE_W, SP_2, SP_5, TOUCH_H, Width, icons, width};
+use moe_kit::{BAR_LINE_AGE_W, BAR_LINE_W, SP_2, SP_5, TOUCH_H, Width, icons, width};
 use moe_proto::{DiaryEntry, PlanStatus, SessionInfo};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{ButtonVariant, IconButton, Kit, TextInput};
@@ -38,9 +38,13 @@ fn ago(s: &State, at: i64) -> String {
 
 /// How old all of it is, while there is no connection.
 fn age(s: &State) -> Option<String> {
+    aged(s, "overview-as-of")
+}
+
+fn aged(s: &State, id: &str) -> Option<String> {
     let at = s.model.fell_at?;
     let ago = ago(s, at);
-    Some(s.i18n.ta("overview-as-of", &[("ago", ago.into())]))
+    Some(s.i18n.ta(id, &[("ago", ago.into())]))
 }
 
 /// The line of this project. `None`: there is nothing to say there, or it is turned off.
@@ -50,7 +54,11 @@ pub(super) fn line(s: &State, k: &Kit, of: &str, at: At) -> Option<El> {
     }
     let i = &s.i18n;
     let g = s.model.glance(of);
-    let old = age(s);
+    let tight = at == At::Phone || (at == At::Bar && moe_kit::nav::tight(k));
+    let old = match at {
+        At::Bar | At::Phone if tight => aged(s, "overview-seen"),
+        _ => age(s),
+    };
     // Over the conversation it is always there, and elsewhere it takes no room for nothing.
     if g.is_quiet() && at != At::Bar {
         return None;
@@ -67,14 +75,10 @@ pub(super) fn line(s: &State, k: &Kit, of: &str, at: At) -> Option<El> {
     let all = [works.clone(), waits.clone(), rest.clone()];
     let all = all.into_iter().flatten().collect::<Vec<_>>().join(", ");
     let label = i.ta("overview-open", &[("what", all.into())]);
-    // A narrow bar has room for one thing: what the person acts on, when there is any. What is read out is all of it.
-    let narrow = at == At::Bar && k.ext::<Room>().0 < BAR_LINE_W;
-    let works = works.filter(|_| !narrow || waits.is_none());
-    let words = look::Line {
-        rest: rest.filter(|_| !narrow || (waits.is_none() && works.is_none())),
-        works,
-        waits,
-    };
+    // A phone and a tab as narrow have room for two of them, and what is old says so. What is read out is all of it.
+    let two = tight && waits.is_some() && s.model.fell_at.is_some();
+    let works = works.filter(|_| !two);
+    let words = look::Line { works, waits, rest };
     let key = match at {
         At::Bar => "overview-line",
         At::List => "overview-line-list",
@@ -85,9 +89,30 @@ pub(super) fn line(s: &State, k: &Kit, of: &str, at: At) -> Option<El> {
     Some(line.on_press(move |s: &mut State, tx: &mut Tx| overview::go(s, tx, of.clone())))
 }
 
-/// The line of the project of the open conversation.
-pub(super) fn of_talk(s: &State, k: &Kit, at: At) -> Option<El> {
-    let info = s.model.session(s.model.open.as_deref()?)?;
+/// The bar of a conversation has no room for the line beside its name and its buttons: the line goes in a row of its own under it, whole.
+pub(super) fn has_row(s: &State, k: &Kit) -> bool {
+    let needs = match s.model.fell_at {
+        None => BAR_LINE_W,
+        Some(_) => BAR_LINE_AGE_W,
+    };
+    width(k) == Width::Compact || k.ext::<Room>().0 < needs
+}
+
+/// What goes on in this project, in the line of a list: what waits first, and how old it is while there is no connection.
+pub(super) fn in_short(s: &State, of: &str) -> String {
+    let (i, g, old) = (&s.i18n, s.model.glance(of), age(s));
+    let many = |id: &str, n: usize| (n > 0).then(|| i.ta(id, &[("n", n.into())]));
+    let waits = many("overview-waits", g.waits.len());
+    // There is room for two.
+    let works = many("sb-running", g.works.len()).filter(|_| old.is_none() || waits.is_none());
+    let none = (waits.is_none() && works.is_none()).then(|| i.t("overview-quiet"));
+    let all = [waits, works, none, old].into_iter().flatten();
+    all.collect::<Vec<_>>().join(" · ")
+}
+
+/// The line of the project of this conversation.
+pub(super) fn of_talk(s: &State, k: &Kit, key: &str, at: At) -> Option<El> {
+    let info = s.model.session(key)?;
     let chats = in_chats(info) || crate::hub::is_open(s);
     let of = (!chats).then(|| project_of(info, s.model.grouped()))?;
     line(s, k, &of, at)
@@ -128,12 +153,12 @@ fn button(
     k: &Kit,
     key: &str,
     name: String,
-    look: ButtonVariant,
     off: bool,
     press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let e = small(k, key, name, |b| {
-        b.variant(look).disabled(off).on_press(press)
+        let b = b.variant(ButtonVariant::GhostMuted);
+        b.disabled(off).on_press(press)
     });
     match width(k) {
         Width::Compact => e.min_h(TOUCH_H),
@@ -146,7 +171,7 @@ fn asks(s: &State, k: &Kit, w: &Wait) -> Option<El> {
     let i = &s.i18n;
     let to = |key: &str, name: &str, place: Place| {
         let go = move |s: &mut State, tx: &mut Tx| overview::lead(s, tx, place.clone());
-        button(k, key, i.t(name), ButtonVariant::Submit, false, go)
+        small_tonal(k, key, i.t(name), |b| b.on_press(go))
     };
     let id = match w {
         Wait::Talk(id) => {
@@ -180,7 +205,6 @@ fn asks(s: &State, k: &Kit, w: &Wait) -> Option<El> {
         k,
         &format!("overview-later-{id}"),
         i.t("overview-later"),
-        ButtonVariant::GhostMuted,
         going || s.model.cut_off(),
         move |s: &mut State, _: &mut Tx| overview::put_off(s, id),
     );
@@ -303,8 +327,7 @@ fn agents(s: &State, k: &Kit, g: &Glance) -> Vec<El> {
     let more = (rest > 0).then(|| {
         let name = s.i18n.ta("overview-more", &[("n", rest.into())]);
         let turn = |s: &mut State, _: &mut Tx| s.files.pages += 1;
-        let look = ButtonVariant::GhostMuted;
-        row().child(button(k, "overview-more", name, look, false, turn))
+        row().child(button(k, "overview-more", name, false, turn))
     });
     let lines = all.into_iter().take(most);
     lines
@@ -382,12 +405,13 @@ fn asks_for(s: &State, k: &Kit, of: &str) -> Option<El> {
 pub(super) fn page(s: &State, k: &Kit, of: &str) -> El {
     let i = &s.i18n;
     let g = s.model.glance(of);
-    let diary = &s.model.sheets.diary.load;
+    let asked = s.model.sheets.diary(of).map(|d| &d.load);
+    let diary = asked.and_then(|d| d.shown());
     let today = day_start(unix_now());
-    let some = diary.shown().map(|d| once(delivered(d, today)));
+    let some = diary.map(|d| once(delivered(d, today)));
     let some = some.unwrap_or_default();
     let quiet = g.is_quiet() && g.plans.is_empty();
-    let last = diary.shown().filter(|_| quiet && some.is_empty());
+    let last = diary.filter(|_| quiet && some.is_empty());
     let last = last.and_then(|d| delivered(d, 0).into_iter().next());
     let now = match s.model.fell_at {
         None => "overview-agents",
@@ -435,7 +459,9 @@ pub(super) fn page(s: &State, k: &Kit, of: &str) -> El {
             .children(asks_for(s, k, of))
     });
     // The connection says so itself.
-    let error = diary.error().filter(|e| **e != LoadError::Offline);
+    let error = asked
+        .and_then(|d| d.error())
+        .filter(|e| **e != LoadError::Offline);
     let failed = error.map(|e| {
         let read = Read::Diary(of.into());
         super::failure(s, k, "overview-failed", "diary-failed", e, read)

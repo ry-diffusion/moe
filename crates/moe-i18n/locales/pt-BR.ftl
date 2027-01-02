@@ -3940,6 +3940,8 @@ overview-sleep = { $n ->
 }
 overview-quiet = Ninguém trabalhando
 overview-as-of = como estava { $ago }
+# The same where there is less room.
+overview-seen = visto { $ago }
 overview-lt-min = há menos de 1 min
 overview-open = { $what }. Abrir a Visão geral
 overview-needs = Precisa de você

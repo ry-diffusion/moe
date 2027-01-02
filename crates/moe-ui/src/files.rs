@@ -92,8 +92,8 @@ pub struct Files {
     pub what: Option<String>,
     /// The reading of the map that the open symbol is from.
     pub rev: u64,
-    /// Of the overview: how many issues of the project had ended when it was last looked at.
-    pub(crate) ended: Option<usize>,
+    /// Of the overview: the project, and how many of its issues had ended when it was last looked at.
+    pub(crate) ended: Option<(String, usize)>,
     /// What was here when something on it was followed: from one symbol to another, or to its source.
     pub from: Option<Box<Files>>,
 }

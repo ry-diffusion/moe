@@ -75,7 +75,7 @@ pub fn line(k: &Kit, key: &str, label: String, at: At, l: Line) -> El {
         .children(dot)
         .children(parts);
     let base = match at {
-        At::Bar => base.h(GLYPH_LG).px(SP_3).radius(GLYPH_LG / 2.0),
+        At::Bar => base.h(GLYPH_LG).shrink().px(SP_3).radius(GLYPH_LG / 2.0),
         At::List => base
             .min_h(GLYPH_LG)
             .px(SP_1)
@@ -84,6 +84,7 @@ pub fn line(k: &Kit, key: &str, label: String, at: At, l: Line) -> El {
             .shrink(),
         At::Phone => base
             .h(TOUCH_H)
+            .shrink()
             .px(SP_4)
             .radius(TOUCH_H / 2.0)
             .fill(roles(k).container_high),
@@ -131,7 +132,7 @@ pub fn asks(k: &Kit, key: &str, title: String, about: String, acts: Vec<El>) -> 
         .padding(SP_4)
         .gap(SP_2)
         .radius(RAD_LG)
-        .fill(roles(k).container_low)
+        .fill(roles(k).container_high)
         .border(LINE, k.c.warning.fg)
         .child(title)
         .children(about)
@@ -195,7 +196,8 @@ pub fn agent(k: &Kit, key: &str, a: Agent) -> El {
         )
         .child(small(a.when, when).nowrap());
     let said = small(a.said, k.c.text_muted).wrap().max_lines(2).w_full();
-    pressed(k, key, label, col().child(head).child(said))
+    let inside = col().child(head).child(said);
+    pressed(k, key, label, inside.fill(roles(k).container_high))
 }
 
 /// A plan at work: how many of its issues ended, and the ones that are left. Add `on_press`.
@@ -236,6 +238,7 @@ pub fn plan(
     });
     let head = row().w_full().gap(SP_3).child(name).child(count);
     let inside = col().gap(SP_2).child(head).child(bar.a11y_hidden());
+    let inside = inside.fill(roles(k).container_high);
     pressed(k, key, label, inside.children(left))
 }
 
@@ -268,7 +271,6 @@ fn pressed(k: &Kit, key: &str, label: String, inside: El) -> El {
         .px(SP_3)
         .py(SP_2)
         .radius(RAD_MD)
-        .fill(roles(k).container_low)
         .role("button")
         .trace_name(LINE_OF_LIST)
         .label(label)

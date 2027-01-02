@@ -11,8 +11,8 @@ use moe_kit::motion::{self, still};
 use moe_kit::nav::{Above, tight};
 use moe_kit::overview::At;
 use moe_kit::{
-    BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_1, SP_2, SP_3, SP_5, TALK_W, TOUCH_H, Width, above,
-    bar_h, icons, width,
+    BAR_PROJECT_W, GLYPH_LG, MESSAGE_H, NEAR_TOP, SP_1, SP_2, SP_3, SP_5, TALK_W, TOUCH_H, Width,
+    above, bar_h, icons, width,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -80,9 +80,10 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>, first: bool) -> El {
     let some = width(k) != Width::Compact;
     let plugins = some.then(|| super::plugins::tools(s, k, layer));
     // The box of the new name needs its place.
-    let line = (some && s.renaming.is_none()).then(|| super::overview::of_talk(s, k, At::Bar));
-    let line = line
-        .flatten()
+    let open = s.model.open.as_deref().filter(|_| s.renaming.is_none());
+    let line = open
+        .filter(|_| !super::overview::has_row(s, k))
+        .and_then(|key| super::overview::of_talk(s, k, key, At::Bar))
         .map(|line| toolbar(k, "bar-overview", s.i18n.t("shelf-overview"), vec![line]));
     let aside = [line, plugins.flatten()].into_iter().flatten();
     let aside: Vec<El> = aside.collect();
@@ -311,12 +312,23 @@ pub(super) fn one(
     } else {
         super::columns::head(s, &glass, layer, key, first)
     };
-    // On a phone it has a pill of its own, and the conversation starts under it.
-    let pill = (active && width(k) == Width::Compact && s.finding.is_none())
-        .then(|| super::overview::of_talk(s, &glass, At::Phone))
+    // On a phone, and where the bar is narrow, it has a row of its own, and the conversation starts under it.
+    let phone = width(k) == Width::Compact;
+    let (at, high) = match phone {
+        true => (At::Phone, TOUCH_H),
+        false => (At::Bar, GLYPH_LG + SP_1),
+    };
+    let pill = (super::overview::has_row(s, k) && !(active && s.finding.is_some()))
+        .then(|| super::overview::of_talk(s, &glass, key, at))
         .flatten();
-    let under = if pill.is_some() { TOUCH_H + SP_2 } else { 0.0 };
-    let pill = pill.map(|line| {
+    // Its place is kept when another tab becomes the active one: the words do not jump.
+    let under = if pill.is_some() { high + SP_2 } else { 0.0 };
+    let pill = pill.filter(|_| active).map(|line| {
+        let name = s.i18n.t("shelf-overview");
+        let line = match phone {
+            true => line,
+            false => toolbar(&glass, "bar-overview", name, vec![line]),
+        };
         let line = row().w_full().px(SP_2).justify_center().child(line);
         line.key("phone-overview").pb(SP_2)
     });

@@ -1754,6 +1754,9 @@ pub fn app(state: State) -> App<State> {
             ("overview-line", |s| {
                 fixture::overview::scene(s, Goes::Busy, Shows::Talk);
             }),
+            ("overview-line-lost", |s| {
+                fixture::overview::scene(s, Goes::Busy, Shows::LostTalk);
+            }),
             ("overview-line-quiet", |s| {
                 fixture::overview::scene(s, Goes::Quiet, Shows::Talk);
             }),

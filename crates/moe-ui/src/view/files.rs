@@ -92,7 +92,10 @@ pub(super) fn page(
         super::symbols::list(s, k, of)
     } else if shelf == Shelf::Logbook {
         let days = (told && !both).then(|| super::diary::days(s, k, of));
-        let all = col().w_full().gap(SP_4).child(super::diary::filters(s, k));
+        let all = col()
+            .w_full()
+            .gap(SP_4)
+            .child(super::diary::filters(s, k, of));
         all.children(days)
     } else {
         of_read(s, k, asked, ("files-failed", "files-wait"), read, |all| {

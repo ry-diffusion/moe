@@ -134,6 +134,8 @@ fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
             title: i.t(title),
             detail: Some(detail),
             icon: Some(icon),
+            // How old it is has to be read whole.
+            whole: key == "projects-overview",
             ..ListRow::default()
         };
         raised(k, list_row(k, "projects-ways", key, row))
@@ -197,18 +199,7 @@ fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
         }),
     ];
     if !s.overview.off {
-        let g = s.model.glance(of);
-        let many = |id: &str, n: usize| (n > 0).then(|| i.ta(id, &[("n", n.into())]));
-        let words = [
-            many("overview-waits", g.waits.len()),
-            many("sb-running", g.works.len()),
-        ];
-        let words: Vec<String> = words.into_iter().flatten().collect();
-        let words = if words.is_empty() {
-            i.t("overview-quiet")
-        } else {
-            words.join(" · ")
-        };
+        let words = super::overview::in_short(s, of);
         let to = of.to_string();
         let row = way("projects-overview", &icons::EYE, "shelf-overview", words);
         let row = row.on_press(move |s: &mut State, tx: &mut Tx| {

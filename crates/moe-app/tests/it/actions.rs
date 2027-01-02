@@ -1215,7 +1215,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     p.starts("overview");
     assert_eq!(p.w.files.shelf, Some(Shelf::Overview));
     p.until("what was delivered", |w| {
-        w.model.sheets.diary.load.shown().is_some()
+        w.model.sheets.diary(&project).is_some_and(|d| d.load.shown().is_some())
     });
     let diaries = moe.times_sent(|c| matches!(c, Command::GetDiary { .. }));
     assert_eq!(diaries, 1);

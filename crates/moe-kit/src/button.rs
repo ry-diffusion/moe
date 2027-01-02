@@ -8,7 +8,8 @@ use rune::{Beat, El, LoopSpec, Sequence, Transition, el, runtime_slot, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::motion::moves;
-use crate::values::{RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_3, roles};
+use crate::nav::{Width, width};
+use crate::values::{RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_3, TOUCH_H, roles};
 
 const SHRINK: f32 = 0.96;
 /// How much of the ink the ripple is at its start.
@@ -143,6 +144,20 @@ pub fn small(k: &Kit, key: &str, name: String, dress: impl FnOnce(Button) -> But
     let b = Button::new(name).label_with(move |_, ink| text(words.clone()).font(font).color(ink));
     let b = dress(b).control_size(ControlSize::Regular).build(k);
     springy(k, key, b.h(SMALL_H).px(SP_3), SMALL_H / 2.0, RAD_SM)
+}
+
+/// The same in the main container: what is done most in its place, where there are several of them and none is over the others.
+pub fn small_tonal(k: &Kit, key: &str, name: String, dress: impl FnOnce(Button) -> Button) -> El {
+    let (c, font) = (roles(k), k.ty.small_medium);
+    let (words, ink) = (name.clone(), c.on_primary_container);
+    let b = Button::new(name).label_with(move |_, _| text(words.clone()).font(font).color(ink));
+    let b = dress(b).control_size(ControlSize::Regular).build(k);
+    let high = match width(k) {
+        Width::Compact => TOUCH_H,
+        _ => SMALL_H,
+    };
+    let look = b.h(high).px(SP_3).fill(c.primary_container);
+    springy(k, key, look, high / 2.0, RAD_SM)
 }
 
 /// Its corners are the ones of the current interface's quiet buttons (`kit.rs`, `cds_icon_btn`).

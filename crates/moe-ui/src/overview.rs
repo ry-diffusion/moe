@@ -175,17 +175,22 @@ pub(crate) fn page(s: &mut State, now: f64) -> bool {
     };
     let ended = |c: &&crate::cards::Card| c.lane == Lane::Done && c.project == of;
     let ended = cards.values().filter(ended).count();
-    let was = s.files.ended;
-    if was.is_some_and(|was| ended > was) && !s.model.cut_off() {
-        s.files.ended = Some(ended);
-        tracing::debug!(asks = "the diary, once", "an issue ended");
-        return s.send(now, Event::Again(Read::Diary(of))) | changed;
-    }
     // With no connection it is asked for when there is one.
-    if !s.model.cut_off() {
-        s.files.ended = Some(ended);
+    if s.model.cut_off() {
+        return changed;
     }
-    changed
+    let was = s.files.ended.replace((of.clone(), ended));
+    let more = was.is_some_and(|(p, was)| p == of && ended > was);
+    // The page may have come to another project, which nobody asked about.
+    if !more && s.model.sheets.diary(&of).is_some() {
+        return changed;
+    }
+    tracing::debug!(
+        asks = "the diary, once",
+        more,
+        "an issue ended, or the project is another"
+    );
+    s.send(now, Event::Again(Read::Diary(of))) | changed
 }
 
 fn puts_off(s: &mut State, now: f64) -> bool {
@@ -217,3 +222,7 @@ pub(crate) fn put_off(s: &mut State, id: i64) {
 pub(crate) fn answering(s: &State, of: &board::Form, id: i64) -> bool {
     of.later == Some(id) || issue::going(s, id)
 }
+
+#[cfg(test)]
+#[path = "overview_tests.rs"]
+mod tests;

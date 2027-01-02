@@ -42,7 +42,9 @@ pub struct Sheets {
     pub watchers: Fetch<Vec<WatcherView>>,
     pub council: Fetch<Vec<CouncilDecisionView>>,
     pub rules: Fetch<String>,
-    pub diary: Fetch<Diary>,
+    /// What happened in each project that was asked about. What is read of another project does not take it away: the overview of one may stay
+    /// beside it.
+    diaries: HashMap<String, Fetch<Diary>>,
     pub files: Fetch<ProjectFiles>,
     /// The copy they are of.
     copy: Option<String>,
@@ -68,9 +70,15 @@ impl Sheets {
                 of: Some(project.into()),
                 machines: std::mem::take(&mut self.machines),
                 engines: std::mem::take(&mut self.engines),
+                diaries: std::mem::take(&mut self.diaries),
                 ..Self::default()
             };
         }
+    }
+
+    /// What happened in this project. `None`: nobody asked.
+    pub fn diary(&self, project: &str) -> Option<&Fetch<Diary>> {
+        self.diaries.get(project)
     }
 
     pub(crate) fn begin(&mut self, read: &Read, attempt: Attempt, now: f64) {
@@ -91,8 +99,8 @@ impl Sheets {
                 self.rules.begin(attempt, now, quiet);
             }
             Read::Diary(p) => {
-                self.about(p);
-                self.diary.begin(attempt, now, quiet);
+                let one = self.diaries.entry(p.clone()).or_default();
+                one.begin(attempt, now, quiet);
             }
             Read::Trees(p) => {
                 self.about(p);
@@ -160,9 +168,10 @@ impl Sheets {
                 let text = answer.and_then(decode::<ProjectRules>).map(|r| r.text);
                 self.rules.load.finish(attempt, text)
             }
-            Read::Diary(_) => {
+            Read::Diary(p) => {
                 let all = answer.and_then(decode::<Diary>);
-                self.diary.load.finish(attempt, all)
+                let to = self.diaries.get_mut(p);
+                to.is_some_and(|f| f.load.finish(attempt, all))
             }
             Read::Trees(_) => {
                 let all = answer.and_then(decode::<Worktrees>);
@@ -259,6 +268,8 @@ impl Sheets {
         let symbols: Vec<_> = symbols
             .map(|(id, _)| Read::Symbol(of.clone(), id.clone()))
             .collect();
+        let diaries = self.diaries.iter().filter(|(_, f)| f.load.is_offline());
+        let diaries: Vec<_> = diaries.map(|(p, _)| Read::Diary(p.clone())).collect();
         let map = self.map.load.is_offline().then(|| self.map_of(of.clone()));
         let all = [
             (
@@ -266,7 +277,6 @@ impl Sheets {
                 Read::Files(of.clone(), self.copy.clone()),
             ),
             (self.trees.load.is_offline(), Read::Trees(of.clone())),
-            (self.diary.load.is_offline(), Read::Diary(of.clone())),
             (self.machines.load.is_offline(), Read::Machines),
             (self.engines.load.is_offline(), Read::Engines),
             (self.watchers.load.is_offline(), Read::Watchers(of.clone())),
@@ -277,6 +287,7 @@ impl Sheets {
         lost.map(|(_, read)| read)
             .chain(file)
             .chain(symbols)
+            .chain(diaries)
             .chain(map)
             .collect()
     }

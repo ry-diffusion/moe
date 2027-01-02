@@ -7,7 +7,7 @@ use moe_proto::{Command, Event, Lane};
 use moe_ui::actions::find;
 use moe_ui::app::{State, app};
 use moe_ui::files::Shelf;
-use moe_ui::fixture::overview::{Goes, host};
+use moe_ui::fixture::overview::{Goes, host, host_of_two};
 use moe_ui::fixture::{Scenario, TestHost, window};
 use moe_ui::kept;
 use moe_ui::parts::part;
@@ -16,6 +16,9 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use super::columns::{at, get, key, keys, open, press, press_with, rect, run, says};
 
 const A: &str = "/exemplo/proj-a";
+const B: &str = "/exemplo/proj-b";
+/// The page is beside and the conversation has a narrow bar.
+const DESK: (f32, f32) = (1920.0, 1080.0);
 /// Three tabs fit.
 const WIDE: (f32, f32) = (2560.0, 1440.0);
 /// Two do.
@@ -325,6 +328,15 @@ fn on_a_phone_the_line_is_a_pill_and_the_page_has_a_way_back() {
         "it is whole: {waits:?}"
     );
     whole(&rt, "the pill");
+    host.link(Link::Absent);
+    run(&mut rt, 1.0);
+    let pill = rect(&rt, "overview-line-phone");
+    assert!(pill[0] >= 0.0 && pill[0] + pill[2] <= PHONE.0, "{pill:?}");
+    assert!(says(&rt, "3 esperam por você"));
+    assert!(says(&rt, "visto há menos de 1 min"));
+    whole(&rt, "the pill with no connection");
+    host.link(Link::Connected { head_seq: 1 });
+    run(&mut rt, 3.0);
     press(&mut rt, "overview-line-phone");
     run(&mut rt, 0.5);
     assert!(pages(&rt) == 1 && keys(&rt).is_empty());
@@ -460,4 +472,97 @@ fn a_new_tab_has_it_first() {
     assert_eq!((keys(&rt).len(), pages(&rt)), (2, 1), "it is there already");
     press_with(&mut rt, "go-board", Mods::CMD);
     assert_eq!(keys(&rt).len(), 3);
+}
+
+#[test]
+fn two_projects_side_by_side_have_each_its_own_deliveries() {
+    let host = host_of_two();
+    let mut rt = been(&host, WIDE);
+    press(&mut rt, "overview-line");
+    run(&mut rt, 0.5);
+    // The other project comes in the tab of the conversation, and the page of this one stays beside.
+    press(&mut rt, "overview-agent-s0");
+    run(&mut rt, 0.5);
+    press_with(&mut rt, &format!("rail-{B}"), Mods::CMD);
+    run(&mut rt, 0.5);
+    press_with(&mut rt, "go-overview", Mods::CMD);
+    run(&mut rt, 1.0);
+    let all = rt.elements();
+    let said = |words: &str| {
+        let is = |e: &&rune::ElementInfo| !e.exiting && e.text.as_deref() == Some(words);
+        all.iter().filter(is).count()
+    };
+    assert_eq!(said("Entregue hoje"), 2, "both pages are there");
+    assert_eq!(said("Traduzir os avisos"), 1, "in the page of its project");
+    let asked = host.sent().into_iter().filter_map(|c| match c {
+        Command::GetDiary { project } => Some(project),
+        _ => None,
+    });
+    assert_eq!(asked.collect::<Vec<_>>(), [A, B], "once each");
+    drop(all);
+    run(&mut rt, 3.0);
+    assert_eq!(diaries(&host), 2, "and by no clock");
+    whole(&rt, "two overviews");
+}
+
+#[test]
+fn beside_the_page_the_title_and_the_line_are_whole_and_the_line_has_its_age() {
+    let host = host(Goes::Busy);
+    let mut rt = been(&host, WIDE);
+    let whole_title = rect(&rt, "title")[2];
+    rt.set_viewport(DESK, 1.0);
+    run(&mut rt, 0.5);
+    press(&mut rt, "overview-line");
+    run(&mut rt, 0.5);
+    press(&mut rt, "overview-agent-s0");
+    run(&mut rt, 0.5);
+    assert_eq!((open(&rt), pages(&rt)), ("s0", 1));
+    let title = rect(&rt, "title");
+    assert!(title[2] >= whole_title - 1.0, "{title:?} of {whole_title}");
+    let on_line = |rt: &Runtime<State>, words: &str| {
+        let line = rect(rt, "overview-line");
+        let all = rt.elements();
+        let is = |e: &&rune::ElementInfo| {
+            let inside = e.rect[0] >= line[0] && e.rect[0] + e.rect[2] <= line[0] + line[2] + 0.5;
+            let inside = inside && e.rect[1] >= line[1] && e.rect[1] < line[1] + line[3];
+            !e.exiting && inside && e.text.as_deref() == Some(words)
+        };
+        assert!(all.iter().any(|e| is(&e)), "{words}: {line:?}");
+    };
+    on_line(&rt, "2 trabalhando");
+    on_line(&rt, "3 esperam por você");
+    whole(&rt, "a narrow bar");
+    host.link(Link::Absent);
+    run(&mut rt, 1.0);
+    for words in [
+        "2 trabalhando",
+        "3 esperam por você",
+        "como estava há menos de 1 min",
+    ] {
+        on_line(&rt, words);
+    }
+    whole(&rt, "a narrow bar with no connection");
+}
+
+#[test]
+fn the_page_of_the_projects_on_a_phone_says_how_old_it_is() {
+    let host = host(Goes::Busy);
+    let mut rt = been(&host, WIDE);
+    rt.set_viewport(PHONE, 1.0);
+    run(&mut rt, 0.5);
+    press(&mut rt, "nav-up");
+    press(&mut rt, "nav-projects");
+    run(&mut rt, 0.5);
+    if !there(&rt, "projects-overview") {
+        press(&mut rt, &format!("projects-one-{A}"));
+        run(&mut rt, 0.5);
+    }
+    assert!(says(&rt, "3 esperam por você · 2 trabalhando"));
+    host.link(Link::Absent);
+    run(&mut rt, 1.0);
+    assert!(says(
+        &rt,
+        "3 esperam por você · como estava há menos de 1 min"
+    ));
+    whole(&rt, "the page of the project with no connection");
 }

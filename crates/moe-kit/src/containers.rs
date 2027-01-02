@@ -78,6 +78,8 @@ pub struct ListRow {
     pub dot: Option<Color>,
     pub icon: Option<&'static Icon>,
     pub selected: bool,
+    /// The detail goes to another line instead of being cut.
+    pub whole: bool,
     /// Only the gallery forces one; the pointer and the keyboard decide otherwise.
     pub state: State,
 }
@@ -114,13 +116,21 @@ pub fn list_row(k: &Kit, list: &str, key: &str, r: ListRow) -> El {
                 .color(k.c.text_base)
                 .truncate(),
         )
-        .children(
-            r.detail
-                .map(|d| text(d).font(k.ty.small).color(ink).truncate()),
-        );
-    let base = row()
-        .w_full()
-        .h(height)
+        .children(r.detail.map(|d| {
+            let words = text(d).font(k.ty.small).color(ink);
+            if r.whole {
+                words.wrap().w_full()
+            } else {
+                words.truncate()
+            }
+        }));
+    let base = row().w_full();
+    let base = if r.whole {
+        base.min_h(height).py(SP_2)
+    } else {
+        base.h(height)
+    };
+    let base = base
         .px(SP_3)
         .gap(SP_3)
         .items_center()

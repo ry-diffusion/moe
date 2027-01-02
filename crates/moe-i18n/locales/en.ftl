@@ -3931,6 +3931,8 @@ overview-sleep = { $n ->
 }
 overview-quiet = Nobody at work
 overview-as-of = as it was { $ago }
+# The same where there is less room.
+overview-seen = seen { $ago }
 overview-lt-min = less than 1 min ago
 overview-open = { $what }. Open the Overview
 overview-needs = Needs you

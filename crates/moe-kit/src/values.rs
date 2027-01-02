@@ -411,8 +411,10 @@ pub const LIST_W: f32 = z(360.0);
 pub const FOLDER_GIVES: f32 = 100.0;
 /// The width of a conversation under which the bar and the row under the box keep only what cannot be found elsewhere.
 pub const TIGHT_W: f32 = z(480.0);
-/// Under this width the line of what goes on, in the bar of a conversation, says only what the person acts on.
-pub const BAR_LINE_W: f32 = z(700.0);
+/// Under this width the bar of a conversation has no room for the line of what goes on, which goes in a row of its own.
+pub const BAR_LINE_W: f32 = z(860.0);
+/// The same when the line also says how old it is.
+pub const BAR_LINE_AGE_W: f32 = z(1000.0);
 pub const LIST_DETAIL_W: f32 = z(800.0);
 /// The colour behind a line that came or left, and behind words that say what is missing.
 pub const ACT_LINE: f32 = 0.08;
