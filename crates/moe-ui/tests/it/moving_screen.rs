@@ -406,6 +406,64 @@ fn a_refusal_is_told_when_another_one_is_asked_about() {
     assert!(rt.state.moving.before.is_some());
 }
 
+/// The origin began and its answer was lost with the line: the question closes as with the answer, and does not offer it again.
+#[test]
+fn the_question_closes_when_only_the_answer_was_lost() {
+    for asks in [false, true] {
+        let (um, dois) = two();
+        if asks {
+            dois.says_of_moves(|_, look| {
+                look.account = Some(moe_proto::SecretText("ACCOUNT-loja".into()));
+            });
+        }
+        um.trouble("leave_move", Trouble::FallsAfter);
+        // It stops on the way, to look at the screen while it goes too.
+        dois.trouble_after("put_move", 2, Trouble::Holds);
+        let mut rt = open(&um, &dois, WIDE);
+        ask(&mut rt);
+        if asks {
+            click(&mut rt, "move-to-next");
+        }
+        click(&mut rt, if asks { "move-to-words" } else { "move-to-go" });
+        assert_eq!(um.moves().len(), 1, "it began");
+        um.link(Link::Connected { head_seq: 1 });
+        run(&mut rt, 3.0);
+        assert!(rt.state.moving.before.is_none(), "the question is over");
+        assert!(rt.state.surface.is_none());
+        assert!(!has(&rt, "move-to-dialog"));
+        says(&rt, "Levando para Dois");
+        dois.release(false);
+        run(&mut rt, 2.0);
+        says(&rt, "Continua em Dois");
+        assert!(!has(&rt, "move-to-dialog") && !has(&rt, "move-to-go"));
+        assert_eq!(kinds(&um, "leave_move"), 1, "it is not asked for twice");
+        assert_eq!(um.moves()[0].state, MoveState::Settled);
+    }
+}
+
+/// The other computer is out too when the line to the origin is back: the card says that it stopped, and no question is over it.
+#[test]
+fn the_question_closes_when_the_answer_was_lost_and_the_other_one_is_out() {
+    let (um, dois) = two();
+    um.trouble("leave_move", Trouble::FallsAfter);
+    let mut rt = open(&um, &dois, WIDE);
+    ask(&mut rt);
+    click(&mut rt, "move-to-go");
+    dois.link(Link::Reconnecting {
+        attempt: 1,
+        reason: "gone".into(),
+    });
+    um.link(Link::Connected { head_seq: 1 });
+    run(&mut rt, 3.0);
+    assert!(rt.state.moving.before.is_none(), "the question is over");
+    assert!(!has(&rt, "move-to-dialog"));
+    says(&rt, "A mudança parou no meio");
+    dois.link(Link::Connected { head_seq: 1 });
+    run(&mut rt, 3.0);
+    says(&rt, "Continua em Dois");
+    assert_eq!(kinds(&um, "leave_move"), 1);
+}
+
 /// Each says what to do, in the words of a person.
 #[test]
 fn every_refusal_has_its_words() {

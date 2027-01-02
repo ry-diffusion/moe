@@ -1319,13 +1319,15 @@ fn is_busy(e: &ProtoError) -> bool {
 /// A request that was on its way when the line fell may get there after the person was told that it did not go. What is said of it then is that
 /// it was left in the middle.
 fn late(s: &mut State, machine: usize) {
+    // The same while its answer is missing: with the other computer out too, nothing else would say that it began.
+    let begins = begins(s);
     let Some(side) = s.moving.sides.get(&machine) else {
         return;
     };
     let goes = |b: &mut Before| {
         let mut all = side.moves.iter().filter(|m| m.out && m.mine);
         b.from == machine
-            && b.refused.is_some()
+            && (b.refused.is_some() || begins)
             && all.any(|m| {
                 m.session_id == b.session
                     && matches!(m.state, MoveState::Packing | MoveState::Packed)
@@ -1680,7 +1682,11 @@ fn plans(s: &mut State, at: usize) -> Plan {
         else {
             return Plan::Never;
         };
-        s.moving.trips[at].id = id;
+        let t = &mut s.moving.trips[at];
+        t.id = id;
+        // The answer was lost and it began all the same: the question is over, as with the answer.
+        let no = t.no;
+        s.moving.before.take_if(|b| b.no == no);
         return Plan::Do(Step::LeadFrom);
     }
     let Some(out) = s.moving.row(t.from, &t.id, true).cloned() else {
