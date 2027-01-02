@@ -595,6 +595,11 @@ const MIGRATIONS: &[Migration] = &[
         conn.execute_batch(review::SCHEMA)?;
         comment::REVIEW_COLS.iter().try_for_each(|(col, decl)| add_column(conn, "card_comments", col, decl))
     },
+    // 22 -> 23: `moves`, the conversations that go to another computer or came from one (card MOE-1610). Additive: none of them does.
+    |conn| {
+        conn.execute_batch(moves::SCHEMA)?;
+        Ok(())
+    },
 ];
 
 fn views_table(conn: &Connection) -> Result<()> {
@@ -789,6 +794,7 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
 
 mod bundle;
 pub mod comment;
+pub mod moves;
 pub mod review;
 mod draft;
 mod github;
@@ -2971,6 +2977,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 23 {
+            conn.execute_batch("DROP TABLE moves").unwrap();
+        }
         if v < 22 {
             conn.execute_batch("DROP TABLE review_rounds; DROP TABLE card_reviews; DROP TABLE review_tests").unwrap();
             for (col, _) in comment::REVIEW_COLS {
@@ -3043,7 +3052,35 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 22, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 23, "append a step, then update this and the rewind helper");
+    }
+
+    /// Card MOE-1610: a database of the version before is copied, gets the empty table and keeps every row as it was.
+    #[test]
+    fn a_database_of_before_the_moves_is_copied_and_keeps_all_it_had() {
+        let dir = temp_dir("moves");
+        let path = dir.join("moe.db");
+        let said = SessionRow { key: "k".into(), agent: "claude".into(), title: "door".into(), transcript: "{\"a\":1}".into(), ..SessionRow::default() };
+        {
+            let mut old = Db::open(&path).unwrap();
+            old.save_session_chunked(&said, &[], &[(0, "[1]")], Some(1)).unwrap();
+            rewind_to(&old.conn, 22);
+        }
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.sessions().unwrap(), std::slice::from_ref(&said));
+        assert_eq!(db.transcript_parts(&["k".into()]).unwrap()[0].2, ["[1]"]);
+        assert!(db.moves().unwrap().is_empty());
+        let copies: Vec<PathBuf> = std::fs::read_dir(dir.join("backups")).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(copies.len(), 1);
+        let copy = Connection::open(&copies[0]).unwrap();
+        assert_eq!(copy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 22);
+        assert_eq!(copy.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        let leaves = moves::Move { id: "1".into(), side: moves::OUT.into(), session_key: "k".into(), state: moves::PACKING.into(), ..moves::Move::default() };
+        assert!(db.move_start(&leaves).unwrap());
+        drop(db);
+        assert_eq!(Db::open(&path).unwrap().moves().unwrap().len(), 1, "a later open runs no step again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Card MOE-1308: the board asks this at each change; it read the log of every card to find a handful of lines.
