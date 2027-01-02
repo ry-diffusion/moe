@@ -3401,6 +3401,20 @@ impl Model {
         effects
     }
 
+    /// The Host said the card of the open issue. A comment changes nothing of the card itself, and it is said to say there is one;
+    /// the same of a verdict, and of the start of an integration.
+    fn card_said(&mut self, now: f64, id: i64, changed: bool) -> Effects<Effect> {
+        if changed {
+            return self.ask_card(now, id);
+        }
+        let mut effects = self.ask(now, Read::CardTalk(id));
+        if self.issue_parts {
+            effects.extend(self.ask(now, Read::CardLog(id)));
+            effects.extend(self.ask_review(now, id));
+        }
+        effects
+    }
+
     /// What the page of an issue in parts is made of. With the parts off, none of it is asked for.
     fn ask_review(&mut self, now: f64, id: i64) -> Effects<Effect> {
         if !self.issue_parts {
@@ -3694,19 +3708,12 @@ impl Model {
                 }
                 // What it says in full, and what happened to it, are others now.
                 let mut effects = redraw(changed);
-                if changed && has(&self.card) {
-                    effects.extend(self.ask_card(now, id));
-                } else if has(&self.card) {
-                    // A comment changes nothing of the card itself, and the Host says the card to say there is one.
-                    effects.extend(self.ask(now, Read::CardTalk(id)));
-                    // The same of a verdict, and of the start of an integration.
-                    if self.issue_parts {
-                        effects.extend(self.ask(now, Read::CardLog(id)));
-                        effects.extend(self.ask_review(now, id));
-                    }
+                if has(&self.card) {
+                    effects.extend(self.card_said(now, id, changed));
                 }
-                for key in beside.iter().filter(|_| changed) {
-                    let asked = self.as_open(key, |m| m.ask_card(now, id));
+                // The same of the ones beside: an issue next to a conversation is read as it goes.
+                for key in &beside {
+                    let asked = self.as_open(key, |m| m.card_said(now, id, changed));
                     effects.extend(asked.into_iter().flatten());
                 }
                 // A place was taken or left, here or in another project.

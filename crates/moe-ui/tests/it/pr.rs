@@ -5,7 +5,7 @@ use moe_proto::Command;
 use moe_proto::client::Link;
 use moe_ui::actions::find;
 use moe_ui::app::{State, Surface, app};
-use moe_ui::fixture::{Scenario, TestHost, issue_page, state, window};
+use moe_ui::fixture::{Scenario, TestHost, issue_page, issue_page_beside, state, window};
 use moe_ui::kept;
 use moe_ui::pr::Part;
 use rune::{Env, Key, KeyEvent, Runtime};
@@ -385,6 +385,41 @@ fn an_issue_in_a_column_that_is_not_the_active_one_has_all_its_parts() {
     assert!(there(&rt, "card-activity"), "the conversation of the issue");
     press(&mut rt, "segment1");
     assert!(lines(&rt) > 5, "back on it");
+}
+
+#[test]
+fn what_is_said_of_an_issue_reaches_its_column_while_another_is_the_active_one() {
+    let mut s = window(vec![TestHost::new(Scenario::Ready).named("Exemplo")]);
+    let host = issue_page_beside(&mut s, "reviewing");
+    let mut rt = app(s).headless_runtime((1300.0, 900.0), Env::new(false, 1.0));
+    run(&mut rt, 3.0);
+    to_the_talk(&mut rt);
+    assert!(says(&rt, "ainda revisa."), "the round is open");
+    let logs = || {
+        let all = host.sent();
+        all.iter()
+            .filter(|c| matches!(c, Command::GetCardLog { .. }))
+            .count()
+    };
+    let read = logs();
+
+    host.verdict_of_issue("approved");
+    run(&mut rt, 2.0);
+    assert!(says(&rt, "aprovaram."), "the top line is stale");
+    assert!(logs() > read, "its log was not read again");
+
+    host.write(&Command::CommentCard {
+        card: CARD,
+        text: "Chegou agora.".into(),
+        reply_to: None,
+        file: None,
+        line: None,
+        quote: None,
+    });
+    run(&mut rt, 2.0);
+    press(&mut rt, "segment0");
+    to_the_talk(&mut rt);
+    assert!(says(&rt, "Chegou agora."), "the comment did not arrive");
 }
 
 #[test]

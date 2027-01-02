@@ -704,8 +704,14 @@ pub(crate) fn review_beside_talking(s: &mut State) {
 
 /// The issue in a narrow column, with the conversation of who makes it beside.
 pub(crate) fn review_beside(s: &mut State) {
-    review(s, "waiting", crate::pr::Part::Review);
+    issue_page_beside(s, "waiting");
+}
+
+/// The same in this state, with the Host that answers it, for a test to drive.
+pub fn issue_page_beside(s: &mut State, state: &str) -> TestHost {
+    let host = issue_page(s, state, crate::pr::Part::Review);
     s.once_listed = Some(issue_beside_talk);
+    host
 }
 
 fn issue_beside_talk(s: &mut State, now: f64) {
@@ -1487,6 +1493,24 @@ impl TestHost {
             let of = h.cards.iter().find(|c| c.id == talk.card).cloned();
             h.talks.set(talk);
             if let Some(card) = of {
+                h.push(1, Event::CardChanged { card });
+            }
+        });
+    }
+
+    /// Who the open round still waits for gives this verdict, and the card is said, unchanged, as the Host does.
+    pub fn verdict_of_issue(&self, verdict: &str) {
+        self.with(|h| {
+            let Some(made) = h.review.as_mut() else {
+                return;
+            };
+            let id = made.reviews.card;
+            let last = made.reviews.rounds.last_mut();
+            let mut waiting = last.into_iter().flat_map(|r| &mut r.reviews);
+            if let Some(one) = waiting.find(|v| v.verdict.is_empty()) {
+                one.verdict = verdict.into();
+            }
+            if let Some(card) = h.cards.iter().find(|c| c.id == id).cloned() {
                 h.push(1, Event::CardChanged { card });
             }
         });
