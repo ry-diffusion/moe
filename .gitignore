@@ -17,5 +17,6 @@
 
 # Drawn again by design/gerar (10 MB).
 /design/telas-mais-*.figcraft
-# What design/issue-pr/desenhar.js draws again.
+# What desenhar.js of each folder draws again.
 design/issue-pr/*.png
+design/mudar-maquina/*.png
