@@ -73,6 +73,7 @@ pub mod mcp_serve;
 pub mod snapshot_ui;
 pub mod memory;
 pub mod migrate;
+pub mod moving;
 pub use moe_core::moe_cards;
 pub mod orchestra;
 pub mod ownership;

@@ -216,6 +216,9 @@ impl Host {
     /// the engine swap, the handoff, the sleep cuts and the save. The `git status` runs off the actor and the swap lands back on it.
     /// What only the shell can do (send the handoff, cancel a running turn, refresh the board) is parked in `Done::migrated`.
     pub fn migrate_session(&mut self, sid: u64, target_agent: AgentKind, target_profile: Option<String>, target_model: Option<String>) {
+        if self.session(sid).is_some_and(|s| s.moving.is_some()) {
+            return;
+        }
         let target_models = self.models_for(target_agent);
         let Some(Before { agent: old_agent, profile: old_profile, model: old_model, models: old_models, running: was_running, connecting: was_connecting, cwd, role, .. }) = self.migration_before(sid) else { return };
         let was_active = was_running || was_connecting;

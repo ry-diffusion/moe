@@ -1294,7 +1294,8 @@ pub fn load_rows(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
     import_json();
     schedule_gc();
     schedule_storage_migration();
-    let rows = read("load sessions", Db::session_rows);
+    // The locks of a move come with the rows or not at all: one that waits must not open as any other (ADR 0238).
+    let (rows, moves) = read("load sessions", |db| Ok((db.session_rows()?, db.moves()?))).unzip();
     // Uploads of sessions that no longer exist; skipped by the sweep itself when the read failed or brought nothing (card #731).
     crate::uploads::sweep(&data_dir(), rows.as_ref().map(|r| r.iter().map(|r| r.key.clone()).collect()).as_ref());
     let rows = rows.unwrap_or_default();
@@ -1304,6 +1305,7 @@ pub fn load_rows(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
             out.push(entry);
         }
     }
+    crate::moving::lock(out.iter_mut().map(|(s, _)| s), &moves.unwrap_or_default());
     let keys: Vec<(String, u64)> = out.iter().map(|(s, _)| (s.key.clone(), s.id)).collect();
     tracing::info!(count = out.len(), "session rows loaded; transcripts follow");
     out.into_iter()

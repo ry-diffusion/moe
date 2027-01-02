@@ -41,7 +41,9 @@ impl Host {
                 }
                 continue;
             }
-            if crate::client_write::is_client_command(&cmd) {
+            if let Some(lock) = self.lock_of(&cmd) {
+                hub.reply(cid, id, Err(ProtoError::new(ErrorCode::Conflict, lock.why())), ts);
+            } else if crate::client_write::is_client_command(&cmd) {
                 self.serve_client_command(hub, cid, id, cmd);
             } else if crate::client_board::is_board_command(&cmd) {
                 self.serve_board_command(hub, cid, id, cmd);
