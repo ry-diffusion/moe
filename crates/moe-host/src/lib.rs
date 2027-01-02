@@ -55,6 +55,7 @@ pub mod headless_write;
 pub mod helper;
 pub mod comment;
 pub mod member;
+pub mod review;
 pub mod hub;
 pub mod hub_chat;
 pub mod hub_serve;

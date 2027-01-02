@@ -1,0 +1,79 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: CardReviews(
+            CardReviews {
+                card: 7,
+                rounds: [
+                    ReviewRound {
+                        round: 2,
+                        commit: "3f2a1b9",
+                        said: "The button fits now.",
+                        started_at: 1780000000,
+                        ended_at: Some(
+                            1780000900,
+                        ),
+                        outcome: "changes",
+                        reviews: [
+                            ReviewVerdict {
+                                who: "reviewer",
+                                name: "",
+                                verdict: "approved",
+                                line: "It does what was asked.",
+                                proof: "",
+                                at: Some(
+                                    1780000600,
+                                ),
+                            },
+                            ReviewVerdict {
+                                who: "adversary",
+                                name: "",
+                                verdict: "changes",
+                                line: "An empty file breaks it.",
+                                proof: "test empty_file: panicked",
+                                at: Some(
+                                    1780000900,
+                                ),
+                            },
+                            ReviewVerdict {
+                                who: "member",
+                                name: "ux",
+                                verdict: "",
+                                line: "",
+                                proof: "",
+                                at: None,
+                            },
+                        ],
+                        tests: [
+                            ReviewTest {
+                                name: "test",
+                                state: "passed",
+                                secs: Some(
+                                    40,
+                                ),
+                                commit: "3f2a1b9",
+                                log: "/tmp/gate.log",
+                            },
+                        ],
+                    },
+                ],
+                missing: [
+                    CardMissing {
+                        what: "comments",
+                        reason: CommentsOpen,
+                        text: "card DEMO-7 has comments of its review that are not closed: #3",
+                    },
+                ],
+                council: true,
+                adversary: true,
+            },
+        ),
+    },
+}

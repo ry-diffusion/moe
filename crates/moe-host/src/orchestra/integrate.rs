@@ -345,6 +345,14 @@ pub enum IntegrateRefusal {
     NeedsReport(Box<Card>, String),
 }
 
+/// One thing an issue lacks to go in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Missing {
+    pub what: &'static str,
+    pub reason: Reason,
+    pub text: String,
+}
+
 /// What an integrate's end leads to. The shell runs the moves, the notices and the background cleanups.
 #[derive(Debug, PartialEq)]
 pub enum IntegrateOutcome {
@@ -369,33 +377,60 @@ pub struct Sweep {
 }
 
 impl Host {
+    /// Everything that keeps `card` from being integrated now, in the order it is refused by (MOE-1591, docs/state-machines/review.md). The one
+    /// account of it: [`Self::integrate_check`] refuses by the first, and the batches, Autopilot and the screen ask the same.
+    pub fn integrate_missing(&self, card: &Card) -> Vec<Missing> {
+        let mut out = self.missing_besides_impact(card);
+        if card.branch.is_some() && super::consequences::ready_diff_revision(card, &self.consequences).is_none() {
+            let text = format!("card {} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card.", crate::store::code_of(card.id));
+            let at = out.iter().position(|m| !matches!(m.what, "bundle" | "lane" | "blocked" | "busy" | "branch")).unwrap_or(out.len());
+            out.insert(at, Missing { what: "impact", reason: Reason::ReportPending, text });
+        }
+        out
+    }
+
+    /// [`Self::integrate_missing`] without the report of this very change, for who read its revision already.
+    pub(super) fn missing_besides_impact(&self, card: &Card) -> Vec<Missing> {
+        let (id, code) = (card.id, crate::store::code_of(card.id));
+        let mut out = Vec::new();
+        let mut lacks = |what, reason, text| out.push(Missing { what, reason, text });
+        if let Some(pack) = card.pack_id.filter(|p| self.cached_card(*p).is_some_and(|k| k.lane != "done")) {
+            lacks("bundle", Reason::CardInBundle, format!("card {code} is a member of bundle {pack_code}: members are not integrated alone. Integrate the bundle ({pack_code}); its completed members go to done with it", pack_code = crate::store::code_of(pack)));
+        }
+        if card.lane != "ready" {
+            lacks("lane", Reason::CardWrongLane, format!("card {code} is in {}, not ready: only ready cards are integrated", card.lane));
+        }
+        if let Some(list) = super::blockers_list(id) {
+            lacks("blocked", Reason::CardBlocked, format!("card {code} cannot be integrated while blocked by {list}"));
+        }
+        if self.integrating.is_some() {
+            lacks("busy", Reason::IntegrateBusy, "another card is being integrated; merges are serial. Try again when it is done.".into());
+        }
+        if card.branch.is_none() {
+            lacks("branch", Reason::NoBranch, "this card has no branch to merge".into());
+        }
+        let why = self.read_hold(card);
+        if !why.is_empty() {
+            let record = moe_core::consequences::read_record(&code, "<your decision>");
+            lacks("read", Reason::NeedsRead, format!("card {code} is held until the orchestrator reads its diff ({}). Read it, then board_decide card={code} text \"{record}\"; integrate works after that.", why.join("; ")));
+        }
+        for (what, text) in self.review_lacks(id) {
+            lacks(what, if what == "comments" { Reason::CommentsOpen } else { Reason::ReviewMissing }, text);
+        }
+        out
+    }
+
     /// Why card `id` may not be integrated now, or what its integrate merges. Changes nothing: [`Self::request_integrate`] and the screen's
     /// button (card #1125) ask the same question.
     pub fn integrate_check(&self, id: i64) -> Result<(Card, String, DiffRevision), IntegrateRefusal> {
         let said = |reason, text: String| IntegrateRefusal::Said(Refusal::new(reason, text));
         let card = self.cached_card(id).ok_or_else(|| said(Reason::CardNotFound, "no such card".into()))?;
-        if let Some(pack) = card.pack_id.filter(|p| self.cached_card(*p).is_some_and(|k| k.lane != "done")) {
-            return Err(said(Reason::CardInBundle, format!("card {id_code} is a member of bundle {pack_code}: members are not integrated alone. Integrate the bundle ({pack_code}); its completed members go to done with it", id_code = crate::store::code_of(id), pack_code = crate::store::code_of(pack))));
+        if let Some(first) = self.integrate_missing(&card).into_iter().next() {
+            return Err(if first.what == "impact" { IntegrateRefusal::NeedsReport(Box::new(card), first.text) } else { said(first.reason, first.text) });
         }
-        if card.lane != "ready" {
-            return Err(said(Reason::CardWrongLane, format!("card {id_code} is in {}, not ready: only ready cards are integrated", card.lane, id_code = crate::store::code_of(id))));
-        }
-        if let Some(list) = super::blockers_list(id) {
-            return Err(said(Reason::CardBlocked, format!("card {id_code} cannot be integrated while blocked by {list}", id_code = crate::store::code_of(id))));
-        }
-        if self.integrating.is_some() {
-            return Err(said(Reason::IntegrateBusy, "another card is being integrated; merges are serial. Try again when it is done.".into()));
-        }
+        // Nothing is missing, so both are there.
         let branch = card.branch.clone().ok_or_else(|| said(Reason::NoBranch, "this card has no branch to merge".into()))?;
-        let Some(revision) = super::consequences::ready_diff_revision(&card, &self.consequences) else {
-            let msg = format!("card {id_code} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card.", id_code = crate::store::code_of(id));
-            return Err(IntegrateRefusal::NeedsReport(Box::new(card), msg));
-        };
-        let why = self.read_hold(&card);
-        if !why.is_empty() {
-            let record = moe_core::consequences::read_record(&crate::store::code_of(id), "<your decision>");
-            return Err(said(Reason::NeedsRead, format!("card {id_code} is held until the orchestrator reads its diff ({}). Read it, then board_decide card={id_code} text \"{record}\"; integrate works after that.", why.join("; "), id_code = crate::store::code_of(id))));
-        }
+        let revision = super::consequences::ready_diff_revision(&card, &self.consequences).ok_or_else(|| said(Reason::ReportPending, "the consequences report is gone".into()))?;
         Ok((card, branch, revision))
     }
 

@@ -357,6 +357,7 @@ fn commands() -> Vec<Command> {
         Command::CreateProject { idea: s("a site for my bakery"), parent: s("/work"), name: s("my-bakery") },
         Command::GetProjectSetup { project: s("/work/my-bakery") },
         Command::GetCardTalk { card: 7 },
+        Command::GetCardReviews { card: 7 },
         Command::CommentCard { card: 7, text: s("@Conselho/UX does it fit?"), reply_to: Some(1) },
         Command::RetryComment { card: 7, comment: Some(2) },
         Command::MarkCardMember { card: 7, member: s("ux"), on: true },
@@ -510,9 +511,29 @@ fn replies() -> Vec<Reply> {
         Reply::Branches(BranchesReply { current: Some(s("main")), branches: vec![s("main"), s("fix/parser")] }),
         Reply::Notices(NoticesReply { notices: vec![notice()] }),
         Reply::CardLog(CardLog { card: 7, entries: vec![CardLogEntry { at: 1_780_000_000, kind: s("decision"), text: s("Use a flag.") }] }),
+        Reply::CardReviews(CardReviews {
+            card: 7,
+            rounds: vec![ReviewRound {
+                round: 2,
+                commit: s("3f2a1b9"),
+                said: s("The button fits now."),
+                started_at: 1_780_000_000,
+                ended_at: Some(1_780_000_900),
+                outcome: s("changes"),
+                reviews: vec![
+                    ReviewVerdict { who: s("reviewer"), verdict: s("approved"), line: s("It does what was asked."), at: Some(1_780_000_600), ..ReviewVerdict::default() },
+                    ReviewVerdict { who: s("adversary"), verdict: s("changes"), line: s("An empty file breaks it."), proof: s("test empty_file: panicked"), at: Some(1_780_000_900), ..ReviewVerdict::default() },
+                    ReviewVerdict { who: s("member"), name: s("ux"), ..ReviewVerdict::default() },
+                ],
+                tests: vec![ReviewTest { name: s("test"), state: s("passed"), secs: Some(40), commit: s("3f2a1b9"), log: s("/tmp/gate.log") }],
+            }],
+            missing: vec![CardMissing { what: s("comments"), reason: moe_proto::Reason::CommentsOpen, text: s("card DEMO-7 has comments of its review that are not closed: #3") }],
+            council: true,
+            adversary: true,
+        }),
         Reply::CardTalk(CardTalk {
             card: 7,
-            comments: vec![CardComment { id: 2, at: 1_780_000_000, who: s("member"), name: s("ux"), text: s("It fits."), reply_to: Some(1), state: s("said"), lacks: s("gud-ux") }],
+            comments: vec![CardComment { id: 2, at: 1_780_000_000, who: s("member"), name: s("ux"), text: s("It fits."), reply_to: Some(1), state: s("said"), lacks: s("gud-ux"), ..CardComment::default() }],
             members: vec![s("ux")],
             impact: Some(s("thinking")),
         }),
@@ -941,7 +962,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
     let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "event_item_appended_view", "reply_projects_layout",
-        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code", "reply_card_draft",
+        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code", "reply_card_draft", "reply_card_talk_review",
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
         "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
         "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_set_preference_push_off", "command_set_preference_grade", "command_start_chat_group", "command_plan_project_default", "command_edit_connections_remove", "command_set_preference_heavy_slots", "command_set_preference_gate_slots", "command_set_preference_build_cores", "command_set_preference_welcomed", "command_edit_machines_edit", "command_edit_machines_remove", "reply_devices_full", "command_edit_bots_delete", "command_edit_accounts_sign_in",
@@ -1079,6 +1100,27 @@ fn the_project_layout_is_additive_on_the_projects_reply() {
     };
     let reply = Reply::Projects(ProjectsReply { projects: vec![s("/work/demo"), s("/work/proj-a"), s("/work/proj-b")], layout: Some(layout), names: Default::default(), codes: Default::default(), person: None, icons: Default::default(), account: None, repositories: Default::default() });
     golden("reply_projects_layout", &ev(Event::Reply { id: RequestId(1), reply }));
+}
+
+/// MOE-1591: what a comment of a review has besides is optional. The fixture of a plain one holds, and one of a review has its own.
+#[test]
+fn a_comment_of_a_review_is_additive() {
+    let plain = CardComment { id: 2, at: 1_780_000_000, who: s("person"), text: s("Yes."), state: s("said"), ..CardComment::default() };
+    assert_eq!(serde_json::to_value(&plain).unwrap().as_object().unwrap().len(), 5, "what is not there is not written");
+    let review = CardComment {
+        who: s("reviewer"),
+        text: s("The button is cut on a narrow screen."),
+        round: Some(2),
+        file: s("src/button.rs"),
+        line: Some(12),
+        quote: s("let wide = 400;"),
+        mark: s("fixed"),
+        answer: s("3f2a1b9"),
+        ..plain.clone()
+    };
+    let asks = CardComment { id: 3, who: s("orchestrator"), text: s("I want UX in the review."), asks: s("ux"), ..plain };
+    let reply = Reply::CardTalk(CardTalk { card: 7, comments: vec![review, asks], ..CardTalk::default() });
+    golden("reply_card_talk_review", &ev(Event::Reply { id: RequestId(1), reply }));
 }
 
 /// Card #1101: where a list puts a session is an optional field of it. One from before the field reads with none, and none is not written, so

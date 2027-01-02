@@ -1,0 +1,59 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: CardTalk(
+            CardTalk {
+                card: 7,
+                comments: [
+                    CardComment {
+                        id: 2,
+                        at: 1780000000,
+                        who: "reviewer",
+                        name: "",
+                        text: "The button is cut on a narrow screen.",
+                        reply_to: None,
+                        state: "said",
+                        lacks: "",
+                        round: Some(
+                            2,
+                        ),
+                        file: "src/button.rs",
+                        line: Some(
+                            12,
+                        ),
+                        quote: "let wide = 400;",
+                        mark: "fixed",
+                        answer: "3f2a1b9",
+                        asks: "",
+                    },
+                    CardComment {
+                        id: 3,
+                        at: 1780000000,
+                        who: "orchestrator",
+                        name: "",
+                        text: "I want UX in the review.",
+                        reply_to: None,
+                        state: "said",
+                        lacks: "",
+                        round: None,
+                        file: "",
+                        line: None,
+                        quote: "",
+                        mark: "",
+                        answer: "",
+                        asks: "ux",
+                    },
+                ],
+                members: [],
+                impact: None,
+            },
+        ),
+    },
+}

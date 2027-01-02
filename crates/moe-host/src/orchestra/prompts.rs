@@ -118,6 +118,9 @@ pub fn cards_view(cards: &[Card], sessions: &[impl std::ops::Deref<Target = crat
             if full {
                 let log = crate::store::read("card events", |db| db.events(c.id)).unwrap_or_default();
                 v["log"] = json!(log.iter().map(|e| json!({"at": e.at, "kind": e.kind, "text": e.text})).collect::<Vec<_>>());
+                if let Some(rounds) = crate::review::for_agents(c.id) {
+                    v["reviews"] = rounds;
+                }
             }
             v
         })
@@ -308,10 +311,10 @@ fn review_checklist(spec: &str, mitigations: &[String]) -> String {
         return String::new();
     }
     let items = done.iter().map(|d| format!("- [Done when] {d}")).chain(mitigations.iter().map(|m| format!("- [Mitigation] {m}"))).collect::<Vec<_>>().join("\n");
-    format!("\n\nChecklist, every item must be met. In your note give each its verdict: met, and where it is seen, or not met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<code>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
+    format!("\n\nChecklist, every item must be met. In what you say give each its verdict: met, and where it is seen, or not met:\n{items}\nAsk for changes if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<code>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
 }
 
-pub fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String], worker_name: Option<&str>) -> String {
+pub fn reviewer_prompt(card: &Card, base: &str, mitigations: &[String], worker_name: Option<&str>) -> String {
     let checklist = review_checklist(&card.spec, mitigations);
     // The name only: the reviewer judges the diff, not the worker's history.
     let author = worker_name.map_or_default(|n| format!("\nThe worker who built it is called {}.", moe_core::persona::sanitize(n, 30)));
@@ -323,7 +326,7 @@ The card:
 
 Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr, the tables of docs/state-machines about what it touches, and the issue this card is a part of, when it is one. Do not edit files; build only inside this worktree, and delete any temporary checkout or target/ you create outside it (ADR 0039). Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
 Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; does a table of docs/state-machines or a spec still say what the code does; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
-Then call board_move with card=\"{code}\", epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems. The orchestrator is session_id \"orchestrator\" in send_message.",
+Keep what you say short; only real problems, each with its file and line, what is wrong and what would fix it. The orchestrator is session_id \"orchestrator\" in send_message.",
         code = card.code(),
         title = card.title,
         spec = if card.spec.is_empty() { card.title.clone() } else { card.spec.clone() },
@@ -337,14 +340,14 @@ mod tests {
     #[test]
     fn reviewer_checklist_lists_done_when_and_mitigations_only_when_present() {
         let card = Card { id: 7, spec: "Do x.\nDone when: y works.".into(), ..Card::default() };
-        let p = reviewer_prompt(&card, "main", 1, &["add a test".into()], None);
+        let p = reviewer_prompt(&card, "main", &["add a test".into()], None);
         assert!(p.contains("- [Mitigation] add a test"));
         assert!(p.contains("- [Done when] Done when: y works."));
-        assert!(p.contains("Bounce the card to building"));
+        assert!(p.contains("Ask for changes if any item"));
         let list = "Do x.\n- not of it\n\nPronto quando:\n- y works\n\n2) z is drawn\nNotes\n- not of it either";
         assert_eq!(review_checklist(list, &[]).lines().filter(|l| l.starts_with("- [")).collect::<Vec<_>>(), ["- [Done when] Pronto quando:", "- [Done when] - y works", "- [Done when] 2) z is drawn"]);
         let plain = Card { id: 7, spec: "Do x.".into(), ..Card::default() };
-        assert!(!reviewer_prompt(&plain, "main", 1, &[], None).contains("Checklist"));
+        assert!(!reviewer_prompt(&plain, "main", &[], None).contains("Checklist"));
     }
 
     #[test]
@@ -494,9 +497,9 @@ mod tests {
     #[test]
     fn the_reviewer_gets_the_workers_name_and_nothing_else() {
         let card = Card { id: 7, spec: "Do x.".into(), ..Card::default() };
-        let p = reviewer_prompt(&card, "main", 1, &[], Some("Wren"));
+        let p = reviewer_prompt(&card, "main", &[], Some("Wren"));
         assert!(p.contains("The worker who built it is called Wren."));
         assert!(!p.contains("learned"));
-        assert!(!reviewer_prompt(&card, "main", 1, &[], None).contains("called"));
+        assert!(!reviewer_prompt(&card, "main", &[], None).contains("called"));
     }
 }

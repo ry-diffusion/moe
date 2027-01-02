@@ -13,7 +13,7 @@ use crate::edit::{Assign, SessionEdit};
 use crate::host::Host;
 use crate::store;
 use super::model_pick::{Asked, ModelInputs, ModelSource, check_model_engine, choose_worker_model, is_design_card};
-use super::picks::{Role, as_effort, grade_named};
+use super::picks::{as_effort, grade_named};
 use super::queue::{preempt_victim, queue_enabled, resume_text, QueueMode};
 use super::{MachineLoad, base_branch, ensure_worktree, project_key, role_pick, setup_worktree, wip_limit, worker_prompt, worktree_dir, LEASE};
 
@@ -376,6 +376,7 @@ impl Host {
     /// to `ready`. The reviewer's session shows in the sidebar through the snapshot, and its brief goes out like any message.
     pub fn spawn_reviewer(&mut self, card: &moe_db::Card) {
         let Some(dir) = card.worktree.clone().map(PathBuf::from).filter(|d| d.is_dir()) else {
+            self.round_skipped(card.id);
             match self.move_card_planned(card.id, "ready", Some("gates passed (no worktree to review)")) {
                 Ok(moved) => self.park_card_moved(moved),
                 Err(e) => tracing::warn!(card = card.id, error = %e, "the card without a worktree was not moved to ready"),
@@ -386,9 +387,11 @@ impl Host {
         let base = base_branch(&project).unwrap_or_else(|| "HEAD~1".into());
         let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
         // Fast lane (ADR 0119): a small, low-risk diff goes to ready without the reviewer. One quick `git diff --numstat` on the actor.
-        if !card.bundle && frames.is_empty() && super::fast_lane::enabled(&project) {
+        // What a round before has against it is answered to who reviews, however small the change is; and who was called to review does.
+        if !card.bundle && frames.is_empty() && super::fast_lane::enabled(&project) && self.review_lacks(card.id).is_empty() && !self.more_asked(card) {
             match super::fast_lane::check(&dir, &base, "HEAD") {
                 Ok(size) => {
+                    self.round_skipped(card.id);
                     let note = format!("trilha rápida: gates passaram e o diff é pequeno ({size}); sem revisor (ADR 0119)");
                     match self.move_card_planned(card.id, "ready", Some(&note)) {
                         Ok(moved) => self.park_card_moved(moved),
@@ -399,18 +402,7 @@ impl Host {
                 Err(why) => tracing::info!(card = card.id, why, "normal lane: the reviewer reads the diff"),
             }
         }
-        let parent = self.coordinator(&project);
-        let orch = parent.and_then(|c| self.session(c)).map_or(self.new_session.agent, |s| s.agent);
-        let runs = self.role_runs(Some(&project), Role::Reviewer, orch);
-        let (agent, model) = (runs.agent, runs.model);
-        let sid = self.create_background_session(agent, dir, parent, card.branch.clone());
-        self.edit(sid, SessionEdit::Assign(Assign { role: Some("reviewer"), model, level: Some(moe_core::Level::Off), card_id: Some(card.id), title: Some(format!("{} {}", card.code(), card.title)), ..Default::default() }));
-        self.save(sid);
-        tracing::info!(card = card.id, sid, "clean-context reviewer started");
-        let prompt = super::reviewer_prompt(card, &base, card.lease_epoch, &super::consequences::spec_mitigations(card), super::personas::for_card(card.id).as_ref().map(|p| p.name.as_str())) + &crate::design_link::review_instructions(&frames);
-        let prompt = if card.bundle { prompt + &super::bundle::reviewer_block(&store::read("bundle members", |db| db.bundle_members(card.id)).unwrap_or_default()) } else { prompt };
-        self.send_system(sid, prompt, "worker");
-        self.board_dirty();
+        self.call_reviewers(card, &dir, &base, &frames);
     }
 
     /// The defaults a new session starts with (what the user last picked): posted by the shell.

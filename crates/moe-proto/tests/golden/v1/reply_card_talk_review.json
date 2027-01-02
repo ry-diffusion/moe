@@ -1,0 +1,36 @@
+{
+  "data": {
+    "data": {
+      "card": 7,
+      "comments": [
+        {
+          "answer": "3f2a1b9",
+          "at": 1780000000,
+          "file": "src/button.rs",
+          "id": 2,
+          "line": 12,
+          "mark": "fixed",
+          "quote": "let wide = 400;",
+          "round": 2,
+          "state": "said",
+          "text": "The button is cut on a narrow screen.",
+          "who": "reviewer"
+        },
+        {
+          "asks": "ux",
+          "at": 1780000000,
+          "id": 3,
+          "state": "said",
+          "text": "I want UX in the review.",
+          "who": "orchestrator"
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "card_talk"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

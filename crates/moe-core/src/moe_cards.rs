@@ -81,7 +81,8 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
         "board_link_design" => ph("bookmark-simple"),
         "board_move" | "board_list" => ph("columns"),
         "board_decide" => ph("bookmark-simple"),
-        "board_comment" => ph("chat-circle"),
+        "board_comment" | "board_review_answer" => ph("chat-circle"),
+        "board_review" | "board_ask_review" => ph("git-diff"),
         "spawn_worker" | "set_base_branch" => ph("git-branch"),
         "integrate" => ph("git-merge"),
         "send_message" => ph("paper-plane-tilt"),
@@ -120,7 +121,7 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
     // The card the call is about: input first, then the result ("card MOE-40 added").
     let card_id = match name {
         "board_add" => first_card(output),
-        "board_move" | "board_decide" | "board_comment" | "board_link_design" | "spawn_worker" | "integrate" | "adr" | "board_list" => card_arg(input),
+        "board_move" | "board_decide" | "board_comment" | "board_review" | "board_review_answer" | "board_ask_review" | "board_link_design" | "spawn_worker" | "integrate" | "adr" | "board_list" => card_arg(input),
         "send_message" | "stop_session" | "get_session" => session.as_ref().and_then(|s| s.1),
         _ => None,
     };
@@ -144,6 +145,8 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
             c.detail = c.detail.or_else(|| text("note").map(|n| clip(n, 300)));
         }
         "board_decide" | "board_comment" => c.detail = c.detail.or_else(|| text("text").map(|n| clip(n, 300))),
+        "board_review" => c.detail = c.detail.or_else(|| text("say").map(|n| clip(n, 300))),
+        "board_ask_review" => c.detail = c.detail.or_else(|| text("why").map(|n| clip(n, 300))),
         "spawn_worker" => {
             let branch = serde_json::from_str::<Value>(output).ok().and_then(|v| v["branch"].as_str().map(str::to_string)).or_else(|| card_id.map(|n| format!("moe/{}", (look.card_code)(n))));
             c.args.push(("what", branch.unwrap_or_default()));

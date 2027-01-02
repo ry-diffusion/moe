@@ -128,6 +128,15 @@ pub fn summary(out: &str) -> String {
         .join(" · ")
 }
 
+/// The steps that ended in a gate's output, each with whether it passed and its seconds.
+pub fn ended(out: &str) -> Vec<(String, bool, i64)> {
+    let one = |l: &str| {
+        let mut t = l.strip_prefix(STEP_MARK)?.split_whitespace();
+        Some((t.next()?.to_string(), t.next()?.parse().ok()?, t.next()? == "0"))
+    };
+    out.lines().filter_map(one).map(|(name, secs, ok)| (name, ok, secs)).collect()
+}
+
 fn human(secs: u64) -> String {
     if secs < 90 { format!("{secs}s") } else { format!("{}m", (secs + 30) / 60) }
 }

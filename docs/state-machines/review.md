@@ -11,7 +11,7 @@ A review is a round of an issue: a commit, the tests of it, who reads it and wha
 | none | the issue goes to validating | testing | | a round with the commit of the branch, and its tests in line |
 | testing | the code changes | testing | | the round is of the new commit; the tests that did not end are cancelled and run again |
 | testing | the tests pass | reading | | who reviews is called: the common reviewer; the members the issue is marked with and the adversary, when the project has `review_council` |
-| testing | the tests pass | skipped | the change is small in a project with the fast lane, or there is no copy to read | the issue is ready |
+| testing | the tests pass | skipped | the change is small in a project with the fast lane, nobody else is to read it and no review before has anything against it; or there is no copy to read | the issue is ready |
 | testing | the tests fail | tests | | the worker gets the end of the log, as in [card](card.md) |
 | reading | a reviewer gives its verdict, or fails | reading | another one did not answer yet | the reviewer hears how many are missing, and nothing of what they said |
 | reading | a verdict comes and the branch moved since | moved | | the verdict is refused, and a round of the new commit begins with its tests |
@@ -20,7 +20,9 @@ A review is a round of an issue: a commit, the tests of it, who reads it and wha
 | reading | the last one answers | person | the same, for the third time | the issue is in needs_you, with each side in a sentence |
 | reading | the last one answers | approved | the common reviewer approved, and nobody asked for more | every comment is closed; the issue is ready |
 | reading | the last one answers | failed | the common reviewer failed twice | the issue is in needs_you: nobody judged the code |
-| testing, reading | the issue leaves validating by another hand | stopped | | the tests that did not end are cancelled |
+| testing, reading | the issue leaves validating by another hand | stopped | | the tests that did not end are cancelled. It judges nothing: what a round before said still holds |
+| none | the orchestrator moves the issue to ready | none | | its own comments are closed, and its own round of one comment with them. What a reviewer asked for still holds, and it is told so |
+| none | the person moves the issue to ready | skipped | a round judged it and did not approve | every comment is closed: they take it as it is |
 | none | the orchestrator sends the issue back with a note, from validating or ready | changes | | a round of one comment, the note. It moves the issue where it said, whatever the count |
 
 `skipped`, `tests`, `moved`, `refused`, `changes`, `person`, `approved`, `failed` and `stopped` are ends. A round that ended never opens again.
@@ -49,7 +51,7 @@ The `board_move` of a reviewer is a verdict too: ready approves, building asks f
 | fixed, disagreed | who made it answers again | fixed, disagreed | | the last answer is the one that counts |
 | open, fixed, disagreed | who opened it closes it in a later round | closed | | |
 | fixed, disagreed | who opened it asks for changes again and does not close it | open | | the next answer is still owed |
-| open, fixed, disagreed | a round ends approved, or the person moves the issue to ready | closed | | |
+| open, fixed, disagreed | a round ends approved or refused, or the person moves the issue to ready | closed | | |
 
 A comment with none of these states is a remark: it holds nothing. The next round begins by the ones that are not closed.
 

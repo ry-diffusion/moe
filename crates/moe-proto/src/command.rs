@@ -938,6 +938,8 @@ pub enum Command {
     // What is said on an issue (card MOE-1590).
     /// The comments of a card, who of the council it is marked with and what is known of its impact.
     GetCardTalk { card: i64 },
+    /// The rounds of the review of a card, and what it lacks to go in (card MOE-1591).
+    GetCardReviews { card: i64 },
     /// The person writes on an issue. "@Conselho/UX" in the words calls that member.
     CommentCard {
         card: i64,
@@ -991,7 +993,7 @@ impl Command {
         "get_remote_access", "set_remote_access", "pair_device", "stop_pairing", "revoke_all_devices", "list_device_history", "set_web_access", "list_connections", "edit_connections", "test_connection", "list_peers", "offer_through",
         "list_machines", "edit_machines", "set_machine_slots", "test_machine", "get_machine_setup", "list_plugins", "set_plugin_enabled", "open_plugins_folder", "create_plugin",
         "get_group", "reply_in_group", "start_chat", "plan_project", "create_project", "get_project_setup",
-        "get_card_talk", "comment_card", "retry_comment", "mark_card_member", "set_member_skill", "set_member_ask",
+        "get_card_talk", "get_card_reviews", "comment_card", "retry_comment", "mark_card_member", "set_member_skill", "set_member_ask",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -1213,6 +1215,7 @@ impl Command {
             Command::CreateProject { .. } => "create_project",
             Command::GetProjectSetup { .. } => "get_project_setup",
             Command::GetCardTalk { .. } => "get_card_talk",
+            Command::GetCardReviews { .. } => "get_card_reviews",
             Command::CommentCard { .. } => "comment_card",
             Command::RetryComment { .. } => "retry_comment",
             Command::MarkCardMember { .. } => "mark_card_member",

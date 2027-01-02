@@ -143,12 +143,14 @@ impl Host {
     pub fn card_talk(&mut self, id: i64) -> Result<CardTalk, ProtoError> {
         let card = self.card(id)?;
         let all = comments_of(id);
-        let members = store::with("card members", |db| db.card_members(id)).unwrap_or_default();
+        let mut members = store::with("card members", |db| db.card_members(id)).unwrap_or_default();
+        members.retain(|m| council::name_of(m).is_some());
         let comments = all
             .into_iter()
             .map(|c| {
+                let asks = crate::review::asks(&c).filter(|(_, said)| said.is_none()).map_or_default(|(member, _)| member.to_string());
                 let state = if c.state == THINKING && self.member_gone(&c) { FAILED.to_string() } else { c.state };
-                CardComment { id: c.id, at: c.at, who: c.who, name: c.name, text: c.text, reply_to: c.reply_to, state, lacks: c.lacks }
+                CardComment { id: c.id, at: c.at, who: c.who, name: c.name, text: c.text, reply_to: c.reply_to, state, lacks: c.lacks, round: c.round, file: c.file, line: c.line, quote: c.quote, mark: c.mark, answer: c.answer, asks }
             })
             .collect();
         Ok(CardTalk { card: id, comments, members, impact: self.impact_state(&card).map(str::to_string) })
@@ -156,11 +158,12 @@ impl Host {
 
     pub fn mark_card_member(&mut self, id: i64, member: &str, on: bool) -> Result<Reply, ProtoError> {
         let card = self.card(id)?;
-        if council::name_of(member).is_none() {
+        if council::name_of(member).is_none() && member != crate::review::ADVERSARY {
             return Err(refuse(ErrorCode::BadRequest, Reason::RoleUnknown, format!("no council member {member:?}")));
         }
         let m = member.to_string();
         store::with("mark card", move |db| db.mark_card(id, &m, on)).ok_or_else(|| refuse(ErrorCode::Internal, Reason::SystemFailed, "the mark was not saved"))?;
+        self.ask_answered(id, member, on);
         self.talk_changed(id);
         self.members_ensure(std::slice::from_ref(&card));
         Ok(Reply::Ack)

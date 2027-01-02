@@ -23,6 +23,13 @@ Envelope {
                         ),
                         state: "said",
                         lacks: "gud-ux",
+                        round: None,
+                        file: "",
+                        line: None,
+                        quote: "",
+                        mark: "",
+                        answer: "",
+                        asks: "",
                     },
                 ],
                 members: [

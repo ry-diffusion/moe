@@ -230,13 +230,13 @@ impl Db {
         Ok(true)
     }
 
-    /// Ends the open round of an issue. An agreement closes every comment. False: none was open.
+    /// Ends the open round of an issue. An agreement closes every comment, and so does a refusal: another way is another work. False: none was open.
     pub fn end_round(&mut self, card: i64, outcome: &str) -> Result<bool> {
         let tx = self.conn.transaction()?;
         let open = tx.query_row("SELECT id FROM review_rounds WHERE card_id = ?1 AND outcome = ''", [card], |r| r.get(0)).optional()?;
         let Some(id) = open else { return Ok(false) };
         end(&tx, id, outcome)?;
-        if outcome == APPROVED {
+        if matches!(outcome, APPROVED | REFUSED) {
             tx.execute("UPDATE card_comments SET mark = ?2 WHERE card_id = ?1 AND mark <> ''", params![card, CLOSED])?;
         }
         tx.commit()?;
@@ -249,7 +249,7 @@ impl Db {
         tx.execute("UPDATE card_comments SET mark = ?2 WHERE card_id = ?1 AND mark <> ''", params![card, CLOSED])?;
         tx.execute(
             "INSERT INTO review_rounds(card_id, n, commit_id, tree, started_at, ended_at, outcome)
-             SELECT card_id, n + 1, commit_id, tree, ?2, ?2, ?3 FROM review_rounds WHERE card_id = ?1 AND n = (SELECT MAX(n) FROM review_rounds WHERE card_id = ?1) AND outcome <> ''",
+             SELECT card_id, n + 1, commit_id, tree, ?2, ?2, ?3 FROM review_rounds WHERE card_id = ?1 AND n = (SELECT MAX(n) FROM review_rounds WHERE card_id = ?1) AND outcome NOT IN ('', 'approved', 'skipped')",
             params![card, now(), SKIPPED],
         )?;
         tx.commit()?;

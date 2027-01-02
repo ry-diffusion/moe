@@ -99,6 +99,11 @@ impl Db {
         Ok(())
     }
 
+    pub fn set_comment_why(&self, id: i64, why: &str) -> Result<()> {
+        self.conn.execute("UPDATE card_comments SET why = ?2 WHERE id = ?1", params![id, why])?;
+        Ok(())
+    }
+
     /// The comments of an issue, the oldest first.
     pub fn comments(&self, card: i64) -> Result<Vec<Comment>> {
         let mut st = self.conn.prepare(&format!("SELECT {COLS} FROM card_comments WHERE card_id = ?1 ORDER BY id"))?;

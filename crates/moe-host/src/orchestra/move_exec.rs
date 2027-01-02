@@ -41,6 +41,7 @@ impl Host {
             super::gate_guard::bump(id);
             super::gate_holder::forget(id);
             self.runtime.spawn(async move { smol::unblock(move || super::gate_guard::kill_card_gates(id)).await }).detach();
+            self.round_left(id);
         }
         // A card reopened after its integrate lost its worktree with the landing: recreate it from the branch before a worker or a gate needs it (card #631).
         if matches!(card.lane.as_str(), "building" | "validating") && before.lane != card.lane && let Some(wt) = card.worktree.clone() {
@@ -153,6 +154,10 @@ impl Host {
             return;
         }
         let dir_after = dir.clone();
+        // The round of the review (MOE-1591) shows while its tests still wait for their turn.
+        let said = card.note.clone().unwrap_or_default();
+        let (root_now, dir_now, said_now) = (root.clone(), dir.clone(), said.clone());
+        self.runtime.spawn(async move { smol::unblock(move || crate::review::begin(id, &root_now, &dir_now, &said_now)).await }).detach();
         // The commit the gates test is read inside the gate thread, once the slot is won: git never runs on the actor.
         // ADR 0088: with `gate_disk_queue` the gate waits for disk before it starts, and measures its cost when it ends.
         let queued = super::gate_disk::queue_enabled(&root);
@@ -195,7 +200,15 @@ impl Host {
                 let head = head_of_guarded(&dir);
                 let start = std::time::SystemTime::now();
                 let keep = head.clone().map(|head| super::gate_holder::Keep { card: id, epoch, head, generation });
+                // Again: the branch may have moved while it waited.
+                crate::review::begin(id, &root, &dir, &said);
+                let names = crate::review::tests_of(&GateConfig::read(&root, &dir));
+                let first = names.first().cloned().unwrap_or_default();
+                store::with("round tests run", move |db| db.round_tests_run(id, &first));
                 let (ok, out) = run_gates(&root, &dir, keep.as_ref());
+                if super::gate_guard::is_current(id, generation) {
+                    crate::review::tests_ended(id, head.as_deref().unwrap_or_default(), &names, ok, &out, start.elapsed().map_or(0, |t| t.as_secs()));
+                }
                 // A gate taken up did not start here: its cost cannot be measured.
                 if queued && here && !taken.load(std::sync::atomic::Ordering::SeqCst) && !super::is_no_space(&out) {
                     super::gate_disk::record_gate_cost(&root, super::gate_disk::measure_gate_cost(&dir, start));

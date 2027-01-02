@@ -396,7 +396,7 @@ fn say(
         text: text.into(),
         reply_to,
         state: state.into(),
-        lacks: String::new(),
+        ..CardComment::default()
     });
     id
 }
