@@ -37,6 +37,8 @@ pub struct Session {
     /// It goes, or went, to another computer, or came and waits (MOE-1610): nothing is sent to it, no agent starts, and it is not changed.
     /// From the table `moves`, never from the session's own row.
     pub moving: Option<crate::moving::Lock>,
+    /// It came from another computer: how many messages of the person it had, and what its agent is told with the next one.
+    pub arrived: Option<(usize, Arc<str>)>,
     /// Coordinates the live ACP connection. Never persisted.
     pub connection: AgentConnection,
     pub client: Option<Arc<Client>>,
@@ -385,6 +387,7 @@ impl Session {
             transcript_loading: false,
             rewinding: false,
             moving: None,
+            arrived: None,
             connection: AgentConnection::default(),
             client: None,
             acp_id: None,
@@ -453,6 +456,7 @@ impl Session {
             transcript_loading: self.transcript_loading,
             rewinding: self.rewinding,
             moving: self.moving,
+            arrived: self.arrived.clone(),
             connection: AgentConnection::default(),
             client: self.client.clone(),
             acp_id: self.acp_id.clone(),

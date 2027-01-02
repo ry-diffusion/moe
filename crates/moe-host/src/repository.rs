@@ -39,7 +39,7 @@ fn origin(config: &str) -> Option<String> {
     })
 }
 
-fn repository_of(project: &Path) -> Option<String> {
+pub(crate) fn repository_of(project: &Path) -> Option<String> {
     let config = config_of(project)?;
     let changed = std::fs::metadata(&config).and_then(|m| m.modified()).ok()?;
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);

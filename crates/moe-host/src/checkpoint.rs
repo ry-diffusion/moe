@@ -71,37 +71,44 @@ fn temp_index() -> std::path::PathBuf {
     path
 }
 
+/// An index of our own is no news for the hooks of the project. They may also be files of a folder that came from outside (MOE-1610).
+const NO_HOOKS: &str = "core.hooksPath=/dev/null";
+
+/// The tree of `dir` as it is now: what `seed` has of it, with every change and every new file that git does not ignore.
+pub(crate) fn tree(dir: &Path, seed: Option<&str>) -> Result<String, String> {
+    let tmp_idx = temp_index();
+    let idx_str = tmp_idx.display().to_string();
+    let env = [("GIT_INDEX_FILE", idx_str.as_str())];
+    let res = (|| {
+        if let Some(seed) = seed {
+            let _ = git_out(dir, &["-c", NO_HOOKS, "read-tree", seed], &env);
+        }
+        git_out(dir, &["-c", NO_HOOKS, "add", "-A"], &env)?;
+        git_out(dir, &["-c", NO_HOOKS, "write-tree"], &env)
+    })();
+    let _ = std::fs::remove_file(&tmp_idx);
+    res
+}
+
 /// Captures the current working tree (tracked + untracked non-ignored files) into `ref_name`
 /// without touching `HEAD`, the active branch, or `.git/index`.
 pub fn capture(dir: &Path, ref_name: &str) -> Result<String, String> {
     if !is_git_worktree(dir) {
         return Err("not a git worktree".into());
     }
-    let tmp_idx = temp_index();
-    let idx_str = tmp_idx.display().to_string();
-    let env = [("GIT_INDEX_FILE", idx_str.as_str())];
-
-    let res = (|| {
-        // Seed temp index from HEAD if present, then stage all working-tree changes (respecting .gitignore).
-        let head = git_out(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], &[]).ok();
-        if let Some(ref h) = head {
-            let _ = git_out(dir, &["read-tree", h], &env);
-        }
-        git_out(dir, &["add", "-A"], &env)?;
-        let tree = git_out(dir, &["write-tree"], &env)?;
-        let mut commit_args = vec!["commit-tree", tree.as_str()];
-        if let Some(ref h) = head {
-            commit_args.push("-p");
-            commit_args.push(h.as_str());
-        }
-        commit_args.push("-m");
-        commit_args.push("moe checkpoint");
-        let commit = git_out(dir, &commit_args, &[])?;
-        git_out(dir, &["update-ref", ref_name, &commit], &[])?;
-        Ok(commit)
-    })();
-    let _ = std::fs::remove_file(&tmp_idx);
-    res
+    let head = git_out(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], &[]).ok();
+    let tree = tree(dir, head.as_deref())?;
+    // Nobody's commit, and it is made where git does not know who the person is too.
+    let mut commit_args = vec!["-c", "user.name=Moe", "-c", "user.email=moe@localhost", "commit-tree", tree.as_str()];
+    if let Some(ref h) = head {
+        commit_args.push("-p");
+        commit_args.push(h.as_str());
+    }
+    commit_args.push("-m");
+    commit_args.push("moe checkpoint");
+    let commit = git_out(dir, &commit_args, &[])?;
+    git_out(dir, &["update-ref", ref_name, &commit], &[])?;
+    Ok(commit)
 }
 
 /// Restores `dir`'s working tree to `target_ref`, saving the current state to `backup_ref` first

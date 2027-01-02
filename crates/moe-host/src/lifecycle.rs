@@ -68,6 +68,7 @@ impl Host {
         self.restore_saved_cuts();
         self.restore_pending();
         self.load_transcripts_at_launch();
+        self.tidy_moves();
         self.start_timers();
     }
 

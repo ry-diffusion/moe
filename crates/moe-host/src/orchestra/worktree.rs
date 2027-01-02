@@ -9,7 +9,7 @@ pub fn worktree_dir(project: &Path, card: i64) -> PathBuf {
     crate::settings::data_dir().join("worktrees").join(project_slug(project)).join(format!("card-{card}"))
 }
 
-fn project_slug(project: &Path) -> String {
+pub(crate) fn project_slug(project: &Path) -> String {
     let name = project.file_name().map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned());
     let h = project.display().to_string().bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     format!("{name}-{h:08x}")
@@ -69,7 +69,7 @@ fn project_lock(project: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
 }
 
 /// Runs a `git worktree` command serialised per project, retrying on lock collisions.
-fn git_worktree(project: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git_worktree(project: &Path, args: &[&str]) -> Result<String, String> {
     let lock = project_lock(project);
     let _held = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut attempt = 1;

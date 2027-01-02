@@ -29,6 +29,7 @@ It is off until the setting `move_conversations` is `1`. Off, nothing goes from 
 | --- | --- | --- | --- | --- |
 | none | receive | arriving | the package is for this Host, whole, and everything in it is as it says; there is room on the disk; the project is of the same repository | what will be written is kept first; then the code, the file of the engine, the uploaded files and the conversation are put in their places |
 | none | receive | none | | refused, with why; nothing was written |
+| none | give up | none | | the package, if one came, is deleted |
 | arriving | all is in its place | waiting | | the conversation is there, locked, with its new key; the package is deleted; the **receipt** is given |
 | arriving | something fails | none | | what was written is taken back; the package stays, to try again |
 | arriving | Moe opens again, and receive or give up is asked | none | nobody is receiving it now | what was written is taken back; then it is received again, or it ends there |
@@ -66,12 +67,13 @@ Between closing and opening nobody answers. At no row of this table do two answe
 
 ## What may leave
 
-A conversation of the person, in the folder of a repository that has an origin address and a commit. It waits, with what it waits for, while there is: a turn, an agent that starts or is attached again, a compaction, a message in line, a question or permission with no answer, a task or a terminal, a watch, a helper at work, its text still being read, or a merge, rebase, cherry-pick, revert or bisect half done in the folder. One of an issue, an orchestrator, a helper, a member, a side chat, a group or the Hub does not leave.
+A conversation of the person, in the folder of a repository that has an origin address and a commit. It waits, with what it waits for, while there is: a turn, an agent that starts or is attached again, a compaction, a message in line or one Moe is to send again, a question or permission with no answer, a task or a terminal, a watch, a helper at work, its text still being read, or a merge, rebase, cherry-pick, revert or bisect half done in the folder. One of an issue, an orchestrator, a helper, a member, a side chat, a group or the Hub does not leave.
 
 With the engine on another account, or one of the two accounts not known, it leaves only with the person's answer.
 
 ## What does not fit
 
+- Moe opens after an end that it did not finish cleaning: it deletes then what that end should have. A package or a half of one that is of no move that goes on is deleted after 7 days.
 - Two that ask to move the same conversation: one begins, the other is refused.
 - A step asked for while the same move is at work in this Host: refused, and it can be asked again.
 - A number of a move that is not one: refused before anything is read.

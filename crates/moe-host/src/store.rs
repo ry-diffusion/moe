@@ -1174,6 +1174,12 @@ fn row_of(s: &Session, parent_key: Option<&str>) -> Option<SessionRow> {
     Some(row_fields(s, parent_key))
 }
 
+/// A loaded session as the database keeps it: its row, and the slices of its transcript.
+pub(crate) fn whole_row(s: &Session) -> (SessionRow, Vec<String>) {
+    let slices = s.t.items.blocks().map(|b| serde_json::to_string(b).unwrap_or_default()).collect();
+    (SessionRow { transcript: rest_json(&s.t), ..row_fields(s, None) }, slices)
+}
+
 /// The row's columns from the session, with an empty transcript.
 fn row_fields(s: &Session, parent_key: Option<&str>) -> SessionRow {
     SessionRow {

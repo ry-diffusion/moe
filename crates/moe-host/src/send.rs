@@ -101,6 +101,12 @@ impl Host {
             s.t.items.push(crate::edit::brief_row(PLAN_RULE));
             s.preamble = Some(PLAN_RULE.into());
         }
+        if let Some((said, note)) = s.arrived.take()
+            && s.preamble.is_none()
+            && crate::moving::said(&s.t) == said
+        {
+            s.preamble = Some(note.to_string());
+        }
         let mut blocks: Vec<Value> = vec![];
         // A fork's first message carries the conversation it came from.
         let forked = std::mem::take(&mut s.fork_context);
