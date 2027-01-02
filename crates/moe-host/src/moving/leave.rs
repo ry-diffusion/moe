@@ -58,6 +58,10 @@ pub(super) const UPLOAD: &str = "moe-upload:";
 pub struct Ask {
     pub repository: String,
     pub agent: AgentKind,
+    /// The names of what would not go.
+    pub stays: Vec<String>,
+    /// About how much would go: its files, with what was said, before git leaves out what the other computer has.
+    pub bytes: u64,
 }
 
 /// A conversation ready to be taken to the other computer.
@@ -80,6 +84,8 @@ struct Mine {
     account: Option<PathBuf>,
     talk: Talk,
     label: String,
+    /// What was said so far.
+    said: Transcript,
 }
 
 impl Host {
@@ -115,6 +121,7 @@ impl Host {
         let s = self.session(sid)?;
         Some(Mine {
             key: s.key.clone(),
+            said: s.t.clone(),
             agent: s.agent,
             cwd: s.cwd.clone(),
             account: self.agent_profiles.iter().find(|p| Some(&p.id) == s.profile_id.as_ref()).map(|p| p.config_dir.clone()),
@@ -135,29 +142,53 @@ impl Host {
     }
 }
 
-/// What to ask the other computer for `sid` to go there. Refused when it may not go now; nothing changes.
+/// What the person is told before `sid` goes, and what to ask the other computer. Refused when it may not go now; nothing changes.
 pub async fn ask(h: &HostHandle, sid: u64) -> Result<Ask, Refused> {
+    let (mine, place, at) = ready(h, sid).await?;
+    work(move || {
+        let stays = code::stays(&at.top).map_err(Refused::Git)?;
+        let bytes = code::weigh(&at.top).map_err(Refused::Git)? + weigh(&place, &at, &mine);
+        Ok(Ask { repository: at.repository, agent: mine.agent, stays, bytes })
+    })
+    .await
+}
+
+/// The conversation `sid` and where it stands, when it may go now.
+async fn ready(h: &HostHandle, sid: u64) -> Result<(Mine, Place, code::Standing), Refused> {
     if !on() {
         return Err(Refused::Off);
     }
-    let mine = h.call_async("move_ask", move |host| host.may_leave(sid).and_then(|()| host.mine(sid).ok_or(Refused::Unknown))).await.ok_or_else(closing)??;
-    let at = work(move || code::standing(&mine.cwd)).await?;
-    Ok(Ask { repository: at.repository, agent: mine.agent })
+    let mine = h.call_async("move_ask", move |host| host.may_leave(sid).and_then(|()| Ok((host.mine(sid).ok_or(Refused::Unknown)?, host.moving.place.clone()))));
+    let (mine, place) = mine.await.ok_or_else(closing)??;
+    let cwd = mine.cwd.clone();
+    let at = work(move || code::standing(&cwd)).await?;
+    Ok((mine, place, at))
+}
+
+/// What goes besides the code: the text, the pictures, the uploaded files and the file of the engine.
+fn weigh(place: &Place, at: &code::Standing, mine: &Mine) -> u64 {
+    let size = |p: &Path| p.metadata().map_or(0, |m| m.len());
+    let token = mine.said.resume.as_deref();
+    let engine = token.and_then(|t| engine::find(mine.agent, &place.engines.of(mine.agent, mine.account.as_deref()), &at.cwd(), t)).map_or(0, |(f, _)| size(&f));
+    let mut seen = std::collections::HashSet::new();
+    let pictures = mine.said.items.iter().flat_map(Item::pictures).filter(|p| seen.insert(p.sha256().to_string()));
+    let pictures: u64 = pictures.filter_map(|p| crate::store::read("picture of a move", |db| db.get_blob(p.sha256())).flatten()).map(|b| b.len() as u64).sum();
+    let given: u64 = std::fs::read_dir(crate::uploads::root(&place.data).join(&mine.key)).into_iter().flatten().flatten().map(|e| size(&e.path())).sum();
+    engine + pictures + given + serde_json::to_string(&mine.said).map_or(0, |t| t.len() as u64)
 }
 
 /// Begins: holds the conversation `sid` and packs it for the computer that said `to`. `whole` is the answer of the person, when they were
 /// asked or chose: all the engine remembers, or the summary.
 pub async fn leave(h: &HostHandle, sid: u64, to: Look, whole: Option<bool>) -> Result<Left, Refused> {
-    let asked_for = ask(h, sid).await?;
-    if to.repository != asked_for.repository {
+    let (mine, place, at) = ready(h, sid).await?;
+    if to.repository != at.repository {
         return Err(Refused::OtherRepository);
     }
     if !package::is_hex(&to.host, 32) || to.host == host_id().await? {
         return Err(Refused::NotForHere);
     }
-    let (mine, place) = h.call_async("move_mine", move |host| host.mine(sid).map(|m| (m, host.moving.place.clone()))).await.ok_or_else(closing)?.ok_or(Refused::Unknown)?;
-    let (agent, account, cwd) = (mine.agent, mine.account.clone(), mine.cwd.clone());
-    let (here, at) = work(move || ((place.account)(agent, account.as_deref()), code::standing(&cwd))).await;
+    let (agent, account) = (mine.agent, mine.account.clone());
+    let here = work(move || (place.account)(agent, account.as_deref())).await;
     let asked = to.engine.then(|| question(here.as_deref(), to.account.as_deref())).flatten();
     let goes = match (to.engine, asked, whole) {
         (false, _, _) => false,
@@ -167,7 +198,7 @@ pub async fn leave(h: &HostHandle, sid: u64, to: Look, whole: Option<bool>) -> R
     let id = moe_mcp::new_token();
     let (place, busy) = take(h, &id).await?;
     let secret = moe_mcp::new_token;
-    let out = Out { to: to.host, close: secret(), undo: secret(), receipt: secret(), asked, answer: whole, whole: goes, known: to.commits, top: at?.top, ..Out::default() };
+    let out = Out { to: to.host, close: secret(), undo: secret(), receipt: secret(), asked, answer: whole, whole: goes, known: to.commits, top: at.top, ..Out::default() };
     // From here on nothing is sent to it. Who asked at the same time finds it held.
     h.call_async("move_hold", move |host| {
         host.may_leave(sid)?;
@@ -191,7 +222,7 @@ pub async fn leave(h: &HostHandle, sid: u64, to: Look, whole: Option<bool>) -> R
     pack(h, &place, &busy, &id).await
 }
 
-/// Packs again what was being packed when Moe fell.
+/// Packs again what was being packed when Moe fell. Of what is packed, the same answer as when it was.
 pub async fn pack_again(h: &HostHandle, id: &str) -> Result<Left, Refused> {
     let (place, busy) = take(h, id).await?;
     pack(h, &place, &busy, id).await
@@ -199,8 +230,16 @@ pub async fn pack_again(h: &HostHandle, id: &str) -> Result<Left, Refused> {
 
 async fn pack(h: &HostHandle, place: &Place, _busy: &Busy, id: &str) -> Result<Left, Refused> {
     let m = row(id, OUT).await?.ok_or(Refused::Unknown)?;
-    if m.state != PACKING {
-        return Err(Refused::State(m.state));
+    match m.state.as_str() {
+        PACKING => {}
+        PACKED => {
+            let (out, package): (Out, _) = (super::body(&m)?, place.outbox(id));
+            if package.metadata().map_or(0, |f| f.len()) != out.sealed.size {
+                return Err(Refused::Failed("the package is gone: give the move up, and begin another".into()));
+            }
+            return Ok(Left { id: id.into(), package, sealed: out.sealed, whole: out.whole, stays: out.stays });
+        }
+        _ => return Err(Refused::State(m.state)),
     }
     match pack_it(h, place, m.clone()).await {
         Err(e) if e.undoes() => {
@@ -258,7 +297,7 @@ fn build(place: &Place, m: &Move, out: &mut Out, mine: Mine) -> Result<Left, Ref
     let mut parts = vec![];
     let Mine { key, agent, account, mut talk, label, .. } = mine;
     let token = talk.transcript.resume.clone().filter(|_| out.whole);
-    let file = token.as_deref().and_then(|t| engine::find(agent, &place.engines.of(agent, account.as_deref()), t));
+    let file = token.as_deref().and_then(|t| engine::find(agent, &place.engines.of(agent, account.as_deref()), &at.cwd(), t));
     let file = file.and_then(|(file, name)| match engine::ready(agent, &file, &place.scratch(id, "engine")) {
         Ok(file) => Some((file, name)),
         Err(e) => {

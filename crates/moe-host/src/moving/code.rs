@@ -25,6 +25,11 @@ pub(super) fn ref_of(id: &str) -> String {
     format!("refs/moe/moves/{id}")
 }
 
+/// Is there when the branch of the copy was made by move `id`: it comes to be in the same write as the branch.
+fn made_of(id: &str) -> String {
+    format!("refs/moe/moves/{id}-branch")
+}
+
 fn is_commit(s: &str) -> bool {
     is_hex(s, 40) || is_hex(s, 64)
 }
@@ -37,6 +42,13 @@ pub(super) struct Standing {
     pub head: String,
     pub branch: Option<String>,
     pub repository: String,
+}
+
+impl Standing {
+    /// The real path of the folder of the conversation.
+    pub fn cwd(&self) -> PathBuf {
+        if self.inside.is_empty() { self.top.clone() } else { self.top.join(&self.inside) }
+    }
 }
 
 pub(super) fn standing(cwd: &Path) -> Result<Standing, Refused> {
@@ -87,7 +99,7 @@ fn git_fed(dir: &Path, args: &[&str], input: &str) -> Result<String, String> {
 /// What goes, in the bundle `to`: the folder as it is now, over the commits of `known` that are here too. The names are what stays.
 pub(super) fn pack(at: &Standing, id: &str, known: &[String], to: &Path) -> Result<(Code, Vec<String>), Refused> {
     let name = ref_of(id);
-    let commit = crate::checkpoint::capture(&at.top, &name).map_err(refused)?;
+    let commit = crate::checkpoint::capture_without(&at.top, &name, &let_go(&at.top).map_err(refused)?).map_err(refused)?;
     let tree = git(&at.top, &["rev-parse", &format!("{commit}^{{tree}}")]).map_err(refused)?;
     let known: Vec<&str> = known.iter().map(String::as_str).filter(|c| is_commit(c)).take(TIPS).collect();
     let here = git_fed(&at.top, &["cat-file", "--batch-check"], &known.iter().map(|c| format!("{c}\n")).collect::<String>()).map_err(refused)?;
@@ -102,24 +114,32 @@ pub(super) fn pack(at: &Standing, id: &str, known: &[String], to: &Path) -> Resu
     git_fed(&at.top, &["bundle", "create", "-q", path, "--stdin"], &want).map_err(refused)?;
     #[cfg(unix)]
     std::fs::set_permissions(to, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| Refused::Failed(e.to_string()))?;
-    let files = files(&at.top, &commit).map_err(refused)?;
-    let code = Code { head: at.head.clone(), commit, tree, branch: at.branch.clone(), inside: at.inside.clone(), bytes: files.iter().map(|f| f.size).sum() };
-    Ok((code, stays(&at.top, &files).map_err(refused)?))
+    let sizes = git(&at.top, &["ls-tree", "-r", "-l", "-z", &commit]).map_err(refused)?;
+    let bytes = sizes.split('\0').filter_map(|line| line.split_once('\t')?.0.split_whitespace().last()?.parse::<u64>().ok()).sum();
+    let code = Code { head: at.head.clone(), commit, tree, branch: at.branch.clone(), inside: at.inside.clone(), bytes };
+    Ok((code, stays(&at.top).map_err(refused)?))
 }
 
-struct InTree {
-    size: u64,
-    /// A repository inside this one: only its name is in the tree.
-    repository: bool,
-    path: String,
+fn names(out: &str) -> impl Iterator<Item = &str> {
+    out.split('\0').filter(|n| !n.is_empty())
 }
 
-fn files(top: &Path, commit: &str) -> Result<Vec<InTree>, String> {
-    let out = git(top, &["ls-tree", "-r", "-l", "-z", commit])?;
-    Ok(out.split('\0').filter_map(|line| line.split_once('\t')).map(|(what, path)| {
-        let size = what.split_whitespace().last().and_then(|n| n.parse().ok()).unwrap_or(0);
-        InTree { size, repository: what.starts_with("160000"), path: path.into() }
-    }).collect())
+/// The ones of `all` that the rules of the folder ignore, whatever git knows of them.
+fn ruled_out(top: &Path, all: &str) -> Result<Vec<String>, String> {
+    if all.is_empty() {
+        return Ok(vec![]);
+    }
+    match git_fed(top, &["check-ignore", "-z", "--no-index", "--stdin"], all) {
+        Ok(out) => Ok(names(&out).map(str::to_string).collect()),
+        // It ends badly, and says nothing, when none of them is. With any other end nobody knows, and nothing goes.
+        Err(e) if e.is_empty() => Ok(vec![]),
+        Err(e) => Err(e),
+    }
+}
+
+/// What the last commit has, the person took out of git since (`git rm --cached`) and git ignores now: a secret, most of the time.
+fn let_go(top: &Path) -> Result<Vec<String>, String> {
+    ruled_out(top, &git(top, &["diff", "--cached", "--no-renames", "--name-only", "--diff-filter=D", "-z", "HEAD"])?)
 }
 
 /// The names of what git ignores in the folder, a whole folder as one.
@@ -128,13 +148,16 @@ pub(super) fn ignored(top: &Path) -> Result<Vec<String>, String> {
     Ok(out.split('\0').filter(|n| !n.is_empty()).map(str::to_string).collect())
 }
 
-fn stays(top: &Path, goes: &[InTree]) -> Result<Vec<String>, String> {
+/// The names of what does not go. Nothing changes.
+pub(super) fn stays(top: &Path) -> Result<Vec<String>, String> {
+    let here = |n: &str| top.join(n).symlink_metadata().is_ok();
     let mut all = ignored(top)?;
-    all.extend(goes.iter().filter(|f| f.repository).map(|f| format!("{}/", f.path)));
-    // Staged by force though ignored: not among the ones above, and not in what goes.
-    let gone: HashSet<&str> = goes.iter().map(|f| f.path.as_str()).collect();
-    let staged = git(top, &["diff", "--cached", "--name-only", "--diff-filter=A", "-z", "HEAD"])?;
-    all.extend(staged.split('\0').filter(|n| !n.is_empty() && !gone.contains(n) && top.join(n).symlink_metadata().is_ok()).map(str::to_string));
+    // Repositories inside this one, which git knows or not.
+    let known = git(top, &["ls-files", "-s", "-z"])?;
+    all.extend(names(&known).filter(|l| l.starts_with("160000")).filter_map(|l| l.split_once('\t')).filter(|(_, n)| here(n)).map(|(_, n)| format!("{n}/")));
+    all.extend(names(&git(top, &["ls-files", "-o", "--exclude-standard", "-z"])?).filter(|n| n.ends_with('/')).map(str::to_string));
+    // Staged by force though ignored.
+    all.extend(ruled_out(top, &git(top, &["diff", "--cached", "--no-renames", "--name-only", "--diff-filter=A", "-z", "HEAD"])?)?.into_iter().filter(|n| here(n)));
     all.sort();
     all.dedup();
     if all.len() > STAYS {
@@ -145,8 +168,18 @@ fn stays(top: &Path, goes: &[InTree]) -> Result<Vec<String>, String> {
     Ok(all)
 }
 
+/// What the files that go take on the disk. Nothing changes.
+pub(super) fn weigh(top: &Path) -> Result<u64, String> {
+    let all = git(top, &["ls-files", "-c", "-o", "--exclude-standard", "--deduplicate", "-z"])?;
+    let forced = ruled_out(top, &git(top, &["diff", "--cached", "--no-renames", "--name-only", "--diff-filter=A", "-z", "HEAD"])?)?;
+    Ok(names(&all).filter(|n| !forced.iter().any(|f| f == n)).filter_map(|n| top.join(n).symlink_metadata().ok()).filter(|m| !m.is_dir()).map(|m| m.len()).sum())
+}
+
 pub(super) fn drop_ref(dir: &Path, id: &str) -> Result<(), String> {
-    git(dir, &[NO_HOOKS.as_slice(), &["update-ref", "-d", &ref_of(id)]].concat()).map(|_| ())
+    for name in [made_of(id), ref_of(id)] {
+        git(dir, &[NO_HOOKS.as_slice(), &["update-ref", "-d", &name]].concat())?;
+    }
+    Ok(())
 }
 
 /// The code of a package is one that git could have, in a folder inside the copy.
@@ -190,13 +223,17 @@ pub(super) fn fetch(project: &Path, bundle: &Path, id: &str, c: &Code) -> Result
 }
 
 /// The working copy `dir`, on `branch`, with what was not committed still not committed.
-pub(super) fn lay(project: &Path, dir: &Path, branch: Option<&str>, c: &Code) -> Result<(), Refused> {
+pub(super) fn lay(project: &Path, dir: &Path, branch: Option<&str>, id: &str, c: &Code) -> Result<(), Refused> {
     let path = dir.to_str().ok_or_else(|| Refused::Failed("the folder of Moe does not read".into()))?;
-    let on = match branch {
-        Some(b) => vec!["-b", b],
-        None => vec!["--detach"],
+    let on = if let Some(b) = branch {
+        // Refused when somebody made a branch of this name since it was chosen.
+        let both = format!("create refs/heads/{b} {head}\ncreate {} {head}\n", made_of(id), head = c.head);
+        git_fed(project, &[NO_HOOKS.as_slice(), &["update-ref", "--stdin"]].concat(), &both).map_err(refused)?;
+        vec![path, b]
+    } else {
+        vec!["--detach", path, &c.head]
     };
-    git_worktree(project, &[NO_HOOKS.as_slice(), &["worktree", "add", "-q", "--no-checkout"], &on, &[path, &c.head]].concat()).map_err(refused)?;
+    git_worktree(project, &[NO_HOOKS.as_slice(), &["worktree", "add", "-q", "--no-checkout"], &on].concat()).map_err(refused)?;
     git(dir, &[NO_HOOKS.as_slice(), &["read-tree", "-u", "--reset", &c.commit]].concat()).map_err(refused)?;
     git(dir, &[NO_HOOKS.as_slice(), &["reset", "-q", "--mixed"]].concat()).map_err(refused)?;
     if crate::checkpoint::tree(dir, Some(&c.commit)).map_err(refused)? != c.tree {
@@ -220,12 +257,13 @@ pub(super) fn take_away(project: &Path, dir: &Path, branch: Option<&str>, id: &s
     if dir.symlink_metadata().is_ok() {
         std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    // Only what this move made: it makes the branch after the hidden ref.
-    if let Some(b) = branch
-        && git(project, &["rev-parse", "--verify", "--quiet", &ref_of(id)]).is_ok()
-        && git(project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).is_ok_and(|at| at == c.head)
+    // Only the one this move made, and nobody uses.
+    if let Some(b) = branch.map(|b| format!("refs/heads/{b}"))
+        && git(project, &["rev-parse", "--verify", "--quiet", &made_of(id)]).is_ok()
+        && git(project, &["rev-parse", "--verify", "--quiet", &b]).is_ok_and(|at| at == c.head)
+        && !git(project, &["worktree", "list", "--porcelain"])?.lines().any(|l| l.strip_prefix("branch ") == Some(&b))
     {
-        git(project, &[NO_HOOKS.as_slice(), &["update-ref", "-d", &format!("refs/heads/{b}"), &c.head]].concat())?;
+        git(project, &[NO_HOOKS.as_slice(), &["update-ref", "-d", &b, &c.head]].concat())?;
     }
     drop_ref(project, id)
 }

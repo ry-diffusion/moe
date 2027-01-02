@@ -17,6 +17,9 @@ use crate::actor::HostHandle;
 use crate::session::Session;
 use crate::{store, uploads};
 
+/// One conversation arrives at a time: the next one chooses its branch when this one has its own.
+static ONE: smol::lock::Mutex<()> = smol::lock::Mutex::new(());
+
 /// Left free on the disk, over what the conversation takes.
 const MARGIN: u64 = 256 * 1024 * 1024;
 
@@ -118,13 +121,14 @@ pub async fn look(h: &HostHandle, repository: &str, agent: AgentKind, profile: O
 /// Puts the conversation of a package in its places. It waits there, held, until [`open`].
 pub async fn receive(h: &HostHandle, b: Bring) -> Result<Receipt, Refused> {
     let (place, _busy) = take(h, &b.id).await?;
+    let _one = ONE.lock().await;
     if let Some(m) = row(&b.id, IN).await? {
         let plan: Plan = super::body(&m)?;
         match m.state.as_str() {
             WAITING | OPEN if plan.sha256 == b.sealed.sha256 => {
                 // Moe fell after it was kept, and before the package was deleted.
                 let given = receipt(&m, &plan);
-                work(move || tidy(&place, &m)).await;
+                work(move || tidy(&place, &m, &[])).await;
                 return Ok(given);
             }
             ARRIVING => forget(&place, m, plan).await?,
@@ -183,7 +187,11 @@ pub async fn receive(h: &HostHandle, b: Bring) -> Result<Receipt, Refused> {
         Err(e) => {
             if e.undoes() && let Some(m) = row(&b.id, IN).await?.filter(|m| m.state == ARRIVING) {
                 tracing::warn!(id = b.id, error = %e, "the conversation did not arrive; what was written is taken back");
-                let plan = super::body(&m)?;
+                let mut plan: Plan = super::body(&m)?;
+                // Somebody put it there while this was written.
+                if e == Refused::EngineFileThere {
+                    plan.engine = None;
+                }
                 forget(&place, m, plan).await?;
             }
             return Err(e);
@@ -203,7 +211,7 @@ pub async fn receive(h: &HostHandle, b: Bring) -> Result<Receipt, Refused> {
     .ok_or_else(closing)?;
     tracing::info!(id = b.id, key, "the conversation arrived, and waits");
     let w = waiting.clone();
-    work(move || tidy(&place, &w)).await;
+    work(move || tidy(&place, &w, &[])).await;
     Ok(receipt(&waiting, &plan))
 }
 
@@ -308,7 +316,7 @@ fn write_it(place: &Place, id: &str, mut package: Package, plan: &Plan, key: &st
     to.sync_all().map_err(failed)?;
     code::fetch(&plan.project, &bundle, id, &plan.code)?;
     place.step("fetched")?;
-    code::lay(&plan.project, &plan.dir, plan.branch.as_deref(), &plan.code)?;
+    code::lay(&plan.project, &plan.dir, plan.branch.as_deref(), id, &plan.code)?;
     let _ = std::fs::remove_file(&bundle);
     let cwd = plan.code.inside.split('/').filter(|p| !p.is_empty()).fold(plan.dir.clone(), |d, p| d.join(p));
     // Git keeps no empty folder.
@@ -403,7 +411,8 @@ pub async fn open(h: &HostHandle, id: &str, proof: &str) -> Result<(), Refused> 
 
 async fn ended(place: Place, m: Move) {
     let id = m.id.clone();
-    if work(move || tidy(&place, &m)).await {
+    let Ok(rows) = db("moves", |db| db.moves()).await else { return };
+    if work(move || tidy(&place, &m, &rows)).await {
         let _ = db("a move is clean", move |db| db.move_clean(&id, IN)).await;
     }
 }
@@ -430,7 +439,10 @@ pub async fn give_up_there(h: &HostHandle, id: &str, proof: &str) -> Result<Opti
             return Ok(None);
         }
         UNDONE => {
-            ended(place, m).await;
+            // Cleaned once: what is in those places now is of another move.
+            if m.leftovers {
+                ended(place, m).await;
+            }
             return Ok(Some(plan.dir).filter(|d| d.is_dir()));
         }
         _ => return Err(Refused::State(m.state)),
@@ -457,16 +469,25 @@ pub async fn give_up_there(h: &HostHandle, id: &str, proof: &str) -> Result<Opti
 /// An arrival that did not end is as if it never was. Its package stays, to be received again.
 async fn forget(place: &Place, m: Move, plan: Plan) -> Result<(), Refused> {
     let (p, id) = (place.clone(), m.id.clone());
-    work(move || take_back(&p, &m, &plan)).await.map_err(Refused::Failed)?;
+    let rows = db("moves", |db| db.moves()).await?;
+    work(move || take_back(&p, &m, &plan, &rows)).await.map_err(Refused::Failed)?;
     db("a move is forgotten", move |db| db.move_forget(&id)).await?;
     Ok(())
 }
 
-fn take_back(place: &Place, m: &Move, plan: &Plan) -> Result<(), String> {
-    place.clear(&m.id, &[place.inbox(&m.id)]);
-    if let Some(f) = &plan.engine {
+/// Takes the file of the engine back, unless another move put the one that is there: some engines have one place for a conversation.
+fn forgotten(m: &Move, plan: &Plan, rows: &[Move]) {
+    let Some(f) = &plan.engine else { return };
+    let holds = |o: &Move| o.side == IN && o.id != m.id && matches!(o.state.as_str(), ARRIVING | WAITING | OPEN);
+    let theirs = |o: &Move| super::body::<Plan>(o).is_ok_and(|p| p.engine.is_some_and(|e| e.file == f.file));
+    if !rows.iter().any(|o| holds(o) && theirs(o)) {
         engine::take_back(&f.file, &f.sha256, &m.id);
     }
+}
+
+fn take_back(place: &Place, m: &Move, plan: &Plan, rows: &[Move]) -> Result<(), String> {
+    place.clear(&m.id, &[place.inbox(&m.id)]);
+    forgotten(m, plan, rows);
     uploads::remove_session(&place.data, &m.session_key);
     if !ours(place, &plan.dir, &m.id) {
         return Err("the working copy is not where Moe puts them".into());
@@ -483,7 +504,7 @@ fn ours(place: &Place, dir: &Path, id: &str) -> bool {
 }
 
 /// Deletes what an arrival that came to its end has no use for. True when nothing is left.
-pub(super) fn tidy(place: &Place, m: &Move) -> bool {
+pub(super) fn tidy(place: &Place, m: &Move, rows: &[Move]) -> bool {
     let Ok(plan) = super::body::<Plan>(m) else { return false };
     let _one = super::TIDY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match m.state.as_str() {
@@ -494,9 +515,7 @@ pub(super) fn tidy(place: &Place, m: &Move) -> bool {
         OPEN => place.clear(&m.id, &[]) && (!plan.project.is_dir() || code::drop_ref(&plan.project, &m.id).is_ok()),
         UNDONE => {
             let files = place.clear(&m.id, &[]);
-            if let Some(f) = &plan.engine {
-                engine::take_back(&f.file, &f.sha256, &m.id);
-            }
+            forgotten(m, &plan, rows);
             uploads::remove_session(&place.data, &m.session_key);
             // One that somebody changed stays, with its branch.
             let gone = if plan.dir.is_dir() && !code::untouched(&plan.dir, &plan.code) {

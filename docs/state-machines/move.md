@@ -8,12 +8,14 @@ It is off until the setting `move_conversations` is `1`. Off, nothing goes from 
 
 | State | Event | Next | Condition | Effect |
 | --- | --- | --- | --- | --- |
+| none | ask | none | it may leave (below) | says what would stay, by name, and about how much would go; nothing changes |
 | none | leave | packing | it may leave (below) | the conversation is locked, its agent that rests is stopped, and the plan is kept |
 | none | leave | none | | refused, with why; nothing changes |
 | packing | the package is ready | packed | | its size and sha256 are kept |
 | packing | it cannot be made | undone | | what was made is deleted, the conversation is as it was, and why is said |
 | packing | Moe opens again | packing | | locked. It is packed again when asked, or given up |
 | packing | pack again | packing | nobody is packing it now | what was half made is deleted first |
+| packed | pack again | packed | the package is there | the same answer: the package, its size and sha256, and what stays |
 | packed | close, with the receipt of the destination | moved | the receipt is of this move and this package | on the disk first; then the package and the hidden ref are deleted, and the **proof of closing** is given |
 | packed | close, with another receipt | packed | | refused |
 | packing, packed | give up | undone | nobody is packing it now | on the disk first; then the package and the hidden ref are deleted, the conversation takes messages again, and the **proof of giving up** is given |
@@ -38,6 +40,9 @@ It is off until the setting `move_conversations` is `1`. Off, nothing goes from 
 | waiting | open | waiting | with no proof, or another | refused |
 | waiting | give up | undone | the proof of giving up | the conversation and the file of the engine are deleted; the working copy and its branch too, when nobody changed them |
 | waiting | give up | waiting | with no proof, or another | refused |
+| undone | give up again | undone | the proof of giving up | what the first did not finish deleting is deleted; when it did, nothing |
+| undone | give up again | undone | with no proof, or another | refused |
+| undone | receive, open | undone | | refused |
 | open | open again | open | | nothing |
 | open | give up | open | | refused |
 

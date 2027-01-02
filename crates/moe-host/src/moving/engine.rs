@@ -56,14 +56,15 @@ fn is_codex_name(name: &str, token: &str) -> bool {
     digits(y, 4) && digits(m, 2) && digits(d, 2) && when.is_some_and(|w| !w.is_empty() && w.len() <= 40 && w.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'T')))
 }
 
-/// The file of conversation `token` in the engine's folder, and the name it goes with.
-pub(super) fn find(agent: AgentKind, dir: &Path, token: &str) -> Option<(PathBuf, String)> {
+/// The file of conversation `token` in the engine's folder, and the name it goes with. One that went and came back left an older file under
+/// the same id: the one of its folder `cwd` is it, and then the last that was written in.
+pub(super) fn find(agent: AgentKind, dir: &Path, cwd: &Path, token: &str) -> Option<(PathBuf, String)> {
     if !is_token(token) {
         return None;
     }
     let inside = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
-    let found = match agent {
-        AgentKind::Claude => inside(&dir.join("projects")).into_iter().map(|p| (p.join(format!("{token}.jsonl")), String::new())).find(|(f, _)| f.is_file()),
+    let mut found: Vec<(PathBuf, String)> = match agent {
+        AgentKind::Claude => inside(&dir.join("projects")).into_iter().map(|p| (p.join(format!("{token}.jsonl")), String::new())).collect(),
         AgentKind::Codex => {
             let all = dir.join("sessions");
             let days = inside(&all).into_iter().flat_map(|y| inside(&y)).flat_map(|m| inside(&m)).flat_map(|d| inside(&d));
@@ -71,11 +72,14 @@ pub(super) fn find(agent: AgentKind, dir: &Path, token: &str) -> Option<(PathBuf
                 let name = f.strip_prefix(&all).ok()?.iter().map(|p| p.to_str()).collect::<Option<Vec<_>>>()?.join("/");
                 is_codex_name(&name, token).then_some((f, name))
             })
-            .next()
+            .collect()
         }
-        AgentKind::Agy => Some((dir.join("conversations").join(format!("{token}.db")), String::new())).filter(|(f, _)| f.is_file()),
+        AgentKind::Agy => vec![(dir.join("conversations").join(format!("{token}.db")), String::new())],
     };
-    found.filter(|(f, _)| File::open(f).is_ok_and(|f| says(agent, f, token).unwrap_or(false)))
+    found.retain(|(f, _)| f.is_file());
+    let own = if agent == AgentKind::Claude { place(agent, dir, cwd, token, "") } else { None };
+    found.sort_by_key(|(f, _)| std::cmp::Reverse((Some(f) == own.as_ref(), f.metadata().and_then(|m| m.modified()).ok())));
+    found.into_iter().find(|(f, _)| File::open(f).is_ok_and(|f| says(agent, f, token).unwrap_or(false)))
 }
 
 /// Whether the file is of conversation `token`, as far as the engine writes it in there.
@@ -200,15 +204,15 @@ mod tests {
         let line = |id: &str| format!("{{\"type\":\"user\",\"sessionId\":\"{id}\"}}\n");
         put(&format!("projects/-a/{ID}.jsonl"), &format!("{}{}{{\"type\":\"summary\"}}\n", line("older"), line(ID)));
         put("projects/-a/other.jsonl", &line(ID));
-        assert_eq!(find(AgentKind::Claude, &dir, ID).unwrap().0, dir.join(format!("projects/-a/{ID}.jsonl")));
-        assert!(find(AgentKind::Claude, &dir, "other").is_none(), "it says another id");
-        assert!(find(AgentKind::Claude, &dir, "../a/other").is_none());
+        assert_eq!(find(AgentKind::Claude, &dir, Path::new("/a"), ID).unwrap().0, dir.join(format!("projects/-a/{ID}.jsonl")));
+        assert!(find(AgentKind::Claude, &dir, Path::new("/a"), "other").is_none(), "it says another id");
+        assert!(find(AgentKind::Claude, &dir, Path::new("/a"), "../a/other").is_none());
         let name = format!("2026/12/30/rollout-2026-12-30T10-11-12-{ID}.jsonl");
         put(&format!("sessions/{name}"), &format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{ID}\"}}}}\n{{}}\n"));
-        assert_eq!(find(AgentKind::Codex, &dir, ID), Some((dir.join("sessions").join(&name), name)));
-        assert!(find(AgentKind::Codex, &dir, "0000").is_none());
+        assert_eq!(find(AgentKind::Codex, &dir, Path::new("/a"), ID), Some((dir.join("sessions").join(&name), name)));
+        assert!(find(AgentKind::Codex, &dir, Path::new("/a"), "0000").is_none());
         put(&format!("conversations/{ID}.db"), "not a database");
-        assert!(find(AgentKind::Agy, &dir, ID).is_none());
+        assert!(find(AgentKind::Agy, &dir, Path::new("/a"), ID).is_none());
     }
 
     #[test]

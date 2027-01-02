@@ -420,16 +420,11 @@ fn a_fall_at_any_step_leaves_it_to_be_finished() {
                 assert_eq!(a.lock(&key), Some(Lock::Leaving), "{at}");
                 assert_eq!(both(&a, &b), (false, false));
                 let id = a.moves()[0].id.clone();
-                match block_on(moving::pack_again(&a.h(), &id)) {
-                    Ok(left) => left,
-                    // It was packed: the same package is there.
-                    Err(Refused::State(s)) if at == "packed" && s == "packed" => {
-                        let m = store::read("test", |db| db.move_of(&id, "out")).flatten().unwrap();
-                        let body: Value = serde_json::from_str(&m.body).unwrap();
-                        Left { package: a.place().outbox(&id), id, sealed: serde_json::from_value(body["sealed"].clone()).unwrap(), whole: true, stays: vec![] }
-                    }
-                    Err(e) => panic!("{at}: {e}"),
-                }
+                let left = block_on(moving::pack_again(&a.h(), &id)).unwrap_or_else(|e| panic!("{at}: {e}"));
+                assert!(left.whole);
+                assert_eq!(left.stays, [".env", "build/"]);
+                assert_eq!(block_on(moving::pack_again(&a.h(), &id)).unwrap(), left, "{at}: the same answer");
+                left
             }
             r => r.unwrap(),
         };
@@ -706,7 +701,12 @@ fn what_git_ignores_stays_and_is_said_by_name() {
         git(&p.join("garden"), &args);
     }
     let key = a.talks(AgentKind::Claude, &p.join("rooms"));
+    let (refs, objects) = (a.refs(), git(&p, &["count-objects"]));
+    let asked = block_on(moving::ask(&a.h(), a.sid(&key))).unwrap();
+    assert!(asked.bytes > 1000, "{}", asked.bytes);
+    assert_eq!((a.lock(&key), a.refs(), git(&p, &["count-objects"]), a.moves().len(), a.packages().len()), (None, refs, objects, 0, 0), "asking changes nothing");
     let left = a.leaves(&key, &b.looks()).unwrap();
+    assert_eq!(asked.stays, left.stays, "said before it goes");
     assert_eq!(left.stays, [".env", "build/", "forced/.env", "garden/", "rooms/.env"]);
     let all = std::fs::read(&left.package).unwrap();
     for secret in ["another secret", "a secret", "added by force"] {
@@ -718,6 +718,119 @@ fn what_git_ignores_stays_and_is_said_by_name() {
     let top = cwd.parent().unwrap();
     assert!(!top.join("forced").exists() && !top.join("garden/tree.txt").exists() && !cwd.join(".env").exists());
     assert_eq!(read(&cwd.join("hall.txt")), "new\n");
+}
+
+/// The usual way to take a secret out of git, before the commit that says so.
+#[test]
+fn a_secret_just_taken_out_of_git_stays() {
+    let _one = one();
+    let (a, b) = (Computer::new("secret-a"), Computer::new("secret-b"));
+    let p = a.project();
+    put(&p.join("keys/house.key"), "of an example");
+    git(&p, &["add", "-A"]);
+    git(&p, &["commit", "-q", "-m", "a key"]);
+    put(&p.join("keys/house.key"), "the real key");
+    git(&p, &["rm", "-q", "-r", "--cached", "keys"]);
+    put(&p.join(".gitignore"), ".env\nbuild/\nkeys/\n");
+    let key = a.talks(AgentKind::Claude, &p);
+    let asked = block_on(moving::ask(&a.h(), a.sid(&key))).unwrap();
+    let left = a.leaves(&key, &b.looks()).unwrap();
+    assert_eq!((asked.stays, &left.stays), (vec!["keys/".to_string()], &vec!["keys/".to_string()]));
+    let receipt = b.receives(&carry(&a, &b, &left)).unwrap();
+    let cwd = b.of(&receipt.key, |s| s.cwd.clone());
+    assert!(!cwd.join("keys").exists());
+    assert_eq!(read(&cwd.join(".gitignore")), ".env\nbuild/\nkeys/\n");
+    let blob = git(&p, &["hash-object", "keys/house.key"]);
+    for c in [&a, &b] {
+        let has = Command::new("git").arg("-C").arg(c.project()).args(["cat-file", "-e", &blob]).output().unwrap();
+        assert!(!has.status.success(), "git never kept it");
+    }
+}
+
+#[test]
+fn two_of_one_folder_arrive_each_on_its_branch() {
+    let _one = one();
+    let (a, mut b) = (Computer::new("pair-a"), Computer::new("pair-b"));
+    works(&a.project());
+    let keys = [a.talks(AgentKind::Claude, &a.project()), a.talks(AgentKind::Claude, &a.project()), a.talks(AgentKind::Claude, &a.project())];
+    let look = b.looks();
+    let bring = keys.map(|k| carry(&a, &b, &a.leaves(&k, &look).unwrap()));
+    // One falls before it has its branch, and two others arrive at once.
+    b.falls_at(Some("fetched"));
+    assert_eq!(b.receives(&bring[0]), Err(Refused::Fell));
+    b.falls = None;
+    b.opens();
+    let h = b.h();
+    let (x, y) = block_on(smol::future::zip(moving::receive(&h, bring[1].clone()), moving::receive(&h, bring[2].clone())));
+    let mut on = vec![];
+    for r in [x.unwrap(), y.unwrap(), b.receives(&bring[0]).unwrap()] {
+        let cwd = b.of(&r.key, |s| s.cwd.clone());
+        has_the_work(&cwd);
+        on.push(git(&cwd, &["symbolic-ref", "--short", "HEAD"]));
+    }
+    assert!(on.contains(&"paint/door".to_string()), "{on:?}");
+    on.sort();
+    on.dedup();
+    assert_eq!(on.len(), 3, "{on:?}");
+}
+
+/// What was said on the other computer, and after it came back, is in what goes the next time.
+#[test]
+fn one_that_went_and_came_back_goes_again_with_the_last_it_said() {
+    let _one = one();
+    let (a, b) = (Computer::new("again-a"), Computer::new("again-b"));
+    let goes = |from: &Computer, to: &Computer, key: &str| {
+        let left = from.leaves(key, &to.looks()).unwrap();
+        let receipt = to.receives(&carry(from, to, &left)).unwrap();
+        let proof = block_on(moving::close(&from.h(), &left.id, &receipt)).unwrap();
+        block_on(moving::open(&to.h(), &left.id, &proof)).unwrap();
+        let file = to.engine_file(AgentKind::Claude, &to.of(&receipt.key, |s| s.cwd.clone()));
+        (receipt.key, file)
+    };
+    let says = |file: &Path, what: &str| put(file, &format!("{}{{\"sessionId\":\"{TOKEN}\",\"said\":\"{what}\"}}\n", read(file)));
+    let key = a.talks(AgentKind::Claude, &a.project());
+    let (key, file) = goes(&a, &b, &key);
+    says(&file, "green there");
+    let (key, file) = goes(&b, &a, &key);
+    says(&file, "and white here");
+    // The one it left with is the last that somebody wrote in.
+    let first = a.engine_file(AgentKind::Claude, &a.project());
+    std::thread::sleep(Duration::from_millis(20));
+    put(&first, &read(&first));
+    let (_, file) = goes(&a, &b, &key);
+    let all = read(&file);
+    assert!(all.contains("green there") && all.contains("and white here"), "{all}");
+}
+
+/// Codex has one place for a conversation: an older move does not delete what a newer one put there.
+#[test]
+fn giving_up_again_does_not_touch_the_move_that_came_after() {
+    let _one = one();
+    let (a, mut b) = (Computer::new("twice-a"), Computer::new("twice-b"));
+    let key = a.talks(AgentKind::Codex, &a.project());
+    let gives_up = |b: &Computer, id: &str| {
+        let proof = block_on(moving::give_up(&a.h(), id)).unwrap();
+        assert_eq!(block_on(moving::give_up_there(&b.h(), id, &proof)), Ok(None));
+    };
+    let first = a.leaves(&key, &b.looks()).unwrap();
+    b.receives(&carry(&a, &b, &first)).unwrap();
+    gives_up(&b, &first.id);
+    // Another fell before it put the file.
+    let second = a.leaves(&key, &b.looks()).unwrap();
+    b.falls_at(Some("laid"));
+    assert_eq!(b.receives(&carry(&a, &b, &second)), Err(Refused::Fell));
+    b.falls = None;
+    b.opens();
+    block_on(moving::give_up(&a.h(), &second.id)).unwrap();
+    let third = a.leaves(&key, &b.looks()).unwrap();
+    b.receives(&carry(&a, &b, &third)).unwrap();
+    let file = b.engine_file(AgentKind::Codex, &b.project());
+    assert!(file.is_file());
+    gives_up(&b, &first.id);
+    gives_up(&b, &second.id);
+    assert!(file.is_file(), "it is of the third");
+    gives_up(&b, &third.id);
+    assert!(!file.exists());
 }
 
 /// The repository of the destination is behind, ahead, or has nothing in common but its address.

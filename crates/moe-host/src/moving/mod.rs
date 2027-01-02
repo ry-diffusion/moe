@@ -358,7 +358,7 @@ impl Host {
                 let clean = work(move || {
                     let mut clean = vec![];
                     for m in rows.iter().filter(|m| m.leftovers) {
-                        let done = if m.side == OUT { leave::tidy(&place, m) } else { arrive::tidy(&place, m) };
+                        let done = if m.side == OUT { leave::tidy(&place, m) } else { arrive::tidy(&place, m, &rows) };
                         if done {
                             clean.push((m.id.clone(), m.side.clone()));
                         }
