@@ -10,8 +10,9 @@ use crate::button::pressable;
 use crate::icons;
 use crate::talk::ink_icon;
 use crate::values::{
-    ACT_LINE, FOLDER_GIVES, GLYPH_MD, HIT_MIN, IC_SM, IC_XS, LEAD_SM, LINE, LIST_W, RAD_BASE,
-    RAD_LG, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_1, SP_2, SP_3, SP_4, SP_5, TINT, roles,
+    ACT_LINE, FOLDER_GIVES, GLYPH_MD, HIT_MIN, IC_SM, IC_XS, LEAD_SM, LINE, LINE_NO_W, LIST_W,
+    RAD_BASE, RAD_LG, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_1, SP_2, SP_3, SP_4, SP_5,
+    TINT, roles,
 };
 
 /// The branch, how many commits it is ahead and behind.
@@ -232,6 +233,19 @@ pub fn line(
     inked: Option<(&Inked, usize)>,
     side: Option<El>,
 ) -> El {
+    numbered(k, key, is, said, inked, side, None)
+}
+
+/// [`line`] with the number it has in its file before it, where that is shown.
+pub fn numbered(
+    k: &Kit,
+    key: String,
+    is: Sort,
+    said: &str,
+    inked: Option<(&Inked, usize)>,
+    side: Option<El>,
+    no: Option<u32>,
+) -> El {
     let (ink, fill) = match is {
         Sort::Added => (k.c.success.fg, Some(k.c.success.fg.alpha(ACT_LINE))),
         Sort::Removed => (k.c.danger.fg, Some(k.c.danger.fg.alpha(ACT_LINE))),
@@ -254,6 +268,15 @@ pub fn line(
         .fill(fill.unwrap_or(Color::TRANSPARENT))
         .hover_group()
         .child(slot)
+        .children(no.map(|n| {
+            let said = if n == 0 { String::new() } else { n.to_string() };
+            text(said)
+                .font(crate::talk::mono_small(k))
+                .color(k.c.text_faint)
+                .w(LINE_NO_W)
+                .py((GLYPH_MD - LEAD_SM) / 2.0)
+                .a11y_hidden()
+        }))
         .child(
             rich(words.to_string(), spans.unwrap_or_default())
                 .font(crate::talk::mono_small(k))

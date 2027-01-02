@@ -465,6 +465,16 @@ pub const DIALOG_CARD_W: f32 = z(640.0);
 /// The box where what a card asks is written, and the one of a decision.
 pub const SPEC_LINES: usize = 10;
 pub const DECISION_LINES: usize = 3;
+/// A line of the review of an issue: the word of how it stands, which every line has at the same place, and the name of what is checked.
+pub const CHECK_W: f32 = z(48.0);
+pub const CHECK_NAME_W: f32 = z(168.0);
+pub const CHECK_NAME_NARROW_W: f32 = z(108.0);
+/// The number of a line of the code, up to five figures.
+pub const LINE_NO_W: f32 = z(34.0);
+/// How high what one test wrote is before it scrolls.
+pub const TEST_LOG_H: f32 = z(220.0);
+/// How long between two reads of the log of an integration that runs, in seconds.
+pub const INTEGRATION_READ_AGAIN: f64 = 5.0;
 /// The box of the rules of a project, which is a whole file.
 pub const RULES_LINES: usize = 18;
 /// The places of a line of the list that are the same on all of them: the code, and who is on it.

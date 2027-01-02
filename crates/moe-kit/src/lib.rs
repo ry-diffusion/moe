@@ -33,6 +33,7 @@ pub mod nav;
 pub mod overview;
 pub mod panel;
 pub mod result;
+pub mod review;
 pub mod settings;
 pub mod swipe;
 pub mod talk;
