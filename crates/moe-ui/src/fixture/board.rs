@@ -13,7 +13,7 @@ use moe_proto::{
     StartState, SymbolAt, Symbols, TeamPick, WatcherView, Watchers, Worktree, Worktrees,
 };
 
-use super::{PROJECTS, Scenario, ago, cards, code_map};
+use super::{PROJECTS, Scenario, ago, cards, code_map, today};
 
 /// The bundle that is made here.
 pub const BUNDLE: i64 = 60;
@@ -767,7 +767,7 @@ impl Sheets {
             Command::GetDiary { .. } if self.is_new => Diary::default().into(),
             Command::GetDiary { project } if project != PROJECTS[0] => {
                 let entry = DiaryEntry {
-                    at: ago(20),
+                    at: today(20),
                     day_only: false,
                     kind: "done".into(),
                     text: "Os avisos estão em duas línguas.".into(),
@@ -926,7 +926,7 @@ impl Sheets {
 fn diary() -> Reply {
     const DAY: i64 = 24 * 60;
     let of_card = |minutes, card, kind: &str, text: &str| DiaryEntry {
-        at: ago(minutes),
+        at: if minutes < 60 { today(minutes) } else { ago(minutes) },
         day_only: false,
         kind: kind.into(),
         text: text.into(),
