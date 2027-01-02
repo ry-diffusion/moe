@@ -76,8 +76,32 @@ pub(super) fn standing(cwd: &Path) -> Result<Standing, Refused> {
     Ok(Standing { top, inside, head, branch, repository })
 }
 
+/// The commits that every one of `projects` has, at the ends of what one of them has: the conversation may go to any of them.
+pub(super) fn shared_tips(projects: &[PathBuf]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let all: Vec<String> = projects.iter().flat_map(|p| tips(p)).filter(|c| seen.insert(c.clone())).collect();
+    if projects.len() < 2 {
+        return all;
+    }
+    projects.iter().fold(all, |left, p| reached(p, left)).into_iter().take(TIPS).collect()
+}
+
+/// The ones of `commits` that a branch of `project` leads to. When git does not say, none: then all of the code comes.
+fn reached(project: &Path, commits: Vec<String>) -> Vec<String> {
+    let fed = |args: &[&str], of: &[String]| git_fed(project, args, &of.iter().map(|c| format!("{c}\n")).collect::<String>());
+    let Ok(kinds) = fed(&["cat-file", "--batch-check"], &commits) else { return vec![] };
+    let here: HashSet<&str> = kinds.lines().filter_map(|l| l.split_once(" commit ")).map(|(c, _)| c).collect();
+    let here: Vec<String> = commits.into_iter().filter(|c| here.contains(c.as_str())).collect();
+    if here.is_empty() {
+        return here;
+    }
+    let Ok(loose) = fed(&["rev-list", "--stdin", "--not", "--all"], &here) else { return vec![] };
+    let loose: HashSet<&str> = loose.lines().collect();
+    here.into_iter().filter(|c| !loose.contains(c.as_str())).collect()
+}
+
 /// The commits at the ends of what `project` has.
-pub(super) fn tips(project: &Path) -> Vec<String> {
+fn tips(project: &Path) -> Vec<String> {
     let all = git(project, &["for-each-ref", "--sort=-committerdate", "--format=%(objectname)", "refs/heads", "refs/remotes"]).unwrap_or_default();
     let mut seen = HashSet::new();
     let head = git(project, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).ok();
@@ -99,7 +123,7 @@ fn git_fed(dir: &Path, args: &[&str], input: &str) -> Result<String, String> {
 /// What goes, in the bundle `to`: the folder as it is now, over the commits of `known` that are here too. The names are what stays.
 pub(super) fn pack(at: &Standing, id: &str, known: &[String], to: &Path) -> Result<(Code, Vec<String>), Refused> {
     let name = ref_of(id);
-    let commit = crate::checkpoint::capture_without(&at.top, &name, &let_go(&at.top).map_err(refused)?).map_err(refused)?;
+    let commit = crate::checkpoint::capture_without(&at.top, &name, &let_go(&at.top).map_err(refused)?, &beside(&at.top).map_err(refused)?).map_err(refused)?;
     let tree = git(&at.top, &["rev-parse", &format!("{commit}^{{tree}}")]).map_err(refused)?;
     let known: Vec<&str> = known.iter().map(String::as_str).filter(|c| is_commit(c)).take(TIPS).collect();
     let here = git_fed(&at.top, &["cat-file", "--batch-check"], &known.iter().map(|c| format!("{c}\n")).collect::<String>()).map_err(refused)?;
@@ -148,14 +172,31 @@ pub(super) fn ignored(top: &Path) -> Result<Vec<String>, String> {
     Ok(out.split('\0').filter(|n| !n.is_empty()).map(str::to_string).collect())
 }
 
+/// The repositories inside this one that it does not know, with a `/` at the end.
+fn strangers(top: &Path) -> Result<Vec<String>, String> {
+    Ok(names(&git(top, &["ls-files", "-o", "--exclude-standard", "-z"])?).filter(|n| n.ends_with('/')).map(str::to_string).collect())
+}
+
+/// The ones it knows, which it keeps as the name of a commit.
+fn known(top: &Path) -> Result<Vec<String>, String> {
+    let all = git(top, &["ls-files", "-s", "-z"])?;
+    Ok(names(&all).filter(|l| l.starts_with("160000")).filter_map(|l| l.split_once('\t')).map(|(_, n)| n.to_string()).collect())
+}
+
+/// The folders git is not to look into: the repositories it does not know, and a known one that has no commit now, at which it would stop.
+fn beside(top: &Path) -> Result<Vec<String>, String> {
+    let mut all = strangers(top)?;
+    all.extend(known(top)?.into_iter().filter(|n| top.join(n).join(".git").exists() && git(&top.join(n), &["rev-parse", "--verify", "--quiet", "HEAD"]).is_err()));
+    Ok(all)
+}
+
 /// The names of what does not go. Nothing changes.
 pub(super) fn stays(top: &Path) -> Result<Vec<String>, String> {
     let here = |n: &str| top.join(n).symlink_metadata().is_ok();
     let mut all = ignored(top)?;
     // Repositories inside this one, which git knows or not.
-    let known = git(top, &["ls-files", "-s", "-z"])?;
-    all.extend(names(&known).filter(|l| l.starts_with("160000")).filter_map(|l| l.split_once('\t')).filter(|(_, n)| here(n)).map(|(_, n)| format!("{n}/")));
-    all.extend(names(&git(top, &["ls-files", "-o", "--exclude-standard", "-z"])?).filter(|n| n.ends_with('/')).map(str::to_string));
+    all.extend(known(top)?.into_iter().filter(|n| here(n)).map(|n| format!("{n}/")));
+    all.extend(strangers(top)?);
     // Staged by force though ignored.
     all.extend(ruled_out(top, &git(top, &["diff", "--cached", "--no-renames", "--name-only", "--diff-filter=A", "-z", "HEAD"])?)?.into_iter().filter(|n| here(n)));
     all.sort();

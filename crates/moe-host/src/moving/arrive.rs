@@ -30,7 +30,7 @@ pub struct Look {
     pub repository: String,
     /// The projects here of its repository.
     pub projects: Vec<PathBuf>,
-    /// The commits the first of them has, so that only the others come.
+    /// The commits all of them have, so that only the others come, whichever is chosen.
     pub commits: Vec<String>,
     /// Its engine is here.
     pub engine: bool,
@@ -111,7 +111,7 @@ pub async fn look(h: &HostHandle, repository: &str, agent: AgentKind, profile: O
     let (projects, dir, place) = here.await.ok_or_else(closing)?;
     Ok(work(move || {
         let projects: Vec<PathBuf> = projects.into_iter().filter(|p| crate::repository::repository_of(p).as_ref() == Some(&repository)).collect();
-        let commits = projects.first().map_or_default(|p| code::tips(p));
+        let commits = code::shared_tips(&projects);
         let engine = (place.has)(agent);
         Look { host, repository, projects, commits, engine, account: (place.account)(agent, dir.as_deref()), free: (place.free)(&place.data) }
     })

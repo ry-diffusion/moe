@@ -908,6 +908,57 @@ fn a_hook_that_comes_in_the_package_does_not_run() {
     assert!(!ran.exists(), "{}", read(&ran));
 }
 
+/// Two copies of the project on the other computer, and the person picks the one that is behind.
+#[test]
+fn it_goes_to_any_copy_of_the_project_that_is_offered() {
+    let _one = one();
+    for ahead_first in [true, false] {
+        let (a, b) = (Computer::new("copies-a"), Computer::new("copies-b"));
+        let (p, second) = (b.project(), b.root().join("second"));
+        git(&b.root(), &["clone", "-q", p.to_str().unwrap(), "second"]);
+        git(&second, &["remote", "set-url", "origin", "https://example.com/people/house.git"]);
+        // What the origin stands on is in the first copy alone.
+        works(&a.project());
+        git(&p, &["fetch", "-q", a.project().to_str().unwrap(), "paint/door:refs/heads/seen"]);
+        // And loose in the second, where no branch leads to it.
+        git(&second, &["fetch", "-q", "--no-write-fetch-head", p.to_str().unwrap(), "seen"]);
+        let all = if ahead_first { vec![p.clone(), second.clone()] } else { vec![second.clone(), p.clone()] };
+        let offered = all.clone();
+        b.host(move |h| h.projects = all);
+        let look = b.looks();
+        assert_eq!(look.projects, offered);
+        assert_eq!(look.commits, [git(&second, &["rev-parse", "HEAD"])], "what both have, and no more");
+        for project in [second, p] {
+            let key = a.talks(AgentKind::Claude, &a.project());
+            let left = a.leaves(&key, &look).unwrap();
+            let receipt = b.receives(&Bring { project, ..carry(&a, &b, &left) }).unwrap();
+            has_the_work(&b.of(&receipt.key, |s| s.cwd.clone()));
+        }
+    }
+}
+
+#[test]
+fn a_repository_with_no_commit_inside_the_project_stays() {
+    let _one = one();
+    let (a, b) = (Computer::new("empty-a"), Computer::new("empty-b"));
+    let p = a.project();
+    works(&p);
+    for name in ["experiments", "odd [name]*"] {
+        put(&p.join(name).join("try.txt"), "a try");
+        git(&p.join(name), &["init", "-q"]);
+    }
+    let key = a.talks(AgentKind::Claude, &p);
+    let asked = block_on(moving::ask(&a.h(), a.sid(&key))).unwrap();
+    assert_eq!(asked.stays, [".env", "build/", "experiments/", "odd [name]*/"]);
+    let left = a.leaves(&key, &b.looks()).unwrap();
+    assert_eq!(left.stays, asked.stays);
+    let receipt = b.receives(&carry(&a, &b, &left)).unwrap();
+    let cwd = b.of(&receipt.key, |s| s.cwd.clone());
+    has_the_work(&cwd);
+    assert!(!cwd.join("experiments").exists());
+    assert_eq!(read(&p.join("experiments/try.txt")), "a try");
+}
+
 /// The commits it said it had went away before the package came.
 #[test]
 fn code_that_stands_on_what_is_not_there_is_refused() {

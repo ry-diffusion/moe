@@ -76,11 +76,11 @@ const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 
 /// The tree of `dir` as it is now: what `seed` has of it, with every change and every new file that git does not ignore.
 pub(crate) fn tree(dir: &Path, seed: Option<&str>) -> Result<String, String> {
-    tree_without(dir, seed, &[])
+    tree_without(dir, seed, &[], &[])
 }
 
-/// [`tree`], with the files `out` no longer known to git: the ones it ignores stay out.
-fn tree_without(dir: &Path, seed: Option<&str>, out: &[String]) -> Result<String, String> {
+/// [`tree`], with the files `out` no longer known to git, so the ones it ignores stay out, and the folders `beside` not looked into.
+fn tree_without(dir: &Path, seed: Option<&str>, out: &[String], beside: &[String]) -> Result<String, String> {
     let tmp_idx = temp_index();
     let idx_str = tmp_idx.display().to_string();
     let env = [("GIT_INDEX_FILE", idx_str.as_str())];
@@ -93,7 +93,9 @@ fn tree_without(dir: &Path, seed: Option<&str>, out: &[String]) -> Result<String
             let args: Vec<&str> = ["-c", NO_HOOKS, "update-index", "--force-remove", "--"].into_iter().chain(names).collect();
             git_out(dir, &args, &env)?;
         }
-        git_out(dir, &["-c", NO_HOOKS, "add", "-A"], &env)?;
+        let beside: Vec<String> = beside.iter().map(|b| format!(":(exclude,literal){}", b.trim_end_matches('/'))).collect();
+        let args: Vec<&str> = ["-c", NO_HOOKS, "add", "-A", "--", "."].into_iter().chain(beside.iter().map(String::as_str)).collect();
+        git_out(dir, &args, &env)?;
         git_out(dir, &["-c", NO_HOOKS, "write-tree"], &env)
     })();
     let _ = std::fs::remove_file(&tmp_idx);
@@ -103,16 +105,16 @@ fn tree_without(dir: &Path, seed: Option<&str>, out: &[String]) -> Result<String
 /// Captures the current working tree (tracked + untracked non-ignored files) into `ref_name`
 /// without touching `HEAD`, the active branch, or `.git/index`.
 pub fn capture(dir: &Path, ref_name: &str) -> Result<String, String> {
-    capture_without(dir, ref_name, &[])
+    capture_without(dir, ref_name, &[], &[])
 }
 
-/// [`capture`], but for the changes of `out`, files of the last commit that git was told to let go of.
-pub(crate) fn capture_without(dir: &Path, ref_name: &str, out: &[String]) -> Result<String, String> {
+/// [`capture`] of the top folder `dir`, but for `out`, files of the last commit that git was told to let go of, and the folders `beside`.
+pub(crate) fn capture_without(dir: &Path, ref_name: &str, out: &[String], beside: &[String]) -> Result<String, String> {
     if !is_git_worktree(dir) {
         return Err("not a git worktree".into());
     }
     let head = git_out(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], &[]).ok();
-    let tree = tree_without(dir, head.as_deref(), out)?;
+    let tree = tree_without(dir, head.as_deref(), out, beside)?;
     // Nobody's commit, and it is made where git does not know who the person is too.
     let mut commit_args = vec!["-c", "user.name=Moe", "-c", "user.email=moe@localhost", "commit-tree", tree.as_str()];
     if let Some(ref h) = head {
