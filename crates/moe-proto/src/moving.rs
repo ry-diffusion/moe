@@ -153,6 +153,11 @@ pub struct MoveSide {
     pub project: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Of the origin, once it is packed: the size and the sha256 of the package, for who goes on after the window that had them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sha256: String,
     /// Of the origin: who asks is who began it, and only they read its package.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mine: bool,
@@ -163,10 +168,16 @@ pub struct MoveSide {
     pub at: i64,
 }
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// `ListMoves`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moves {
     /// The id of this Host in a move.
     pub host: String,
+    /// A number no other connection of this run of the Host has: a window makes the name it leads by from it.
+    pub client: u64,
     pub moves: Vec<MoveSide>,
 }

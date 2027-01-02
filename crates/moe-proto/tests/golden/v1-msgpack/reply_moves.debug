@@ -11,6 +11,7 @@ Envelope {
         reply: Moves(
             Moves {
                 host: "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+                client: 3,
                 moves: [
                     MoveSide {
                         id: "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
@@ -23,6 +24,8 @@ Envelope {
                         profile: Some(
                             "claude-2",
                         ),
+                        size: 1048576,
+                        sha256: "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
                         mine: true,
                         led: true,
                         at: 1798761600,

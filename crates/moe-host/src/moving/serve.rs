@@ -209,11 +209,12 @@ async fn sides(h: &HostHandle, hub: &Hub, cid: u64, by: &str) -> Result<Reply, P
     });
     let led = led.await.ok_or_else(super::closing)?;
     let side = |(m, led): (Move, bool)| {
-        let out = m.side == OUT;
-        let (to, project, profile, mine) = if out { leave::leads_to(&m, by) } else { Default::default() };
-        MoveSide { id: m.id, out, state: state(&m.state), session_id: m.session_key, other: m.other_key, to, project, profile, mine, led, at: m.updated }
+        let (id, session_id, other) = (m.id.clone(), m.session_key.clone(), m.other_key.clone());
+        let (out, state) = (m.side == OUT, state(&m.state));
+        let side = MoveSide { id, out, state, session_id, other, to: String::new(), project: String::new(), profile: None, size: 0, sha256: String::new(), mine: false, led, at: m.updated };
+        if out { leave::said(&m, by, side) } else { side }
     };
-    Ok(Moves { host: host_id().await?, moves: rows.into_iter().zip(led).map(side).collect() }.into())
+    Ok(Moves { host: host_id().await?, client: cid, moves: rows.into_iter().zip(led).map(side).collect() }.into())
 }
 
 async fn does(h: &HostHandle, by: &str, sid: u64, cmd: Command) -> Result<Reply, ProtoError> {

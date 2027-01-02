@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use moe_acp::AgentKind;
 use moe_core::{Item, Transcript};
+use moe_proto::MoveSide;
 use moe_db::moves::{self, MOVED, Move, OUT, PACKED, PACKING, SETTLED, UNDONE};
 use serde::{Deserialize, Serialize};
 
@@ -419,10 +420,10 @@ pub async fn read(h: &HostHandle, id: &str, by: &str, offset: u64) -> Result<Vec
     .map_err(|e: std::io::Error| Refused::Failed(format!("the package could not be read: {e}")))
 }
 
-/// What the origin knows of a move that goes on, for who leads it: where it goes, and whether `by` began it.
-pub(super) fn leads_to(m: &Move, by: &str) -> (String, String, Option<String>, bool) {
-    let out: Out = super::body(m).unwrap_or_default();
-    (out.to, out.project, out.profile, !out.by.is_empty() && out.by == by)
+/// The side of the origin, for who leads the move: where it goes, what its package is, and whether `by` began it.
+pub(super) fn said(m: &Move, by: &str, side: MoveSide) -> MoveSide {
+    let Ok(Out { to, project, profile, sealed, by: began, .. }) = super::body::<Out>(m) else { return side };
+    MoveSide { to, project, profile, size: sealed.size, sha256: sealed.sha256, mine: !began.is_empty() && began == by, ..side }
 }
 
 /// The destination has all of it: from here on the conversation is over there. The proof opens it.
