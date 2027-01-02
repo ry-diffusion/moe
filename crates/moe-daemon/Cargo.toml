@@ -24,6 +24,7 @@ serde.workspace = true
 serde_json.workspace = true
 futures.workspace = true
 moe-acp.workspace = true
+moe-adapters.workspace = true
 moe-core.workspace = true
 moe-db.workspace = true
 moe-engine.workspace = true

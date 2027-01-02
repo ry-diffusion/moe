@@ -117,6 +117,14 @@ pub fn git_changes(dir: &std::path::Path) -> Option<(u64, u64, usize)> {
 }
 
 /// `git worktree list --porcelain`, minus the main checkout.
+/// Of which of these projects `cwd` is the working copy a conversation got when it came from another computer (`moving/arrive.rs`).
+pub fn project_of_copy<'a>(projects: &'a [PathBuf], cwd: &Path) -> Option<&'a PathBuf> {
+    let name = |p: &Path| p.file_name().and_then(|n| n.to_str()).map(str::to_string);
+    let copy = cwd.ancestors().find(|p| name(p).is_some_and(|n| n.starts_with("move-")) && p.ancestors().nth(2).and_then(name).as_deref() == Some("worktrees"))?;
+    let of = name(copy.parent()?)?;
+    projects.iter().find(|p| crate::orchestra::project_slug(p) == of)
+}
+
 pub fn list_worktrees(project: &std::path::Path) -> Vec<Worktree> {
     let Ok(out) = std::process::Command::new("git").args(["worktree", "list", "--porcelain"]).current_dir(project).output() else { return vec![] };
     if !out.status.success() {

@@ -116,7 +116,7 @@ impl Host {
         let card = s.card_id.and_then(|id| self.cards_by_id.get(&id).cloned().or_else(|| crate::store::read("card", |db| db.card(id))));
         match card {
             Some(c) => Some(PathBuf::from(c.project)),
-            None => Some(s.cwd.clone()),
+            None => Some(crate::projects::project_of_copy(&self.projects, &s.cwd).unwrap_or(&s.cwd).clone()),
         }
     }
 
@@ -232,7 +232,7 @@ impl Host {
             project: match s.card_id {
                 Some(id) => self.cards_by_id.get(&id).map(|c| c.project.clone()),
                 None if matches!(s.role.as_str(), moe_core::HELPER | moe_core::MEMBER) => self.project_of(s.id).map(|p| p.display().to_string()),
-                None => None,
+                None => crate::projects::project_of_copy(&self.projects, &s.cwd).map(|p| p.display().to_string()),
             },
             archived: s.archived,
             waiting,

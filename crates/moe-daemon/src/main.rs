@@ -55,6 +55,27 @@ fn main() -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
+        // What Moe starts this same program with for each agent: its tools, the holder that outlives the daemon, and the engine's adapter.
+        Some("mcp") => {
+            init_tracing();
+            moe_host::platform::raise_nofile();
+            moe_mcp::serve_stdio().map_err(|e| eyre!("sessions MCP failed: {e}"))
+        }
+        Some("hold") => {
+            init_tracing();
+            moe_host::platform::raise_nofile();
+            moe_acp::hold::run_cli(&args[1..]).map_err(|e| eyre!("agent holder failed: {e}"))
+        }
+        Some("acp") => {
+            init_tracing();
+            moe_host::platform::raise_nofile();
+            match &args[1..] {
+                [kind] => moe_adapters::serve(kind).map_err(|e| eyre!("{kind} adapter failed: {e}")),
+                // What Codex starts as its server: the way to the adapter's scripts.
+                [relay, door] if relay == "script" => moe_adapters::relay(door.as_ref()).map_err(|e| eyre!("the way to the scripts failed: {e}")),
+                _ => Err(eyre!(USAGE)),
+            }
+        }
         // The `cargo` on a worker's PATH when the daemon started the worker (card #822).
         Some("cargo-shim") => std::process::exit(moe_host::cargo_shim::main(&args[1..])),
         // Card #824: the detached runner of a run_task, the Terminal tab that follows it, Claude's Bash hook and the npm/pnpm/yarn/bun shims.

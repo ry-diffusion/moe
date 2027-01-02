@@ -150,9 +150,7 @@ fn a_host_of_these_tests() {
 
 /// A conversation about the door, in the project itself, with all a conversation may have.
 fn talk(h: &mut Host, cwd: &Path, data: &Path, title: &str) -> Value {
-    let id = h
-        .next_id
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let id = h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut s = Session::new(id, AgentKind::Claude, cwd.into(), Level::Off);
     let given = moe_host::uploads::root(data)
         .join(&s.key)
@@ -196,6 +194,7 @@ fn state(h: &mut Host, key: &str) -> Value {
         "items": s.t.items.len(),
         "token": s.t.resume,
         "cwd": s.cwd,
+        "project": h.project_of(s.id),
         "file": files[0].path,
         "picture": picture == Some(b"a picture of the door".to_vec()),
     })
@@ -410,6 +409,114 @@ fn window(a: &Computer, b: &Computer) -> Window {
     opened([(a, &a.control), (b, &b.control)])
 }
 
+/// A window on a computer of these tests and on one of the network, which shows `code` to who pairs at `pair`.
+fn window_far(a: &Computer, pair: &str, code: &str, far: &str) -> Window {
+    use moe_proto::pair::{PairFrame, PairRequest, PairedFrame};
+    use tungstenite::Message;
+    let tcp = std::net::TcpStream::connect(pair).unwrap();
+    let (mut ws, _) = tungstenite::client(format!("ws://{pair}/v1/pair"), tcp).unwrap();
+    let pair = PairRequest {
+        code: code.into(),
+        name: "a trial".into(),
+    };
+    let ask = PairFrame { pair }.to_wire().unwrap();
+    ws.send(Message::Binary(ask.into())).unwrap();
+    let token = loop {
+        if let Message::Binary(said) = ws.read().unwrap() {
+            break PairedFrame::from_wire(&said).unwrap().paired.token;
+        }
+    };
+    drop(ws);
+    log();
+    let to = |(at, token): (String, &str)| {
+        let mut cfg = WsConfig::new(at, Secret::new(token));
+        cfg.backoff_max = Duration::from_millis(500);
+        connection(cfg)
+    };
+    let here = (format!("127.0.0.1:{}", a.port), a.control.as_str());
+    let all = [here, (far.into(), token.as_str())].map(to);
+    let state = State::new(Lang::PtBr, all.into());
+    app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0))
+}
+
+/// By hand, with a Moe of its own on another computer that has the same house and a real engine. `MOE_TRIAL`: where it pairs, its code and where
+/// it listens, with commas. The account there is another one, so only a summary goes, and the engine there answers from it.
+#[test]
+#[ignore = "needs another computer"]
+fn a_conversation_goes_to_a_computer_of_the_network_and_its_engine_goes_on() {
+    let trial = std::env::var("MOE_TRIAL").unwrap();
+    let [pair, code, far] = trial.split(',').collect::<Vec<_>>()[..] else {
+        panic!("{trial}")
+    };
+    let mut a = Computer::new("trial");
+    works(&a);
+    a.remembers(true);
+    let key = a.talks("The door");
+    let mut w = window_far(&a, pair, code, far);
+    let start = Instant::now();
+    until("how it would go", &mut [&mut w], |w| {
+        let before = w[0].state.moving.before.as_ref();
+        let failed =
+            |b: &moving::Before| matches!(b.asked, Some(Err(_))) || matches!(b.look, Some(Err(_)));
+        if before.is_none_or(failed) {
+            look(&mut w[0].state, 0, key.clone(), 1);
+            return false;
+        }
+        before.is_some_and(|b| b.how().is_some())
+    });
+    let before = w.state.moving.before.as_ref().unwrap();
+    println!("{:?} after {:?}", before.how(), start.elapsed());
+    assert!(matches!(before.how(), Some(How::Asks { other: true })));
+    let start = Instant::now();
+    // Its list of moves may still be on its way.
+    until("it begins", &mut [&mut w], |w| {
+        moving::go(&mut w[0].state, Some(false))
+    });
+    let Ended::Went { there, .. } = ends(&mut w) else {
+        panic!("it stayed")
+    };
+    println!("it is there, after {:?}", start.elapsed());
+    assert!(!a.answers(&key) && a.packages() == 0);
+
+    let says = |w: &Window, words: &str| {
+        let all = w.elements();
+        let mut all = all.iter().filter_map(|e| e.text.as_deref());
+        all.any(|t| t.to_lowercase().contains(words))
+    };
+    // From the card the conversation left where it was.
+    for key in [format!("session-{key}"), "move-open".to_string()] {
+        let there = |w: &Window| w.elements().iter().any(|e| e.key.as_deref() == Some(&key));
+        until(&key, &mut [&mut w], |w| there(w[0]));
+        w.click(&key);
+    }
+    until("it is open", &mut [&mut w], |w| says(w[0], "coat 119"));
+    for e in w.elements() {
+        if let Some(k) = e.key.filter(|k| k.contains("project-")) {
+            println!("# {k} {:?}", e.text.or(e.label));
+        }
+    }
+    let field = format!("composer-text-{there}");
+    until("it may be written in", &mut [&mut w], |w| {
+        w[0].elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some(&field))
+    });
+    w.click(&field);
+    let ask = "Before this computer, what was I asked to do, to what, and in which color? Answer in one short sentence, with no tool.";
+    w.key(rune::KeyEvent::from(rune::Key::Text(ask.into())));
+    w.key(rune::KeyEvent::from(rune::Key::Enter));
+    let start = Instant::now();
+    let answer = |w: &Window| {
+        let all = w.elements().into_iter().filter_map(|e| e.text);
+        let mut all = all.filter(|t| t.to_lowercase().contains("blue"));
+        all.find(|t| t != "Paint the door blue")
+    };
+    until("its engine answers", &mut [&mut w], |w| {
+        answer(w[0]).is_some()
+    });
+    println!("it answered after {:?}: {:?}", start.elapsed(), answer(&w));
+}
+
 /// Frames of each window until it is so.
 fn until(what: &str, all: &mut [&mut Window], mut is: impl FnMut(&mut [&mut Window]) -> bool) {
     let end = Instant::now() + Duration::from_secs(120);
@@ -442,9 +549,8 @@ fn begins(w: &mut Window, from: usize, key: &str) {
     until("both are there", &mut [w], |w| {
         // A line that is not there yet says so, and the question is asked again.
         let before = w[0].state.moving.before.as_ref();
-        let failed = |b: &moving::Before| {
-            matches!(b.asked, Some(Err(_))) || matches!(b.look, Some(Err(_)))
-        };
+        let failed =
+            |b: &moving::Before| matches!(b.asked, Some(Err(_))) || matches!(b.look, Some(Err(_)));
         if before.is_none_or(|b| b.session != key || failed(b)) {
             look(&mut w[0].state, from, key.into(), to);
             return false;
@@ -539,6 +645,14 @@ fn a_whole_conversation_goes_from_one_real_host_to_another_and_comes_back() {
     assert_eq!(read(&file), "the plan of the house");
     let cwd = PathBuf::from(is["cwd"].as_str().unwrap());
     assert!(cwd.starts_with(b.root()));
+    // It is of the project there, and not of a folder of Moe: the list of the window has it in its place.
+    let project = b.root().join("project");
+    assert_eq!(is["project"], json!(project));
+    let own = |k: &str| k.contains("project-") && k.contains("/worktrees/");
+    until("it is listed in its project", &mut [&mut w], |w| {
+        let all = w[0].elements();
+        !all.iter().filter_map(|e| e.key.as_deref()).any(own)
+    });
     has_the_work(&cwd, "blue\n");
     let folder = cwd
         .display()
@@ -610,7 +724,13 @@ fn falls_at(of_a: bool, steps: &[&str]) {
             // All that is missing is to tell the origin, and the person has nothing to do.
             until("both said", &mut [&mut w], |w| {
                 let moved = moving::hold(&w[0].state, 0, &key);
-                matches!(moved, Some(moving::Hold::Moved { machine: Some(1), .. }))
+                matches!(
+                    moved,
+                    Some(moving::Hold::Moved {
+                        machine: Some(1),
+                        ..
+                    })
+                )
             });
             assert!(moving::halves(&w.state).is_empty());
             continue;
@@ -716,8 +836,7 @@ fn one_that_was_left_is_given_up_and_stays_where_it_was() {
         if at == "dropped" {
             // It was let go already: nothing is left to say.
             until("both said", &mut [&mut w], |w| {
-                moving::places(&w[0].state, 0, "none").is_empty()
-                    && w[0].state.moving.on() == 2
+                moving::places(&w[0].state, 0, "none").is_empty() && w[0].state.moving.on() == 2
             });
             assert!(moving::halves(&w.state).is_empty());
         } else {

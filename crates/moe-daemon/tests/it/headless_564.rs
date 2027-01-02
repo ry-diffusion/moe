@@ -397,6 +397,22 @@ done"#,
     drop(actor);
 }
 
+/// Moe starts each agent from its own program. The daemon did not know these, so no agent ever opened on a computer with no window (2027-01-02).
+#[test]
+fn the_daemon_knows_what_an_agent_starts_it_with() {
+    let home = moe_tmp::TempPath::dir("moe-daemon-children");
+    for args in [&["hold"][..], &["acp", "nobody"], &["mcp"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_moe-daemon"))
+            .args(args)
+            .env("HOME", &*home)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!said.contains("usage: moe-daemon run"), "{args:?}: {said}");
+    }
+}
+
 /// The help text no longer carries the warnings of before #541 and says Autopilot is off by default with no environment switch.
 #[test]
 fn the_usage_says_autopilot_is_off_by_default_and_drops_the_old_warnings() {

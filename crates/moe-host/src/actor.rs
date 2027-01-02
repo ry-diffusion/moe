@@ -206,7 +206,7 @@ impl Snapshot {
         let s = self.session(sid)?;
         match s.card_id.and_then(|id| self.cards_by_id.get(&id)) {
             Some(c) => Some(std::path::PathBuf::from(&c.project)),
-            None => Some(s.cwd.clone()),
+            None => Some(crate::projects::project_of_copy(&self.projects, &s.cwd).unwrap_or(&s.cwd).clone()),
         }
     }
 

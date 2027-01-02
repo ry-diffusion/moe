@@ -2755,6 +2755,7 @@ dependencies = [
  "futures",
  "getrandom 0.3.4",
  "moe-acp",
+ "moe-adapters",
  "moe-core",
  "moe-daemon",
  "moe-db",
