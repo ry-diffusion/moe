@@ -23,7 +23,7 @@ use moe_host::store;
 use moe_host::ws_client::{Secret, WsConfig};
 use moe_i18n::Lang;
 use moe_proto::ErrorCode;
-use moe_ui::app::{State, app};
+use moe_ui::app::{State, Surface, app};
 use moe_ui::moving::{self, Ended, Half, How, Phase, Stop};
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
@@ -430,6 +430,12 @@ fn until(what: &str, all: &mut [&mut Window], mut is: impl FnMut(&mut [&mut Wind
     }
 }
 
+/// As the person asks it: one whose question is off the screen is forgotten.
+fn look(s: &mut State, from: usize, key: String, to: usize) {
+    moving::look(s, from, key, to);
+    s.surface = Some(Surface::MoveTo);
+}
+
 /// Looks at how it would go and says to go.
 fn begins(w: &mut Window, from: usize, key: &str) {
     let to = 1 - from;
@@ -440,7 +446,7 @@ fn begins(w: &mut Window, from: usize, key: &str) {
             matches!(b.asked, Some(Err(_))) || matches!(b.look, Some(Err(_)))
         };
         if before.is_none_or(|b| b.session != key || failed(b)) {
-            moving::look(&mut w[0].state, from, key.into(), to);
+            look(&mut w[0].state, from, key.into(), to);
             return false;
         }
         before.is_some_and(|b| b.how() == Some(How::Whole))
@@ -777,12 +783,13 @@ fn a_device_that_reads_and_a_host_that_is_off_show_nothing() {
     a.remembers(false);
     let key = a.talks("The door");
     let mut w = opened([(&a, &a.reads), (&b, &b.reads)]);
-    moving::look(&mut w.state, 0, key.clone(), 1);
     until("it is refused", &mut [&mut w], |w| {
-        let asked = w[0].state.moving.before.as_ref().unwrap().asked.as_ref();
+        // The first connection takes off what was on the screen before it.
+        let before = w[0].state.moving.before.as_ref();
+        let asked = before.and_then(|b| b.asked.as_ref());
         let refused = asked.and_then(|a| a.as_ref().err().map(|e| e.code));
-        if refused.is_some_and(|code| code != ErrorCode::Forbidden) {
-            moving::look(&mut w[0].state, 0, key.clone(), 1);
+        if before.is_none() || refused.is_some_and(|code| code != ErrorCode::Forbidden) {
+            look(&mut w[0].state, 0, key.clone(), 1);
         }
         refused == Some(ErrorCode::Forbidden)
     });
