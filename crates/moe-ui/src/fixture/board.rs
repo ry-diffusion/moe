@@ -926,7 +926,11 @@ impl Sheets {
 fn diary() -> Reply {
     const DAY: i64 = 24 * 60;
     let of_card = |minutes, card, kind: &str, text: &str| DiaryEntry {
-        at: if minutes < 60 { today(minutes) } else { ago(minutes) },
+        at: if minutes < 60 {
+            today(minutes)
+        } else {
+            ago(minutes)
+        },
         day_only: false,
         kind: kind.into(),
         text: text.into(),

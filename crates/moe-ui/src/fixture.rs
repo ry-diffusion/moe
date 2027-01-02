@@ -692,19 +692,31 @@ pub fn issue_page(s: &mut State, state: &str, part: crate::pr::Part) -> TestHost
     host
 }
 
+/// The same with its code, and the conversation as the active column.
+pub(crate) fn review_beside_talking(s: &mut State) {
+    review_beside(s);
+    s.pr.part.insert(pr::CARD, crate::pr::Part::Code);
+    s.once_listed = Some(|s, now| {
+        issue_beside_talk(s, now);
+        crate::columns::enter(s, now, &session_key(0));
+    });
+}
+
 /// The issue in a narrow column, with the conversation of who makes it beside.
 pub(crate) fn review_beside(s: &mut State) {
     review(s, "waiting", crate::pr::Part::Review);
-    s.once_listed = Some(|s, now| {
-        use crate::model::Event;
-        let of = PROJECTS[0].to_string();
-        s.send(now, Event::Open(session_key(0)));
-        s.send(now, Event::Focus(Some(of.clone())));
-        s.send(now, Event::PageAt(1, None));
-        s.model.focus = Some(of.clone());
-        crate::board::open(s, now, of);
-        crate::board::go_to(s, pr::CARD);
-    });
+    s.once_listed = Some(issue_beside_talk);
+}
+
+fn issue_beside_talk(s: &mut State, now: f64) {
+    use crate::model::Event;
+    let of = PROJECTS[0].to_string();
+    s.send(now, Event::Open(session_key(0)));
+    s.send(now, Event::Focus(Some(of.clone())));
+    s.send(now, Event::PageAt(1, None));
+    s.model.focus = Some(of.clone());
+    crate::board::open(s, now, of);
+    crate::board::go_to(s, pr::CARD);
 }
 
 /// The same page with one of its boxes for writing open.

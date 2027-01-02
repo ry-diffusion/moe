@@ -199,6 +199,7 @@ pub(crate) fn draw(s: &mut State, now: f64, tx: &mut Tx, changed: bool) -> bool 
             came |= crate::files::follow_map(s, now);
             came |= crate::overview::page(s, now);
             came |= crate::code::follow(s, now, tx);
+            came |= crate::pr::follow(s, now, tx);
             let is = s.tabs.drawn.get(&s.tabs.no);
             if !(came || changed || old) && is.is_some_and(|is| is.0 == look) {
                 return None;

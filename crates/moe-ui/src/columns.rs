@@ -402,6 +402,15 @@ impl Model {
         }
     }
 
+    /// The issue that is open in the tab with this number, which may not be the active one. For what is built after the tab was drawn,
+    /// when the active one has its place again: the rows of a long list.
+    pub(crate) fn card_in(&self, no: u32) -> Option<&crate::board::OpenCard> {
+        match self.columns.number(no) {
+            Some(tab) if no != self.columns.now => self.asides.get(&tab.key)?.card.as_ref(),
+            _ => self.card.as_ref(),
+        }
+    }
+
     /// The same of the active one, while a conversation is open.
     pub(crate) fn here(&self) -> Option<Of<'_>> {
         self.open.as_deref()?;

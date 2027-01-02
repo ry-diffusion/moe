@@ -11,6 +11,7 @@ use moe_proto::{
 use rune::{TextEdit, Tx, WakeKey};
 
 use crate::app::{State, Surface};
+use crate::board::OpenCard;
 use crate::cards::Card;
 use crate::model::{Event, Fetch, Read};
 
@@ -184,7 +185,10 @@ pub(crate) fn changes(s: &State, id: i64) -> Option<&CardChanges> {
 }
 
 pub(crate) fn comments(s: &State, id: i64) -> &[CardComment] {
-    let open = s.model.card.as_ref().filter(|o| o.id == id);
+    comments_of(s.model.card.as_ref().filter(|o| o.id == id))
+}
+
+pub(crate) fn comments_of(open: Option<&OpenCard>) -> &[CardComment] {
     open.and_then(|o| o.talk.shown())
         .map_or(&[], |t| &t.comments)
 }

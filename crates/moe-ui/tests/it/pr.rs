@@ -336,6 +336,57 @@ fn the_name_of_who_makes_it_opens_their_conversation_beside_and_the_narrow_page_
     assert!(there(&rt, "issue-held-list"), "the list does not open");
 }
 
+/// How many rows of the code are built.
+fn lines(rt: &Runtime<State>) -> usize {
+    rt.elements()
+        .iter()
+        .filter(|e| {
+            // The line itself, and not the row that would hold it.
+            let drawn = e
+                .key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("issue-diff-"));
+            drawn && !e.exiting
+        })
+        .count()
+}
+
+/// Gives the keyboard to the conversation beside the issue.
+fn to_the_talk(rt: &mut Runtime<State>) {
+    press(rt, "composer");
+    assert_eq!(
+        moe_ui::board::page(&rt.state),
+        None,
+        "the issue is still active"
+    );
+}
+
+#[test]
+fn an_issue_in_a_column_that_is_not_the_active_one_has_all_its_parts() {
+    let mut rt = scene("issue-beside", (1300.0, 900.0));
+    press(&mut rt, "issue-log-2-test");
+    to_the_talk(&mut rt);
+    assert!(there(&rt, "issue-integrate"), "the box to integrate");
+    assert!(
+        there(&rt, "issue-fold-2") && there(&rt, "issue-log-text"),
+        "the review and the log"
+    );
+    press(&mut rt, "segment1");
+    let before = lines(&rt);
+    assert!(before > 5, "{before} lines of code");
+    let line = first_comment_button(&rt);
+    press(&mut rt, &line);
+    assert!(there(&rt, "issue-line-save"), "the box did not open");
+    to_the_talk(&mut rt);
+    assert!(lines(&rt) > 5, "the code emptied");
+    assert!(there(&rt, "issue-line-save"), "the box of the line left");
+    press(&mut rt, "segment0");
+    to_the_talk(&mut rt);
+    assert!(there(&rt, "card-activity"), "the conversation of the issue");
+    press(&mut rt, "segment1");
+    assert!(lines(&rt) > 5, "back on it");
+}
+
 #[test]
 fn a_diff_of_five_thousand_lines_opens_and_only_what_is_seen_is_built() {
     let from = std::time::Instant::now();

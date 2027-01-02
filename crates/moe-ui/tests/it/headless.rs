@@ -1155,6 +1155,8 @@ fn every_state_is_drawn(of: &str) {
             "issue-undo + 3.8.0 + 9d4e2aa + Como chegou aqui",
         ),
         ("issue-beside", "3", "issue-box-title + issue-integrate"),
+        // The column of the issue is not the active one, and has its code all the same.
+        ("issue-beside-code", "3", "issue-code + issue-diff-1"),
         ("issue-no-tests", "3", "Este projeto não tem testes."),
         ("issue-disagreement", "3", "issue-integrate"),
         (

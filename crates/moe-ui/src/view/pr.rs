@@ -19,6 +19,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, TextArea};
 
 use super::project::ago;
 use crate::app::State;
+use crate::board::OpenCard;
 use crate::cards::Card;
 use crate::model::Event;
 use crate::pr::{self, Merge, Part, Spot, who_said};
@@ -957,6 +958,12 @@ enum Row {
     Stale(i64),
 }
 
+/// The issue a row of the code is of. The rows are built after their tab was drawn, when the active one, which may show another
+/// issue or none, has its place again.
+fn of_tab(s: &State, tab: u32, id: i64) -> Option<&OpenCard> {
+    s.model.card_in(tab).filter(|open| open.id == id)
+}
+
 /// The files and, under the open one, its lines. Only what is in sight is drawn.
 fn code_part(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     let i = &s.i18n;
@@ -1003,7 +1010,7 @@ fn code_part(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     };
     let row_of = std::rc::Rc::new(row_of);
     let (keys, draws) = (row_of.clone(), row_of);
-    let (kit, named) = (k.clone(), k.clone());
+    let (kit, tab) = (k.clone(), s.tabs.no);
     let rows = col()
         .w_full()
         .growth(GrowthSpec::default())
@@ -1011,20 +1018,27 @@ fn code_part(s: &State, k: &Kit, c: &Card) -> Vec<El> {
             count,
             LEAD_SM,
             move |s: &State, n| {
-                let _ = &named;
                 Cow::Owned(match keys(n) {
-                    Row::File(f) => match pr::changes(s, id).and_then(|c| c.files.get(f)) {
-                        Some(f) => format!("issue-file-{}", f.path),
-                        None => format!("issue-file-{f}"),
-                    },
+                    Row::File(f) => {
+                        let all = of_tab(s, tab, id).and_then(|open| open.pr.changes.shown());
+                        match all.and_then(|c| c.files.get(f)) {
+                            Some(f) => format!("issue-file-{}", f.path),
+                            None => format!("issue-file-{f}"),
+                        }
+                    }
                     Row::Line(l) => format!("issue-line-{l}"),
                     Row::Stale(c) => format!("issue-stale-{c}"),
                 })
             },
-            move |s: &State, n| match draws(n) {
-                Row::File(f) => file_row(s, &kit, id, f),
-                Row::Line(l) => diff_line(s, &kit, id, l),
-                Row::Stale(c) => stale_row(s, &kit, id, c),
+            move |s: &State, n| {
+                let Some(open) = of_tab(s, tab, id) else {
+                    return col();
+                };
+                match draws(n) {
+                    Row::File(f) => file_row(&kit, open, f),
+                    Row::Line(l) => diff_line(s, &kit, open, l),
+                    Row::Stale(c) => stale_row(s, &kit, open, c),
+                }
             },
         )
         .key("issue-code");
@@ -1052,11 +1066,11 @@ fn code_part(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     out
 }
 
-fn file_row(s: &State, k: &Kit, id: i64, n: usize) -> El {
-    let Some(f) = pr::changes(s, id).and_then(|c| c.files.get(n)) else {
+fn file_row(k: &Kit, open: &OpenCard, n: usize) -> El {
+    let Some(f) = open.pr.changes.shown().and_then(|c| c.files.get(n)) else {
         return col();
     };
-    let on = pr::data(s, id).and_then(|d| d.open_file()).as_ref() == Some(&f.path);
+    let on = open.pr.open_file().as_ref() == Some(&f.path);
     let end = code::counts(k, f.added, f.removed);
     let path = f.path.clone();
     let row = code::changed(
@@ -1074,9 +1088,12 @@ fn file_row(s: &State, k: &Kit, id: i64, n: usize) -> El {
     })
 }
 
-fn diff_line(s: &State, k: &Kit, id: i64, n: usize) -> El {
-    let Some((file, diff)) = pr::data(s, id)
-        .and_then(|d| d.diff.as_ref())
+fn diff_line(s: &State, k: &Kit, open: &OpenCard, n: usize) -> El {
+    let id = open.id;
+    let Some((file, diff)) = open
+        .pr
+        .diff
+        .as_ref()
         .and_then(|(f, d)| Some((f, d.shown()?)))
     else {
         return col();
@@ -1133,7 +1150,7 @@ fn diff_line(s: &State, k: &Kit, id: i64, n: usize) -> El {
     let inked = inked.as_ref().map(|all| (all, n % INKED));
     let no = (l.kind != Kind::Hunk).then_some(l.no);
     let drawn = code::numbered(k, format!("issue-diff-{n}"), is, &words, inked, add, no);
-    let all = pr::comments(s, id);
+    let all = pr::comments_of(Some(open));
     let mut under: Vec<El> = of_file(all, file)
         .filter(|c| same_line(l, c))
         .map(|c| code::under(note(s, k, all, c)))
@@ -1150,8 +1167,8 @@ fn diff_line(s: &State, k: &Kit, id: i64, n: usize) -> El {
 }
 
 /// A comment on a line that is not where it was: closed to a line, with who made it and what.
-fn stale_row(s: &State, k: &Kit, id: i64, comment: i64) -> El {
-    let all = pr::comments(s, id);
+fn stale_row(s: &State, k: &Kit, open: &OpenCard, comment: i64) -> El {
+    let all = pr::comments_of(Some(open));
     let Some(c) = all.iter().find(|c| c.id == comment) else {
         return col();
     };
