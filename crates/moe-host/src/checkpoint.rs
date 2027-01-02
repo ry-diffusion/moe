@@ -74,6 +74,17 @@ fn temp_index() -> std::path::PathBuf {
 /// An index of our own is no news for the hooks of the project. They may also be files of a folder that came from outside (MOE-1610).
 const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 
+/// How git takes in all of a folder. Only with something to leave out does it name a path: git refuses to be given a folder it ignores, where
+/// a conversation may well be, and `beside` is only ever of a top folder.
+fn add_args(beside: &[String]) -> Vec<String> {
+    let mut args = vec!["add".to_string(), "-A".into()];
+    if !beside.is_empty() {
+        args.extend(["--".into(), ".".into()]);
+        args.extend(beside.iter().map(|b| format!(":(exclude,literal){}", b.trim_end_matches('/'))));
+    }
+    args
+}
+
 /// The tree of `dir` as it is now: what `seed` has of it, with every change and every new file that git does not ignore.
 pub(crate) fn tree(dir: &Path, seed: Option<&str>) -> Result<String, String> {
     tree_without(dir, seed, &[], &[])
@@ -93,9 +104,8 @@ fn tree_without(dir: &Path, seed: Option<&str>, out: &[String], beside: &[String
             let args: Vec<&str> = ["-c", NO_HOOKS, "update-index", "--force-remove", "--"].into_iter().chain(names).collect();
             git_out(dir, &args, &env)?;
         }
-        let beside: Vec<String> = beside.iter().map(|b| format!(":(exclude,literal){}", b.trim_end_matches('/'))).collect();
-        let args: Vec<&str> = ["-c", NO_HOOKS, "add", "-A", "--", "."].into_iter().chain(beside.iter().map(String::as_str)).collect();
-        git_out(dir, &args, &env)?;
+        let add = add_args(beside);
+        git_out(dir, &[["-c", NO_HOOKS].as_slice(), &add.iter().map(String::as_str).collect::<Vec<_>>()].concat(), &env)?;
         git_out(dir, &["-c", NO_HOOKS, "write-tree"], &env)
     })();
     let _ = std::fs::remove_file(&tmp_idx);
@@ -238,6 +248,36 @@ mod tests {
         assert_eq!(restore(&sub, "refs/moe/t2", "refs/moe/b2").unwrap().removed_files, 1);
         assert!(!sub.join("b.txt").exists());
         assert!(dir.join("a.txt").exists(), "outside the folder nothing changes");
+    }
+
+    #[test]
+    fn a_plain_checkpoint_names_no_path_to_git() {
+        assert_eq!(add_args(&[]), ["add", "-A"]);
+        assert_eq!(add_args(&["inner/".into()]), ["add", "-A", "--", ".", ":(exclude,literal)inner"]);
+    }
+
+    /// MOE-1610: a conversation in a folder git ignores, with a file it was made to keep.
+    #[test]
+    fn a_folder_git_ignores_has_checkpoints_too() {
+        let dir = moe_tmp::TempPath::dir("moe-ckpt-ignored");
+        git(&dir, &["init", "-q"]);
+        for (k, v) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
+            git(&dir, &["config", k, v]);
+        }
+        let sub = dir.join("scratch");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(dir.join(".gitignore"), "scratch/\n").unwrap();
+        std::fs::write(sub.join("kept.txt"), "v1\n").unwrap();
+        std::fs::write(sub.join("loose.txt"), "ignored\n").unwrap();
+        git(&dir, &["add", ".gitignore"]);
+        git(&dir, &["add", "-f", "scratch/kept.txt"]);
+        git(&dir, &["commit", "-qm", "init"]);
+        std::fs::write(sub.join("kept.txt"), "v2\n").unwrap();
+        capture(&sub, "refs/moe/t").unwrap();
+        std::fs::write(sub.join("kept.txt"), "v3\n").unwrap();
+        restore(&sub, "refs/moe/t", "refs/moe/b").unwrap();
+        assert_eq!(std::fs::read_to_string(sub.join("kept.txt")).unwrap(), "v2\n");
+        assert_eq!(std::fs::read_to_string(sub.join("loose.txt")).unwrap(), "ignored\n");
     }
 
     /// Card #1150: a file renamed only in its case comes back. The hook sees the folder as the checkout leaves it, so the order is checked
