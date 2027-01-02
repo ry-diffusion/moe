@@ -100,6 +100,8 @@ pub struct Before {
     again: Option<f64>,
     /// The last time the destination was asked: an answer from before is of another computer, or of another account.
     looked: u64,
+    /// One of the two could not take part since they were asked, so what they said does not hold.
+    cut: bool,
 }
 
 /// How a conversation would go.
@@ -528,6 +530,7 @@ pub fn look(s: &mut State, from: usize, session: String, to: usize) {
         asking: true,
         again: None,
         looked: 0,
+        cut: false,
     });
     send(s, from, ask, Want::Asked(no));
 }
@@ -742,7 +745,8 @@ pub fn places(s: &State, from: usize, project: &str) -> Vec<usize> {
 
 /// It goes, as the person saw. `whole` is their answer, when they were asked or chose. False when there is nothing to begin.
 pub fn go(s: &mut State, whole: Option<bool>) -> bool {
-    let Some(b) = s.moving.before.as_mut() else {
+    let out = s.moving.before.as_ref().map(|b| barred(s, b).is_some());
+    let Some(b) = s.moving.before.as_mut().filter(|_| out == Some(false)) else {
         return false;
     };
     let waits = matches!(&b.asked, Some(Ok(a)) if a.waits.is_empty());
@@ -799,6 +803,46 @@ fn looks(s: &mut State) {
     let (to, look) = (b.to, b.looks(asked));
     b.looked = no;
     send(s, to, look, Want::Look(no));
+}
+
+/// Why it cannot begin now, whatever the two said before: one of them, with what it lacks.
+pub(crate) fn barred(s: &State, b: &Before) -> Option<(usize, Barred)> {
+    let all = [b.from, b.to];
+    let away = all.into_iter().find(|n| !is_on(s, *n));
+    let off = || all.into_iter().find(|n| !is_allowed(s, *n));
+    let away = away.map(|n| (n, Barred::Away));
+    away.or_else(|| off().map(|n| (n, Barred::Off)))
+}
+
+/// What the two said is of before one of them was out, so they are asked again when both are there. The person says again what goes.
+fn asks_anew(s: &mut State) -> bool {
+    let Some(b) = s.moving.before.as_ref().filter(|_| !begins(s)) else {
+        return false;
+    };
+    let (out, cut) = (barred(s, b).is_some(), b.cut);
+    if !out && cut {
+        let refused = b.refused.clone();
+        look_again(s);
+        s.moving.sure = false;
+        if let Some(b) = s.moving.before.as_mut() {
+            b.refused = refused;
+        }
+    } else if let Some(b) = s.moving.before.as_mut() {
+        b.cut = out;
+    }
+    out != cut
+}
+
+/// It did not go. Who said to go is told in the question, or in a notice when that one is over or is of another conversation by now.
+fn stayed(s: &mut State, t: &Trip, error: ProtoError) {
+    match s.moving.before.as_mut().filter(|b| b.no == t.no) {
+        Some(b) => b.refused = Some(error),
+        None => {
+            if let Some(m) = s.machine_mut(t.from) {
+                m.not_moved(error);
+            }
+        }
+    }
 }
 
 /// Asks the origin again what it waits for, so that the question is of now.
@@ -1068,6 +1112,7 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
             changed = true;
             takes(s, now, answer);
         }
+        changed |= asks_anew(s);
         ask_again(s, now);
         changed |= ask_sides(s, now);
         let went = drive(s, now);
@@ -1321,8 +1366,8 @@ fn did_not(s: &mut State, now: f64, at: usize, lost: bool, error: ProtoError) {
             if let Some(b) = s.moving.before.as_mut().filter(|b| b.no == t.no) {
                 // Something of it began since it was asked.
                 b.again = (error.reason == Some(Reason::MoveWaits)).then_some(now);
-                b.refused = Some(error);
             }
+            stayed(s, &t, error);
         }
         // It is open there already, and all that is missing is to say it.
         (At::Settle, _) => end(s, at, None),
@@ -1509,9 +1554,7 @@ fn steps(s: &mut State, now: f64, at: usize) -> bool {
             }
             Plan::Never => {
                 let t = s.moving.trips.remove(at);
-                if let Some(b) = s.moving.before.as_mut().filter(|b| b.no == t.no) {
-                    b.refused = Some(lost());
-                }
+                stayed(s, &t, lost());
                 return true;
             }
         }

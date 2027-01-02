@@ -80,8 +80,11 @@ In `moe-ui/src/moving.rs`. It keeps nothing of a move on its own disk: after any
 | before | go | leave | both said how it would go, and nothing has to be waited for | |
 | before | 2 seconds went by | before | the origin has something to wait for, or the line to it fell | it is asked again, so the question is of now |
 | before | the question is closed | | the person did not say to go | nothing began, and nothing is kept |
+| before | one of the two is not reached, or its switch is off | before | | nothing can begin from what they said before; when both are there they are asked again, and the person says again what goes |
+| leave | the question is closed | leave | | the move goes on: its card, over the box of the conversation, has the way to stop it |
+| leave | give up | give up | | after the origin answers |
 | leave | the origin has the package | lead | | |
-| leave | the origin refuses | before | | the person is told why |
+| leave | the origin refuses | before | | the person is told why: in the question, or in a notice when that one was closed or is of another conversation by now |
 | lead | both Hosts let it lead | look | | their lists are asked for again |
 | look | both lists came | pack | origin packing or packed; destination none or arriving | |
 | look | both lists came | receive | origin packed or moved; destination waiting | |

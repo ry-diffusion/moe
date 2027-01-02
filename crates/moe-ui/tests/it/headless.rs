@@ -183,6 +183,7 @@ const PHONE: &[&str] = &[
     "move-account",
     "move-no-engine",
     "move-refused",
+    "move-gone",
     "move-goes",
     "move-went",
     "move-left",
@@ -639,6 +640,11 @@ fn every_state_is_drawn(of: &str) {
             "move-refused",
             "3",
             "move-to-refused + Termine a junção que ficou no meio",
+        ),
+        (
+            "move-gone",
+            "3",
+            "Notebook está sem ligação agora. + move-to-go + Cancelar",
         ),
         ("move-no-project", "3", "move-to-failed + Abra o projeto"),
         (

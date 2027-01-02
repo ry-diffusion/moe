@@ -1063,6 +1063,7 @@ pub fn app(state: State) -> App<State> {
             ("move-names", |s| moves::scene(s, Show::Names)),
             ("move-waits", |s| moves::scene(s, Show::Waits)),
             ("move-account", |s| moves::scene(s, Show::Account)),
+            ("move-gone", |s| moves::scene(s, Show::Gone)),
             ("move-lacks", |s| moves::scene(s, Show::Lacks)),
             ("move-no-engine", |s| moves::scene(s, Show::NoEngine)),
             ("move-refused", |s| moves::scene(s, Show::Refused)),

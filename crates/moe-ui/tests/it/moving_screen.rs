@@ -282,6 +282,130 @@ fn a_refusal_is_said_where_the_person_is() {
     assert!(moved || words(&rt).contains("não mudou"), "{}", words(&rt));
 }
 
+/// Once it began the question does not say that it stops it, in any of its pages. The card of the conversation does, and it can.
+#[test]
+fn closing_the_question_once_it_began_says_so_and_the_card_stops_it() {
+    for (asks, go) in [(false, "move-to-go"), (true, "move-to-words")] {
+        let (um, dois) = two();
+        if asks {
+            dois.says_of_moves(|_, look| {
+                look.account = Some(moe_proto::SecretText("ACCOUNT-loja".into()));
+            });
+        }
+        um.trouble("leave_move", Trouble::Holds);
+        let mut rt = open(&um, &dois, WIDE);
+        ask(&mut rt);
+        if asks {
+            click(&mut rt, "move-to-next");
+        }
+        let cancel = |rt: &Runtime<State>| {
+            let all = rt.elements();
+            let it = all
+                .iter()
+                .find(|e| e.key.as_deref() == Some("move-to-cancel"));
+            it.and_then(|e| e.label.as_ref().map(ToString::to_string))
+        };
+        let before = if asks { "Não mover" } else { "Cancelar" };
+        assert_eq!(cancel(&rt).as_deref(), Some(before));
+        click(&mut rt, go);
+        says(&rt, "Começando…");
+        assert_eq!(cancel(&rt).as_deref(), Some("Fechar"));
+        click(&mut rt, "move-to-cancel");
+        assert!(rt.state.surface.is_none());
+        assert!(has(&rt, "move-told"), "{:#?}", keys(&rt));
+        click(&mut rt, "move-stop");
+        um.release(false);
+        run(&mut rt, 2.0);
+        assert!(rt.state.moving.trips.is_empty());
+        assert!(
+            um.moves().iter().all(|m| m.state == MoveState::Undone),
+            "{:?}",
+            um.moves()
+        );
+        assert!(dois.moves().is_empty(), "{:?}", dois.moves());
+        assert!(has(&rt, &format!("composer-text-{GOES}")));
+    }
+}
+
+/// What the two said is of before: with the other one out nothing begins, and it is asked again when it is back.
+#[test]
+fn nothing_goes_to_one_that_went_away_while_it_was_asked() {
+    for page in ["move-to-go", "move-to-words"] {
+        for off in [false, true] {
+            let (um, dois) = two();
+            if page == "move-to-words" {
+                dois.says_of_moves(|_, look| {
+                    look.account = Some(moe_proto::SecretText("ACCOUNT-loja".into()));
+                });
+            }
+            let mut rt = open(&um, &dois, WIDE);
+            ask(&mut rt);
+            if page == "move-to-words" {
+                click(&mut rt, "move-to-next");
+            }
+            let asked = kinds(&dois, "look_move");
+            if off {
+                dois.moves_off(true);
+            } else {
+                dois.link(Link::Reconnecting {
+                    attempt: 1,
+                    reason: "gone".into(),
+                });
+            }
+            run(&mut rt, 1.0);
+            assert!(!has(&rt, "move-to-words") && !has(&rt, "move-to-next"));
+            says(
+                &rt,
+                if off {
+                    "está desligado em um dos"
+                } else {
+                    "Dois está sem ligação agora"
+                },
+            );
+            click(&mut rt, "move-to-go");
+            assert!(!moving::go(&mut rt.state, None));
+            run(&mut rt, 0.5);
+            assert_eq!(kinds(&um, "leave_move"), 0, "{page}, {off}");
+            assert!(um.moves().is_empty());
+            if off {
+                dois.moves_off(false);
+            } else {
+                dois.link(Link::Connected { head_seq: 1 });
+            }
+            run(&mut rt, 1.0);
+            assert!(kinds(&dois, "look_move") > asked, "it is asked again");
+            if page == "move-to-words" {
+                click(&mut rt, "move-to-next");
+            }
+            click(&mut rt, page);
+            run(&mut rt, 1.5);
+            assert_eq!(um.moves()[0].state, MoveState::Settled, "{page}, {off}");
+        }
+    }
+}
+
+/// The person closed the question of one and asks about another when the refusal of the first comes.
+#[test]
+fn a_refusal_is_told_when_another_one_is_asked_about() {
+    let (um, dois) = two();
+    um.trouble("leave_move", Trouble::Holds);
+    let mut rt = open(&um, &dois, WIDE);
+    ask(&mut rt);
+    click(&mut rt, "move-to-go");
+    click(&mut rt, "move-to-cancel");
+    click(&mut rt, "session-um-s0");
+    click(&mut rt, "talk-more");
+    click(&mut rt, "talk-move-to");
+    says(&rt, "Mover conversa para…");
+    let error = ProtoError::because(ErrorCode::Conflict, Reason::MoveFolder, "no");
+    um.trouble("leave_move", Trouble::Refuses(error));
+    um.release(false);
+    run(&mut rt, 0.5);
+    says(&rt, "A conversa não mudou de computador");
+    assert!(!has(&rt, "move-to-refused"), "it is not of this one");
+    assert!(rt.state.moving.before.is_some());
+}
+
 /// Each says what to do, in the words of a person.
 #[test]
 fn every_refusal_has_its_words() {

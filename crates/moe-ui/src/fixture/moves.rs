@@ -22,6 +22,8 @@ pub(crate) enum Show {
     Account,
     NoEngine,
     Refused,
+    /// The other computer fell after it was asked.
+    Gone,
     NoProject,
     /// On its way, done, and stopped.
     Goes,
@@ -80,6 +82,7 @@ pub(crate) fn scene(s: &mut State, show: Show) {
     });
     let refused = |reason| Trouble::Refuses(ProtoError::because(ErrorCode::Conflict, reason, "no"));
     match show {
+        Show::Gone => there.trouble("look_move", Trouble::FallsAfter),
         Show::Refused => here.trouble("leave_move", refused(Reason::MoveFolder)),
         // The first one only asks how much is there.
         Show::Goes => there.trouble_after("put_move", 2, Trouble::Holds),
@@ -113,7 +116,7 @@ pub(crate) fn scene(s: &mut State, show: Show) {
         far.of_repository(PROJECTS[0], SHOP).named("").connect
     }));
     s.once_listed = match show {
-        Show::Ask | Show::Names | Show::Waits | Show::NoProject => Some(asks),
+        Show::Ask | Show::Names | Show::Waits | Show::NoProject | Show::Gone => Some(asks),
         Show::Account | Show::NoEngine => Some(asks_how),
         Show::Refused | Show::Goes | Show::Went | Show::Away => Some(goes),
         _ => None,

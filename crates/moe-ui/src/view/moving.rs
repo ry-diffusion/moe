@@ -354,7 +354,10 @@ pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
 }
 
 fn page(s: &State, k: &Kit, b: &Before) -> Page {
+    let begins = moving::begins(s);
     match b.how() {
+        // What was said before does not hold: where it could go is asked again.
+        how if !begins && moving::barred(s, b).is_some() => choose(s, k, b, how),
         Some(How::Waits(all)) => waits(s, k, &all),
         Some(How::Asks { other }) if s.moving.sure => accounts(s, k, b, other),
         Some(how @ (How::NoEngine | How::NoFile)) if s.moving.sure => summary(s, k, b, &how),
@@ -362,7 +365,9 @@ fn page(s: &State, k: &Kit, b: &Before) -> Page {
     }
 }
 
+/// Once it began this takes the question off the screen and nothing else, and says so. The card of the conversation is who stops it.
 fn cancel(s: &State, k: &Kit, words: &str) -> El {
+    let words = if moving::begins(s) { "act-close" } else { words };
     let b = Button::new(s.i18n.t(words)).variant(ButtonVariant::Ghost);
     button(k, "move-to-cancel", b.on_press(shut))
 }
@@ -417,7 +422,14 @@ fn choose(s: &State, k: &Kit, b: &Before, how: Option<How>) -> Page {
     // Over what goes: in a low window that list goes under the buttons, and a refusal is not to be looked for.
     let refused = b.refused.as_ref().map(|e| why(s, e));
     body.extend(refused.map(|e| danger(k, "move-to-refused", e)));
+    let barred = moving::barred(s, b).filter(|_| !moving::begins(s));
+    let barred = barred.map(|(n, why)| match why {
+        Barred::Away => i.ta("move-to-gone", &[("name", name_of(s, Some(n)).into())]),
+        Barred::Off => i.t("why-move-off"),
+    });
+    let out = barred.is_some();
     let failed = match (&b.asked, &b.look) {
+        _ if out => barred,
         (Some(Err(e)), _) | (_, Some(Err(e))) => Some(why(s, e)),
         _ => (how == Some(How::NoProject)).then(|| {
             let name = name_of(s, Some(b.to));
@@ -473,7 +485,10 @@ fn choose(s: &State, k: &Kit, b: &Before, how: Option<How>) -> Page {
     }
     body.extend(failed.clone().map(|e| danger(k, "move-to-failed", e)));
     let more = matches!(how, Some(How::Asks { .. } | How::NoEngine | How::NoFile));
-    let main = if failed.is_some() && how != Some(How::NoProject) {
+    let main = if out {
+        let b = Button::new(i.t("move-to-go")).variant(ButtonVariant::Submit);
+        button(k, "move-to-go", b.disabled(true))
+    } else if failed.is_some() && how != Some(How::NoProject) {
         let b = Button::new(i.t("u-retry")).variant(ButtonVariant::Submit);
         button(
             k,
