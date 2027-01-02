@@ -1986,6 +1986,7 @@ write-run-here-doing = Trocar a máquina do projeto.
 waits-title = Esperando a máquina
 waits-for = Espera { $name }
 waits-failed-short = Não começou
+waits-going = Começando
 waits-off = { $name } está sem ligação
 waits-off-about = As conversas novas de { $project } rodam em { $name }. Escreva o que quer pedir: a conversa começa sozinha quando a ligação voltar.
 waits-failed = A conversa não começou em { $name }

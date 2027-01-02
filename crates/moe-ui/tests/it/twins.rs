@@ -217,6 +217,92 @@ fn one_that_does_not_start_stays_with_its_words() {
     assert!(!has(&rt, "waits-0"));
 }
 
+/// Asks the second machine, which is off, for this.
+fn ask(rt: &mut Runtime<State>, what: &str) {
+    click(rt, &format!("new-in-{SHOP}"));
+    rt.key(KeyEvent::from(Key::Text(what.into())));
+    run(rt, 0.1);
+    click(rt, "waits-wait");
+}
+
+#[test]
+fn the_one_that_is_looked_at_stays_while_the_other_leaves_and_each_goes_once() {
+    let (um, dois) = two();
+    let mut rt = open(state(&um, &dois), WIDE);
+    on_dois(&mut rt);
+    click(&mut rt, "m1-project-/exemplo/proj-a");
+    dois.link(down());
+    run(&mut rt, 0.5);
+    ask(&mut rt, "primeiro");
+    ask(&mut rt, "segundo");
+    click(&mut rt, "waits-1");
+    dois.link(Link::Connected { head_seq: 1 });
+    run(&mut rt, 1.0);
+    let words = |host: &TestHost| -> Vec<String> {
+        let all = started(host).into_iter();
+        all.filter_map(|(_, words)| words).collect()
+    };
+    assert_eq!(words(&dois), ["primeiro"], "the other is being looked at");
+    assert!(!has(&rt, "waits-0") && has(&rt, "waits-1"));
+    rt.key(KeyEvent::from(Key::Text(" e mais".into())));
+    run(&mut rt, 0.1);
+    click(&mut rt, "waits-wait");
+    run(&mut rt, 1.0);
+    assert_eq!(words(&dois), ["primeiro", "segundo e mais"]);
+    assert!(!has(&rt, "waits-1"));
+    assert!(started(&um).is_empty());
+}
+
+#[test]
+fn what_was_being_written_is_there_again_after_something_else_opened_over_it() {
+    let (um, dois) = two();
+    let mut rt = open(state(&um, &dois), WIDE);
+    on_dois(&mut rt);
+    click(&mut rt, "m1-project-/exemplo/proj-a");
+    dois.link(down());
+    run(&mut rt, 0.5);
+    click(&mut rt, &format!("new-in-{SHOP}"));
+    rt.key(KeyEvent::from(Key::Text("arruma o frete".into())));
+    run(&mut rt, 0.1);
+    // A notification of the system takes the person to another conversation.
+    rt.update(|s, tx| {
+        s.go(tx.clock(), moe_ui::watch::Place::Session("um-s1".into()));
+    });
+    run(&mut rt, 0.5);
+    assert!(!has(&rt, "waits-wait"));
+    click(&mut rt, "m1-project-/exemplo/proj-a");
+    click(&mut rt, &format!("new-in-{SHOP}"));
+    click(&mut rt, "waits-wait");
+    assert!(words(&rt).contains("arruma o frete"), "{}", words(&rt));
+}
+
+/// The next run of the window, with what this one kept and the other machine off since before it opened.
+#[test]
+fn the_next_run_still_knows_where_the_project_runs_and_what_waits() {
+    let (um, dois) = two();
+    let mut rt = open(state(&um, &dois), WIDE);
+    on_dois(&mut rt);
+    click(&mut rt, "m1-project-/exemplo/proj-a");
+    dois.link(down());
+    run(&mut rt, 0.5);
+    ask(&mut rt, "arruma o frete");
+    let kept = rt.state.seen().twins.expect("there is something to keep");
+    drop(rt);
+
+    um.away("d-1", true);
+    let mut next = state(&um, &dois);
+    moe_ui::twins::back(&mut next, &kept);
+    let mut rt = open(next, WIDE);
+    assert!(has(&rt, "waits-0"), "{:#?}", keys(&rt));
+    click(&mut rt, &format!("new-in-{SHOP}"));
+    assert!(started(&um).is_empty(), "it runs on the other one");
+    assert!(
+        words(&rt).contains("Dois está sem ligação"),
+        "{}",
+        words(&rt)
+    );
+}
+
 #[test]
 fn a_phone_has_it_once_and_says_where_it_runs() {
     let (um, dois) = two();

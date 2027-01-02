@@ -940,7 +940,7 @@ pub(crate) fn twin_off(s: &mut State, asks: bool) {
             n: 1,
             project: PROJECTS[0].into(),
             words: rune::TextEdit::new(words),
-            at: None,
+            of: None,
         });
         s.surface = Some(crate::app::Surface::Waits);
     }

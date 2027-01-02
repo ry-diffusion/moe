@@ -31,6 +31,8 @@ pub struct Seen {
     pub focus: Option<String>,
     /// How the pages were left (`kept.rs`), in its own words. `None` until the list came.
     pub pages: Option<String>,
+    /// What waits for a machine that is off, and where each project runs (`twins.rs`): a part of `pages`, for who keeps only this.
+    pub twins: Option<String>,
     /// What the person wrote in files and did not save (`code.rs`). `None` until something of it changed.
     pub unsaved: Option<std::sync::Arc<str>>,
 }
@@ -72,7 +74,11 @@ impl State {
         Seen {
             focus: m.focus.clone().filter(|_| first),
             unsaved: self.unsaved_kept.clone(),
-            pages: (!self.first().rows.is_empty()).then(|| crate::kept::write(self)),
+            // What waits for a machine is kept even when a filter, or nothing at all, leaves no rows.
+            pages: (!self.first().rows.is_empty()
+                || !self.twins.waits.is_empty() && self.first().grouped().is_some())
+            .then(|| crate::kept::write(self)),
+            twins: crate::twins::kept(self),
             scroll: scroll.filter(|_| !m.rows.is_empty()),
             writing: self.held_write()
                 || m.writes()

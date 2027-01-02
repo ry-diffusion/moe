@@ -59,6 +59,7 @@ fn all(s: &State, k: &Kit) -> El {
         .child(head)
         .children(crate::connection::missing(s, k))
         .children(super::first_wait(s, k))
+        .children(super::twins::part_of(s, k, None))
         .children(super::home::cards(s, k, "projects-one"))
         .children(hubs(s, k));
     let inside = body("projects-body", above(k), inside);
@@ -101,7 +102,7 @@ fn one(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
         .gap(SP_5)
         .child(col().w_full().gap(SP_1).children(ways(s, k, of)))
         .child(button(k, "projects-new", new).w_full())
-        .children(super::twins::part_of(s, k, of))
+        .children(super::twins::part_of(s, k, Some(of)))
         .children(talks(s, k, of));
     let inside = body("project-body", bar_h(k), inside);
     framed(s, k, "project", bar, inside)

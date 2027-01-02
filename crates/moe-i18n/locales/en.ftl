@@ -1977,6 +1977,7 @@ write-run-here-doing = Change the machine of the project.
 waits-title = Waiting for the machine
 waits-for = Waits for { $name }
 waits-failed-short = Did not start
+waits-going = Starting
 waits-off = { $name } is not connected
 waits-off-about = The new conversations of { $project } run on { $name }. Write what you want: the conversation starts by itself when the connection is back.
 waits-failed = The conversation did not start on { $name }

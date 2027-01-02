@@ -22,6 +22,9 @@ use crate::session::{Session, models_or};
 use crate::sessions::{RetryRefusal, RewindRefusal, UserMessage, user_message};
 use crate::watchers::Owner;
 
+/// In seconds.
+const DAY: i64 = 24 * 60 * 60;
+
 /// How much of a task's log one answer carries: its end, where the result is.
 const OUTPUT_MAX: u64 = 256 * 1024;
 
@@ -220,6 +223,15 @@ impl Host {
                     });
                 }
             },
+            cmd @ Command::RunProjectHere { .. } => {
+                let (r, hub) = (self.talk_now(&cmd), to.hub.clone());
+                let chosen = r.is_ok();
+                to.answer(r);
+                // The other windows, and a phone, start the next conversation where this one says.
+                if chosen {
+                    hub.account_changed(u64::try_from(moe_db::now()).unwrap_or(0) * 1000);
+                }
+            }
             cmd => to.answer(self.talk_now(&cmd)),
         }
     }
@@ -303,6 +315,10 @@ impl Host {
             }
             Command::RunProjectHere { project, at } => {
                 let p = self.listed(project)?;
+                // The newest holds, so one from far ahead would hold for good. The clocks of two computers are not a day apart.
+                if *at > moe_db::now().saturating_add(DAY) {
+                    return Err(ProtoError::new(ErrorCode::BadRequest, "the time of the choice is not here yet"));
+                }
                 crate::repository::choose(&p, *at);
                 Ok(Reply::Ack)
             }

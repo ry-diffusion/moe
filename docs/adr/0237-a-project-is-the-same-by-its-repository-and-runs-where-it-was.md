@@ -23,6 +23,7 @@ A window is on every machine of the person at once (ADR 0233). A project that is
 ## Consequences
 
 - The choice is for who has the control scope, not only for the computer itself: it comes from a window on another computer, and who may start a conversation there may say that it is there they start.
-- What waits is kept by the window where it was written. Another window does not see it, and it does not leave while that window is closed.
+- Who chooses tells the other windows with `AccountChanged`, which already meant "ask for `ListProjects` again". A time more than a day ahead is refused, or it would be the newest for good.
+- What waits is kept by the window where it was written; in a browser, in its `localStorage`, which keeps nothing else of Moe's. Another window does not see it, and it does not leave while that window is closed.
 - An address changed by `insteadOf`, or in a file that the config includes, is not followed.
 - The states are in [project-place](../state-machines/project-place.md).

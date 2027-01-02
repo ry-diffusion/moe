@@ -22,6 +22,7 @@ const WAITED: &str = "write-waited";
 /// One project, by its folder on each machine that has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Group {
+    repository: String,
     at: Vec<(usize, String)>,
     /// Which of them new conversations start on.
     home: usize,
@@ -30,12 +31,16 @@ struct Group {
 /// A conversation that starts when its machine is there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wait {
+    /// What it is known by in this window: its place changes when another one leaves.
+    pub(crate) id: u64,
     /// The id of the machine in the account of the person.
     machine: String,
+    /// What that machine was called, for when it is in the account no more.
+    name: String,
     pub(crate) project: String,
     pub(crate) words: String,
-    /// It left, by this number of the machine, and nobody answered yet.
-    sent: Option<u64>,
+    /// It left: the number of the machine and of the write there. Nobody answered yet.
+    sent: Option<(usize, u64)>,
     /// It did not start, and does not try again by itself: the person looks at it.
     pub(crate) failed: bool,
 }
@@ -47,7 +52,7 @@ pub(crate) struct Form {
     pub(crate) project: String,
     pub(crate) words: TextEdit,
     /// The one that waits already, when it is that one that is looked at.
-    pub(crate) at: Option<usize>,
+    pub(crate) of: Option<u64>,
 }
 
 /// The newest choice the window ever saw for a repository, of a machine with an id. It holds while that machine is off and says nothing: a
@@ -66,10 +71,31 @@ pub(crate) struct Twins {
     /// What they were made from.
     seen: u64,
     pub(crate) waits: Vec<Wait>,
+    /// How many there were.
+    count: u64,
     pub(crate) form: Option<Form>,
 }
 
+impl Wait {
+    /// It left, and nobody answered yet.
+    pub(crate) fn is_going(&self) -> bool {
+        self.sent.is_some()
+    }
+}
+
 impl Twins {
+    pub(crate) fn wait(&self, id: u64) -> Option<&Wait> {
+        self.waits.iter().find(|w| w.id == id)
+    }
+
+    fn wait_mut(&mut self, id: u64) -> Option<&mut Wait> {
+        self.waits.iter_mut().find(|w| w.id == id)
+    }
+
+    fn drop_wait(&mut self, id: u64) {
+        self.waits.retain(|w| w.id != id);
+    }
+
     /// What is being written. Only what draws the form asks for it.
     pub(crate) fn words(&mut self) -> &mut Form {
         self.form.get_or_insert_default()
@@ -95,12 +121,13 @@ fn same(all: &[(usize, &ProjectsReply)], known: &[(&str, usize, &Known)]) -> Vec
         // They come by machine, so the same one is beside itself.
         numbers.try_fold(first, |was, n| (was != Some(n)).then_some(Some(n)))
     };
-    let all = by.into_values();
-    let all = all.filter(|at| at.len() > 1 && twice(at).is_some());
-    all.map(|at| {
+    let all = by.into_iter();
+    let all = all.filter(|(_, at)| at.len() > 1 && twice(at).is_some());
+    all.map(|(of, at)| {
         // The newest choice. With none, the computer of this window, which is the first.
         let newest = at.iter().enumerate().rev().max_by_key(|(_, a)| a.2);
         Group {
+            repository: of.into(),
             home: newest.map_or(0, |(i, _)| i),
             at: at.iter().map(|a| (a.0, a.1.to_string())).collect(),
         }
@@ -158,9 +185,13 @@ pub(crate) fn choose(s: &mut State, now: f64, n: usize, project: String) {
         let all = s.machine(a.0)?.grouped()?;
         all.chosen.get(&a.1).copied()
     };
+    let known = of
+        .and_then(|g| s.twins.known.get(&g.repository))
+        .map(|k| k.at);
     let last = of.and_then(|g| g.at.iter().filter_map(chosen).max());
     // The clocks of two computers are not the same, and this is the newest choice.
-    let at = last.map_or(0, |at| at + 1).max(unix_now());
+    let at = known.max(last).map_or(0, |at| at.saturating_add(1));
+    let at = at.max(unix_now());
     s.send_to(
         now,
         n,
@@ -207,12 +238,15 @@ fn new_in(project: String, words: Option<String>) -> Command {
 pub(crate) fn start(s: &mut State, tx: &Tx, project: &str) {
     let (n, project) = home(s, s.in_use(), project);
     if is_off(s, n) {
-        s.twins.form = Some(Form {
-            n,
-            project,
-            words: TextEdit::default(),
-            at: None,
-        });
+        // What was being written for it when something else opened over it is still there.
+        let same = |f: &Form| f.of.is_none() && f.n == n && f.project == project;
+        if !s.twins.form.as_ref().is_some_and(same) {
+            s.twins.form = Some(Form {
+                n,
+                project,
+                ..Form::default()
+            });
+        }
         s.surface = Some(Surface::Waits);
         return;
     }
@@ -220,19 +254,17 @@ pub(crate) fn start(s: &mut State, tx: &Tx, project: &str) {
     s.send(tx.clock(), Event::Write(new_in(project, None)));
 }
 
-/// Looks at one that waits.
-pub(crate) fn look(s: &mut State, at: usize) {
-    let Some(w) = s.twins.waits.get(at) else {
-        return;
-    };
-    let Some(n) = number(s, &w.machine) else {
+/// Looks at one that waits. One that left is not changed any more: in a moment it is a conversation, or it says that it is not.
+pub(crate) fn look(s: &mut State, id: u64) {
+    let Some(w) = s.twins.wait(id).filter(|w| w.sent.is_none()) else {
         return;
     };
     s.twins.form = Some(Form {
-        n,
+        // One that is in the account no more has no number, and nothing can start on it.
+        n: number(s, &w.machine).unwrap_or(usize::MAX),
         project: w.project.clone(),
         words: TextEdit::new(w.words.clone()),
-        at: Some(at),
+        of: Some(id),
     });
     s.surface = Some(Surface::Waits);
 }
@@ -252,24 +284,25 @@ pub(crate) fn wait(s: &mut State) {
         return;
     }
     let Some((form, words)) = take(s) else { return };
+    if let Some(was) = form.of.and_then(|of| s.twins.wait_mut(of)) {
+        (was.words, was.failed) = (words, false);
+        return;
+    }
     let Some(machine) = id(s, form.n).map(String::from) else {
         return;
     };
+    tracing::info!(n = form.n, "a conversation waits for its machine");
     let wait = Wait {
+        id: s.twins.count,
         machine,
+        name: connection::names(s).swap_remove(form.n),
         project: form.project,
         words,
         sent: None,
         failed: false,
     };
-    tracing::info!(n = form.n, "a conversation waits for its machine");
-    let waits = &mut s.twins.waits;
-    match form.at.and_then(|at| waits.get_mut(at)) {
-        // What left already is not written again.
-        Some(was) if was.sent.is_none() => *was = wait,
-        Some(_) => {}
-        None => waits.push(wait),
-    }
+    s.twins.count += 1;
+    s.twins.waits.push(wait);
 }
 
 /// The machines that are there now and have the project too: what waits can start on one of them, when the person says so.
@@ -282,8 +315,8 @@ pub(crate) fn instead(s: &State, form: &Form) -> Vec<(usize, String)> {
 /// It starts on this machine now, and where the project runs stays as it is.
 pub(crate) fn start_on(s: &mut State, tx: &Tx, n: usize, project: String) {
     let Some((form, words)) = take(s) else { return };
-    if let Some(at) = form.at.filter(|at| *at < s.twins.waits.len()) {
-        s.twins.waits.remove(at);
+    if let Some(of) = form.of {
+        s.twins.drop_wait(of);
     }
     s.take_up(tx.clock(), n);
     let words = (!words.is_empty()).then_some(words);
@@ -291,15 +324,13 @@ pub(crate) fn start_on(s: &mut State, tx: &Tx, n: usize, project: String) {
 }
 
 pub(crate) fn forget(s: &mut State) {
-    if let Some(at) = take(s).and_then(|(form, _)| form.at)
-        && at < s.twins.waits.len()
-    {
-        s.twins.waits.remove(at);
+    if let Some(of) = take(s).and_then(|(form, _)| form.of) {
+        s.twins.drop_wait(of);
     }
 }
 
-/// The ones that wait to start in this project, on any machine that has it, each with its place among all of them.
-pub(crate) fn waits_in(s: &State, n: usize, project: &str) -> Vec<usize> {
+/// The ones that wait to start in this project, on any machine that has it.
+pub(crate) fn waits_in(s: &State, n: usize, project: &str) -> Vec<u64> {
     if s.twins.waits.is_empty() {
         return Vec::new();
     }
@@ -311,26 +342,26 @@ pub(crate) fn waits_in(s: &State, n: usize, project: &str) -> Vec<usize> {
             || group(s, n, project)
                 .is_some_and(|g| g.at.iter().any(|a| a.0 == at && a.1 == w.project))
     };
-    let all = s.twins.waits.iter().enumerate();
-    all.filter(|(_, w)| is(w)).map(|(i, _)| i).collect()
+    let all = s.twins.waits.iter();
+    all.filter(|w| is(w)).map(|w| w.id).collect()
 }
 
-/// The ones of this machine whose project no list has: it is off since before Moe was opened.
-pub(crate) fn waits_alone(s: &State, n: usize) -> Vec<usize> {
-    let all = s.twins.waits.iter().enumerate();
-    let alone = |w: &Wait| {
-        number(s, &w.machine) == Some(n)
-            && group(s, n, &w.project).is_none()
-            && !s.machine(n).is_some_and(|m| m.lists(&w.project))
+/// The ones whose project no list has: their machine is off since before Moe was opened, or is in the account no more. They are at the end of the
+/// list of the machine of the window.
+pub(crate) fn waits_alone(s: &State) -> Vec<u64> {
+    let alone = |w: &&Wait| {
+        number(s, &w.machine).is_none_or(|n| {
+            group(s, n, &w.project).is_none() && !s.machine(n).is_some_and(|m| m.lists(&w.project))
+        })
     };
-    all.filter(|(_, w)| alone(w)).map(|(i, _)| i).collect()
+    s.twins.waits.iter().filter(alone).map(|w| w.id).collect()
 }
 
 /// What its machine is called.
 pub(crate) fn machine_of(s: &State, w: &Wait) -> String {
     let n = number(s, &w.machine);
     let name = n.and_then(|n| connection::names(s).get(n).cloned());
-    name.unwrap_or_default()
+    name.unwrap_or_else(|| w.name.clone())
 }
 
 /// Before each frame: the groups, when a list of a machine changed, and what waits for a machine that came back. True when the screen changed.
@@ -376,6 +407,10 @@ fn group_them(s: &mut State) -> bool {
         .filter_map(|(of, k)| Some((of.as_str(), silent(k)?, k)))
         .collect();
     let all = same(&lists, &known);
+    let gone: Vec<(String, Vec<String>)> = lists
+        .iter()
+        .filter_map(|(n, reply)| Some((id(s, *n)?.to_string(), reply.projects.clone())))
+        .collect();
     let names = connection::names(s);
     let mut each: BTreeMap<usize, Twinned> = BTreeMap::new();
     for (n, _) in s.machines() {
@@ -401,6 +436,11 @@ fn group_them(s: &mut State) -> bool {
     }
     let mut changed = s.twins.all != all;
     s.twins.all = all;
+    // One that was taken out of the machine it was chosen for is not waited for there.
+    s.twins.known.retain(|_, k| {
+        let of = gone.iter().find(|g| g.0 == k.machine);
+        of.is_none_or(|g| g.1.contains(&k.project))
+    });
     for (of, is) in seen {
         let known = &mut s.twins.known;
         if known.get(&of).is_none_or(|k| k.at < is.at) {
@@ -419,45 +459,64 @@ fn group_them(s: &mut State) -> bool {
 /// Sends what waited for a machine that is there, and looks at how the ones that left ended.
 fn leave(s: &mut State, now: f64) -> bool {
     let mut changed = false;
-    let mut at = 0;
-    while let Some(w) = s.twins.waits.get(at).cloned() {
-        at += 1;
-        let Some(n) = number(s, &w.machine) else {
-            continue;
-        };
-        let Some(m) = s.machine(n) else { continue };
-        if let Some(write) = w.sent {
-            if m.pending.iter().any(|p| p.id == write) {
-                continue;
-            }
-            // Nothing that was asked for is lost: what did not start stays, with why in a notice.
-            if m.did_not(write) {
-                (s.twins.waits[at - 1].sent, s.twins.waits[at - 1].failed) = (None, true);
-            } else {
-                at -= 1;
-                s.twins.waits.remove(at);
-                s.send_to(now, n, Event::Did(WAITED));
+    let form = s.twins.form.as_ref();
+    let looked_at = form.filter(|_| s.surface == Some(Surface::Waits));
+    let looked_at = looked_at.and_then(|f| f.of);
+    for w in s.twins.waits.clone() {
+        let n = number(s, &w.machine);
+        let m = n.and_then(|n| Some((n, s.machine(n)?)));
+        if let Some((to, write)) = w.sent {
+            // Nothing that was asked for is lost: what is not known to have started stays, and a notice says why.
+            let started = match m {
+                Some((n, m)) if n == to => {
+                    if m.pending.iter().any(|p| p.id == write) {
+                        continue;
+                    }
+                    !m.did_not(write)
+                }
+                _ => false,
+            };
+            if started {
+                s.twins.drop_wait(w.id);
+                s.send_to(now, to, Event::Did(WAITED));
+            } else if let Some(w) = s.twins.wait_mut(w.id) {
+                (w.sent, w.failed) = (None, true);
             }
             changed = true;
             continue;
         }
-        let looked_at = s.twins.form.as_ref().is_some_and(|f| f.at == Some(at - 1));
+        let Some((n, m)) = m else { continue };
         let there = s.health(n) == Health::On && m.lists(&w.project);
-        if w.failed || looked_at || !there {
+        if w.failed || looked_at == Some(w.id) || !there {
             continue;
         }
         tracing::info!(n, "the machine is back, and what waited for it starts");
         s.send_to(now, n, Event::Write(new_in(w.project, Some(w.words))));
-        s.twins.waits[at - 1].sent = s.machine(n).map(|m| m.last_write);
+        let write = s.machine_mut(n).map(Model::starts_aside);
+        if let Some(w) = s.twins.wait_mut(w.id) {
+            w.sent = write.map(|write| (n, write));
+        }
         changed = true;
     }
     changed
 }
 
+/// The same as [`write`] gives, for who keeps nothing else of the window: a browser. `None` while there was nothing.
+pub(crate) fn kept(s: &State) -> Option<String> {
+    (s.twins.count > 0 || !s.twins.known.is_empty()).then(|| write(s).to_string())
+}
+
+/// Puts back what [`kept`] gave.
+pub fn back(s: &mut State, kept: &str) {
+    if let Ok(v) = serde_json::from_str(kept) {
+        read(s, &v);
+    }
+}
+
 /// For what the window keeps.
 pub(crate) fn write(s: &State) -> Value {
     let all = s.twins.waits.iter();
-    let one = |w: &Wait| json!({"machine": w.machine, "project": w.project, "words": w.words, "failed": w.failed || w.sent.is_some()});
+    let one = |w: &Wait| json!({"machine": w.machine, "name": w.name, "project": w.project, "words": w.words, "failed": w.failed || w.sent.is_some()});
     let waits: Value = all.map(one).collect();
     let known = s.twins.known.iter();
     let known: serde_json::Map<String, Value> = known
@@ -483,16 +542,19 @@ pub(crate) fn read(s: &mut State, v: &Value) {
     });
     s.twins.known = known.collect();
     let all = v["waits"].as_array().into_iter().flatten();
-    let one = |v: &Value| {
+    let one = |(id, v): (u64, &Value)| {
         Some(Wait {
+            id,
             machine: word(v, "machine")?,
+            name: word(v, "name").unwrap_or_default(),
             project: word(v, "project")?,
             words: word(v, "words")?,
             sent: None,
             failed: v["failed"] == true,
         })
     };
-    s.twins.waits = all.filter_map(one).collect();
+    s.twins.waits = (0..).zip(all).filter_map(one).collect();
+    s.twins.count = s.twins.waits.last().map_or(0, |w| w.id + 1);
 }
 
 #[cfg(test)]

@@ -568,6 +568,9 @@ fn where_new_conversations_start_is_kept_with_when_it_was_chosen() {
     r.ok(set(&project, 60));
     assert_eq!(chosen(&mut r), Some(60));
     r.refused(set("/nonexistent/1609", 70), ErrorCode::NotFound, Reason::ProjectNotFound);
+    // One from far ahead would be the newest for good.
+    assert_eq!(r.ask(set(&project, i64::MAX)).unwrap_err().code, ErrorCode::BadRequest);
+    assert_eq!(chosen(&mut r), Some(60));
     match r.ask(Command::ListPlaces { project }) {
         Ok(Reply::Places(p)) => assert_eq!(p.task_machine, None),
         other => panic!("{other:?}"),

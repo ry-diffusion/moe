@@ -732,6 +732,8 @@ pub struct Model {
     pub(crate) talks: BTreeMap<String, tree::Talks>,
     /// Counts the times the lists may have changed.
     pub(crate) turns: u64,
+    /// The writes that start a conversation nobody is taken to.
+    asides_to_come: HashSet<u64>,
     /// The list has the overview of its project.
     overview: bool,
     /// When the connection fell, in Unix seconds: all that is here is as it was then.
@@ -852,6 +854,7 @@ impl Default for Model {
             twins: tree::Twinned::default(),
             talks: BTreeMap::new(),
             turns: 0,
+            asides_to_come: HashSet::new(),
             overview: true,
             fell_at: None,
             local: false,
@@ -1291,6 +1294,12 @@ impl Model {
             self.refresh();
         }
         other
+    }
+
+    /// The conversation that the last write starts is not gone to when it is there: the person is at something else. The number of that write.
+    pub(crate) fn starts_aside(&mut self) -> u64 {
+        self.asides_to_come.insert(self.last_write);
+        self.last_write
     }
 
     /// This write is known not to have been done, or nobody knows.
@@ -3011,6 +3020,7 @@ impl Model {
             effects.extend(self.ask(now, read));
         }
         match command {
+            Command::NewSession { .. } if self.asides_to_come.remove(&write) => return effects,
             Command::CreateProject { .. } => {
                 match decode::<ProjectCreated>(reply) {
                     Ok(made) => effects.extend(self.created(now, made)),

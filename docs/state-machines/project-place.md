@@ -21,14 +21,17 @@ A project with no repository, or with two copies on one machine, is always alone
 | writing | Wait | waiting | there are words | it is in the list, under its project, and is kept between runs |
 | writing | Run here | started | another connected machine has the project | it starts there; where the project runs stays as it was |
 | writing | the form closes | none, or waiting when it was waiting | | nothing starts |
+| writing | something else opens over it | writing | | the words are there when the person asks for the same project again |
 | waiting | the machine is connected and lists the project | sent | the person is not looking at it | the conversation starts there with the words |
 | waiting | a press on it | writing | | with its words |
-| sent | the machine says it started | started | | a notice says so |
+| sent | the machine says it started | started | | a notice says so; the person stays where they are |
+| sent | a press on it | sent | | nothing: what left is not changed |
+| waiting, sent | the machine leaves the account | waiting, failed | | it stays in the list of the window's own computer, by the name the machine had |
 | sent | it is refused, or the connection falls before the answer | failed | | it stays with its words, and does not try again by itself |
 | sent | the window closes | failed | | it may have started: the person says whether it goes again |
 | failed | Try again | waiting | | |
 | waiting, failed | Discard | none | | |
 
-The window keeps the newest choice it ever saw of each repository. So when Moe opens with that machine already off, a new conversation still waits for it, and the project has its row where it is known until the machine is back.
+The window keeps what waits, a browser too, and the newest choice it ever saw of each repository. So when Moe opens with that machine already off, a new conversation still waits for it, and the project has its row where it is known until the machine is back.
 
 It never goes to another machine by itself. An event that is not here changes nothing.

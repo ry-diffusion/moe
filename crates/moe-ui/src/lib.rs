@@ -60,7 +60,7 @@ pub mod talk;
 pub mod tasks;
 pub mod term;
 pub mod tree;
-mod twins;
+pub mod twins;
 mod view;
 pub mod views;
 pub mod watch;

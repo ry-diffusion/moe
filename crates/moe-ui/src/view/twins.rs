@@ -28,13 +28,16 @@ fn says(s: &State, w: &twins::Wait) -> String {
     if w.failed {
         return s.i18n.t("waits-failed-short");
     }
+    if w.is_going() {
+        return s.i18n.t("waits-going");
+    }
     let name = twins::machine_of(s, w);
     s.i18n.ta("waits-for", &[("name", name.into())])
 }
 
 /// One that waits, in the list: a press opens it again.
-pub(super) fn line(s: &State, k: &Kit, at: usize) -> El {
-    let Some(w) = s.twins.waits.get(at) else {
+pub(super) fn line(s: &State, k: &Kit, id: u64) -> El {
+    let Some(w) = s.twins.wait(id) else {
         return rune::el();
     };
     let first = w.words.lines().next().unwrap_or_default().to_string();
@@ -47,28 +50,31 @@ pub(super) fn line(s: &State, k: &Kit, at: usize) -> El {
     let line = tree_row(
         k,
         "sessions",
-        &format!("waits-{at}"),
+        &format!("waits-{id}"),
         &look,
         None,
         None,
         vec![],
     );
-    line.on_press(move |s: &mut State, _: &mut Tx| twins::look(s, at))
+    line.on_press(move |s: &mut State, _: &mut Tx| twins::look(s, id))
 }
 
-/// The same on the page of the project of a phone.
-pub(super) fn part_of(s: &State, k: &Kit, project: &str) -> Option<El> {
-    let all = twins::waits_in(s, s.in_use(), project);
-    let rows = all.into_iter().filter_map(|at| {
-        let w = s.twins.waits.get(at)?;
+/// The same on a phone: on the page of this project, or on the one of all of them, where the ones of no project that is there are.
+pub(super) fn part_of(s: &State, k: &Kit, project: Option<&str>) -> Option<El> {
+    let all = match project {
+        Some(of) => twins::waits_in(s, s.in_use(), of),
+        None => twins::waits_alone(s),
+    };
+    let rows = all.into_iter().filter_map(|id| {
+        let w = s.twins.wait(id)?;
         let row = ListRow {
             title: w.words.lines().next().unwrap_or_default().to_string(),
             detail: Some(says(s, w)),
             dot: Some(k.c.warning.fg),
             ..ListRow::default()
         };
-        let row = list_row(k, "projects-waits", &format!("projects-waits-{at}"), row);
-        Some(row.on_press(move |s: &mut State, _: &mut Tx| twins::look(s, at)))
+        let row = list_row(k, "projects-waits", &format!("projects-waits-{id}"), row);
+        Some(row.on_press(move |s: &mut State, _: &mut Tx| twins::look(s, id)))
     });
     let rows: Vec<El> = rows.collect();
     let rows = (!rows.is_empty()).then(|| col().w_full().gap(SP_1).children(rows))?;
@@ -86,9 +92,9 @@ fn form(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     let Some(f) = s.twins.form.as_ref() else {
         return;
     };
-    let waits = f.at.and_then(|at| s.twins.waits.get(at));
+    let waits = f.of.and_then(|of| s.twins.wait(of));
     let failed = waits.is_some_and(|w| w.failed);
-    let machine = name_of(s, f.n);
+    let machine = waits.map_or_else(|| name_of(s, f.n), |w| twins::machine_of(s, w));
     let of = s.machine(f.n).and_then(|m| m.grouped());
     let (name, project) = (
         ("name", machine.as_str().into()),
@@ -118,7 +124,7 @@ fn form(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             .build(k)
             .key("waits-words")
             .w_full();
-        let forget = f.at.map(|_| {
+        let forget = f.of.map(|_| {
             let b = Button::new(i.t("waits-forget"));
             danger(k, "waits-forget", b.on_press(twins::forget))
         });

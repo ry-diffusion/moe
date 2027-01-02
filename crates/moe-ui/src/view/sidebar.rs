@@ -541,8 +541,8 @@ enum Line {
     Machine(usize),
     Row(usize, usize),
     Under(usize, String, usize),
-    /// What waits for its machine to start, by its place among all of them.
-    Waits(usize),
+    /// What waits for its machine to start, by its own number.
+    Waits(u64),
 }
 
 /// The key of a row of this machine. Two of them may have the same folder, so the ones that are held say whose the row is.
@@ -597,6 +597,10 @@ fn lines_of(s: &State, n: usize, m: &Model) -> Vec<Line> {
         }
     }
     lines.extend(more);
+    // A filter that finds nothing on this machine may find it on another.
+    if let Some(of) = m.focused().filter(|_| n == s.in_use() && m.rows.is_empty()) {
+        lines = under(s, n, of);
+    }
     lines
 }
 
@@ -606,7 +610,10 @@ fn all_rows(s: &State, k: &Kit) -> El {
     for (n, m) in s.machines() {
         lines.push(Line::Machine(n));
         lines.extend(lines_of(s, n, m));
-        lines.extend(crate::twins::waits_alone(s, n).into_iter().map(Line::Waits));
+        if n == 0 {
+            let alone = crate::twins::waits_alone(s);
+            lines.extend(alone.into_iter().map(Line::Waits));
+        }
         (n, m.rows_rev, m.rows.len(), machine_says(s, n)).hash(&mut version);
     }
     listed(s, k, lines, version)
@@ -614,7 +621,7 @@ fn all_rows(s: &State, k: &Kit) -> El {
 
 fn listed(s: &State, k: &Kit, lines: Vec<Line>, mut version: DefaultHasher) -> El {
     for w in &s.twins.waits {
-        (&w.words, w.failed).hash(&mut version);
+        (w.id, &w.words, w.failed, w.is_going()).hash(&mut version);
     }
     lines.len().hash(&mut version);
     let here = (
@@ -837,6 +844,16 @@ fn is_of_all(s: &State) -> bool {
 }
 
 fn rows(s: &State, k: &Kit) -> El {
+    // It has conversations on another machine too, or one that waits.
+    let here = s.in_use();
+    let one = s.model.focused();
+    if one.is_some_and(|of| !under(s, here, of).is_empty()) {
+        let mut version = DefaultHasher::new();
+        for (n, m) in s.machines() {
+            (n, m.rows_rev).hash(&mut version);
+        }
+        return listed(s, k, lines_of(s, here, &s.model), version);
+    }
     let rows = s.model.rows.clone();
     if rows.is_empty() {
         let id = match s.model.filter {
@@ -848,16 +865,6 @@ fn rows(s: &State, k: &Kit) -> El {
         let words = words.color(k.c.text_faint).wrap().w_full();
         let place = row().key("sessions-empty").w_full();
         return place.px(SP_2 + SP_3).py(SP_2).child(words);
-    }
-    // It has conversations on another machine too, or one that waits.
-    let here = s.in_use();
-    let one = s.model.focused();
-    if one.is_some_and(|of| !under(s, here, of).is_empty()) {
-        let mut version = DefaultHasher::new();
-        for (n, m) in s.machines() {
-            (n, m.rows_rev).hash(&mut version);
-        }
-        return listed(s, k, lines_of(s, here, &s.model), version);
     }
     let open = s.model.open.as_deref().map(crate::tree::session_key);
     let kit = k.clone();
