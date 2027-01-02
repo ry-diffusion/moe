@@ -42,6 +42,7 @@ A review is a round of an issue: a commit, the tests of it, who reads it and wha
 | reading | its turn ends with no verdict, and nothing of it goes on | failed | the second time, or a member of the council | a common reviewer that failed is called again once |
 | reading | its session is gone | failed | | |
 | reading | Moe starts again | reading | | another one takes its place; who answered stays as it is |
+| none | it is called after another one answered in the same round | reading | | it gets what earlier rounds left open, and nothing of what was said in this one |
 
 The `board_move` of a reviewer is a verdict too: ready approves, building asks for changes with the note as the one comment.
 
@@ -68,7 +69,7 @@ A comment with none of these states is a remark: it holds nothing. What the pers
 
 ## What an issue lacks to go in
 
-`Host::integrate_missing` gives all of it, each with its reason, in this order. `integrate`, the batches and Autopilot refuse by it.
+`Host::integrate_missing` gives it, each with its reason, in this order. `integrate`, the batches and Autopilot refuse by it. `tests` and `conflict` are not in it: only the read for the screen (`GetCardReviews`) adds them, because they need git and the log of the gate. Neither opens a way in: an issue whose tests did not pass is not ready, and the integration runs them and the merge itself.
 
 | What | Lacks it when |
 | --- | --- |

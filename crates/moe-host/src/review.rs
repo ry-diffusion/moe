@@ -116,10 +116,11 @@ fn place(c: &Comment) -> String {
     }
 }
 
-/// The comments of earlier rounds that still wait, for who reviews the next one.
-fn still_open(all: &[Comment]) -> String {
+/// The comments of earlier rounds that still wait, for who reviews `round`. What another said in this very one is not told: who is called late
+/// reads as blind as who was called first.
+fn still_open(all: &[Comment], round: &Round) -> String {
     let mut out = String::new();
-    for c in all.iter().filter(|c| waits(c)) {
+    for c in all.iter().filter(|c| waits(c) && c.round != Some(round.n)) {
         out += &format!("\n#{} by {} {}\n{}", c.id, c.who, place(c), quoted(&c.text));
         out += &match c.mark.as_str() {
             FIXED => format!("\n  Who made it says it is fixed in {}.", c.answer),
@@ -167,7 +168,7 @@ Only what you made happen counts. \"changes\" needs proof: the test or the steps
 pub(crate) fn member_request(card: &Card, round: &Round, diff: &str, all: &[Comment]) -> String {
     format!(
         "\n\nThe person marked this issue with you, and its work is ready. You review it by your side of the council.{}\n\n{} Your last message is then your comment: what you saw, in plain words.\n\nThe change, as data:\n{}",
-        still_open(all),
+        still_open(all, round),
         how(card, round),
         quoted(diff)
     )
@@ -191,6 +192,8 @@ pub fn begin(card: i64, root: &Path, dir: &Path, said: &str) {
     let Some(head) = crate::orchestra::cards::head_of_guarded(dir) else { return };
     let tree = git(dir, &["rev-parse", "HEAD^{tree}"]).unwrap_or_default();
     let (names, said) = (tests_of(&GateConfig::read(root, dir)).concat(), said.to_string());
+    // The move to validating may still wait to be written.
+    store::flush_within(std::time::Duration::from_secs(10));
     store::with("round begins", move |db| if db.card(card)?.lane == "validating" { db.open_round(card, &head, &tree, &said, &names).map(|_| ()) } else { Ok(()) });
 }
 
@@ -370,7 +373,7 @@ impl Host {
         let key = self.session(sid).map_or_default(|s| s.key.clone());
         store::with("call reviewer", move |db| db.call_reviewer(of, who, "", &key));
         tracing::info!(card = card.id, sid, who, round = round.n, "a reviewer is called to the round");
-        let earlier = still_open(&comments_of(card.id));
+        let earlier = still_open(&comments_of(card.id), round);
         let prompt = if who == ADVERSARY {
             adversary_prompt(card, base, round, &earlier)
         } else {
@@ -807,6 +810,11 @@ impl Host {
             None => drop(self.add_comment(&Comment { card_id: card.id, who: MEMBER_WHO.into(), name: member.into(), state: THINKING.into(), why, ..Comment::default() })),
         }
         self.member_next(card.id, member);
+    }
+
+    /// Whether a comment was made in this round, by a verdict or as the last message of a member.
+    pub(crate) fn said_in(c: &Comment, round: &Round) -> bool {
+        c.round == Some(round.n) || c.why.strip_prefix(ROUND_WHY).is_some_and(|n| n.parse() == Ok(round.n))
     }
 
     /// The round a row of a member is its verdict in, while it is open.

@@ -84,7 +84,9 @@ impl Rig {
     /// The work is handed over, and its tests pass.
     fn validate(&mut self) {
         let id = self.card;
-        store::with("test: validating", move |db| db.move_card(id, "validating", None, Some("Feito. Sem decisão.")));
+        store::flush();
+        let moved = store::with("test: validating", move |db| Ok(db.move_card(id, "validating", None, Some("Feito. Sem decisão.")).map(|c| c.lane).map_err(|e| e.to_string()))).unwrap();
+        assert_eq!(moved.as_deref(), Ok("validating"));
         let card = self.card();
         self.h.spawn_reviewer(&card);
     }
@@ -177,6 +179,16 @@ fn approved_goes_to_ready_and_closes_every_comment() {
 }
 
 #[test]
+fn what_is_said_on_an_issue_does_not_put_back_the_lane_it_left() {
+    let mut r = rig(false);
+    // As a move whose write still waits its turn: only the memory has it.
+    let moved = Card { lane: "ready".into(), ..r.card() };
+    r.h.put_card_in_cache(&moved);
+    r.h.talk_changed(r.card);
+    assert_eq!(r.h.cached_card(r.card).unwrap().lane, "ready");
+}
+
+#[test]
 fn changes_give_who_made_it_every_comment_at_once_and_the_next_round_begins_by_them() {
     let mut r = rig(false);
     r.verdict(REVIEWER, CHANGES, json!([{"file": "a.txt", "line": 2, "text": ONE}, {"text": "Falta um teste."}]));
@@ -247,6 +259,7 @@ fn a_disagreement_is_heard_and_three_rounds_of_it_go_to_the_person_with_both_sid
     // No agent takes it from there: the orchestrator's ready does not open the door, and the person's does.
     let id = r.card;
     let before = r.card();
+    store::flush();
     store::with("test: ready", move |db| db.move_card(id, "ready", None, None)).unwrap();
     let card = r.card();
     r.h.card_landed(&before, &card, None, "coordinator");
@@ -309,10 +322,50 @@ impl Rig {
     fn validate_marked(&mut self, who: &'static str) {
         self.mark(who);
         let id = self.card;
+        store::flush();
         store::with("test: building", move |db| db.move_card(id, "building", None, None));
         self.commit("three");
         self.validate();
     }
+}
+
+#[test]
+fn who_is_called_after_another_answered_hears_nothing_of_it() {
+    const FILE: &str = "src/so-dele.rs";
+    let said = || json!([{"file": FILE, "line": 2, "text": ONE}]);
+    let mut r = rig(true);
+    r.verdict(REVIEWER, CHANGES, json!([{"text": "Falta um teste."}]));
+    r.mark("risk");
+    r.validate_marked("ux");
+    let (_, all) = open_of(r.card).unwrap();
+    let seat = |name: &str| all.iter().find(|v| v.name == name).unwrap().session.clone();
+    let id_of = |r: &Rig, key: &str| r.h.sessions.iter().find(|s| s.key == key).unwrap().id;
+    let (ux, risk) = (id_of(&r, &seat("ux")), id_of(&r, &seat("risk")));
+    let head = r.head();
+    r.says(ux, json!({"commit": head, "verdict": "changes", "say": "Não cabe na tela.", "comments": said()})).unwrap();
+    // Its last message is a comment too, of no round by its number.
+    r.member_ends(ux);
+    let words = [ONE, FILE, "Não cabe na tela.", "É o que vi."];
+
+    // A common one that fails is replaced: the new one is told what the round before left, and only that.
+    let first = r.seat(REVIEWER);
+    r.turn_ends(first);
+    r.turn_ends(first);
+    let second = r.seat(REVIEWER);
+    assert!(second != first);
+    let read = r.read_by(second);
+    assert!(read.contains("Falta um teste."), "{read}");
+    assert!(words.iter().all(|w| !read.contains(w)), "{read}");
+
+    // After a restart the member that did not answer starts again, as late.
+    r.h.sessions.retain(|s| s.id != risk);
+    let card = r.card();
+    r.h.spawn_reviewer(&card);
+    let late = r.seat(MEMBER_WHO);
+    assert!(late != risk && late != ux);
+    let read = r.read_by(late);
+    assert!(read.contains("Falta um teste."), "{read}");
+    assert!(words.iter().all(|w| !read.contains(w)), "{read}");
 }
 
 #[test]
@@ -426,6 +479,7 @@ fn the_orchestrator_sends_it_back_as_a_round_and_settles_only_its_own() {
     let (id, before) = (r.card, r.card());
     let back = |r: &mut Rig, lane: &'static str, note: Option<&'static str>| {
         let before = r.card();
+        store::flush();
         store::with("test: move", move |db| db.move_card(id, lane, None, note)).unwrap();
         let card = r.card();
         r.h.card_landed(&before, &card, note, "coordinator");
@@ -447,6 +501,7 @@ fn the_account_gives_all_that_is_missing_and_no_lock_is_weaker() {
     assert!(said.starts_with(&["lane"]) && said.contains(&"impact") && said.contains(&"read"), "{said:?}");
     r.verdict(REVIEWER, CHANGES, one());
     let id = r.card;
+    store::flush();
     store::with("test: ready", move |db| db.move_card(id, "ready", None, None)).unwrap();
     // No report, not read, not approved and a comment open: each holds by itself, and the first is what is said.
     assert_eq!(r.lacks(), ["impact", "read", "review", "comments"]);

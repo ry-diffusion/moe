@@ -51,9 +51,8 @@ fn asks_in_a_row(all: &[Comment], session: &str, member: &str) -> usize {
 }
 
 impl Host {
-    /// The card changed in what is said on it: who shows it reads it again.
-    /// The card is the one in hand, and not the one in the database: a move of a moment ago may still be on its way there, and reading it back
-    /// put the issue in the lane it had just left.
+    /// The card changed in what is said on it: who shows it reads it again. The card itself is the one in memory: a move it just had may still
+    /// wait to be written, and a read of the database would put the old lane back.
     pub(crate) fn talk_changed(&mut self, card: i64) {
         if let Some(c) = self.cached_card(card) {
             self.card_edited(c);
