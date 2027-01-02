@@ -6,8 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::{
-    Adrs, BoardSettings, CardLog, CardReviews, CardStart, CardTalk, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, Diary, GithubPreview,
-    GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, SavedSteps, SavedViews, SourceFile, Symbols, Watchers, Worktrees,
+    Adrs, BoardSettings, CardChanges, CardLog, CardReviews, CardStart, CardTalk, CouncilDecisions, DesignFiles, DesignFrames, DesignOpened, Diary, GithubPreview,
+    GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, SavedSteps, SavedViews, SourceFile, Symbols, TestLog, Watchers, Worktrees,
 };
 use crate::code_map::{CodeMap, SymbolUses};
 use crate::devices::{Connections, DeviceHistory, PairingCode, Peers, RemoteAccess};
@@ -52,6 +52,8 @@ pub enum Reply {
     CardLog(CardLog),
     CardTalk(CardTalk),
     CardReviews(CardReviews),
+    CardChanges(CardChanges),
+    TestLog(TestLog),
     DesignFrames(DesignFrames),
     DesignFiles(DesignFiles),
     DesignOpened(DesignOpened),
@@ -160,6 +162,8 @@ impl Reply {
         "notices",
         "card_log",
         "card_reviews",
+        "card_changes",
+        "test_log",
         "card_talk",
         "design_frames",
         "design_files",
@@ -266,6 +270,8 @@ impl Reply {
             Reply::CardLog(_) => "card_log",
             Reply::CardTalk(_) => "card_talk",
             Reply::CardReviews(_) => "card_reviews",
+            Reply::CardChanges(_) => "card_changes",
+            Reply::TestLog(_) => "test_log",
             Reply::DesignFrames(_) => "design_frames",
             Reply::DesignFiles(_) => "design_files",
             Reply::DesignOpened(_) => "design_opened",
@@ -402,6 +408,8 @@ responses! {
     CardLog(CardLog) = "card_log",
     CardTalk(CardTalk) = "card_talk",
     CardReviews(CardReviews) = "card_reviews",
+    CardChanges(CardChanges) = "card_changes",
+    TestLog(TestLog) = "test_log",
     DesignFrames(DesignFrames) = "design_frames",
     DesignFiles(DesignFiles) = "design_files",
     DesignOpened(DesignOpened) = "design_opened",

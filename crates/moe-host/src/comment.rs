@@ -52,8 +52,10 @@ fn asks_in_a_row(all: &[Comment], session: &str, member: &str) -> usize {
 
 impl Host {
     /// The card changed in what is said on it: who shows it reads it again.
+    /// The card is the one in hand, and not the one in the database: a move of a moment ago may still be on its way there, and reading it back
+    /// put the issue in the lane it had just left.
     pub(crate) fn talk_changed(&mut self, card: i64) {
-        if let Some(c) = store::with("talk: card", |db| db.card(card)) {
+        if let Some(c) = self.cached_card(card) {
             self.card_edited(c);
         }
     }
@@ -75,17 +77,24 @@ impl Host {
         }
     }
 
-    /// The person writes on an issue.
-    pub fn comment_card(&mut self, id: i64, text: &str, reply_to: Option<i64>) -> Result<Reply, ProtoError> {
+    /// The person writes on an issue. `place`: the file it is about, its line and the words of it. Only what they ask to change holds anything
+    /// (`Host::sent_back_by_hand`): until then it is a remark of the last round.
+    pub fn comment_card(&mut self, id: i64, text: &str, reply_to: Option<i64>, place: Option<(String, Option<i64>, String)>) -> Result<Reply, ProtoError> {
         let card = self.card(id)?;
         let said = cut(text);
         if said.is_empty() {
             return Err(refuse(ErrorCode::BadRequest, Reason::EmptyName, "the comment is empty"));
         }
         let reply_to = reply_to.filter(|of| comments_of(id).iter().any(|c| c.id == *of));
-        let row = Comment { card_id: id, who: PERSON.into(), text: said.clone(), reply_to, state: SAID.into(), ..Comment::default() };
+        let mut row = Comment { card_id: id, who: PERSON.into(), text: said.clone(), reply_to, state: SAID.into(), ..Comment::default() };
+        let mut heard = said.clone();
+        if let Some((file, line, quote)) = place {
+            heard = format!("{file}{}: {said}", line.map_or_default(|n| format!(":{n}")));
+            row.round = store::with("last round", move |db| db.rounds(id)).and_then(|all| all.last().map(|r| r.n));
+            (row.file, row.line, row.quote) = (file, line, quote);
+        }
         let comment = self.add_comment(&row).ok_or_else(|| refuse(ErrorCode::Internal, Reason::SystemFailed, "the comment was not saved"))?;
-        self.tell_who_is_on(&card, &said);
+        self.tell_who_is_on(&card, &heard);
         self.call_members(&card, comment, &council::called(&said));
         Ok(Reply::Ack)
     }

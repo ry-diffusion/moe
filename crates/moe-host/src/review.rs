@@ -11,7 +11,7 @@ use moe_db::review::{APPROVED, CHANGES, CLOSED, DISAGREED, FAILED, FIXED, MOVED,
 use moe_proto::Reason;
 use serde_json::{Value, json};
 
-use crate::comment::{AGENT, MEMBER_WHO, ORCHESTRATOR, comments_of, cut};
+use crate::comment::{AGENT, MEMBER_WHO, ORCHESTRATOR, PERSON as PERSON_WHO, comments_of, cut};
 use crate::host::Host;
 use crate::orchestra::cards::CardMoved;
 use crate::orchestra::integrate::Missing;
@@ -602,6 +602,28 @@ impl Host {
         self.notify_coordinator(Path::new(&card.project), text, true);
     }
 
+    /// The person refuses an issue: as when a reviewer does, and it is theirs to say at any time before it is done.
+    pub(crate) fn refuse_by_person(&mut self, id: i64, why: &str) -> Result<moe_proto::Reply, moe_proto::ProtoError> {
+        use crate::client_write::refuse;
+        use moe_proto::ErrorCode::{BadRequest, Conflict};
+        let card = self.card(id)?;
+        let why = cut(why);
+        if why.is_empty() {
+            return Err(refuse(BadRequest, Reason::EmptyName, "say why: who makes the next one reads it"));
+        }
+        if !matches!(card.lane.as_str(), "building" | "validating" | "needs_you" | "ready") || card.bundle || card.pack_id.is_some() {
+            return Err(refuse(Conflict, Reason::CardWrongLane, format!("card {} is in {} and cannot be refused", card.code(), card.lane)));
+        }
+        if self.integrating.is_some() {
+            return Err(refuse(Conflict, Reason::IntegrateBusy, "a card is being integrated: try again when it is done"));
+        }
+        self.add_comment(&Comment { card_id: id, who: PERSON_WHO.into(), text: why.clone(), state: SAID.into(), ..Comment::default() });
+        self.round_left(id);
+        self.card_refused(id, &why);
+        self.talk_changed(id);
+        Ok(moe_proto::Reply::Ack)
+    }
+
     /// An issue left validating by another hand than the round's: the round ends as it is, and judges nothing.
     pub(crate) fn round_left(&self, id: i64) {
         store::with("round left", move |db| {
@@ -611,10 +633,11 @@ impl Host {
         });
     }
 
-    /// The orchestrator sends an issue back with a note: a round of that one comment, which ends where it moves.
-    pub(crate) fn sent_back_by_hand(&mut self, before: &Card, note: &str) {
+    /// The orchestrator or the person sends an issue back with a note: a round of that one comment, which ends where it moves. What the person
+    /// wrote on lines of the code since the last round is asked for with it.
+    pub(crate) fn sent_back_by_hand(&mut self, before: &Card, note: &str, who: &'static str) {
         let (id, text) = (before.id, cut(note));
-        let row = Comment { card_id: id, who: ORCHESTRATOR.into(), text: text.clone(), state: SAID.into(), mark: OPEN.into(), ..Comment::default() };
+        let row = Comment { card_id: id, who: who.into(), text: text.clone(), state: SAID.into(), mark: OPEN.into(), ..Comment::default() };
         store::with("sent back", move |db| {
             let round = if let Some((round, _)) = db.round_open(id)? {
                 round
@@ -622,8 +645,11 @@ impl Host {
                 let last = db.rounds(id)?.pop().unwrap_or_default();
                 db.open_round(id, &last.commit, &last.tree, "", &[])?
             };
-            let seat = db.call_reviewer(round.id, ORCHESTRATOR, "", "")?;
+            let seat = db.call_reviewer(round.id, who, "", "")?;
             db.give_review(&Review { id: seat, verdict: CHANGES.into(), line: text, ..Review::default() }, &[Comment { round: Some(round.n), ..row }], &[])?;
+            if who == PERSON_WHO {
+                db.ask_for_remarks(id, PERSON_WHO)?;
+            }
             db.end_round(id, CHANGES)
         });
     }
@@ -845,6 +871,8 @@ pub(crate) async fn card_reviews(h: &crate::actor::HostHandle, id: i64) -> Resul
         {
             missing.push(Missing { what: "conflict", reason: Reason::MergeConflict, text: format!("the branch of card {} conflicts with {base}", card.code()) });
         }
+        let last = rounds.last().map(|r| r.id);
+        let why = |t: &RoundTest| if t.state == FAILED && Some(t.round_id) == last { read::why(&t.log, &t.name) } else { vec![] };
         let of_round = |r: &Round| ReviewRound {
             round: r.n,
             commit: r.commit.clone(),
@@ -853,7 +881,7 @@ pub(crate) async fn card_reviews(h: &crate::actor::HostHandle, id: i64) -> Resul
             ended_at: r.ended_at,
             outcome: r.outcome.clone(),
             reviews: reviews.iter().filter(|v| v.round_id == r.id).map(|v| ReviewVerdict { who: v.who.clone(), name: v.name.clone(), verdict: v.verdict.clone(), line: v.line.clone(), proof: v.proof.clone(), at: (!v.verdict.is_empty()).then_some(v.at) }).collect(),
-            tests: tests.iter().filter(|t| t.round_id == r.id).map(|t| ReviewTest { name: t.name.clone(), state: t.state.clone(), secs: t.secs, commit: t.commit.clone(), log: t.log.clone() }).collect(),
+            tests: tests.iter().filter(|t| t.round_id == r.id).map(|t| ReviewTest { name: t.name.clone(), state: t.state.clone(), secs: t.secs, commit: t.commit.clone(), log: t.log.clone(), why: why(t) }).collect(),
         };
         let council = more_on(&root);
         Some(CardReviews {
@@ -904,5 +932,6 @@ pub fn for_agents(card: i64) -> Option<Value> {
     (!list.is_empty()).then(|| json!(list))
 }
 
+pub(crate) mod read;
 #[cfg(test)]
 mod tests;

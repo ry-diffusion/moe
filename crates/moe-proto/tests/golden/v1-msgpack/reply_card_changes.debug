@@ -1,0 +1,34 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: CardChanges(
+            CardChanges {
+                card: 7,
+                base: "main",
+                commit: "3f2a1b9",
+                files: [
+                    CardFile {
+                        path: "src/a.rs",
+                        added: 7,
+                        removed: 2,
+                    },
+                ],
+                truncated: false,
+                landed: Some(
+                    CardLanded {
+                        commit: "9c1d2e3",
+                        at: 1780000000,
+                        version: "1.2.0",
+                    },
+                ),
+            },
+        ),
+    },
+}

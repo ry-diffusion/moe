@@ -1,0 +1,12 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: RefuseCard {
+        card: 7,
+        why: "Another way: no new screen.",
+    },
+}

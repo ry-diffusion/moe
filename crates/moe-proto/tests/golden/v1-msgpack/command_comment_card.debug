@@ -11,5 +11,7 @@ CommandFrame {
         reply_to: Some(
             1,
         ),
+        file: None,
+        line: None,
     },
 }

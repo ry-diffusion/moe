@@ -137,8 +137,12 @@ impl Host {
     /// `MoveCard` from a remote client: the user's move (no role gate, no lease). Without dependencies it is the desktop's move (cache
     /// first, write queued); with them it is the MCP's fenced write, with the role `user`. Either way the plan of what follows runs.
     fn headless_move(&mut self, hub: &Hub, card: i64, lane: Lane, note: Option<&str>, deps: Option<&[i64]>) -> Result<Reply, ProtoError> {
-        if self.cached_card(card).is_none() {
+        let Some(before) = self.cached_card(card) else {
             return Err(board_failure("no such card".into()));
+        };
+        // The person asks for changes: a round too (MOE-1592), kept before who made it is told.
+        if let Some(asked) = note.filter(|n| !n.trim().is_empty() && lane == Lane::Building && matches!(before.lane.as_str(), "validating" | "ready") && before.branch.is_some()) {
+            self.sent_back_by_hand(&before, asked, crate::comment::PERSON);
         }
         let moved = match deps {
             None => self.move_card_planned(card, lane.code(), note).map_err(board_failure)?,

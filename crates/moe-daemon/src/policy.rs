@@ -116,6 +116,11 @@ pub fn need(c: &Command) -> Need {
         | Command::MoveCard { .. }
         | Command::DecideCard { .. }
         | Command::CommentCard { .. }
+        // Card MOE-1592: the code of a branch and what its tests wrote, as the changes of a session; and the person's no to an issue.
+        | Command::GetCardChanges { .. }
+        | Command::GetCardDiff { .. }
+        | Command::GetTestLog { .. }
+        | Command::RefuseCard { .. }
         | Command::RetryComment { .. }
         | Command::MarkCardMember { .. }
         | Command::AcknowledgeConsequences { .. }
@@ -397,6 +402,10 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::GetCardLog { card }
         | Command::GetCardTalk { card }
         | Command::GetCardReviews { card }
+        | Command::GetCardChanges { card }
+        | Command::GetCardDiff { card, .. }
+        | Command::GetTestLog { card, .. }
+        | Command::RefuseCard { card, .. }
         | Command::CommentCard { card, .. }
         | Command::RetryComment { card, .. }
         | Command::MarkCardMember { card, .. }

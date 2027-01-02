@@ -58,6 +58,10 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::GetCardTalk { .. }
             | Command::GetCardReviews { .. }
             | Command::CommentCard { .. }
+            | Command::GetCardChanges { .. }
+            | Command::GetCardDiff { .. }
+            | Command::GetTestLog { .. }
+            | Command::RefuseCard { .. }
             | Command::RetryComment { .. }
             | Command::MarkCardMember { .. }
             | Command::EditCard { .. }
@@ -177,7 +181,20 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
         }
         Command::GetCardTalk { card } => on(h, move |h| h.card_talk(card)).await.map(Into::into),
         Command::GetCardReviews { card } => crate::review::card_reviews(h, card).await.map(Into::into),
-        Command::CommentCard { card, text, reply_to } => on(h, move |h| h.comment_card(card, &text, reply_to)).await,
+        Command::CommentCard { card, text, reply_to, file, line } => {
+            let place = match file {
+                None => None,
+                Some(file) => {
+                    let of = on(h, move |h| h.card(card)).await?;
+                    Some(smol::unblock(move || crate::review::read::place(&of, &file, line)).await?)
+                }
+            };
+            on(h, move |h| h.comment_card(card, &text, reply_to, place)).await
+        }
+        Command::GetCardChanges { card } => crate::review::read::changes(h, card).await.map(Into::into),
+        Command::GetCardDiff { card, path } => crate::review::read::diff(h, card, path).await.map(Into::into),
+        Command::GetTestLog { card, round, test } => crate::review::read::test_log(h, card, round, test).await.map(Into::into),
+        Command::RefuseCard { card, why } => on(h, move |h| h.refuse_by_person(card, &why)).await,
         Command::RetryComment { card, comment } => on(h, move |h| h.retry_comment(card, comment)).await,
         Command::MarkCardMember { card, member, on: mark } => on(h, move |h| h.mark_card_member(card, &member, mark)).await,
         Command::EditCard { card, title, spec, urgent, depends_on, model, agent } => edit_card(h, card, CardEdit { title, spec, urgent, depends_on, model, agent }).await,

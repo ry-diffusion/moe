@@ -1627,6 +1627,11 @@ impl Inner {
                 ..Default::default()
             }
             .into()),
+            Command::GetCardChanges { card } => Ok(moe_proto::CardChanges {
+                card: *card,
+                ..Default::default()
+            }
+            .into()),
             Command::GetCard { .. }
             | Command::GetCardLog { .. }
             | Command::ListDesignFrames { .. } => board::answer(cmd, &self.cards),

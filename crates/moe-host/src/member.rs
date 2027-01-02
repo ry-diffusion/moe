@@ -445,7 +445,7 @@ mod tests {
         let id = r.card;
         store::with("test: draft", |db| db.draft_card(id, None)).unwrap();
         r.cache();
-        r.h.comment_card(id, "@Conselho/Produto, o que acha?", None).unwrap();
+        r.h.comment_card(id, "@Conselho/Produto, o que acha?", None, None).unwrap();
         let [it] = r.members()[..] else { panic!("one member") };
         r.ends(it, "Pode começar. Aprovado.");
         assert_eq!(r.answers()[0].text, "Pode começar. Aprovado.");
@@ -470,7 +470,7 @@ mod tests {
         assert_eq!(r.answers().len(), 3);
         // Another member may still be asked, and the person's word starts the count again.
         assert!(r.ask("@Conselho/Risco?").unwrap().contains("Asked @Conselho/Risco"));
-        r.h.comment_card(r.card, "Sigam.", None).unwrap();
+        r.h.comment_card(r.card, "Sigam.", None, None).unwrap();
         assert!(r.ask("@Conselho/UX, agora?").unwrap().contains("Asked @Conselho/UX"));
         // One at a time: three waited behind the first.
         assert_eq!(r.members().len(), 2);
@@ -483,14 +483,14 @@ mod tests {
         assert!(r.ask("@Conselho/UX?").unwrap_err().contains("turned off"));
         assert!(r.ask("sem chamar ninguém").is_ok());
         assert!(r.members().is_empty() && r.answers().is_empty());
-        r.h.comment_card(r.card, "@Conselho/UX?", None).unwrap();
+        r.h.comment_card(r.card, "@Conselho/UX?", None, None).unwrap();
         assert_eq!(r.members().len(), 1);
     }
 
     #[test]
     fn the_whole_council_answers_and_one_that_could_not_is_tried_again() {
         let mut r = rig();
-        r.h.comment_card(r.card, "@Conselho, o que acham?", None).unwrap();
+        r.h.comment_card(r.card, "@Conselho, o que acham?", None, None).unwrap();
         let all = r.members();
         assert_eq!((all.len(), r.answers().len()), (4, 4));
         let ux = all.iter().copied().find(|id| r.h.session(*id).unwrap().title.contains(" · UX ")).unwrap();
@@ -533,7 +533,7 @@ mod tests {
     fn a_skill_that_is_not_there_is_said_on_the_comment() {
         let mut r = rig();
         set_project_pick(&r.project, "council_ux_skill", Some("no-such-skill-anywhere"));
-        r.h.comment_card(r.card, "@Conselho/UX?", None).unwrap();
+        r.h.comment_card(r.card, "@Conselho/UX?", None, None).unwrap();
         let it = r.members()[0];
         assert!(r.read_by(it).contains("it is not on this computer"));
         r.ends(it, "Sem a skill: cabe.");

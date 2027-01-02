@@ -804,6 +804,8 @@ pub(crate) fn decide(s: &mut State, tx: &mut Tx) {
             card: id,
             text,
             reply_to: None,
+            file: None,
+            line: None,
         };
         s.board.decided = Some((id, write(s, tx.clock(), command)));
     }

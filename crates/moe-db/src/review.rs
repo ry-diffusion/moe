@@ -255,6 +255,13 @@ impl Db {
         Ok(())
     }
 
+    /// What `who` wrote on lines of the code in the last rounds, and nobody was asked to do, is asked for now.
+    pub fn ask_for_remarks(&self, card: i64, who: &str) -> Result<usize> {
+        let sql = "UPDATE card_comments SET mark = ?3 WHERE card_id = ?1 AND who = ?2 AND mark = '' AND file <> '' AND reply_to IS NULL
+                   AND round >= (SELECT MAX(n) - 1 FROM review_rounds WHERE card_id = ?1)";
+        Ok(self.conn.execute(sql, params![card, who, OPEN])?)
+    }
+
     /// What became of a comment of a round, with the commit that fixed it or the reason not to.
     pub fn mark_comment(&self, id: i64, mark: &str, answer: &str) -> Result<bool> {
         Ok(self.conn.execute("UPDATE card_comments SET mark = ?2, answer = ?3 WHERE id = ?1 AND mark NOT IN ('', ?4)", params![id, mark, answer, CLOSED])? > 0)

@@ -159,6 +159,59 @@ pub struct ReviewTest {
     /// The file with its output, on the computer it ran on.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub log: String,
+    /// Of one that failed in the last round: the first lines that say why. `GetTestLog` has the rest (card MOE-1592).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub why: Vec<String>,
+}
+
+/// `GetCardChanges`: what the branch of an issue changes, from where it left the base (card MOE-1592).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardChanges {
+    pub card: i64,
+    /// The branch it goes into.
+    pub base: String,
+    /// The commit that is read. Empty: there is none yet.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<CardFile>,
+    /// There are more files than these.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    /// It is in the base already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landed: Option<CardLanded>,
+}
+
+/// A file the branch changes. One that was renamed is one that left and one that came.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardFile {
+    /// From the top folder of the project.
+    pub path: String,
+    /// The lines; both 0 for a file that is not text.
+    pub added: u64,
+    pub removed: u64,
+}
+
+/// How an issue came into the base.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardLanded {
+    /// The commit that brought it.
+    pub commit: String,
+    /// Unix seconds.
+    pub at: i64,
+    /// The first version after it, in a project that keeps one in a file called VERSION.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
+}
+
+/// `GetTestLog`: what one test of a round wrote.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestLog {
+    pub text: String,
+    /// It wrote more: this is the end of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 /// One thing an issue lacks to go in.

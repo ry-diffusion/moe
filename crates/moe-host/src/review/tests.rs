@@ -24,6 +24,10 @@ fn run(d: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
+fn place_of(c: &Comment) -> String {
+    super::place(c)
+}
+
 /// A project with an issue a worker made, in validating with its tests passed. `more`: the council and the adversary review there.
 fn rig(more: bool) -> Rig {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -517,6 +521,91 @@ fn a_test_shows_as_it_ends_while_the_gate_still_runs() {
     assert_eq!(all.iter().map(|t| t.state.as_str()).collect::<Vec<_>>(), [PASSED, RUNNING, QUEUED, QUEUED]);
     tests_now(&mut all, "c", &groups, "[moe-gate-step] wasm 12 0\n[moe-gate-step] linux 3 1\n");
     assert_eq!(all.iter().map(|t| t.state.as_str()).collect::<Vec<_>>(), [PASSED, FAILED, RUNNING, QUEUED]);
+}
+
+#[test]
+fn what_the_person_asks_to_change_is_a_round_with_what_they_wrote_on_the_lines() {
+    let mut r = rig(false);
+    r.verdict(REVIEWER, APPROVED, json!([]));
+    assert_eq!(r.lane(), "ready");
+    let card = r.card();
+    let place = read::place(&card, "./a.txt", Some(2)).unwrap();
+    assert_eq!(place, ("a.txt".to_string(), Some(2), "two".to_string()));
+    assert!(read::place(&card, "../a.txt", Some(2)).is_err());
+    r.h.comment_card(r.card, "Isto é três.", None, Some(place)).unwrap();
+    assert!(r.open_comments().is_empty() && r.lacks().iter().all(|l| *l != "comments"), "a remark holds nothing");
+
+    r.h.sent_back_by_hand(&card, "Arruma a conta.", crate::comment::PERSON);
+    let asked: Vec<String> = r.open_comments().into_iter().map(|c| format!("{}{}", place_of(&c), c.text)).collect();
+    assert_eq!(asked, ["a.txt:2: Isto é três.", "Arruma a conta."]);
+    let maker = r.h.asked_of_maker(&card).unwrap();
+    assert!(maker.contains("Isto é três.") && maker.contains("Arruma a conta."), "{maker}");
+    assert_eq!(r.rounds(), [APPROVED, CHANGES]);
+}
+
+#[test]
+fn the_person_refuses_an_issue_and_it_is_a_draft_with_their_reason() {
+    let mut r = rig(false);
+    assert!(r.h.refuse_by_person(r.card, "  ").is_err(), "with no reason nobody knows what to do next");
+    r.h.refuse_by_person(r.card, "Sem tela nova.").unwrap();
+    let card = r.card();
+    assert_eq!((card.lane.as_str(), card.draft, card.session_key), ("inbox", true, None));
+    assert_eq!(r.rounds(), [STOPPED], "the round judged nothing: the person did");
+    assert!(comments_of(r.card).iter().any(|c| c.who == crate::comment::PERSON && c.text == "Sem tela nova."));
+    assert!(r.h.refuse_by_person(r.card, "De novo.").is_err(), "there is nothing at work to refuse");
+}
+
+#[test]
+fn the_code_of_an_issue_is_read_from_its_branch_and_how_it_came_in_after() {
+    use moe_proto::{Command, Reply};
+    let mut r = rig(false);
+    std::fs::write(r.wt.join("novo com espaço.txt"), "um\n").unwrap();
+    run(&r.wt, &["add", "."]);
+    r.commit("three");
+    let (id, head) = (r.card, r.head());
+    let root = PathBuf::from(&r.card().project);
+    // The base goes on meanwhile: what it got is not of the issue.
+    std::fs::write(root.join("b.txt"), "base\n").unwrap();
+    run(&root, &["add", "b.txt"]);
+    run(&root, &["commit", "-qm", "b"]);
+    let actor = crate::actor::HostActor::start(std::mem::replace(&mut r.h, Host::new()));
+    let h = actor.handle();
+    let ask = |c: Command| smol::block_on(crate::client_board::board_command(&h, &c));
+    let Ok(Reply::CardChanges(c)) = ask(Command::GetCardChanges { card: id }) else { panic!() };
+    let files: Vec<_> = c.files.iter().map(|f| (f.path.as_str(), f.added, f.removed)).collect();
+    assert_eq!(files, [("a.txt", 1, 0), ("novo com espaço.txt", 1, 0)]);
+    assert_eq!((c.base.as_str(), c.commit.as_str(), c.landed), ("main", head.as_str(), None));
+    let Ok(Reply::FileDiff(d)) = ask(Command::GetCardDiff { card: id, path: "a.txt".into() }) else { panic!() };
+    assert!(d.text.contains("+three") && !d.text.contains("b.txt"), "{}", d.text);
+    assert!(ask(Command::GetCardDiff { card: id, path: "b.txt".into() }).is_err(), "the branch does not change it");
+
+    // It comes in, with a version after it, and its branch goes.
+    run(&root, &["merge", "-q", "--no-ff", "-m", "traz", "moe/x"]);
+    let brought = crate::orchestra::cards::head_of(&root).unwrap();
+    std::fs::write(root.join("VERSION"), "1.2.0\n").unwrap();
+    run(&root, &["add", "VERSION"]);
+    run(&root, &["commit", "-qm", "versão"]);
+    store::with("test: done", move |db| db.move_card(id, "done", None, None)).unwrap();
+    let card = store::with("test: card", |db| db.card(id)).unwrap();
+    h.test_call("done", move |host| host.put_card_in_cache(&card)).unwrap();
+    let Ok(Reply::CardChanges(c)) = ask(Command::GetCardChanges { card: id }) else { panic!() };
+    let landed = c.landed.expect("it is in the base");
+    assert_eq!((landed.commit, landed.version.as_str()), (brought, "1.2.0"));
+    assert_eq!(c.files.len(), 2, "what it brought, and not what the base had");
+}
+
+#[test]
+fn each_test_has_its_own_part_of_the_log_and_the_first_lines_that_say_why() {
+    let out = "building\n[moe-gate-step] clippy 3 0\nrunning\nerror[E0308]: mismatched types\n  --> src/a.rs:3:5\n[moe-gate-step] test 9 101\nlast\n";
+    assert_eq!(read::part(out, "clippy"), "building\n");
+    assert!(read::part(out, "test").starts_with("running\nerror") && !read::part(out, "test").contains("clippy"));
+    assert_eq!(read::part("no steps\n", "make"), "no steps\n");
+    let dir = moe_tmp::TempPath::dir("moe-1592-log");
+    let log = dir.join("gate.log");
+    std::fs::write(&log, out).unwrap();
+    let why = read::why(log.to_str().unwrap(), "test");
+    assert!(why[0].contains("mismatched types"), "{why:?}");
+    assert!(read::why("/nowhere", "test").is_empty());
 }
 
 #[test]

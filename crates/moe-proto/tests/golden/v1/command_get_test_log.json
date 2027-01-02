@@ -1,0 +1,10 @@
+{
+  "data": {
+    "card": 7,
+    "round": 2,
+    "test": "test"
+  },
+  "id": "c-1",
+  "type": "get_test_log",
+  "v": 1
+}

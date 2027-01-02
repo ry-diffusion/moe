@@ -25,6 +25,9 @@ A review is a round of an issue: a commit, the tests of it, who reads it and wha
 | none | the person moves the issue to ready | skipped | a round judged it and did not approve | every comment is closed: they take it as it is |
 | none | the orchestrator sends the issue back with a note, from validating or ready | changes | | a round of one comment, the note. It moves the issue where it said, whatever the count |
 
+| none | the person sends the issue back with a note, from validating or ready | changes | | a round of their note, and of what they wrote on lines of the code in the last rounds (MOE-1592) |
+| any | the person refuses the issue, before it is done | stopped, when it was open | it has a reason, and is not in a bundle | the issue is a draft again with the reason, as when a reviewer refuses |
+
 `skipped`, `tests`, `moved`, `refused`, `changes`, `person`, `approved`, `failed` and `stopped` are ends. A round that ended never opens again.
 
 ## A reviewer in a round
@@ -53,7 +56,7 @@ The `board_move` of a reviewer is a verdict too: ready approves, building asks f
 | fixed, disagreed | who opened it asks for changes again and does not close it | open | | the next answer is still owed |
 | open, fixed, disagreed | a round ends approved or refused, or the person moves the issue to ready | closed | | |
 
-A comment with none of these states is a remark: it holds nothing. The next round begins by the ones that are not closed.
+A comment with none of these states is a remark: it holds nothing. What the person writes on a line of the code is one, until they ask for changes. The next round begins by the ones that are not closed.
 
 ## What does not fit
 

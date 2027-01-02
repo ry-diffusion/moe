@@ -949,7 +949,19 @@ pub enum Command {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<i64>,
+        /// The file it is about, from the top folder of the project, and its line in the branch. Additive in v1 (card MOE-1592).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<i64>,
     },
+    /// What the branch of a card changes (card MOE-1592), and one file of it as `git diff` writes it, which comes as `GetFileDiff` does.
+    GetCardChanges { card: i64 },
+    GetCardDiff { card: i64, path: String },
+    /// What a test of a round of the review wrote.
+    GetTestLog { card: i64, round: i64, test: String },
+    /// The person says the way of an issue is wrong: it is a draft again, with the reason, and who made it stops.
+    RefuseCard { card: i64, why: String },
     /// Tries again the answer of a member that could not, or, with no comment, the reading of the impact.
     RetryComment {
         card: i64,
@@ -996,7 +1008,7 @@ impl Command {
         "get_remote_access", "set_remote_access", "pair_device", "stop_pairing", "revoke_all_devices", "list_device_history", "set_web_access", "list_connections", "edit_connections", "test_connection", "list_peers", "offer_through",
         "list_machines", "edit_machines", "set_machine_slots", "test_machine", "get_machine_setup", "list_plugins", "set_plugin_enabled", "open_plugins_folder", "create_plugin",
         "get_group", "reply_in_group", "start_chat", "plan_project", "create_project", "get_project_setup",
-        "get_card_talk", "get_card_reviews", "comment_card", "retry_comment", "mark_card_member", "set_member_skill", "set_member_ask",
+        "get_card_talk", "get_card_reviews", "comment_card", "get_card_changes", "get_card_diff", "get_test_log", "refuse_card", "retry_comment", "mark_card_member", "set_member_skill", "set_member_ask",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -1221,6 +1233,10 @@ impl Command {
             Command::GetCardTalk { .. } => "get_card_talk",
             Command::GetCardReviews { .. } => "get_card_reviews",
             Command::CommentCard { .. } => "comment_card",
+            Command::GetCardChanges { .. } => "get_card_changes",
+            Command::GetCardDiff { .. } => "get_card_diff",
+            Command::GetTestLog { .. } => "get_test_log",
+            Command::RefuseCard { .. } => "refuse_card",
             Command::RetryComment { .. } => "retry_comment",
             Command::MarkCardMember { .. } => "mark_card_member",
             Command::SetMemberSkill { .. } => "set_member_skill",

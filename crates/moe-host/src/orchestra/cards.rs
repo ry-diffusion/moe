@@ -814,7 +814,7 @@ impl Host {
         self.put_card_in_cache(card);
         // Sent back by the orchestrator with what to fix: a round too, kept before who made it is told.
         if matches!(role, "coordinator" | "chat" | "side") && matches!(before.lane.as_str(), "validating" | "ready") && card.lane == "building" && let Some(n) = note.filter(|n| !n.trim().is_empty()) {
-            self.sent_back_by_hand(before, n);
+            self.sent_back_by_hand(before, n, crate::comment::ORCHESTRATOR);
         }
         let plan = self.plan_card_move(before, card, note);
         self.apply_move_plan(before, card, plan, note);
