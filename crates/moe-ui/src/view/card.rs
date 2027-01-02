@@ -496,7 +496,8 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
             })
         },
     );
-    let choices = Lane::ALL.map(|lane| Choice {
+    let parts: Vec<Lane> = crate::board::parts_of_board().collect();
+    let choices = parts.iter().map(|&lane| Choice {
         key: format!("lane-to-{}", lane.code()),
         label: lane_name(s, lane),
         lead: Some(look::lane_mark(
@@ -504,7 +505,7 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
             super::board::hue(lane),
             lane == Lane::Done,
         )),
-        on: Some(lane == c.lane),
+        on: Some(lane == crate::board::part_of(c.lane)),
         ..Choice::default()
     });
     let menu = pick_one(
@@ -514,11 +515,11 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
         Anchor::Trigger(trigger),
         SET_MENU_W,
         is_open,
-        choices.into(),
-        |s: &mut State, at, tx: &mut Tx| {
+        choices.collect(),
+        move |s: &mut State, at, tx: &mut Tx| {
             s.surface = None;
-            let to = Lane::ALL[at];
-            if crate::board::card(s).is_some_and(|c| c.lane != to) {
+            let to = parts[at];
+            if crate::board::card(s).is_some_and(|c| crate::board::part_of(c.lane) != to) {
                 crate::board::go(s, tx.clock(), to);
             }
         },

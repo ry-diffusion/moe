@@ -22,6 +22,7 @@ Envelope {
                 },
                 account: None,
                 repositories: {},
+                chosen: {},
             },
         ),
     },

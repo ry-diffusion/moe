@@ -304,6 +304,8 @@ fn scenario() {
     // Of an account of a central server, which is another program and on the network: `moe-daemon`'s tests of the card MOE-1378 are of it.
     p.did
         .extend(["account-page", "account-join", "account-leave"]);
+    // Of a project that two machines have: the tests of the card MOE-1609, in `moe-ui`, have both.
+    p.did.insert("project-runs-on");
     let missing: Vec<_> = ACTIONS.iter().map(|a| a.id).collect();
     let missing: Vec<_> = missing.iter().filter(|id| !p.did.contains(*id)).collect();
     assert!(missing.is_empty(), "never done over the Host: {missing:?}");

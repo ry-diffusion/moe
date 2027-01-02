@@ -369,11 +369,12 @@ pub(super) fn hue(lane: Lane) -> Option<Hue> {
     })
 }
 
-/// A draft has the colour of what calls until it is answered, and of nothing once it was put off.
+/// A draft has the colour of what calls until it is answered, and of nothing once it was put off. One that is ready has its own.
 fn hue_of(lane: Lane, c: &Card) -> Option<Hue> {
     match (c.draft, &c.answer) {
         (true, None) => hue(Lane::NeedsYou),
         (true, Some(_)) => None,
+        _ if c.lane == Lane::Ready => hue(Lane::Ready),
         _ => hue(lane),
     }
 }
@@ -386,7 +387,7 @@ pub(super) fn lane_name(s: &State, lane: Lane) -> String {
 pub(super) fn state_name(s: &State, c: &Card) -> String {
     match c.draft {
         true => s.i18n.t("lane-draft"),
-        false => lane_name(s, c.lane),
+        false => lane_name(s, board::part_of(c.lane)),
     }
 }
 
@@ -629,6 +630,12 @@ fn drawn_with(s: &State) -> impl std::hash::Hash + PartialEq + 'static {
     )
 }
 
+/// Its checks and its review passed, and it waits to be integrated.
+fn ready(s: &State, k: &Kit, c: &Card) -> Option<El> {
+    let said = || s.i18n.t("lane-ready");
+    (c.lane == Lane::Ready).then(|| look::chip(k, Some(&icons::CHECK), said(), Tone::Success))
+}
+
 fn urgent(s: &State, k: &Kit) -> El {
     look::chip(k, None, s.i18n.t("card-urgent"), Tone::Danger)
 }
@@ -698,6 +705,7 @@ fn signs(s: &State, k: &Kit, c: &Card) -> Vec<El> {
         .then(|| look::chip(k, None, s.i18n.t("art-plan-later"), Tone::Neutral));
     let all = [
         whole.or(later),
+        ready(s, k, c),
         c.urgent.then(|| urgent(s, k)),
         c.consequences.as_ref().and_then(|r| risk(s, k, r)),
         waits(s, k, c),
@@ -725,6 +733,7 @@ pub(super) fn chips(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     let i = &s.i18n;
     let mut out = Vec::new();
     let say = |said: String, tone| look::chip(k, None, said, tone);
+    out.extend(ready(s, k, c));
     if board::is_new(s, c) {
         out.push(say(i.t("card-new"), Tone::Success));
     }
@@ -908,6 +917,9 @@ fn look_of(s: &State, k: &Kit, lane: Lane, c: &Card, in_line: bool) -> look::Car
     let note = held(s, c).or_else(|| Some(one_line(&c.note)).filter(|n| !n.is_empty()));
     let who = who(s, c);
     let mut said = format!("{} {}, {}", c.code, c.title, lane_name(s, lane));
+    if c.lane == Lane::Ready {
+        said = format!("{said}, {}", lane_name(s, Lane::Ready));
+    }
     if let Some(w) = &who {
         said = format!("{said}, {}", w.help);
     }

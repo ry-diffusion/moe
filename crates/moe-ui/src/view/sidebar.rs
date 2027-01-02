@@ -45,6 +45,8 @@ use crate::tree::{Filter, Mark, Part, Row, Times, Tool, ViewId, drop_on, folder,
 use crate::views;
 
 const FILTER: &str = "filter";
+/// How much of the name of a machine a row has room for.
+const MACHINE_NAME: usize = 14;
 const TREE: &str = "sessions";
 
 /// From the top: the window's bar, the search, the name of the list, the list and the person. The order, the parts and the measures are the
@@ -191,7 +193,8 @@ pub(super) fn rail(s: &State, k: &Kit, alone: bool) -> Option<El> {
     };
     for (n, m) in s.machines() {
         let here = n == s.in_use();
-        if s.many() && m.grouped().is_some_and(|p| !p.projects.is_empty()) {
+        let has = |p: &moe_proto::ProjectsReply| p.projects.iter().any(|p| !m.is_away(p));
+        if s.many() && m.grouped().is_some_and(has) {
             // Where the projects of each begin. Its name is in each of them.
             let mark = icon(crate::connection::mark(s, n), IC_SM).color(k.c.text_faint);
             tiles.push(rule());
@@ -225,13 +228,14 @@ pub(super) fn rail(s: &State, k: &Kit, alone: bool) -> Option<El> {
             let all = s.projects.into_iter().enumerate();
             all.map(move |(at, path)| (at == 0, i == 0, path))
         });
-        for (starts, first, path) in paths {
+        // One that is on more machines has one mark, where its conversations start.
+        for (starts, first, path) in paths.filter(|p| !m.is_away(&p.2)) {
             // The mark of the machine has one over it already.
             if starts && !(first && s.many()) {
                 tiles.push(rule());
             }
-            let now_in = m.glance(&path);
-            let (waits, works) = (now_in.waits.len(), !now_in.works.is_empty());
+            let (waits, works) = crate::twins::counts(s, n, &path);
+            let works = works > 0;
             let name = crate::tree::project_name(&path, projects);
             let name = crate::connection::at(s, n, name);
             let tile = Tile {
@@ -240,7 +244,7 @@ pub(super) fn rail(s: &State, k: &Kit, alone: bool) -> Option<El> {
                     n => i.ta("ui-tab-waiting", &[("name", name.into()), ("n", n.into())]),
                 },
                 glyph: Glyph::Project(folder(&path), logo_in(s, m, &path)),
-                on: here && now == Some(Some(path.as_str())),
+                on: now.is_some() && crate::twins::is_focused(s, n, &path),
                 waits: (waits > 0 || works).then_some(waits > 0),
             };
             let key = key_in(s, n, &format!("rail-{path}"));
@@ -531,11 +535,14 @@ fn list(s: &State, k: &Kit) -> El {
     .child(rows(s, k))
 }
 
-/// A line of the list of all the machines: the name of one, or a row of it.
-#[derive(Clone, Copy)]
+/// A line of the list: the name of a machine, a row of it, or a conversation of it that is under the row its project has in the list of another.
+#[derive(Clone)]
 enum Line {
     Machine(usize),
     Row(usize, usize),
+    Under(usize, String, usize),
+    /// What waits for its machine to start, by its place among all of them.
+    Waits(usize),
 }
 
 /// The key of a row of this machine. Two of them may have the same folder, so the ones that are held say whose the row is.
@@ -547,14 +554,69 @@ pub(crate) fn key_in(s: &State, n: usize, key: &str) -> String {
     }
 }
 
+/// What is under a project besides its rows on this machine: what waits to start in it, and its conversations on the others.
+fn under(s: &State, n: usize, project: &str) -> Vec<Line> {
+    let waits = crate::twins::waits_in(s, n, project);
+    let waits = waits.into_iter().map(Line::Waits);
+    let others = crate::twins::places(s, n, project).into_iter();
+    let others = others
+        .filter(|(of, ..)| *of != n)
+        .flat_map(|(of, path, _)| {
+            let talks = s.machine(of).and_then(|m| m.talks.get(&path));
+            let count = talks.map_or(0, |t| t.1.len());
+            (0..count).map(move |at| Line::Under(of, path.clone(), at))
+        });
+    waits.chain(others).collect()
+}
+
+/// The rows of a machine, with what each open project has on the others at its end.
+fn lines_of(s: &State, n: usize, m: &Model) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let mut more: Vec<Line> = Vec::new();
+    for (at, row) in m.rows.iter().enumerate() {
+        if matches!(row, Row::Project { .. } | Row::Section { .. }) {
+            lines.append(&mut more);
+        }
+        // There is something in it after all.
+        if !(matches!(row, Row::Nothing { .. }) && !more.is_empty()) {
+            lines.push(Line::Row(n, at));
+        }
+        match row {
+            Row::Project {
+                path,
+                folded: false,
+                ..
+            } => more = under(s, n, path),
+            // In the list of one project they are with its conversations.
+            Row::Part {
+                part: Part::Talks,
+                folded: true,
+                ..
+            } => more.clear(),
+            _ => {}
+        }
+    }
+    lines.extend(more);
+    lines
+}
+
 /// What is on every machine, each under its name. The order does not change with the one in use.
 fn all_rows(s: &State, k: &Kit) -> El {
     let (mut lines, mut version) = (Vec::new(), DefaultHasher::new());
     for (n, m) in s.machines() {
         lines.push(Line::Machine(n));
-        lines.extend((0..m.rows.len()).map(|at| Line::Row(n, at)));
+        lines.extend(lines_of(s, n, m));
+        lines.extend(crate::twins::waits_alone(s, n).into_iter().map(Line::Waits));
         (n, m.rows_rev, m.rows.len(), machine_says(s, n)).hash(&mut version);
     }
+    listed(s, k, lines, version)
+}
+
+fn listed(s: &State, k: &Kit, lines: Vec<Line>, mut version: DefaultHasher) -> El {
+    for w in &s.twins.waits {
+        (&w.words, w.failed).hash(&mut version);
+    }
+    lines.len().hash(&mut version);
     let here = (
         s.in_use(),
         crate::panel::page(s).map(crate::panel::slug),
@@ -564,10 +626,18 @@ fn all_rows(s: &State, k: &Kit) -> El {
     let open = s.model.open.as_deref().map(crate::tree::session_key);
     let (kit, lines) = (k.clone(), Rc::new(lines));
     let (count, keys) = (lines.len(), lines.clone());
-    let of = |s: &State, n: usize, at: usize| s.machine(n).and_then(|m| m.rows.get(at).cloned());
-    let key = move |s: &State, i: usize| match keys[i] {
+    let of = |s: &State, line: &Line| {
+        let (n, row) = match line {
+            Line::Row(n, at) => (*n, s.machine(*n)?.rows.get(*at)?),
+            Line::Under(n, project, at) => (*n, s.machine(*n)?.talks.get(project)?.1.get(*at)?),
+            Line::Machine(_) | Line::Waits(_) => return None,
+        };
+        Some((n, row.clone()))
+    };
+    let key = move |s: &State, i: usize| match &keys[i] {
         Line::Machine(n) => format!("machine-{n}"),
-        Line::Row(n, at) => of(s, n, at).map_or_else(String::new, |r| key_in(s, n, &r.key())),
+        Line::Waits(at) => format!("waits-{at}"),
+        line => of(s, line).map_or_else(String::new, |(n, r)| key_in(s, n, &r.key())),
     };
     let list = col()
         .w_full()
@@ -577,11 +647,12 @@ fn all_rows(s: &State, k: &Kit) -> El {
             count,
             ROW_LIST,
             move |s: &State, i| Cow::Owned(key(s, i)),
-            move |s: &State, i| match lines[i] {
-                Line::Machine(n) => machine_line(s, &kit, n),
-                Line::Row(n, at) => match of(s, n, at) {
-                    Some(row) if n == s.in_use() => tree_line(s, &kit, &row),
-                    Some(row) => far_line(s, &kit, n, &row),
+            move |s: &State, i| match &lines[i] {
+                Line::Machine(n) => machine_line(s, &kit, *n),
+                Line::Waits(at) => super::twins::line(s, &kit, *at),
+                line => match of(s, line) {
+                    Some((n, row)) if n == s.in_use() => tree_line(s, &kit, &row),
+                    Some((n, row)) => far_line(s, &kit, n, &row),
                     None => el(),
                 },
             },
@@ -777,6 +848,16 @@ fn rows(s: &State, k: &Kit) -> El {
         let words = words.color(k.c.text_faint).wrap().w_full();
         let place = row().key("sessions-empty").w_full();
         return place.px(SP_2 + SP_3).py(SP_2).child(words);
+    }
+    // It has conversations on another machine too, or one that waits.
+    let here = s.in_use();
+    let one = s.model.focused();
+    if one.is_some_and(|of| !under(s, here, of).is_empty()) {
+        let mut version = DefaultHasher::new();
+        for (n, m) in s.machines() {
+            (n, m.rows_rev).hash(&mut version);
+        }
+        return listed(s, k, lines_of(s, here, &s.model), version);
     }
     let open = s.model.open.as_deref().map(crate::tree::session_key);
     let kit = k.clone();
@@ -1208,9 +1289,16 @@ fn draw(
             times,
             mark,
             archived,
+            on,
             ..
         } => {
             let words = mark_name(s, *mark);
+            let leads = on.as_ref().is_some_and(|o| o.leads);
+            let title = if leads {
+                i.t("orchestrator")
+            } else {
+                title.clone()
+            };
             if let Some((code, of)) = card {
                 let ink = code::colour_of(of, moe_kit::PROJECT_INKS);
                 let pill = text(code.clone())
@@ -1228,9 +1316,16 @@ fn draw(
                 .as_deref()
                 .filter(|g| GRADES.iter().any(|(name, _)| name == g));
             let grade = grade.map(|g| i.t(&format!("grade-{g}")));
-            let whole = kind.iter().chain(&grade).chain(&model).cloned();
-            said.extend(whole);
-            let model: Vec<String> = kind.into_iter().chain(grade.or(model)).collect();
+            // Its project is in the list of another machine, so it says where it runs.
+            let runs = on.as_ref().map(|o| o.machine.clone());
+            let whole = kind.iter().chain(&grade).chain(&model).chain(&runs);
+            said.extend(whole.cloned());
+            // The agent of a card has a second line for it. In the one line of the others it gives way to the words that call, and a long
+            // name to the title.
+            let (second, note) = if *worker { (runs, None) } else { (None, runs) };
+            let note = note.map(|name| moe_core::text::cut_chars(&name, MACHINE_NAME));
+            let model = kind.into_iter().chain(grade.or(model)).chain(second);
+            let model: Vec<String> = model.collect();
             let model = (!model.is_empty()).then(|| model.join(" · "));
             if *archived {
                 said.push(i.t("ui-archived"));
@@ -1259,14 +1354,16 @@ fn draw(
             let calls = (waits && s.model.focused().is_none())
                 .then_some(words)
                 .or_else(|| failed.then(|| i.t("ui-failed-mark")));
+            let note = note.filter(|_| calls.is_none() && reset.is_none());
             TreeRow {
                 failed,
                 sign: sign.or(Some(Sign::Dot(still))),
                 model,
                 reset: reset.clone(),
                 ago: ago.clone(),
+                note,
                 calls,
-                ..TreeRow::new(of, title.clone())
+                ..TreeRow::new(of, title)
             }
         }
         Row::Nothing { of } => {

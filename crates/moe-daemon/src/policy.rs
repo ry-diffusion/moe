@@ -172,6 +172,8 @@ pub fn need(c: &Command) -> Need {
         // Card MOE-1509: who may tell an agent to change a file may change it.
         | Command::SaveSourceFile { .. }
         | Command::SetContract { .. }
+        // Card MOE-1609: who may start a conversation here may say that it is here they start. It comes from a window on another computer.
+        | Command::RunProjectHere { .. }
         | Command::ClearSession { .. }
         | Command::SendSuggestion { .. }
         | Command::AnswerPlan { .. }
@@ -338,6 +340,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::SwitchBranch { project, .. }
         | Command::ListPlaces { project }
         | Command::SetTaskPlace { project, .. }
+        | Command::RunProjectHere { project, .. }
         | Command::ListBranches { project }
         | Command::CreateBundle { project, .. }
         | Command::ListDesignFrames { project }

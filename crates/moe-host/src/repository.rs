@@ -52,7 +52,26 @@ fn repository_of(project: &Path) -> Option<String> {
     is
 }
 
+/// The choice of a project, in the settings: when it was made.
+const CHOSEN: &str = "run_here";
+
+fn chosen(project: &Path) -> Option<i64> {
+    crate::orchestra::project_pick(project, CHOSEN)?.parse().ok()
+}
+
+/// An older choice that comes late changes nothing.
+pub(crate) fn choose(project: &Path, at: i64) {
+    if chosen(project).is_none_or(|was| was < at) {
+        crate::orchestra::set_project_pick(project, CHOSEN, Some(&at.to_string()));
+    }
+}
+
 impl Host {
+    /// The projects whose new conversations the person chose to start here, and when.
+    pub(crate) fn chosen(&self) -> BTreeMap<String, i64> {
+        self.projects.iter().filter_map(|p| Some((p.display().to_string(), chosen(p)?))).collect()
+    }
+
     /// By project, as it is listed.
     pub(crate) fn repositories(&self) -> BTreeMap<String, String> {
         self.projects.iter().filter_map(|p| Some((p.display().to_string(), repository_of(p)?))).collect()

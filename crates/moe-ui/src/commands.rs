@@ -464,7 +464,9 @@ fn to_open(s: &State) -> Vec<Line> {
     for (n, m) in from_here(s) {
         let of = m.grouped();
         let all = of.map(|p| p.projects.as_slice()).unwrap_or_default();
-        let others = all.iter().filter(|p| n != s.in_use() || here != Some(p));
+        let others = all
+            .iter()
+            .filter(|p| (n != s.in_use() || here != Some(p)) && !m.is_away(p));
         out.extend(others.map(|path| Line::Command(project_line(s, n, m, path))));
     }
     let add = actions::find("project-add").map(|a| Line::Command(action_line(s, a)));

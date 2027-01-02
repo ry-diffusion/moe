@@ -101,6 +101,7 @@ fn one(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
         .gap(SP_5)
         .child(col().w_full().gap(SP_1).children(ways(s, k, of)))
         .child(button(k, "projects-new", new).w_full())
+        .children(super::twins::part_of(s, k, of))
         .children(talks(s, k, of));
     let inside = body("project-body", bar_h(k), inside);
     framed(s, k, "project", bar, inside)
@@ -207,6 +208,19 @@ fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
             stays(s, &to);
         });
         all.insert(0, row);
+    }
+    if let Some((n, ..)) = crate::twins::places(s, s.in_use(), of)
+        .into_iter()
+        .find(|p| p.2)
+    {
+        let name = crate::connection::names(s).get(n).cloned();
+        let (mark, name) = (crate::connection::mark(s, n), name.unwrap_or_default());
+        let to = of.to_string();
+        let row = way("projects-runs-on", mark, "runs-on", name);
+        let row = row.on_press(move |s: &mut State, _: &mut Tx| {
+            crate::twins::ask(s, to.clone());
+        });
+        all.push(row);
     }
     if !s.model.saved_views().is_empty() {
         let row = way(

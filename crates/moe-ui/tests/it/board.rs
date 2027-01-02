@@ -282,11 +282,13 @@ fn each_lane_has_the_cards_of_this_project_only_in_the_order_they_go() {
         "none waits for a yes"
     );
     let lanes: Vec<_> = w.model.lanes.iter().map(|l| l.lane).collect();
-    assert_eq!(lanes, Lane::ALL);
+    let parts = Lane::ALL.into_iter().filter(|l| *l != Lane::Ready);
+    assert_eq!(lanes, parts.collect::<Vec<_>>());
     assert_eq!(lane(&w, Lane::Inbox), [40, 41, 42], "as the line goes");
     // The members of a bundle are in its card, whatever lane they are in.
     assert_eq!(lane(&w, Lane::Building), [12, 50]);
-    assert_eq!(lane(&w, Lane::Ready), [16]);
+    // What is ready is the next to end, and has a mark for it in place of a part.
+    assert_eq!(lane(&w, Lane::Validating), [16, 13]);
     assert_eq!(lane(&w, Lane::Done), [17], "no card of the other project");
 }
 
@@ -305,7 +307,7 @@ fn a_card_that_moves_elsewhere_moves_here() {
     moved.lane = Lane::Done;
     host.emit(Wire::CardChanged { card: moved });
     w.turn();
-    assert!(lane(&w, Lane::Ready).is_empty());
+    assert_eq!(lane(&w, Lane::Validating), [13]);
     assert_eq!(lane(&w, Lane::Done), [17, 16]);
 }
 
@@ -734,8 +736,12 @@ fn a_card_let_go_over_a_lane_goes_there_and_one_with_a_worker_asks_first() {
     assert_eq!(w.surface, Some(Surface::CardStop));
     let before = host.wrote().len();
     w.surface = None;
-    w.drop_on_lane(16, Lane::Ready);
-    assert_eq!(host.wrote().len(), before, "it is there already");
+    w.drop_on_lane(16, Lane::Validating);
+    assert_eq!(
+        host.wrote().len(),
+        before,
+        "it is there already, and its checks do not run again"
+    );
 }
 
 #[test]
@@ -755,7 +761,7 @@ fn a_card_goes_before_another_in_the_line_and_one_let_go_where_it_was_stays() {
 #[test]
 fn a_member_let_go_over_the_wrong_lane_says_why_and_over_the_first_leaves_the_bundle() {
     let (host, mut w) = on_board(Scenario::Board);
-    w.drop_on_lane(51, Lane::Ready);
+    w.drop_on_lane(51, Lane::Validating);
     assert_eq!(w.told("Quem anda é o pacote"), 1, "{:?}", w.model.notices);
     assert_eq!(w.model.card_of(51).unwrap().lane, Lane::Building);
     w.drop_on_lane(51, Lane::Inbox);
@@ -817,7 +823,7 @@ fn a_frame_of_the_open_design_is_linked_to_the_card() {
 fn a_card_is_dragged_with_the_pointer_to_the_lane_beside() {
     let host = TestHost::new(Scenario::Board);
     let mut rt: Runtime<State> =
-        app(window(vec![host.named("a")])).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+        app(window(vec![host.named("a")])).headless_runtime((1200.0, 1000.0), Env::new(false, 1.0));
     run(&mut rt, 1.0);
     rt.click("board-in-/exemplo/proj-a");
     run(&mut rt, 1.0);

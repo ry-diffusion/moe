@@ -56,6 +56,7 @@ pub(crate) fn is_talk_command(cmd: &Command) -> bool {
             | Command::ClearSession { .. }
             | Command::RememberRule { .. }
             | Command::SetTaskPlace { .. }
+            | Command::RunProjectHere { .. }
             | Command::SendSuggestion { .. }
             | Command::AnswerPlan { .. }
             | Command::WakeSession { .. }
@@ -298,6 +299,11 @@ impl Host {
                     return Err(refuse(ErrorCode::NotFound, Reason::MachineNotFound, "no such machine in the user's list"));
                 }
                 crate::orchestra::set_environment(&p, machine.as_deref());
+                Ok(Reply::Ack)
+            }
+            Command::RunProjectHere { project, at } => {
+                let p = self.listed(project)?;
+                crate::repository::choose(&p, *at);
                 Ok(Reply::Ack)
             }
             Command::SendSuggestion { session_id, index } => {

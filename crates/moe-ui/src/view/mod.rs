@@ -59,6 +59,7 @@ mod symbols;
 pub(crate) mod tab;
 mod talk;
 mod team;
+mod twins;
 mod views;
 mod welcome;
 mod who;
@@ -297,6 +298,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     views::sharing(s, &k, &mut layer, cx.window_size());
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
+    twins::over(s, &k, &mut layer, cx.window_size());
     contract::over(s, &k, &mut layer, cx.window_size());
     code::over(s, &k, &mut layer, cx.window_size());
     panel::over(s, &k, &mut layer, cx.window_size());

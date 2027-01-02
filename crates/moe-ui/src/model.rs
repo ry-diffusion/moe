@@ -1,7 +1,7 @@
 //! What the window knows and how it changes: one state machine, `step(model, now, event) -> effects` (ADR 0135 item 3). Nothing here waits,
 //! draws or sends; the effects are carried out by [`crate::app`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
@@ -478,6 +478,7 @@ static NOTHING: ProjectsReply = ProjectsReply {
     icons: std::collections::BTreeMap::new(),
     account: None,
     repositories: std::collections::BTreeMap::new(),
+    chosen: std::collections::BTreeMap::new(),
 };
 
 /// A [`Load`] and how long its current attempt has been out.
@@ -726,6 +727,11 @@ pub struct Model {
     narrowed: bool,
     /// What goes on in each project.
     pub(crate) glances: Glances,
+    /// The projects that another machine of the window has too, which `crate::twins` says, and their conversations here.
+    twins: tree::Twinned,
+    pub(crate) talks: BTreeMap<String, tree::Talks>,
+    /// Counts the times the lists may have changed.
+    pub(crate) turns: u64,
     /// The list has the overview of its project.
     overview: bool,
     /// When the connection fell, in Unix seconds: all that is here is as it was then.
@@ -843,6 +849,9 @@ impl Default for Model {
             narrow: false,
             narrowed: false,
             glances: Glances::new(),
+            twins: tree::Twinned::default(),
+            talks: BTreeMap::new(),
+            turns: 0,
             overview: true,
             fell_at: None,
             local: false,
@@ -1270,7 +1279,30 @@ impl Model {
             overview: self.overview,
             live: &self.live_views,
             saved: self.saved_views(),
+            twins: &self.twins,
         }
+    }
+
+    /// Which projects another machine has too. True when that changed.
+    pub(crate) fn twinned(&mut self, now: tree::Twinned) -> bool {
+        let other = self.twins != now;
+        if other {
+            self.twins = now;
+            self.refresh();
+        }
+        other
+    }
+
+    /// This write is known not to have been done, or nobody knows.
+    pub(crate) fn did_not(&self, write: u64) -> bool {
+        let of = |n: &&Notice| n.write == write;
+        let mut all = self.notices.iter().filter(of);
+        all.any(|n| matches!(n.end, End::Refused(_) | End::NotSent | End::Unknown))
+    }
+
+    /// The row of this project is in the list of another machine.
+    pub(crate) fn is_away(&self, project: &str) -> bool {
+        self.twins.of.get(project).is_some_and(|t| t.away)
     }
 
     /// What the agents of the project of the list saved, the newest first.
@@ -1321,6 +1353,7 @@ impl Model {
 
     /// After anything that may change the lists. The rows keep their `Arc` when they are the same.
     fn refresh(&mut self) {
+        self.turns += 1;
         self.ahead = None;
         if !self.pending.is_empty() {
             let mut projects = self
@@ -1345,9 +1378,9 @@ impl Model {
         let issues = self.board_cards().into_iter().flat_map(|c| c.values());
         let issues = issues.filter_map(glance::Issue::listed);
         self.glances = glance::by_project(&talks.collect::<Vec<_>>(), &issues.collect::<Vec<_>>());
-        let rows = tree::build(&self.look());
-        if *self.rows != rows {
-            self.rows = Arc::new(rows);
+        let (rows, talks) = (tree::build(&self.look()), tree::talks(&self.look()));
+        if *self.rows != rows || self.talks != talks {
+            (self.rows, self.talks) = (Arc::new(rows), talks);
             self.rows_rev += 1;
         }
     }

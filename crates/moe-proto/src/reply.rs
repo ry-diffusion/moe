@@ -531,6 +531,10 @@ pub struct ProjectsReply {
     /// it (card MOE-1609). Additive in v1.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub repositories: std::collections::BTreeMap<String, String>,
+    /// When the person chose that the new conversations of a project start on this computer, by project, in Unix seconds (card MOE-1609). The newest
+    /// among the computers with the same repository holds. Additive in v1.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub chosen: std::collections::BTreeMap<String, i64>,
 }
 
 /// The person of an account of the central server.

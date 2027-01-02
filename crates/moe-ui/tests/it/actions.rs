@@ -171,7 +171,13 @@ fn ready_for(id: &str) -> Runtime<State> {
         "host-open" => host.link(Link::Absent),
         _ => {}
     }
-    let mut rt = open(window(vec![host.named("a")]));
+    // The project is on another machine of the window too.
+    let twins = (id == "project-runs-on").then(|| {
+        let of = |host: TestHost| host.of_repository("/exemplo/proj-a", "exemplo.test/ana/loja");
+        let far = of(TestHost::new(Scenario::Ready).of("b"));
+        vec![of(host.clone()).named("a"), far.named("b")]
+    });
+    let mut rt = open(window(twins.unwrap_or_else(|| vec![host.named("a")])));
     if of_item || ["conversation-script", "conversation-renew"].contains(&id) {
         // Its agent rests.
         rt.click("session-s1");

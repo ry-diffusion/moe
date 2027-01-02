@@ -310,6 +310,9 @@ const MANY: &[Part] = &[
     Part::theirs("member-"),
     Part::new("open-"),
     Part::new("lane-to-"),
+    // What waits for a machine that is off, and where a project runs.
+    Part::theirs("waits-"),
+    Part::new("runs-on-"),
     Part::new("page-close"),
     Part::new("project-set-up"),
     Part::new("project-back"),

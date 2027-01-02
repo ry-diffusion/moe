@@ -56,17 +56,8 @@ pub(crate) fn start(s: &mut State, tx: &Tx, project: Option<String>) {
     let near = open.filter(|o| !in_chats(o));
     let cwd = near.map(|i| project_of(i, s.model.grouped()));
     let cwd = cwd.or_else(|| s.model.focused().map(String::from));
-    let new = Command::NewSession {
-        title: None,
-        prompt: None,
-        agent: None,
-        // With no folder the Host starts it in its own.
-        cwd: project.or(cwd).unwrap_or_default(),
-        model: None,
-        effort: None,
-        perm_mode: None,
-    };
-    write(s, tx, new);
+    // With no folder the Host starts it in its own.
+    crate::twins::start(s, tx, &project.or(cwd).unwrap_or_default());
 }
 
 /// The title of the bar becomes a field, so the session has to be the open one.

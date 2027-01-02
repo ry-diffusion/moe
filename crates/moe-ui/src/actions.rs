@@ -286,6 +286,14 @@ const ON_PROJECT: Need = Need {
     why: "act-no-listed",
     shown: false,
 };
+const ON_MORE: Need = Need {
+    met: |s| {
+        let of = project::project(s);
+        of.is_some_and(|p| !crate::twins::places(s, s.in_use(), &p).is_empty())
+    },
+    why: "act-one-machine",
+    shown: false,
+};
 const GROUP: Need = Need {
     met: |s| project::group(s).is_some(),
     why: "act-no-group",
@@ -689,6 +697,7 @@ impl Action {
             "create-app" | "detail-thinking" => &icons::LIGHTBULB,
             "project-add" | "folder-files" => &icons::FOLDER_SIMPLE,
             "group-new" | "project-move" => &icons::FOLDERS,
+            "project-runs-on" => &icons::LAPTOP,
             "project-branch" => &icons::GIT_BRANCH,
             "project-migrate" | "card-move" => &icons::ARROWS_LEFT_RIGHT,
             "project-remove" => &icons::X,
@@ -1132,6 +1141,18 @@ pub static ACTIONS: &[Action] = &[
         &["project-more", "project-move"],
         &[ON_PROJECT, THIS_COMPUTER],
         |s, tx| project::show(s, tx.clock(), Surface::Move),
+    ),
+    act(
+        "project-runs-on",
+        Group::Project,
+        "",
+        &["project-more", "project-runs-on"],
+        &[ON_PROJECT, ON_MORE],
+        |s, _| {
+            if let Some(of) = project::project(s) {
+                crate::twins::ask(s, of);
+            }
+        },
     ),
     act(
         "project-edit",

@@ -20,6 +20,7 @@ Envelope {
                 icons: {},
                 account: None,
                 repositories: {},
+                chosen: {},
             },
         ),
     },

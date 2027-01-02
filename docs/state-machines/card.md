@@ -2,6 +2,8 @@
 
 Card MOE-1287. In the code: `moe_db::Card`, `Host::plan_card_move`, `Host::apply_move_plan`, `Host::gates_done`, `moe_host::orchestra::cards::spawn_lane_refusal`.
 
+The screens have no part for `ready` (MOE-1623): such a card is under "Verificando", with the mark "Pronta", until it is done. The state stays, because it is what holds the integration.
+
 A card is in one lane at a time. A person and the orchestrator may move it to any lane; a worker only moves its own, and only while it holds the lease (its epoch is the last one).
 
 | State | Event | Goes to | Condition | What else happens |

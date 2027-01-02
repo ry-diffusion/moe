@@ -100,6 +100,13 @@ impl State {
         self.held.all.get(&n).map(|m| &m.model)
     }
 
+    pub(crate) fn machine_mut(&mut self, n: usize) -> Option<&mut Model> {
+        if n == self.in_use() {
+            return Some(&mut self.model);
+        }
+        self.held.all.get_mut(&n).map(|m| &mut m.model)
+    }
+
     /// The one the window starts on, which tells of the others.
     pub(crate) fn first(&self) -> &Model {
         self.machine(0).unwrap_or(&self.model)
