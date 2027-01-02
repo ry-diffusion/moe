@@ -15,12 +15,9 @@ use moe_proto::{
 
 use crate::app::State;
 use crate::held::Health;
+use crate::model::{LEADS_AFTER, STEP_AFTER};
 use crate::tree::unix_now;
 
-/// While a Host is at work the other one is told this often, in seconds, that somebody still leads.
-const BEAT: f64 = 20.0;
-/// How long until a step is asked for again, when the Host is busy or the line came back.
-const AGAIN: f64 = 2.0;
 /// The most times in a row a piece may bring nothing, and the steps be decided again, before the person is told.
 const TRIES: u32 = 5;
 
@@ -323,7 +320,7 @@ impl Moving {
     /// The next time the clock matters.
     pub(crate) fn due(&self) -> f64 {
         let trip = |t: &Trip| match (t.going, &t.stop, &t.next) {
-            (true, ..) => t.beat + BEAT,
+            (true, ..) => t.beat + LEADS_AFTER,
             (_, None | Some(Stop::Away), Some(_)) => t.waits,
             _ => f64::INFINITY,
         };
@@ -723,12 +720,12 @@ fn takes(s: &mut State, now: f64, a: Answer) {
                         s.moving.window = format!("{host}-{}-{}", all.client, unix_now());
                     }
                     let led = all.moves.iter().any(|m| m.led);
-                    side.led = led.then_some(now + BEAT);
+                    side.led = led.then_some(now + LEADS_AFTER);
                     (side.on, side.host, side.moves) = (true, all.host, all.moves);
                 }
                 // What it said before is still what is known.
                 Err(e) if lost || e.code == ErrorCode::RateLimited => {
-                    (side.fresh, side.again) = (false, now + AGAIN);
+                    (side.fresh, side.again) = (false, now + STEP_AFTER);
                 }
                 // Off, or of a Moe from before this: there is nothing to show.
                 Err(_) => (side.on, side.moves) = (false, Vec::new()),
@@ -871,7 +868,7 @@ fn did_not(s: &mut State, now: f64, at: usize, lost: bool, error: ProtoError) {
     match (t.at, error.reason) {
         // What it carried was not kept, so it is asked for where it is given.
         _ if busy => {
-            t.waits = now + AGAIN;
+            t.waits = now + STEP_AFTER;
             t.next = Some(match t.at {
                 At::LeadFrom => Step::LeadFrom,
                 At::LeadTo => Step::LeadTo,
@@ -894,7 +891,7 @@ fn did_not(s: &mut State, now: f64, at: usize, lost: bool, error: ProtoError) {
         (At::Settle, _) => end(s, at, None),
         // It is still being packed for the connection this window had before.
         (At::LeadFrom, Some(Reason::MoveLed)) if packing => {
-            (t.next, t.waits) = (Some(Step::LeadFrom), now + AGAIN);
+            (t.next, t.waits) = (Some(Step::LeadFrom), now + STEP_AFTER);
             let from = t.from;
             if let Some(side) = s.moving.sides.get_mut(&from) {
                 side.fresh = false;
@@ -904,7 +901,7 @@ fn did_not(s: &mut State, now: f64, at: usize, lost: bool, error: ProtoError) {
         // The Host opened again and knows of nobody who leads, or somebody else did a step.
         (_, Some(Reason::MoveLed | Reason::MoveWrongState)) if t.tries < TRIES => {
             t.tries += 1;
-            t.waits = now + AGAIN;
+            t.waits = now + STEP_AFTER;
             t.again();
         }
         _ => stops(s, now, at, Stop::Refused(error)),
@@ -923,7 +920,7 @@ fn stops(s: &mut State, now: f64, at: usize, why: Stop) {
     let (away, id) = (why == Stop::Away, t.id.clone());
     t.stop = Some(why);
     t.again();
-    t.waits = now + AGAIN;
+    t.waits = now + STEP_AFTER;
     // Another window may take it on while the person decides here.
     if away || id.is_empty() {
         return;
@@ -976,7 +973,7 @@ fn drive(s: &mut State, now: f64) -> bool {
         let t = &s.moving.trips[at];
         let (from, to) = (t.from, t.to);
         if t.going {
-            if now >= t.beat + BEAT && !t.id.is_empty() {
+            if now >= t.beat + LEADS_AFTER && !t.id.is_empty() {
                 s.moving.trips[at].beat = now;
                 for n in [Some(from), to].into_iter().flatten() {
                     if is_on(s, n) {

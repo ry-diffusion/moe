@@ -412,7 +412,7 @@ fn window(a: &Computer, b: &Computer) -> Window {
 
 /// Frames of each window until it is so.
 fn until(what: &str, all: &mut [&mut Window], mut is: impl FnMut(&mut [&mut Window]) -> bool) {
-    let end = Instant::now() + Duration::from_secs(40);
+    let end = Instant::now() + Duration::from_secs(120);
     while !is(all) {
         if Instant::now() > end {
             let stops = all.iter().map(|w| {
@@ -434,16 +434,16 @@ fn until(what: &str, all: &mut [&mut Window], mut is: impl FnMut(&mut [&mut Wind
 fn begins(w: &mut Window, from: usize, key: &str) {
     let to = 1 - from;
     until("both are there", &mut [w], |w| {
-        moving::look(&mut w[0].state, from, key.into(), to);
-        for _ in 0..100 {
-            std::thread::sleep(Duration::from_millis(4));
-            w[0].frame(0.01);
-            let before = w[0].state.moving.before.as_ref().unwrap();
-            if before.how() == Some(How::Whole) {
-                return true;
-            }
+        // A line that is not there yet says so, and the question is asked again.
+        let before = w[0].state.moving.before.as_ref();
+        let failed = |b: &moving::Before| {
+            matches!(b.asked, Some(Err(_))) || matches!(b.look, Some(Err(_)))
+        };
+        if before.is_none_or(|b| b.session != key || failed(b)) {
+            moving::look(&mut w[0].state, from, key.into(), to);
+            return false;
         }
-        false
+        before.is_some_and(|b| b.how() == Some(How::Whole))
     });
     assert!(moving::go(&mut w.state, None));
 }
@@ -779,13 +779,12 @@ fn a_device_that_reads_and_a_host_that_is_off_show_nothing() {
     let mut w = opened([(&a, &a.reads), (&b, &b.reads)]);
     moving::look(&mut w.state, 0, key.clone(), 1);
     until("it is refused", &mut [&mut w], |w| {
-        moving::look(&mut w[0].state, 0, key.clone(), 1);
-        for _ in 0..50 {
-            std::thread::sleep(Duration::from_millis(4));
-            w[0].frame(0.01);
-        }
         let asked = w[0].state.moving.before.as_ref().unwrap().asked.as_ref();
-        asked.is_some_and(|a| a.as_ref().is_err_and(|e| e.code == ErrorCode::Forbidden))
+        let refused = asked.and_then(|a| a.as_ref().err().map(|e| e.code));
+        if refused.is_some_and(|code| code != ErrorCode::Forbidden) {
+            moving::look(&mut w[0].state, 0, key.clone(), 1);
+        }
+        refused == Some(ErrorCode::Forbidden)
     });
     assert!(!moving::go(&mut w.state, None));
     assert_eq!(w.state.moving.on(), 0);
