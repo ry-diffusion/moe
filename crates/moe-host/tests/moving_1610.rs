@@ -1283,6 +1283,43 @@ fn only_who_began_it_reads_the_package_and_one_window_leads() {
 }
 
 #[test]
+fn a_window_whose_line_fell_leads_both_of_its_moves_again_while_a_step_of_one_is_at_work() {
+    let _one = one();
+    let (a, b) = (Computer::new("both-a"), Computer::new("both-b"));
+    let (one, two) = (a.talks(AgentKind::Claude, &a.project()), a.talks(AgentKind::Claude, &a.project()));
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    let (one, two) = (w.begins(&a, &b, &one), w.begins(&a, &b, &two));
+    let data = w.reads(&a, &one, 0).unwrap();
+
+    // The first piece of one is being written, for as long as the disk takes to answer.
+    let (at_work, goes_on) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let (says, waits) = (at_work.clone(), goes_on.clone());
+    let free = move |_: &Path| {
+        says.store(true, std::sync::atomic::Ordering::SeqCst);
+        let end = Instant::now() + Duration::from_secs(60);
+        while !waits.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Some(u64::MAX)
+    };
+    let place = Place { free: Arc::new(free), ..b.place() };
+    b.host(move |h| h.moving.place = place);
+    w.b.send(Ask::PutMove { id: one.id.clone(), offset: 0, size: one.size, data });
+    until("the piece is being written", || at_work.load(std::sync::atomic::Ordering::SeqCst));
+
+    // The line falls, and the same window is there again as another connection.
+    drop(w);
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    w.leads(&a, &b, &two.id).unwrap();
+    w.leads(&a, &b, &one.id).expect("nobody else leads it");
+    // Another one does not take it meanwhile.
+    let mut other = Window::new("w-2", "device-1", &a, &b);
+    assert_eq!(why(other.leads(&a, &b, &one.id)).1, Some(Reason::MoveLed));
+    goes_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    until("the piece was written", || w.puts(&b, &one, 0, SecretText::default()).is_ok_and(|held| held > 0));
+}
+
+#[test]
 fn a_package_that_came_wrong_is_carried_again_and_a_full_disk_takes_none() {
     let _one = one();
     let (a, mut b) = (Computer::new("again-a"), Computer::new("again-b"));

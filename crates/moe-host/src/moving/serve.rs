@@ -191,7 +191,8 @@ impl Host {
         if !on {
             return Ok(self.moving.leads.leave(id, window));
         }
-        let busy = self.moving.is_busy(id);
+        let busy = self.moving.busy.clone();
+        let busy = |id: &str| busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(id);
         self.moving.leads.take(id, window, cid, busy, |c| hub.is_here(c))
     }
 }

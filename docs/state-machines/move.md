@@ -65,7 +65,8 @@ In the memory of each Host, by move. It keeps two windows from doing the same wo
 | a window | the same window leads again | the same | | its steps are taken from its new connection, when the old one fell |
 | a window | another window leads | the same | | refused |
 | a window | it says that it does not lead any more | nobody | | |
-| a window | its connection ends, or it asks for nothing in 60 seconds | nobody | no step of it is at work | |
+| a window | its connection ends, or it asks for nothing in 60 seconds | nobody | no step of this move is at work | |
+| a window | the same, while a step of this move is at work | the same | | it may lead again from a new connection, whatever other moves it leads |
 | any | a step from who does not lead | the same | | refused |
 
 ## The window

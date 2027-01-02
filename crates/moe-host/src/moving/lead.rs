@@ -27,16 +27,17 @@ impl Leads {
         self.0.get(id).filter(|l| busy || here(l.client) && l.seen.elapsed() < LEADS_FOR)
     }
 
-    /// `window`, which is `client` now, leads `id`. `busy`: a step of it is at work; `here`: whether a client is connected. True when who
-    /// leads changed.
-    pub fn take(&mut self, id: &str, window: &str, client: u64, busy: bool, here: impl Fn(u64) -> bool) -> Result<bool, Refused> {
-        let lead = self.living(id, busy, &here);
-        if lead.is_some_and(|l| l.window != window) || lead.is_none() && busy {
+    /// `window`, which is `client` now, leads `id`. `busy`: whether a step of a move is at work; `here`: whether a client is connected. True
+    /// when who leads changed.
+    pub fn take(&mut self, id: &str, window: &str, client: u64, busy: impl Fn(&str) -> bool, here: impl Fn(u64) -> bool) -> Result<bool, Refused> {
+        let lead = self.living(id, busy(id), &here);
+        if lead.is_some_and(|l| l.window != window) || lead.is_none() && busy(id) {
             return Err(Refused::Led);
         }
         let new = lead.is_none();
-        self.0.retain(|_, l| here(l.client) && l.seen.elapsed() < LEADS_FOR);
-        if self.0.len() >= MOST {
+        // One with a step at work is still led, though its connection fell: the window comes back to it with another.
+        self.0.retain(|id, l| busy(id) || here(l.client) && l.seen.elapsed() < LEADS_FOR);
+        if self.0.len() >= MOST && !self.0.contains_key(id) {
             return Err(Refused::Busy);
         }
         self.0.insert(id.into(), Lead { window: window.into(), client, seen: Instant::now() });
@@ -69,41 +70,57 @@ mod tests {
     fn one_window_leads_until_it_goes_or_says_so() {
         let mut all = Leads::default();
         assert!(all.steps("m", 1).is_err(), "nobody leads yet");
-        assert_eq!(all.take("m", "one", 1, false, |_| true), Ok(true));
-        assert_eq!(all.take("m", "one", 1, false, |_| true), Ok(false), "said again");
-        assert_eq!(all.take("m", "two", 2, false, |_| true), Err(Refused::Led));
+        assert_eq!(all.take("m", "one", 1, |_| false, |_| true), Ok(true));
+        assert_eq!(all.take("m", "one", 1, |_| false, |_| true), Ok(false), "said again");
+        assert_eq!(all.take("m", "two", 2, |_| false, |_| true), Err(Refused::Led));
         assert!(all.steps("m", 1).is_ok() && all.steps("m", 2).is_err());
         assert!(all.by_another("m", 2, false, |_| true) && !all.by_another("m", 1, false, |_| true));
         // Its connection fell, and it comes back with another before the old one is known to be dead.
-        assert_eq!(all.take("m", "one", 3, false, |_| true), Ok(false));
+        assert_eq!(all.take("m", "one", 3, |_| false, |_| true), Ok(false));
         assert!(all.steps("m", 1).is_err() && all.steps("m", 3).is_ok());
         // It went, but a step it asked for is at work.
-        assert_eq!(all.take("m", "two", 2, true, |c| c != 3), Err(Refused::Led));
-        assert_eq!(all.take("m", "two", 2, false, |c| c != 3), Ok(true));
+        assert_eq!(all.take("m", "two", 2, |_| true, |c| c != 3), Err(Refused::Led));
+        assert_eq!(all.take("m", "two", 2, |_| false, |c| c != 3), Ok(true));
         assert!(!all.leave("m", "one") && all.leave("m", "two"));
         assert!(all.steps("m", 2).is_err());
         // One that begins has no id to lead by yet.
-        assert_eq!(all.take("n", "two", 2, true, |_| true), Err(Refused::Led));
+        assert_eq!(all.take("n", "two", 2, |_| true, |_| true), Err(Refused::Led));
         assert!(all.by_another("n", 2, true, |_| true));
     }
 
     #[test]
     fn one_that_says_nothing_for_long_does_not_lead() {
         let mut all = Leads::default();
-        all.take("m", "one", 1, false, |_| true).unwrap();
+        all.take("m", "one", 1, |_| false, |_| true).unwrap();
         let Some(long_ago) = Instant::now().checked_sub(LEADS_FOR) else { return };
         all.0.get_mut("m").unwrap().seen = long_ago;
-        assert_eq!(all.take("m", "two", 2, true, |_| true), Err(Refused::Led), "a step of it is at work");
-        assert_eq!(all.take("m", "two", 2, false, |_| true), Ok(true));
+        assert_eq!(all.take("m", "two", 2, |_| true, |_| true), Err(Refused::Led), "a step of it is at work");
+        assert_eq!(all.take("m", "two", 2, |_| false, |_| true), Ok(true));
+    }
+
+    #[test]
+    fn to_lead_one_move_again_forgets_no_other_that_has_a_step_at_work() {
+        let mut all = Leads::default();
+        for id in ["m", "n", "o"] {
+            all.take(id, "one", 1, |_| false, |_| true).unwrap();
+        }
+        // The connection fell while a step of "n" was at work, and the window is back as another.
+        let (busy, here) = (|id: &str| id == "n", |c| c == 2);
+        assert_eq!(all.take("m", "one", 2, busy, here), Ok(true));
+        assert!(!all.0.contains_key("o"), "one with nothing at work is forgotten");
+        assert!(!all.by_another("n", 1, true, here), "it is still led by who began the step");
+        assert_eq!(all.take("n", "two", 2, busy, here), Err(Refused::Led));
+        assert_eq!(all.take("n", "one", 2, busy, here), Ok(false));
+        assert!(all.steps("n", 2).is_ok());
     }
 
     #[test]
     fn ids_from_outside_do_not_fill_the_memory() {
         let mut all = Leads::default();
         for i in 0..MOST {
-            all.take(&i.to_string(), "one", 1, false, |_| true).unwrap();
+            all.take(&i.to_string(), "one", 1, |_| false, |_| true).unwrap();
         }
-        assert_eq!(all.take("more", "one", 1, false, |_| true), Err(Refused::Busy));
-        assert!(all.take("more", "two", 2, false, |c| c == 2).is_ok(), "the ones of who went are gone");
+        assert_eq!(all.take("more", "one", 1, |_| false, |_| true), Err(Refused::Busy));
+        assert!(all.take("more", "two", 2, |_| false, |c| c == 2).is_ok(), "the ones of who went are gone");
     }
 }
