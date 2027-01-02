@@ -84,3 +84,18 @@ A comment with none of these states is a remark: it holds nothing. What the pers
 | review | the last round that judged it did not approve it |
 | comments | a comment is open, fixed or disagreed |
 | conflict | the branch conflicts with the base. Only the read for the screen looks: the integration finds it by itself and tries to solve it |
+
+## What the page of an issue says of its integration
+
+The Host keeps no state for it: the screen reads it from the log of the issue (`pr::merge` of moe-ui, MOE-1592), from the last `gate` entry
+`integrate started`. While it runs and the page is in sight, the log and the review are read again at most every 5 seconds, and when a
+`CardChanged` arrives. Anything else in the log changes nothing.
+
+| State | Event | Next state | Condition | Effect |
+| --- | --- | --- | --- | --- |
+| none | `integrate started` is noted | runs | | "Integrando", with the last note of the gate; the row of another integration is not shown |
+| runs | another note of the gate | runs | | that note is the one shown |
+| runs | `integrate finished` | none | no `integration failed` was noted | the page says where it went in |
+| runs | `integrate finished` | failed | `integration failed` was noted | the first line of why, beside the button, which can be pressed again |
+| failed | the issue moves | none | | the failure is no longer what stands |
+| failed | `integrate started` is noted | runs | | |

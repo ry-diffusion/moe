@@ -144,9 +144,13 @@ impl Bare {
             Some(Surface::NameGroup) => project::save_group(s, tx.clock()),
             Some(Surface::Contract) => crate::contract::save(s, tx.clock()),
             Some(Surface::CodeShut) => crate::code::drop_it(s, tx.clock()),
-            Some(Surface::CardAccept | Surface::CardStop | Surface::CardIntegrate) => {
-                board::yes(s, tx.clock())
-            }
+            Some(
+                Surface::CardAccept
+                | Surface::CardStop
+                | Surface::CardIntegrate
+                | Surface::CardApprove
+                | Surface::CardRefuse,
+            ) => board::yes(s, tx.clock()),
             Some(Surface::Doubt) => crate::inside::yes(s, tx.clock()),
             Some(Surface::Sure) => crate::settings::form::sure(s, tx),
             Some(Surface::CardEdit) => board::save(s, tx.clock()),
@@ -342,6 +346,12 @@ impl Bare {
     /// Records what is written in the box of the open card.
     pub fn decide(&mut self) {
         self.0.update(board::decide);
+        self.turn();
+    }
+
+    /// Sends the change that is asked of the open issue.
+    pub fn ask_change(&mut self) {
+        self.0.update(crate::pr::ask_change);
         self.turn();
     }
 

@@ -144,8 +144,28 @@ fn no_id_and_no_shortcut_is_taken_twice_on_any_system() {
     assert_eq!(keys(KeyPlatform::Linux), "CtrlK");
 }
 
+/// A scene of the drawer, with its page opened.
+fn scene(name: &str) -> Runtime<State> {
+    let scenes = app(state(Scenario::Ready)).spec.scenes;
+    let mut s = state(Scenario::Ready);
+    scenes
+        .iter()
+        .find(|x| x.0 == name)
+        .expect("there is the scene")
+        .1(&mut s);
+    let mut rt = app(s).headless_runtime((1200.0, 3000.0), Env::new(false, 1.0));
+    run(&mut rt, 2.0);
+    rt
+}
+
 /// A window in which this action can be done.
 fn ready_for(id: &str) -> Runtime<State> {
+    // What is said about a review is on the page of an issue that has one, which the scenes of the drawer have.
+    match id {
+        "card-approve" => return scene("issue-disagreement"),
+        "card-ask-change" | "card-refuse" => return scene("issue-ready"),
+        _ => {}
+    }
     // The items each kind of button is on.
     let of_item = ["message-", "run-", "watch-", "artifact", "file", "picture-"];
     let of_item = of_item.iter().any(|p| id.starts_with(p));
@@ -323,6 +343,9 @@ fn ready_for(id: &str) -> Runtime<State> {
             run(&mut rt, 1.0);
         }
         "board-open" => rt.state.at_row = Some("project-/exemplo/proj-a".into()),
+        // What is said about a review is on the page of an issue that has one, which the scenes of the drawer have.
+        "card-approve" => return scene("issue-disagreement"),
+        "card-ask-change" | "card-refuse" => return scene("issue-ready"),
         _ if id.starts_with("board-") || id.starts_with("card-") => {
             if id == "board-ask" {
                 leads(&host, &mut rt);

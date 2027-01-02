@@ -10,15 +10,15 @@ use moe_core::notice::Progress;
 use moe_core::say::TranscriptView;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
-    BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardChanges, CardLog, CardReviews, CardStart, CardTalk,
-    CardView, Command, Composer, DesignFrames, DesignOpened, Draft, Envelope, ErrorCode,
-    Event as Wire, FoundItems, GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp,
-    Markdown, Mentions, Notice as HostNotice, NoticesReply, Peer, Peers, Places, PluginEffect,
-    Preferences, ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply,
-    FileDiff, ProtoError, PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response,
-    SavedStep, SavedSteps, SavedView, SavedViews, SearchHit, SearchHits, SessionDigest,
-    SessionInfo, SessionStarted, SessionStatus, SessionsReply, StartState, SymbolKind, TaskOutput,
-    TasksReply, TermOpened, TestLog, TranscriptPage, ViewInfo, Watch,
+    BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardChanges, CardLog, CardReviews,
+    CardStart, CardTalk, CardView, Command, Composer, DesignFrames, DesignOpened, Draft, Envelope,
+    ErrorCode, Event as Wire, FileDiff, FoundItems, GithubBoard, GithubPreview, GithubStatus,
+    Group, Item, LayoutOp, Markdown, Mentions, Notice as HostNotice, NoticesReply, Peer, Peers,
+    Places, PluginEffect, Preferences, ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup,
+    ProjectsReply, ProtoError, PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply,
+    RequestId, Response, SavedStep, SavedSteps, SavedView, SavedViews, SearchHit, SearchHits,
+    SessionDigest, SessionInfo, SessionStarted, SessionStatus, SessionsReply, StartState,
+    SymbolKind, TaskOutput, TasksReply, TermOpened, TestLog, TranscriptPage, ViewInfo, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -1773,7 +1773,10 @@ impl Model {
                 None => return Effects::none(),
             },
             Read::TestLog(id, round, test) => match self.card.as_mut().filter(|c| c.id == *id) {
-                Some(c) => c.pr.log_of(*round, test).begin(attempt, now, Patience::Quiet),
+                Some(c) => {
+                    c.pr.log_of(*round, test)
+                        .begin(attempt, now, Patience::Quiet)
+                }
                 None => return Effects::none(),
             },
             Read::Board(_) => self.settings.begin(attempt, now, Patience::Quiet),
@@ -2677,7 +2680,9 @@ impl Model {
             }
             Read::CardDiff(id, path) => {
                 // Parsed once, here: a large one is not parsed again at each frame.
-                let lines = answer.and_then(decode::<FileDiff>).map(crate::pr::Diff::new);
+                let lines = answer
+                    .and_then(decode::<FileDiff>)
+                    .map(crate::pr::Diff::new);
                 let open = self.card.as_mut().filter(|c| c.id == *id);
                 let asked = open.and_then(|c| c.pr.diff_asked(path));
                 asked.is_some_and(|of| of.load.finish(attempt, lines))

@@ -46,6 +46,7 @@ mod panel;
 pub(crate) mod phone;
 mod plan;
 mod plugins;
+mod pr;
 mod progress;
 mod project;
 mod projects;

@@ -42,6 +42,8 @@ fn who(s: &State, c: &CardComment) -> String {
     match c.who.as_str() {
         "person" => i.t("comment-by-you"),
         "orchestrator" => i.t("orchestrator"),
+        "reviewer" => i.t("issue-reviewer"),
+        "adversary" => i.t("issue-adversary"),
         "impact" => i.t("consequences-title"),
         "member" => i.ta(
             "comment-by-council",
@@ -94,10 +96,19 @@ fn body(s: &State, k: &Kit, card: i64, c: &CardComment) -> El {
                 quiet(k, "comment-lacks", words)
             });
             let words = said(k, Markdown::new(c.text.clone()), false);
+            // Of a comment of a review: where it was made and what became of it.
+            let at = (!c.file.is_empty()).then(|| {
+                let line = c.line.map_or_default(|n| format!(":{n}"));
+                quiet(k, "comment-place", format!("{}{line}", c.file))
+            });
+            let mark = super::pr::mark(s, c)
+                .map(|(said, tone)| row().child(moe_kit::board::chip(k, None, said, tone)));
             col()
                 .key(key)
                 .w_full()
                 .gap(SP_1)
+                .children(mark)
+                .children(at)
                 .child(words)
                 .children(lacks)
         }

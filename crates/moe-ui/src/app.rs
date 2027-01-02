@@ -157,6 +157,9 @@ pub enum Surface {
     CardAccept,
     CardStop,
     CardIntegrate,
+    /// Whether an issue is accepted over its reviewer, and why one is refused.
+    CardApprove,
+    CardRefuse,
     /// Where all the sessions of a project go.
     Migrate,
     /// The step at this place of the open conversation, with all that went in and came out.
@@ -1050,6 +1053,54 @@ pub fn app(state: State) -> App<State> {
                     s.surface = Some(Surface::Card(12));
                 });
             }),
+            ("issue-talk", |s| {
+                fixture::review(s, "waiting", crate::pr::Part::Talk)
+            }),
+            ("issue-code", |s| {
+                fixture::review(s, "waiting", crate::pr::Part::Code)
+            }),
+            ("issue-review", |s| {
+                fixture::review(s, "waiting", crate::pr::Part::Review)
+            }),
+            ("issue-reviewing", |s| {
+                fixture::review(s, "reviewing", crate::pr::Part::Review)
+            }),
+            ("issue-ready", |s| {
+                fixture::review(s, "ready", crate::pr::Part::Review)
+            }),
+            ("issue-conflict", |s| {
+                fixture::review(s, "conflict", crate::pr::Part::Review)
+            }),
+            ("issue-merging", |s| {
+                fixture::review(s, "merging", crate::pr::Part::Review)
+            }),
+            ("issue-merge-failed", |s| {
+                fixture::review(s, "merge-failed", crate::pr::Part::Review)
+            }),
+            ("issue-landed", |s| {
+                fixture::review(s, "landed", crate::pr::Part::Review)
+            }),
+            ("issue-no-tests", |s| {
+                fixture::review(s, "no-tests", crate::pr::Part::Review)
+            }),
+            ("issue-disagreement", |s| {
+                fixture::review(s, "disagreement", crate::pr::Part::Review)
+            }),
+            ("issue-refused", |s| {
+                fixture::review(s, "refused", crate::pr::Part::Talk)
+            }),
+            ("issue-no-code", |s| {
+                fixture::review(s, "no-code", crate::pr::Part::Code)
+            }),
+            ("issue-large", |s| {
+                fixture::review(s, "large", crate::pr::Part::Code)
+            }),
+            ("issue-remote", |s| {
+                fixture::review(s, "remote", crate::pr::Part::Review)
+            }),
+            ("issue-line", |s| fixture::review_writing(s, "line")),
+            ("issue-ask-change", |s| fixture::review_writing(s, "change")),
+            ("issue-refuse", |s| fixture::review_writing(s, "refuse")),
             ("card-talk-empty", |s| fixture::comments(s, "none")),
             ("card-talk-thinking", |s| fixture::comments(s, "thinking")),
             ("card-talk-answered", |s| fixture::comments(s, "answered")),

@@ -548,6 +548,8 @@ fn asks(open: Surface) -> bool {
         Surface::CardEdit
             | Surface::CardDesign
             | Surface::CardAccept
+            | Surface::CardApprove
+            | Surface::CardRefuse
             | Surface::CardStop
             | Surface::CardIntegrate
     )
@@ -774,6 +776,9 @@ pub(crate) fn go(s: &mut State, now: f64, lane: Lane) {
 /// The answer yes of the question that is open.
 pub(crate) fn yes(s: &mut State, now: f64) {
     let (open, to) = (s.surface, s.board.to);
+    if open == Some(Surface::CardRefuse) {
+        return crate::pr::refuse(s, now);
+    }
     write_one(s, now, |c| {
         let card = c.id;
         match open {
@@ -782,6 +787,7 @@ pub(crate) fn yes(s: &mut State, now: f64) {
                 project: None,
             },
             Some(Surface::CardIntegrate) => Command::IntegrateCard { card },
+            Some(Surface::CardApprove) => writes::move_card(card, Lane::Ready),
             _ if to == Some(Lane::Paused) => writes::move_card(card, Lane::Paused),
             _ => Command::StopCard { card, reason: None },
         }

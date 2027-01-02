@@ -253,7 +253,10 @@ pub(crate) fn write(s: &State) -> String {
     let only = Only::ALL.iter().position(|o| *o == s.board.only);
     let turned: Vec<&str> = s.board.turned.iter().map(|l| l.code()).collect();
     let issue_part: BTreeMap<String, &str> =
-        s.pr.part.iter().map(|(id, p)| (id.to_string(), p.slug())).collect();
+        s.pr.part
+            .iter()
+            .map(|(id, p)| (id.to_string(), p.slug()))
+            .collect();
     json!({
         "pages": pages, "folds": folds, "machines": machines, "only": only, "turned": turned,
         "columns": s.board.columns,

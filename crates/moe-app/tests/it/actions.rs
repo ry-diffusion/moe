@@ -1363,6 +1363,10 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     let there = dir.join("novo.txt");
     p.until("the branch on the base", |_| there.is_file());
 
+    // Nothing is refused while a card goes in.
+    p.until("it went in", |_| stored(ready).lane == "done");
+    reviews(p, moe, one);
+
     p.w.leave_card();
     p.until("its orchestrator", |w| {
         let ask = moe_ui::actions::find("board-ask").unwrap();
@@ -1374,6 +1378,61 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     assert_eq!(moe.times_sent(words), 1);
     p.does("board-orchestrator");
     assert!(p.w.model.open.is_some() && p.w.model.board.is_none());
+}
+
+/// The page of an issue in parts, and what the person says about a review that waits for them.
+fn reviews(p: &mut Person, moe: &Moe, id: i64) {
+    let asks = move || {
+        let ask = move |db: &mut moe_db::Db| db.move_card(id, "needs_you", None, None);
+        store::with("test: asks", ask).unwrap();
+    };
+    asks();
+    let round = move |db: &mut moe_db::Db| db.open_round(id, "c1", "t1", "", &[]);
+    store::with("test: round", round).unwrap();
+    // A comment nobody closed is what the person can take the issue over.
+    let open = moe_db::comment::Comment {
+        card_id: id,
+        who: "reviewer".into(),
+        text: "O mínimo é sobre os produtos".into(),
+        state: moe_db::comment::SAID.into(),
+        mark: "open".into(),
+        ..Default::default()
+    };
+    store::with("test: comment", move |db| db.add_comment(&open)).unwrap();
+    p.w.board.at = Some(id);
+    p.does("issue-parts");
+    let open = |p: &mut Person, action: &str| {
+        let lane = |c: &cards::Card| c.lane == Lane::NeedsYou;
+        seen(p, moe, id, "it waits for the person", lane);
+        p.w.board.at = Some(id);
+        p.starts("card-open");
+        let action = moe_ui::actions::find(action).unwrap();
+        p.until("its review", |w| action.blocked(w).is_none());
+    };
+
+    open(p, "card-approve");
+    p.starts("card-approve");
+    p.w.yes();
+    p.taken("card-approve");
+    assert_eq!(stored(id).lane, "ready");
+    p.w.leave_card();
+
+    asks();
+    open(p, "card-ask-change");
+    p.starts("card-ask-change");
+    p.w.pr.note.replace_text("O mínimo é sobre os produtos");
+    p.w.ask_change();
+    p.taken("card-ask-change");
+    assert_eq!(stored(id).lane, "building");
+    p.w.leave_card();
+
+    asks();
+    open(p, "card-refuse");
+    p.starts("card-refuse");
+    p.w.pr.why.replace_text("O caminho é outro");
+    p.w.yes();
+    p.taken("card-refuse");
+    assert_eq!(stored(id).lane, "inbox");
 }
 
 /// The sheets of the board, with no card in it, so that nothing starts by itself.

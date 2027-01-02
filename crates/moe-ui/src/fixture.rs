@@ -28,6 +28,7 @@ mod code_map;
 pub(crate) mod kinds;
 pub mod overview;
 mod panels;
+pub(crate) mod pr;
 pub mod settings;
 pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
 
@@ -663,6 +664,56 @@ pub(crate) fn comments(s: &mut State, state: &str) {
     });
 }
 
+/// The page in parts of the made-up issue, as this state leaves it, at this part. Not `here`: on a computer that is not the one of the
+/// Host.
+pub(crate) fn review(s: &mut State, state: &str, part: crate::pr::Part) {
+    let host = TestHost::new(Scenario::Board);
+    let made = pr::made(state);
+    host.with(|h| {
+        if let Some(c) = h.cards.iter_mut().find(|c| c.id == pr::CARD) {
+            pr::dress(c, &made);
+        }
+        // What is written on it is kept with what was said, as on any other.
+        h.talks.set(made.talk.clone());
+        h.review = Some(Box::new(made));
+    });
+    scene_on(s, &host, true);
+    if state == "remote" {
+        s.connections[0].open_host = None;
+    }
+    s.model.issue_parts = true;
+    s.pr.part.insert(pr::CARD, part);
+    s.once_listed = Some(|s, now| board::issue(s, now, pr::CARD));
+}
+
+/// The same page with one of its boxes for writing open.
+pub(crate) fn review_writing(s: &mut State, on: &str) {
+    // A change is asked of an issue nobody is changing already.
+    let (state, part) = match on {
+        "line" => ("waiting", crate::pr::Part::Code),
+        "change" => ("ready", crate::pr::Part::Review),
+        _ => ("waiting", crate::pr::Part::Review),
+    };
+    review(s, state, part);
+    match on {
+        "line" => {
+            s.pr.line = Some((pr::CARD, pr::FILE.into(), 14));
+            s.pr.words = rune::TextEdit::new("Falta o caso do frete zero.");
+        }
+        "change" => {
+            s.pr.asking = Some(pr::CARD);
+            s.pr.note = rune::TextEdit::new("O mínimo é sobre os produtos.");
+        }
+        // Opening the issue closes what is over the page: the question comes after it.
+        _ => {
+            s.once_listed = Some(|s, now| {
+                board::issue(s, now, pr::CARD);
+                s.surface = Some(crate::app::Surface::CardRefuse);
+            });
+        }
+    }
+}
+
 /// The issue whose talk the images show.
 const TALKED: i64 = 12;
 
@@ -1079,6 +1130,8 @@ struct Inner {
     looks: Option<u32>,
     /// The link is gone once the talk of an issue was read.
     falls_on_talk: bool,
+    /// The made-up review of the issue of the scenes of its page in parts.
+    review: Option<Box<pr::Made>>,
     beside: beside::Held,
     kept: settings::Kept,
     sheets: board::Sheets,
@@ -1223,6 +1276,7 @@ impl TestHost {
             side: panels::Side::new(scenario),
             looks: None,
             falls_on_talk: false,
+            review: None,
             beside: beside::Held::new(
                 scenario == Scenario::BesideEmpty,
                 scenario == Scenario::Beside,
@@ -1622,6 +1676,7 @@ impl Inner {
                 }
                 .into())
             }
+            _ if let Some(made) = self.review.as_deref().and_then(|m| m.answer(cmd)) => Ok(made),
             Command::GetCardTalk { card } => Ok(self.talks.of(*card).into()),
             Command::GetCardReviews { card } => Ok(moe_proto::CardReviews {
                 card: *card,

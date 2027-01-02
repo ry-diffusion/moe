@@ -354,8 +354,17 @@ impl Talks {
         };
         let mut talk = self.of(card);
         match cmd {
-            Command::CommentCard { text, reply_to, .. } => {
+            Command::CommentCard {
+                text,
+                reply_to,
+                file,
+                line,
+                ..
+            } => {
                 let asked = say(&mut talk, "person", "", text, *reply_to, "said");
+                if let Some(c) = talk.comments.iter_mut().find(|c| c.id == asked) {
+                    (c.file, c.line) = (file.clone().unwrap_or_default(), *line);
+                }
                 for member in moe_core::member::called(text) {
                     say(&mut talk, "member", member, "", Some(asked), "thinking");
                 }

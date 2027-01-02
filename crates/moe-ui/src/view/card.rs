@@ -5,7 +5,7 @@ use moe_core::grade::{GRADES, effort_of};
 use moe_core::text::model_label;
 use moe_kit::beside::box_of;
 use moe_kit::board as look;
-use moe_kit::button::{button, quiet, quiet_icon, small};
+use moe_kit::button::{button, danger, quiet, quiet_icon, small};
 use moe_kit::containers::{ListRow, list_row};
 use moe_kit::controls::{Tone, field};
 use moe_kit::dialog::dialog;
@@ -94,6 +94,10 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
     super::board::menu(s, k, layer);
     let title = look::title(k, c.title.clone()).wrap().w_full();
     let title = look::same(k, &crate::board::key(c.id), title);
+    if crate::pr::has_parts(s, c.id) {
+        let inside = super::pr::page(s, k, layer, c, title, window);
+        return Some(on_page(s, k, c, bar, inside));
+    }
     let (words, props) = body(s, k, layer, c);
     // The title gets there first.
     let words = words.into_iter().map(motion::follows);
@@ -172,6 +176,11 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .child(main)
             .children(answers)
     };
+    Some(on_page(s, k, c, bar, inside))
+}
+
+/// The page with its ground and the keys that turn it and leave it.
+fn on_page(s: &State, k: &Kit, c: &Card, bar: El, inside: El) -> El {
     let ground = look::page_ground(k, &crate::board::key(c.id));
     let inside = col()
         .w_full()
@@ -179,24 +188,22 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .min_h(0.0)
         .child(ground)
         .child(inside);
-    let page =
-        framed(s, k, "card", bar, inside).on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
-            if s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
-                && let Key::Text(c) = &ev.key
-                && ["j", "k"].contains(&c.as_str())
-            {
-                crate::board::turn_page(s, c.as_str() == "j");
-                return true;
-            }
-            ev.key == Key::Escape
-                && s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
-                && crate::board::leave(s)
-        });
-    Some(page)
+    framed(s, k, "card", bar, inside).on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
+        if s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
+            && let Key::Text(c) = &ev.key
+            && ["j", "k"].contains(&c.as_str())
+        {
+            crate::board::turn_page(s, c.as_str() == "j");
+            return true;
+        }
+        ev.key == Key::Escape
+            && s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
+            && crate::board::leave(s)
+    })
 }
 
 /// The yes or the "not now" of an issue in draft, or the change that is asked of it.
-fn answers(s: &State, k: &Kit, c: &Card) -> El {
+pub(super) fn answers(s: &State, k: &Kit, c: &Card) -> El {
     let (i, id) = (&s.i18n, c.id);
     let empty = TextEdit::default();
     let words = s.inside.issues.get(&id);
@@ -270,6 +277,7 @@ fn parts(s: &State, k: &Kit, whole: &Card) -> Vec<El> {
 /// The form and the questions about a card.
 pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     edit(s, k, layer, window);
+    refusal(s, k, layer, window);
     frames(s, k, layer, window);
     questions(s, k, layer, window);
 }
@@ -318,10 +326,53 @@ fn questions(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             i.t("ask-card-integrate-lost"),
             false,
         ),
+        ask(
+            Surface::CardApprove,
+            "card-approve",
+            "approve",
+            i.t("ask-card-approve-lost"),
+            false,
+        ),
     ];
     for ask in all {
         question(s, k, layer, window, ask, true, back(s));
     }
+}
+
+/// The question before an issue is refused, which is answered with why.
+fn refusal(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let i = &s.i18n;
+    let card = crate::board::card(s);
+    let open = s.surface == Some(Surface::CardRefuse) && card.is_some();
+    let code = card.map_or_default(|c| c.code.clone());
+    let title = i.ta("ask-card-refuse", &[("code", code.into())]);
+    dialog(k, layer, window, "card-refuse", &title, open, |d| {
+        let area = TextArea::new(&s.pr.why)
+            .label(i.t("ask-card-refuse-why"))
+            .placeholder(i.t("ask-card-refuse-why"))
+            .auto_grow(2, DECISION_LINES * 2)
+            .width(None)
+            .on_edit(|s: &mut State| &mut s.pr.why)
+            .on_submit(|s: &mut State, tx: &mut Tx| crate::pr::refuse(s, tx.clock()))
+            .autofocus();
+        let no = Button::new(i.t("ask-cancel")).on_press(|s: &mut State| crate::board::shut(s));
+        let off = s.pr.why.text.trim().is_empty() || s.model.cut_off();
+        let yes = Button::new(i.t("act-card-refuse"))
+            .disabled(off)
+            .on_press(|s: &mut State, tx: &mut Tx| crate::pr::refuse(s, tx.clock()));
+        let ends = row()
+            .gap(SP_2)
+            .child(button(k, "card-refuse-no", no).press_on_return())
+            .child(danger(k, "card-refuse-yes", yes).press_on_return());
+        d.description(i.t("ask-card-refuse-lost"))
+            .width(DIALOG_CARD_W)
+            .body_padded(true)
+            .child(area.plain().build(k).key("card-refuse-why").w_full())
+            .footer(ends)
+            .focus_return(back(s))
+            .close_label(i.t("act-close"))
+            .on_close(|s: &mut State| crate::board::shut(s))
+    });
 }
 
 /// The form of a card. What a worker already reads is only shown.
@@ -646,7 +697,7 @@ fn prop(k: &Kit, name: String, is: El) -> El {
 }
 
 /// The box of a decision.
-fn decision(s: &State, k: &Kit) -> El {
+pub(super) fn decision(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
     let area = TextArea::new(&s.board.decision)
         .label(i.t("act-card-decide"))
@@ -688,7 +739,7 @@ const ACTS: [&str; 12] = [
 const ENGINES: [&str; 4] = ["", "claude", "codex", "agy"];
 
 /// The same button as in a menu, inside the open card, which stays open.
-fn act(s: &State, k: &Kit, id: &'static str) -> Option<El> {
+pub(super) fn act(s: &State, k: &Kit, id: &'static str) -> Option<El> {
     let a = actions::find(id)?;
     if !a.is_listed(s) {
         return None;
@@ -749,7 +800,7 @@ fn trouble<T>(
 }
 
 /// What is read of it, and what it is set to.
-fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<El>) {
+pub(super) fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<El>) {
     let i = &s.i18n;
     let open = s.model.card.as_ref().filter(|o| o.id == lean.id);
     let full = open.and_then(|o| o.full.shown());
@@ -987,12 +1038,20 @@ fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     let mut council = council.into_iter().peekable();
     // The council's own are whole, and can be overturned.
     let whole = council.peek().is_some();
-    let (older, blocks) = comments::exchanges(s, k, id);
+    let (older, mut blocks) = comments::exchanges(s, k, id);
+    // With the parts, each round of the review is here with its tests, and the box for a comment is held at the foot.
+    let parts = crate::pr::has_parts(s, id);
+    if parts {
+        blocks.extend(super::pr::talk_rounds(s, k, id));
+        blocks.sort_by_key(|b| b.0);
+    }
     let mut blocks = blocks.into_iter().peekable();
     let mut lines: Vec<El> = older.into_iter().collect();
     for e in all {
         // The instructions a worker got, and who holds the card inside Moe, are not something that happened to it.
-        if ["brief", "lease"].contains(&e.kind.as_str()) || (whole && e.kind == "council") {
+        let tested = parts && ["gate", "pass"].contains(&e.kind.as_str());
+        if tested || ["brief", "lease"].contains(&e.kind.as_str()) || (whole && e.kind == "council")
+        {
             continue;
         }
         while let Some(d) = council.next_if(|d| d.at <= e.at) {
@@ -1027,7 +1086,7 @@ fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     });
     // A draft has one box in sight, for its answer: the one for a comment is asked for.
     let writing = !draft || s.board.commenting == Some(id);
-    let ask = (!writing).then(|| {
+    let ask = (!writing && !parts).then(|| {
         let open = small(k, "card-comment-open", i.t("act-card-decide"), |b| {
             b.on_press(move |s: &mut State| s.board.commenting = Some(id))
         });
@@ -1036,6 +1095,6 @@ fn log(s: &State, k: &Kit, c: &Card, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     let part = look::part(k, "card-activity", i.t("card-activity"), lines)
         .gap(SP_3)
         .children(ask)
-        .children(writing.then(|| decision(s, k)));
+        .children((writing && !parts).then(|| decision(s, k)));
     slow.into_iter().chain(lost).chain([part]).collect()
 }

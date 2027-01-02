@@ -350,6 +350,12 @@ card_need!(CARD_HELD, "act-card-not-held", |s, c| machines::holds(s, c)
     .is_some());
 card_need!(CARD_READY, "act-card-not-ready", board::integrates);
 card_need!(CARD_RETRIES, "act-card-no-retry", board::retries);
+card_need!(CARD_REVIEWED, "act-card-no-review", crate::pr::reviewable);
+card_need!(
+    CARD_LACKS_REVIEW,
+    "act-card-no-approve",
+    crate::pr::approvable
+);
 card_need!(CARD_STOPS, "why-card-no-worker", |_, c| board::stops(c));
 card_need!(CARD_WAITS, "act-card-accepted", |_, c| board::waits_accept(
     c
@@ -726,7 +732,10 @@ impl Action {
             "card-take-out" | "card-step-out" | "panel-popup" => &icons::ARROW_SQUARE_OUT,
             "card-step-up" => &icons::CARET_UP,
             "card-step-down" => &icons::CARET_DOWN,
-            "card-accept" => &icons::CHECK,
+            "card-accept" | "card-approve" => &icons::CHECK,
+            "card-ask-change" => &icons::CHAT_CIRCLE,
+            "card-refuse" => &icons::X,
+            "issue-parts" => &icons::COLUMNS,
             "conversation-summary" => &icons::FILE_TEXT,
             "conversation-github" => &icons::GITHUB_LOGO,
             "conversation-script" => &icons::CODE,
@@ -1479,6 +1488,39 @@ pub static ACTIONS: &[Action] = &[
         &[CARD, CARD_READY, THIS_COMPUTER],
         |s, _| board::show(s, Surface::CardIntegrate),
     ),
+    act(
+        "card-approve",
+        Group::Board,
+        "",
+        &["open-card-approve"],
+        &[CARD, CARD_LACKS_REVIEW],
+        |s, _| board::show(s, Surface::CardApprove),
+    ),
+    act(
+        "card-ask-change",
+        Group::Board,
+        "",
+        &["open-card-ask-change"],
+        &[CARD, CARD_REVIEWED],
+        crate::pr::asks_change,
+    ),
+    act(
+        "card-refuse",
+        Group::Board,
+        "",
+        &["open-card-refuse"],
+        &[CARD, CARD_REVIEWED],
+        |s, _| board::show(s, Surface::CardRefuse),
+    ),
+    act(
+        "issue-parts",
+        Group::Board,
+        "",
+        &["more", "issue-parts"],
+        &[],
+        |s, tx| crate::pr::turn(s, tx.clock()),
+    )
+    .on(|s| s.model.issue_parts),
     act(
         "card-next",
         Group::Board,

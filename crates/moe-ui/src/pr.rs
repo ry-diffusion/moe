@@ -4,13 +4,15 @@
 use std::collections::HashMap;
 
 use moe_core::diff::{DLine, parse};
-use moe_proto::{CardChanges, CardComment, CardLogEntry, CardReviews, Command, FileDiff, Lane, ReviewRound, TestLog};
+use moe_proto::{
+    CardChanges, CardComment, CardLogEntry, CardReviews, Command, FileDiff, Lane, ReviewRound,
+    TestLog,
+};
 use rune::{TextEdit, Tx, WakeKey};
 
 use crate::app::{State, Surface};
 use crate::cards::Card;
-use crate::load::Load;
-use crate::model::{Event, Fetch, Patience, Read};
+use crate::model::{Event, Fetch, Read};
 
 /// A file of the branch, parsed once when it came.
 #[derive(Debug)]
@@ -21,9 +23,11 @@ pub struct Diff {
 
 impl Diff {
     pub(crate) fn new(d: FileDiff) -> Self {
+        let from = std::time::Instant::now();
         let mut lines = parse(&d.text);
         // The name of the file is over them.
         lines.retain(|l| l.kind != moe_core::diff::Kind::Header);
+        tracing::debug!(lines = lines.len(), bytes = d.text.len(), took = ?from.elapsed(), "diff of an issue parsed");
         Self {
             lines,
             truncated: d.truncated,
@@ -76,7 +80,10 @@ impl Data {
     }
 
     pub(crate) fn log_asked(&mut self, round: i64, test: &str) -> Option<&mut Fetch<TestLog>> {
-        let open = self.log.as_mut().filter(|l| l.0 .0 == round && l.0 .1 == test);
+        let open = self
+            .log
+            .as_mut()
+            .filter(|l| l.0.0 == round && l.0.1 == test);
         open.map(|l| &mut l.1)
     }
 }
@@ -124,6 +131,8 @@ pub struct Form {
     pub why: TextEdit,
     /// The person pressed to integrate and it cannot: what is missing is said.
     pub(crate) told: Option<i64>,
+    /// The issue whose first file was opened: one the person closed does not come back by itself.
+    pub(crate) first_opened: Option<i64>,
     /// When the log of an integration that runs is read again.
     pub(crate) again_at: f64,
 }
@@ -133,8 +142,6 @@ pub(crate) const LINE_FIELD: &str = "issue-line-words";
 /// The key of the box of the change that is asked for.
 pub(crate) const NOTE_FIELD: &str = "issue-change-words";
 
-/// How long between two reads of the log of an integration that runs.
-const AGAIN: f64 = 5.0;
 const WAKE: WakeKey = WakeKey::new(10);
 
 /// The parts are drawn for an issue that has a review to show. One without, as the old ones, has the page it had.
@@ -156,7 +163,8 @@ pub(crate) fn changes(s: &State, id: i64) -> Option<&CardChanges> {
 
 pub(crate) fn comments(s: &State, id: i64) -> &[CardComment] {
     let open = s.model.card.as_ref().filter(|o| o.id == id);
-    open.and_then(|o| o.talk.shown()).map_or(&[], |t| &t.comments)
+    open.and_then(|o| o.talk.shown())
+        .map_or(&[], |t| &t.comments)
 }
 
 fn log(s: &State, id: i64) -> &[CardLogEntry] {
@@ -194,7 +202,10 @@ const FAILED: &str = "integration failed: ";
 
 pub(crate) fn merge(log: &[CardLogEntry]) -> Merge<'_> {
     let gate = |e: &&CardLogEntry| e.kind == "gate";
-    let Some(from) = log.iter().rposition(|e| gate(&e) && e.text.starts_with(STARTED)) else {
+    let Some(from) = log
+        .iter()
+        .rposition(|e| gate(&e) && e.text.starts_with(STARTED))
+    else {
         return Merge::None;
     };
     let after = || log[from + 1..].iter().filter(gate);
@@ -214,7 +225,10 @@ pub(crate) fn merge_of(s: &State, id: i64) -> Merge<'_> {
 
 /// The comments of a review that wait for who made it: how many are open, and how many there were.
 pub(crate) fn open_comments(all: &[CardComment]) -> (usize, usize) {
-    let of = || all.iter().filter(|c| c.reply_to.is_none() && !c.mark.is_empty());
+    let of = || {
+        all.iter()
+            .filter(|c| c.reply_to.is_none() && !c.mark.is_empty())
+    };
     (of().filter(|c| c.mark == "open").count(), of().count())
 }
 
@@ -234,7 +248,9 @@ pub(crate) fn headline(s: &State, c: &Card) -> Headline {
     let reviews = reviews(s, id);
     let round = reviews.and_then(|r| r.rounds.last());
     if c.lane == Lane::Done {
-        let base = changes(s, id).filter(|ch| ch.landed.is_some()).map(|ch| ch.base.clone());
+        let base = changes(s, id)
+            .filter(|ch| ch.landed.is_some())
+            .map(|ch| ch.base.clone());
         let words = match base {
             Some(base) => i.ta("issue-head-landed", &[("base", base.into())]),
             None => i.t("issue-head-done"),
@@ -246,13 +262,21 @@ pub(crate) fn headline(s: &State, c: &Card) -> Headline {
     }
     if c.draft {
         let refused = round.is_some_and(|r| r.outcome == "refused");
-        let words = if refused { "issue-head-refused" } else { "issue-head-draft" };
+        let words = if refused {
+            "issue-head-refused"
+        } else {
+            "issue-head-draft"
+        };
         return say(i.t(words), you());
     }
     match c.lane {
         Lane::NeedsYou => {
             let split = round.is_some_and(|r| r.outcome == "person");
-            let words = if split { "issue-head-no-agreement" } else { "issue-head-needs-you" };
+            let words = if split {
+                "issue-head-no-agreement"
+            } else {
+                "issue-head-needs-you"
+            };
             say(i.t(words), you())
         }
         Lane::Ready => {
@@ -270,7 +294,11 @@ pub(crate) fn headline(s: &State, c: &Card) -> Headline {
                 0 => i.ta("issue-head-building", &[("who", who.clone().into())]),
                 _ => i.ta(
                     "issue-head-fixing",
-                    &[("who", who.clone().into()), ("open", open.into()), ("all", all.into())],
+                    &[
+                        ("who", who.clone().into()),
+                        ("open", open.into()),
+                        ("all", all.into()),
+                    ],
                 ),
             };
             say(words, theirs())
@@ -283,7 +311,10 @@ pub(crate) fn headline(s: &State, c: &Card) -> Headline {
             if said == 0 && running(r) {
                 return say(i.t("issue-head-tests"), i.t("issue-turn-moe"));
             }
-            let words = i.ta("issue-head-reviewing", &[("said", said.into()), ("all", r.reviews.len().into())]);
+            let words = i.ta(
+                "issue-head-reviewing",
+                &[("said", said.into()), ("all", r.reviews.len().into())],
+            );
             say(words, i.t("issue-turn-reviewers"))
         }
         _ => say(String::new(), you()),
@@ -291,7 +322,22 @@ pub(crate) fn headline(s: &State, c: &Card) -> Headline {
 }
 
 pub(crate) fn running(r: &ReviewRound) -> bool {
-    r.tests.iter().any(|t| matches!(t.state.as_str(), "running" | "queued"))
+    r.tests
+        .iter()
+        .any(|t| matches!(t.state.as_str(), "running" | "queued"))
+}
+
+/// A change can be asked of it, and it can be refused: it has work, and nothing of it is in the base.
+pub(crate) fn reviewable(s: &State, c: &Card) -> bool {
+    let open = matches!(c.lane, Lane::Validating | Lane::Ready | Lane::NeedsYou);
+    open && !c.draft && c.branch.is_some() && has_parts(s, c.id)
+}
+
+/// It can be accepted over its reviewer: something of the review is missing, which is the only time this is offered.
+pub(crate) fn approvable(s: &State, c: &Card) -> bool {
+    let lacks = |m: &moe_proto::CardMissing| m.what == "review" || m.what == "comments";
+    let lacks = reviews(s, c.id).is_some_and(|r| r.missing.iter().any(lacks));
+    reviewable(s, c) && c.lane != Lane::Ready && lacks
 }
 
 /// Writes what is typed on the line that was picked.
@@ -346,11 +392,6 @@ pub(crate) fn asks_change(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// The person accepts it as it is: over the reviewer, and the comments close.
-pub(crate) fn approve(s: &mut State, now: f64) {
-    crate::board::write_one(s, now, |c| crate::writes::move_card(c.id, Lane::Ready));
-}
-
 /// The way of it is wrong: it is a draft again, with the reason.
 pub(crate) fn refuse(s: &mut State, now: f64) {
     let why = s.pr.why.text.trim().to_string();
@@ -374,11 +415,18 @@ pub(crate) fn integrate(s: &mut State, id: i64) {
 
 /// Taking it out is the orchestrator's work: the words of the request are written for the person to send.
 pub(crate) fn undo(s: &mut State, tx: &mut Tx, id: i64) {
-    let Some(c) = s.model.card_of(id).cloned() else { return };
-    let commit = changes(s, id).and_then(|ch| ch.landed.as_ref()).map(|l| l.commit.clone());
+    let Some(c) = s.model.card_of(id).cloned() else {
+        return;
+    };
+    let commit = changes(s, id)
+        .and_then(|ch| ch.landed.as_ref())
+        .map(|l| l.commit.clone());
     let Some(commit) = commit else { return };
     let short = commit.chars().take(7).collect::<String>();
-    let words = s.i18n.ta("issue-undo-ask", &[("code", c.code.clone().into()), ("commit", short.into())]);
+    let words = s.i18n.ta(
+        "issue-undo-ask",
+        &[("code", c.code.clone().into()), ("commit", short.into())],
+    );
     crate::board::leave(s);
     crate::board::open(s, tx.clock(), c.project);
     s.board.ask = TextEdit::new(&words);
@@ -388,12 +436,22 @@ pub(crate) fn undo(s: &mut State, tx: &mut Tx, id: i64) {
 /// Reads the log of an integration that runs again, while its page is on the screen.
 pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let shown = crate::board::page(s).filter(|id| has_parts(s, *id));
-    let Some(id) = shown.filter(|id| matches!(merge_of(s, *id), Merge::Runs(_))) else {
-        return false;
-    };
+    let Some(id) = shown else { return false };
     let mut changed = false;
+    // The first file of the code that is shown opens by itself.
+    let first = (part(s, id) == Part::Code && s.pr.first_opened != Some(id))
+        .then(|| data(s, id).filter(|d| d.diff.is_none()))
+        .flatten()
+        .and_then(|d| d.changes.shown()?.files.first().map(|f| f.path.clone()));
+    if let Some(path) = first {
+        s.pr.first_opened = Some(id);
+        changed |= s.send(now, Event::CardFile(Some(path)));
+    }
+    if !matches!(merge_of(s, id), Merge::Runs(_)) {
+        return changed;
+    }
     if now >= s.pr.again_at {
-        s.pr.again_at = now + AGAIN;
+        s.pr.again_at = now + moe_kit::INTEGRATION_READ_AGAIN;
         changed |= s.send(now, Event::Again(Read::CardLog(id)));
         changed |= s.send(now, Event::Again(Read::CardReviews(id)));
     }
@@ -401,7 +459,5 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-/// A read of the parts that failed or takes long, which the page says.
-pub(crate) fn slow<T>(of: &Fetch<T>) -> bool {
-    matches!(of.load, Load::Loading { .. }) && of.patience != Patience::Quiet
-}
+#[cfg(test)]
+mod tests;
