@@ -30,11 +30,15 @@ pub use leave::{Ask, Going, Left, PIECE, ask, close, give_up, leave, pack_again,
 pub use package::Sealed;
 pub(crate) use serve::is_move_command;
 
-/// The setting that lets a move begin. One that began goes on, or back, without it.
+/// The setting that lets a move begin: it is on until somebody turns it off. One that began goes on, or back, without it.
 pub const SETTING: &str = "move_conversations";
 
 pub fn on() -> bool {
-    store::setting(SETTING).as_deref() == Some("1")
+    is_on(store::setting(SETTING).as_deref())
+}
+
+pub fn is_on(put: Option<&str>) -> bool {
+    put != Some("0")
 }
 
 pub fn set_on(on: bool) {

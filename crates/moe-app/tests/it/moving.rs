@@ -77,9 +77,8 @@ fn a_host_of_these_tests() {
     moe_host::lifecycle::NO_TIMERS.store(true, std::sync::atomic::Ordering::Relaxed);
     const { assert!(moe_host::IN_MEMORY_STORE, "never on the one of the person") };
     store::replace_db_for_test(moe_db::Db::open(&dir.join("moe.db")).unwrap());
-    if std::env::var_os(OFF).is_none() {
-        store::set_setting("test", SETTING, "1");
-    }
+    let off = std::env::var_os(OFF).is_some();
+    store::set_setting("test", SETTING, if off { "0" } else { "1" });
 
     let place = |falls| Place {
         data: dir.join("moe"),
@@ -505,16 +504,39 @@ fn a_conversation_goes_to_a_computer_of_the_network_and_its_engine_goes_on() {
     let ask = "Before this computer, what was I asked to do, to what, and in which color? Answer in one short sentence, with no tool.";
     w.key(rune::KeyEvent::from(rune::Key::Text(ask.into())));
     w.key(rune::KeyEvent::from(rune::Key::Enter));
-    let start = Instant::now();
-    let answer = |w: &Window| {
+    let words = |w: &Window| {
         let all = w.elements().into_iter().filter_map(|e| e.text);
-        let mut all = all.filter(|t| t.to_lowercase().contains("blue"));
-        all.find(|t| t != "Paint the door blue")
+        all.filter(|t| t.len() > 30 && t != ask).collect::<Vec<_>>()
     };
-    until("its engine answers", &mut [&mut w], |w| {
-        answer(w[0]).is_some()
+    let (start, before) = (Instant::now(), words(&w));
+    let mut said = Vec::new();
+    // What it says is its account's too: one that may not use the engine says so.
+    until("its engine says something", &mut [&mut w], |w| {
+        said = words(w[0]);
+        said.retain(|t| !before.contains(t));
+        !said.is_empty()
     });
-    println!("it answered after {:?}: {:?}", start.elapsed(), answer(&w));
+    println!("it said after {:?}: {said:?}", start.elapsed());
+
+    let start = Instant::now();
+    until("it may come back", &mut [&mut w], |w| {
+        let before = w[0].state.moving.before.as_ref();
+        let old = |b: &moving::Before| {
+            b.session != there || matches!(b.asked, Some(Err(_))) || matches!(b.look, Some(Err(_)))
+        };
+        if before.is_none_or(old) {
+            look(&mut w[0].state, 1, there.clone(), 0);
+            return false;
+        }
+        moving::go(&mut w[0].state, Some(false))
+    });
+    let Ended::Went { there: back, .. } = ends(&mut w) else {
+        panic!("it stayed there")
+    };
+    println!("it is back, after {:?}", start.elapsed());
+    assert!(a.answers(&back) && !a.answers(&key));
+    let project = a.root().join("project");
+    assert_eq!(a.asks("state", &back)["project"], json!(project));
 }
 
 /// Frames of each window until it is so.

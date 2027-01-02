@@ -4,7 +4,7 @@ MOE-1610 and [ADR 0238](../adr/0238-a-conversation-moves-to-another-computer-in-
 
 Each event below but the falls is a command of the window ([ADR 0238](../adr/0238-a-conversation-moves-to-another-computer-in-two-steps-that-o.md), `moe-host/src/moving/serve.rs`), and needs control. The steps of a move that began are taken only from the window that leads it.
 
-It is off until the setting `move_conversations` is `1`. Off, nothing goes from `none`; every other row of these tables holds, and the list of the moves tells all there are. Off and with none, it is refused.
+It is on until the setting `move_conversations` is `0`. Off, nothing goes from `none`; every other row of these tables holds, and the list of the moves tells all there are. Off and with none, it is refused.
 
 ## At the origin
 

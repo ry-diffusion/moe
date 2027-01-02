@@ -14,7 +14,7 @@ fn the_switch_of_the_moves_is_put_and_said_with_no_window() {
         cli::moves(&db, on, &mut out).unwrap();
         String::from_utf8(out).unwrap()
     };
-    assert!(says(None).contains("do not move"), "off from the factory");
+    assert!(says(None).contains("may move"), "on from the factory");
     assert_eq!(db.setting(SETTING).unwrap(), None, "to ask changes nothing");
     assert!(says(Some(true)).contains("may move"));
     assert_eq!(db.setting(SETTING).unwrap().as_deref(), Some("1"), "what the Host reads");

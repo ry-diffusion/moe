@@ -78,7 +78,7 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
     for window in [true, false] {
         let mut r = rig(&format!("1224-set-{window}"), window);
         let project = r.path("proj-a");
-        assert!(!moe_host::moving::on(), "off until somebody turns it on");
+        assert!(moe_host::moving::on(), "on until somebody turns it off");
         for p in changes(&project) {
             r.ok(set(p));
         }
@@ -95,6 +95,7 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
         assert!(moe_host::moving::on());
         r.ok(set(Preference::MoveConversations(false)));
         assert!(!moe_host::moving::on());
+        r.ok(set(Preference::MoveConversations(true)));
         // The window hears of what it keeps in memory.
         let told = std::mem::take(&mut r.done.lock().unwrap().ui_effects).into_iter().filter(|e| matches!(e, UiEffect::Preference(_))).count();
         assert!(!window || told >= 14, "{told}");

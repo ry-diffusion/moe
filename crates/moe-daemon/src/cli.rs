@@ -53,7 +53,7 @@ pub fn moves(db: &moe_db::Db, on: Option<bool>, out: &mut impl Write) -> Result<
     if let Some(on) = on {
         db.set_setting(moe_host::moving::SETTING, if on { "1" } else { "0" }).map_err(|e| store(e.to_string()))?;
     }
-    let is = db.setting(moe_host::moving::SETTING).map_err(|e| store(e.to_string()))?.as_deref() == Some("1");
+    let is = moe_host::moving::is_on(db.setting(moe_host::moving::SETTING).map_err(|e| store(e.to_string()))?.as_deref());
     let words = if is { "Conversations may move to and from this computer." } else { "Conversations do not move to or from this computer." };
     let then = if on.is_some() { " Restart the daemon for the other computers to see it." } else { "" };
     writeln!(out, "{words}{then}").map_err(|e| e.to_string())
