@@ -442,6 +442,8 @@ impl Host {
         let gated = crate::store::read("events", |db| db.events(id)).and_then(|ev| gated_tree(id, &ev));
         self.integrating = Some(id);
         crate::store::log_card("gate log", id, "gate", &format!("{}base={} head={}", resume::INTEGRATE_STARTED, revision.base, revision.head));
+        // Who shows it hears that it began: the next word is that it ended (MOE-1592).
+        self.talk_changed(id);
         Ok(IntegrateJob { card: id, project: project.to_path_buf(), worktree: card.worktree.clone().map(PathBuf::from), branch, revision, gated })
     }
 
@@ -461,6 +463,8 @@ impl Host {
     pub fn integrated(&mut self, id: i64, project: &Path, r: Result<String, String>) -> IntegrateOutcome {
         self.integrating = None;
         crate::store::log_card("gate log", id, "gate", resume::INTEGRATE_FINISHED);
+        // One that did not go in may stay where it was, and who shows it has to hear that it ended.
+        self.talk_changed(id);
         let adr_commits = self.adr_deferred.len();
         match r {
             Ok(out) => {
@@ -1226,7 +1230,7 @@ mod tests {
         .unwrap();
         release.wait();
         let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
-        assert!(done.card_moves.is_empty(), "the card is not moved to done: {:?}", done.card_moves.iter().map(|m| m.card.lane.clone()).collect::<Vec<_>>());
+        assert!(done.card_moves.iter().all(|m| m.card.lane != "done"), "the card is not moved to done: {:?}", done.card_moves.iter().map(|m| m.card.lane.clone()).collect::<Vec<_>>());
         assert_eq!(h.test_read("lane", move |host| host.cached_card(id).map(|c| c.lane)).unwrap().as_deref(), Some("building"));
         assert!(matches!(done.ui_effects.as_slice(), [crate::agent_event::UiEffect::Integrated { landed: false, .. }]));
     }
@@ -1296,7 +1300,7 @@ mod tests {
         assert!(h.test_read("take", Host::take_done).unwrap().integrated.is_empty(), "no end yet");
         gate.wait();
         let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
-        assert_eq!(done.card_moves.iter().map(|m| (m.card.id, m.card.lane.as_str())).collect::<Vec<_>>(), [(id, "done")]);
+        assert_eq!(done.card_moves.last().map(|m| (m.card.id, m.card.lane.as_str())), Some((id, "done")));
         assert_eq!(done.ui_effects, [crate::agent_event::UiEffect::Integrated { card: id, landed: true, note: String::new() }]);
         assert_eq!(h.snapshot().integrating, None, "the lock is released");
         assert!(d.join("b").exists(), "the card's work is merged into the base");
@@ -1324,7 +1328,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
-        assert!(done.card_moves.is_empty() && done.ui_effects.is_empty(), "the card did not move and nothing was announced");
+        assert!(done.card_moves.iter().all(|m| m.card.lane == "ready") && done.ui_effects.is_empty(), "the card did not move and nothing was announced");
         assert_eq!(sh(&d, &["rev-parse", "HEAD"]), head, "nothing was merged");
         assert_eq!(h.snapshot().integrating, None);
     }
@@ -1355,7 +1359,7 @@ mod tests {
         // The end is parked in the actor's message; the note comes after the sweep, as a second message.
         let end = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
         assert!(matches!(end.ui_effects.as_slice(), [crate::agent_event::UiEffect::Integrated { landed: false, .. }]));
-        assert!(end.card_moves.is_empty(), "a full disk leaves the card ready");
+        assert!(end.card_moves.iter().all(|m| m.card.lane == "ready"), "a full disk leaves the card ready");
         // The notice is queued for the coordinator by the message that follows the sweep: there is no Change for it, so the test asks the
         // mailbox (a read answers after everything before it) until the queue holds it.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -1406,7 +1410,7 @@ mod tests {
         decide_read(id, &moe_core::consequences::read_record(&crate::store::code_of(id), "read it, the pairing check is intact"));
         assert!(start(&h).is_ok_and(|m| m.contains("integrating card")), "integrates after the decision");
         let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
-        assert_eq!(done.card_moves.iter().map(|m| (m.card.id, m.card.lane.as_str())).collect::<Vec<_>>(), [(id, "done")]);
+        assert_eq!(done.card_moves.last().map(|m| (m.card.id, m.card.lane.as_str())), Some((id, "done")));
     }
 
     /// A decision made before the card last moved (sent back and made ready again) does not release it.
