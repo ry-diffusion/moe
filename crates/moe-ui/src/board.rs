@@ -802,6 +802,11 @@ pub(crate) fn decide(s: &mut State, tx: &mut Tx) {
         return;
     };
     let open = page(s) == Some(id);
+    // The box is with the conversation, also when the code or the review is in sight.
+    if text.is_empty() && crate::pr::has_parts(s, id) {
+        s.pr.part.insert(id, crate::pr::Part::Talk);
+        s.board.commenting = Some(id);
+    }
     if !open || text.is_empty() {
         s.surface = Some(Surface::Card(id));
         s.board.deciding = true;

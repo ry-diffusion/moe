@@ -186,6 +186,31 @@ fn the_rounds_and_the_buttons_are_reached_and_pressed_with_the_keys() {
 }
 
 #[test]
+fn the_parts_are_walked_with_the_arrows_and_commenting_goes_to_the_conversation() {
+    let mut rt = scene("issue-review", TALL);
+    for _ in 0..300 {
+        if rt
+            .elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("segment2"))
+        {
+            break;
+        }
+        rt.key(KeyEvent::from(Key::Tab));
+        rt.frame(1.0 / 60.0);
+    }
+    rt.key(KeyEvent::from(Key::Left));
+    run(&mut rt, 1.0);
+    assert!(
+        there(&rt, "issue-code"),
+        "the arrow did not change the part"
+    );
+    rt.update(|s, tx| find("card-decide").expect("it is there").press(s, tx));
+    run(&mut rt, 1.0);
+    assert!(!there(&rt, "issue-code") && there(&rt, "card-activity"));
+}
+
+#[test]
 fn a_comment_is_written_on_a_line_with_the_keys_alone() {
     let mut rt = scene("issue-code", TALL);
     let first = rt.elements().iter().find_map(|e| {
