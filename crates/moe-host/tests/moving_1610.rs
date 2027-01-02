@@ -1320,6 +1320,89 @@ fn a_window_whose_line_fell_leads_both_of_its_moves_again_while_a_step_of_one_is
 }
 
 #[test]
+fn the_list_waits_for_a_conversation_that_was_asked_to_leave_and_is_not_written_down_yet() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let _one = one();
+    for goes in [true, false] {
+        let (a, b) = (Computer::new(&format!("asked-a-{goes}")), Computer::new(&format!("asked-b-{goes}")));
+        let key = a.talks(AgentKind::Claude, &a.project());
+        let mut w = Window::new("w-1", "device-1", &a, &b);
+        let to = Ask::LookMove { repository: "example.com/people/house".into(), agent: "claude".into(), profile: None };
+        let to: MoveLook = Window::ask(&mut w.b, &b, to).unwrap().into_response().unwrap();
+
+        // Who is signed in takes long to be known. On another account it does not go without an answer.
+        let (at_work, goes_on) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (says, waits) = (at_work.clone(), goes_on.clone());
+        let account = move |_: AgentKind, _: Option<&Path>| {
+            says.store(true, SeqCst);
+            let end = Instant::now() + Duration::from_secs(60);
+            while !waits.load(SeqCst) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Some(if goes { "person@example.com" } else { "other@example.com" }.to_string())
+        };
+        let place = Place { account: Arc::new(account), ..a.place() };
+        a.host(move |h| h.moving.place = place);
+        let project = to.projects[0].clone();
+        w.a.send(Ask::LeaveMove { session_id: key.clone(), window: "w-1".into(), to, project, profile: None, whole: None });
+        until("it is being looked at", || at_work.load(SeqCst));
+
+        // The line falls and is back before that ends. To say that there is no move would be to say that nothing changed.
+        drop(w);
+        let mut w = Window::new("w-1", "device-1", &a, &b);
+        let asked = w.a.send(Ask::ListMoves);
+        let mut said = || {
+            w.a.poll().into_iter().find_map(|env| match env.event {
+                Event::Reply { id, reply } if id == asked => Some(reply.into_response::<moe_proto::Moves>().unwrap().moves),
+                Event::Error { id: Some(id), error } if id == asked => panic!("{error:?}"),
+                _ => None,
+            })
+        };
+        let end = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < end {
+            assert_eq!(said(), None, "nobody knows yet");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        goes_on.store(true, SeqCst);
+        let mut moves = None;
+        until("the list", || {
+            moves = said();
+            moves.is_some()
+        });
+        let moves = moves.unwrap();
+        if !goes {
+            assert!(moves.is_empty() && answers(&a, &key), "it did not go, and nothing changed");
+            continue;
+        }
+        assert_eq!(moves.len(), 1);
+        assert!(moves[0].mine && moves[0].session_id == key && matches!(moves[0].state, MoveState::Packing | MoveState::Packed));
+        until("it leads it", || w.leads(&a, &b, &moves[0].id).is_ok());
+        assert!(Window::ask(&mut w.a, &a, Ask::PackMove { id: moves[0].id.clone() }).is_ok());
+    }
+}
+
+#[test]
+fn off_what_moved_is_still_said() {
+    let _one = one();
+    let (a, b) = (Computer::new("off-a"), Computer::new("off-b"));
+    let key = a.talks(AgentKind::Claude, &a.project());
+    let left = a.leaves(&key, &b.looks()).unwrap();
+    let receipt = b.receives(&carry(&a, &b, &left)).unwrap();
+    let proof = block_on(moving::close(&a.h(), &left.id, &receipt)).unwrap();
+    block_on(moving::open(&b.h(), &left.id, &proof)).unwrap();
+    block_on(moving::settled(&a.h(), &left.id)).unwrap();
+    let mut w = Window::new("w-1", "device-1", &a, &b);
+    for (client, of, state, other) in [(&mut w.a, &a, MoveState::Settled, receipt.key.as_str()), (&mut w.b, &b, MoveState::Open, key.as_str())] {
+        of.takes_the_store();
+        store::set_setting("test", moving::SETTING, "0");
+        let said: moe_proto::Moves = Window::ask(client, of, Ask::ListMoves).unwrap().into_response().unwrap();
+        assert!(!said.on, "none begins");
+        assert_eq!(said.moves.iter().map(|m| (m.state, m.other.as_str())).collect::<Vec<_>>(), [(state, other)]);
+        assert_eq!(why(Window::ask(client, of, Ask::AskMove { session_id: if state == MoveState::Open { receipt.key.clone() } else { key.clone() } })).1, Some(Reason::MoveOff));
+    }
+}
+
+#[test]
 fn a_package_that_came_wrong_is_carried_again_and_a_full_disk_takes_none() {
     let _one = one();
     let (a, mut b) = (Computer::new("again-a"), Computer::new("again-b"));
@@ -1386,6 +1469,6 @@ fn what_it_waits_for_is_said_and_off_every_command_refuses() {
     assert_eq!(Window::sides(&mut w.a, &a).len(), 1);
     assert_eq!(why(Window::ask(&mut w.b, &b, Ask::ListMoves)), off, "nothing of it came there");
     Window::proof(Window::ask(&mut w.a, &a, Ask::GiveUpMove { id: left.id }));
-    assert_eq!(why(Window::ask(&mut w.a, &a, Ask::ListMoves)), off);
+    assert_eq!(Window::sides(&mut w.a, &a)[0].state, MoveState::Undone);
     assert!(answers(&a, &key));
 }

@@ -258,6 +258,8 @@ pub struct State {
     /// The ones at work now: one step of a move at a time.
     busy: Arc<Mutex<HashSet<String>>>,
     leads: lead::Leads,
+    /// The conversations that were asked to leave, until it is written down or refused. Each closes then.
+    begins: Vec<smol::channel::Receiver<()>>,
 }
 
 impl State {

@@ -4,7 +4,7 @@ MOE-1610 and [ADR 0238](../adr/0238-a-conversation-moves-to-another-computer-in-
 
 Each event below but the falls is a command of the window ([ADR 0238](../adr/0238-a-conversation-moves-to-another-computer-in-two-steps-that-o.md), `moe-host/src/moving/serve.rs`), and needs control. The steps of a move that began are taken only from the window that leads it.
 
-It is off until the setting `move_conversations` is `1`. Off, nothing goes from `none`; every other row of these tables holds.
+It is off until the setting `move_conversations` is `1`. Off, nothing goes from `none`; every other row of these tables holds, and the list of the moves tells all there are. Off and with none, it is refused.
 
 ## At the origin
 
@@ -29,6 +29,8 @@ It is off until the setting `move_conversations` is `1`. Off, nothing goes from 
 | moved, settled | give up | the same | | refused: to bring it back is another move |
 | undone | give up again | undone | | the same proof |
 | undone | close | undone | | refused |
+
+The list of the moves is answered only when each conversation that was asked to leave before it is `packing` or was refused. When that takes more than 10 seconds the Host says it is busy, and the window asks again.
 
 ## At the destination
 
@@ -98,6 +100,7 @@ In `moe-ui/src/moving.rs`. It keeps nothing of a move on its own disk: after any
 | any | the line to one of the two fell, or it left the account | away | | what was asked of it is not waited for; one that is in the account again is known by the id of its Host |
 | away | both are reached; to give up, the origin is enough | lead | the origin has the move | |
 | away | the origin is reached and never began it | before | | the person is told that it did not go |
+| before | the origin has the move after all: the request came late | left in the middle | | the person is not told any more that it did not go; they finish it or give it up |
 | lead | another window leads | stopped | | the person is told |
 | any but leave | another refusal | stopped | | it does not lead any more, and the person is told |
 | stopped | finish, or give up | lead | | |

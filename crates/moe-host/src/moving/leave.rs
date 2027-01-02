@@ -206,6 +206,11 @@ fn weigh(place: &Place, at: &code::Standing, mine: &Mine) -> (Option<u64>, u64) 
 
 /// Begins: holds the conversation `sid` and packs it for the computer that said `to`.
 pub async fn leave(h: &HostHandle, sid: u64, going: Going) -> Result<Left, Refused> {
+    leave_telling(h, sid, going, ()).await
+}
+
+/// The same. `begins` goes when it is known, and written down, whether it leaves.
+pub(super) async fn leave_telling<T: Send>(h: &HostHandle, sid: u64, going: Going, begins: T) -> Result<Left, Refused> {
     let Going { by, to, project, profile, whole } = going;
     let (mine, place, at) = ready(h, sid).await?;
     if to.repository != at.repository || !to.projects.contains(&project) {
@@ -245,6 +250,7 @@ pub async fn leave(h: &HostHandle, sid: u64, going: Going) -> Result<Left, Refus
         begun?;
         return Err(Refused::Already);
     }
+    drop(begins);
     tracing::info!(id, sid, whole = goes, "a conversation goes to another computer");
     place.step("held")?;
     pack(h, &place, &busy, &id).await

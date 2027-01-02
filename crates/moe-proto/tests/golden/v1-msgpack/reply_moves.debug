@@ -11,6 +11,7 @@ Envelope {
         reply: Moves(
             Moves {
                 host: "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+                on: true,
                 client: 3,
                 moves: [
                     MoveSide {

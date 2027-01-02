@@ -375,6 +375,74 @@ fn a_computer_that_is_in_the_account_again_goes_on_under_its_new_number() {
 }
 
 #[test]
+fn one_that_may_be_leaving_is_not_said_to_have_stayed() {
+    let (um, dois) = two();
+    let mut rt = open(&um, &dois);
+    um.trouble("leave_move", Trouble::FallsAfter);
+    begin(&mut rt, 0, GOES, 1);
+    run(&mut rt, 1.0);
+    // The Host is still looking at whether it may go, and says so.
+    for _ in 0..3 {
+        um.trouble("list_moves", no(ErrorCode::Busy, Reason::MoveBusy));
+    }
+    up(&um);
+    run(&mut rt, 3.0);
+    assert_eq!(rt.state.moving.trips.len(), 1);
+    let before = rt.state.moving.before.as_ref().unwrap();
+    assert_eq!(before.refused, None, "nobody knows yet");
+    run(&mut rt, 10.0);
+    went(&um, &dois, &rt, "it was leaving");
+}
+
+#[test]
+fn one_that_left_by_a_late_request_is_said_to_be_in_the_middle() {
+    let (um, dois) = two();
+    let mut rt = open(&um, &dois);
+    um.trouble("leave_move", Trouble::FallsBefore);
+    begin(&mut rt, 0, GOES, 1);
+    run(&mut rt, 1.0);
+    up(&um);
+    run(&mut rt, 4.0);
+    let refused = |rt: &Runtime<State>| {
+        let before = rt.state.moving.before.as_ref();
+        before.is_some_and(|b| b.refused.is_some())
+    };
+    assert!(refused(&rt));
+    let sent = um.sent().into_iter();
+    let asked = sent.rev().find(|c| matches!(c, Command::LeaveMove { .. }));
+    um.leaves_late(&asked.unwrap());
+    run(&mut rt, 1.0);
+    assert!(!refused(&rt), "it did go");
+    let halves = moving::halves(&rt.state);
+    assert!(halves.len() == 1 && halves[0].finish && halves[0].give_up);
+    assert!(moving::finish(&mut rt.state, &halves[0].id, false));
+    run(&mut rt, 2.0);
+    went(&um, &dois, &rt, "late");
+}
+
+#[test]
+fn off_what_moved_stays_moved_and_nothing_else_goes() {
+    let (um, dois) = two();
+    let mut rt = open(&um, &dois);
+    begin(&mut rt, 0, GOES, 1);
+    run(&mut rt, 1.0);
+    let key = dois.moves()[0].session_id.clone();
+    um.moves_off(true);
+    dois.moves_off(true);
+    run(&mut rt, 0.5);
+    drop(rt);
+    // And for a window that opens with it off.
+    let rt = open(&um, &dois);
+    let moved = Hold::Moved {
+        machine: Some(1),
+        session: key,
+    };
+    assert_eq!(moving::hold(&rt.state, 0, GOES), Some(moved));
+    assert!(moving::places(&rt.state, 0, SHOP).is_empty());
+    assert!(moving::halves(&rt.state).is_empty());
+}
+
+#[test]
 fn a_host_that_is_busy_is_asked_again_and_one_that_opened_again_is_led_again() {
     for (kind, of_origin) in &STEPS[1..8] {
         let (um, dois) = two();

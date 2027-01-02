@@ -49,7 +49,7 @@ struct Side {
     again: f64,
     /// When to ask though nothing was said: no Host tells that a window that led went away.
     led: Option<f64>,
-    /// It answered, so moves are on there, or one has to be ended.
+    /// One may begin there. Off, what it says of the ones it has still holds.
     on: bool,
     host: String,
     moves: Vec<MoveSide>,
@@ -724,10 +724,12 @@ fn takes(s: &mut State, now: f64, a: Answer) {
                     }
                     let led = all.moves.iter().any(|m| m.led);
                     side.led = led.then_some(now + LEADS_AFTER);
-                    (side.on, side.host, side.moves) = (true, all.host, all.moves);
+                    (side.on, side.host, side.moves) = (all.on, all.host, all.moves);
+                    late(s, machine);
                 }
                 // What it said before is still what is known.
-                Err(e) if lost || e.code == ErrorCode::RateLimited => {
+                // A conversation may be leaving there, or too much was asked for.
+                Err(e) if lost || is_busy(&e) => {
                     (side.fresh, side.again) = (false, now + STEP_AFTER);
                 }
                 // Off, or of a Moe from before this: there is nothing to show.
@@ -857,6 +859,28 @@ fn carries(t: &mut Trip, held: u64) -> Step {
     }
 }
 
+fn is_busy(e: &ProtoError) -> bool {
+    e.reason == Some(Reason::MoveBusy) || e.code == ErrorCode::RateLimited
+}
+
+/// A request that was on its way when the line fell may get there after the person was told that it did not go. What is said of it then is that
+/// it was left in the middle.
+fn late(s: &mut State, machine: usize) {
+    let Some(side) = s.moving.sides.get(&machine) else {
+        return;
+    };
+    let goes = |b: &mut Before| {
+        let mut all = side.moves.iter().filter(|m| m.out && m.mine);
+        b.from == machine
+            && b.refused.is_some()
+            && all.any(|m| {
+                m.session_id == b.session
+                    && matches!(m.state, MoveState::Packing | MoveState::Packed)
+            })
+    };
+    s.moving.before.take_if(goes);
+}
+
 /// The step was not done, or nobody knows.
 fn did_not(s: &mut State, now: f64, at: usize, lost: bool, error: ProtoError) {
     let packing = packs(s, at);
@@ -867,7 +891,7 @@ fn did_not(s: &mut State, now: f64, at: usize, lost: bool, error: ProtoError) {
     }
     // It said no, so it goes on there.
     t.closes &= t.at != At::Close;
-    let busy = error.reason == Some(Reason::MoveBusy) || error.code == ErrorCode::RateLimited;
+    let busy = is_busy(&error);
     match (t.at, error.reason) {
         // What it carried was not kept, so it is asked for where it is given.
         _ if busy => {

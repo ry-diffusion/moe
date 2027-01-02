@@ -31,6 +31,8 @@ pub enum Trouble {
 pub(super) struct Side {
     /// The id it has in a move. Moves are off in one with none.
     host: String,
+    /// The switch was put off after moves were made.
+    off: bool,
     pub(super) client: u64,
     rows: Vec<MoveSide>,
     leads: BTreeMap<String, (String, u64)>,
@@ -83,7 +85,11 @@ impl Side {
 
     pub(super) fn does(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
         use MoveState as M;
-        if self.host.is_empty() {
+        let begins = matches!(
+            cmd,
+            Command::AskMove { .. } | Command::LookMove { .. } | Command::LeaveMove { .. }
+        );
+        if self.host.is_empty() || self.off && begins {
             return Err(no(ErrorCode::NotAvailable, Reason::MoveOff));
         }
         Ok(match cmd.clone() {
@@ -96,6 +102,7 @@ impl Side {
                 });
                 Moves {
                     host: self.host.clone(),
+                    on: !self.off,
                     client,
                     moves: rows.collect(),
                 }
@@ -403,6 +410,23 @@ impl TestHost {
         self.with(|h| {
             let mut all = h.moving.rows.iter_mut();
             all.find(|m| m.id == id).expect("it has a side of it").state = state;
+        });
+    }
+
+    /// The switch of moves is put off, or on again.
+    pub fn moves_off(&self, off: bool) {
+        self.with(|h| {
+            h.moving.off = off;
+            h.push(0, Event::MovesChanged);
+        });
+    }
+
+    /// A conversation leaves by a request that came late, when nobody waits for its answer any more.
+    pub fn leaves_late(&self, asked: &Command) {
+        self.with(|h| {
+            h.moving.does(asked).expect("it leaves");
+            h.moving.leads.clear();
+            h.push(0, Event::MovesChanged);
         });
     }
 

@@ -16,11 +16,11 @@ ADR 0238 says how two Hosts agree that a conversation moved, and that a window l
 
 3. One window leads. Each Host keeps in memory, by move, which window does and its connection; a step from another is refused. The lead ends when the window says so, when its connection ends, or after 60 seconds without a request, but never while a step is at work. It only keeps work from being done twice: what keeps two computers from answering is ADR 0238.
 
-4. The window writes nothing of a move to its disk. When it opens, or a line comes back, it asks both Hosts where they are and decides the next step from that alone. What it began goes on by itself when the line comes back; what another run left waits for the person, who finishes it or gives it up.
+4. The window writes nothing of a move to its disk. When it opens, or a line comes back, it asks both Hosts where they are and decides the next step from that alone. A Host answers that question only after every conversation that was asked to leave before it is written down or was refused; while one takes longer than 10 seconds to be looked at, it says that it is busy, and is asked again. So no window concludes that nothing changed while something may be changing. What it began goes on by itself when the line comes back; what another run left waits for the person, who finishes it or gives it up.
 
 5. Package, receipt, proofs and accounts are of a type that shows nothing when it is printed, and the window drops each when the request that takes it leaves. The log has the move, the step and the code of a refusal.
 
-6. Off, the list is refused and a window shows nothing. While a move that began still has a step, the list is answered even if the switch was turned off, for ADR 0238 lets it be ended.
+6. Off, none begins, and what there is still holds: the list is answered with the moves the Host has, ended or not, and says that it is off. A conversation that moved goes on saying where, and one in the middle can be ended (ADR 0238). A Host that is off and has none refuses the list, and a window shows nothing.
 
 ## Options considered
 

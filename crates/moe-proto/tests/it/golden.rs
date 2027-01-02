@@ -728,6 +728,7 @@ fn replies() -> Vec<Reply> {
         }),
         Reply::Moves(Moves {
             host: "1a".repeat(16),
+            on: true,
             client: 3,
             moves: vec![MoveSide { id: move_id(), out: true, state: MoveState::Packed, session_id: s("a1b2c3"), other: s("d4e5f6"), to: "2b".repeat(16), project: s("/work/demo"), profile: Some(s("claude-2")), size: 1_048_576, sha256: "2c".repeat(32), mine: true, led: true, at: 1_798_761_600 }],
         }),

@@ -1,6 +1,7 @@
 //! The steps of a move as commands of a window (MOE-1610): who may ask for each, and the words of a refusal.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -117,11 +118,6 @@ fn state(s: &str) -> MoveState {
     }
 }
 
-/// Whether a move has a step left here. `moved` has one, but all it lacks is to be told.
-fn goes_on(m: &Move) -> bool {
-    !matches!(m.state.as_str(), moves::SETTLED | moves::OPEN | moves::UNDONE)
-}
-
 impl Host {
     /// Answers `cmd` of `cid`. The steps run off this thread, and go on when who asked is gone.
     pub(crate) fn serve_move_command(&mut self, hub: &Hub, cid: u64, id: RequestId, cmd: Command) {
@@ -151,6 +147,13 @@ impl Host {
         let Some(by) = hub.who(cid) else {
             return hub.reply(cid, id, Err(ProtoError::new(ErrorCode::Forbidden, "who asks has no name here")), now());
         };
+        // From here on a list waits for it: nobody is told that there is no move while one may be beginning.
+        let (begun, lists) = smol::channel::bounded(1);
+        self.moving.begins.retain(|b| !b.is_closed());
+        let asked = self.moving.begins.clone();
+        if begins.is_some() {
+            self.moving.begins.push(lists);
+        }
         let of = match &cmd {
             Command::AskMove { session_id } | Command::LeaveMove { session_id, .. } => match self.resolve_session(session_id, None) {
                 Ok(sid) => sid,
@@ -161,8 +164,11 @@ impl Host {
         self.runtime
             .spawn(async move {
                 let answer = match cmd {
-                    Command::ListMoves => sides(&me, &out, cid, &by).await,
-                    cmd => does(&me, &by, of, cmd).await,
+                    Command::ListMoves => match known(asked).await {
+                        Ok(()) => sides(&me, &out, cid, &by).await,
+                        Err(e) => Err(e.into()),
+                    },
+                    cmd => does(&me, &by, of, cmd, begun).await,
                 };
                 me.post_named("move_command", move |h| {
                     if let Err(e) = &answer {
@@ -197,10 +203,29 @@ impl Host {
     }
 }
 
-/// The moves this Host has a side of. Off, there is nothing to say, unless one has to be ended.
+/// How long a list waits for a conversation that was asked to leave. To look at a big folder may take longer, and it is asked again.
+const KNOWN_WITHIN: Duration = Duration::from_secs(10);
+
+/// Until each that was asked to leave before is written down, or was refused.
+async fn known(asked: Vec<smol::channel::Receiver<()>>) -> Result<(), Refused> {
+    let all = async {
+        for one in asked {
+            // It says nothing: it closes.
+            let _ = one.recv().await;
+        }
+        Ok(())
+    };
+    let late = async {
+        smol::Timer::after(KNOWN_WITHIN).await;
+        Err(Refused::Busy)
+    };
+    smol::future::or(all, late).await
+}
+
+/// The moves this Host has a side of. With the switch off and none of them there is nothing to say.
 async fn sides(h: &HostHandle, hub: &Hub, cid: u64, by: &str) -> Result<Reply, ProtoError> {
     let rows = db("moves", |db| db.moves()).await?;
-    if !on() && !rows.iter().any(goes_on) {
+    if !on() && rows.is_empty() {
         return Err(Refused::Off.into());
     }
     let (ids, hub) = (rows.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), hub.clone());
@@ -215,10 +240,10 @@ async fn sides(h: &HostHandle, hub: &Hub, cid: u64, by: &str) -> Result<Reply, P
         let side = MoveSide { id, out, state, session_id, other, to: String::new(), project: String::new(), profile: None, size: 0, sha256: String::new(), mine: false, led, at: m.updated };
         if out { leave::said(&m, by, side) } else { side }
     };
-    Ok(Moves { host: host_id().await?, client: cid, moves: rows.into_iter().zip(led).map(side).collect() }.into())
+    Ok(Moves { host: host_id().await?, on: on(), client: cid, moves: rows.into_iter().zip(led).map(side).collect() }.into())
 }
 
-async fn does(h: &HostHandle, by: &str, sid: u64, cmd: Command) -> Result<Reply, ProtoError> {
+async fn does(h: &HostHandle, by: &str, sid: u64, cmd: Command, begun: smol::channel::Sender<()>) -> Result<Reply, ProtoError> {
     Ok(match cmd {
         Command::AskMove { .. } => match ask(h, sid).await {
             Ok(a) => MoveAsked { waits: vec![], repository: a.repository, agent: a.agent.code().into(), account: a.account.map(SecretText), remembers: a.remembers, stays: a.stays, bytes: a.bytes }.into(),
@@ -233,7 +258,7 @@ async fn does(h: &HostHandle, by: &str, sid: u64, cmd: Command) -> Result<Reply,
         Command::LeaveMove { to, project, profile, whole, .. } => {
             let MoveLook { host, repository, projects, commits, engine, account, free } = to;
             let to = Look { host, repository, projects: projects.into_iter().map(PathBuf::from).collect(), commits, engine, account: account.map(|a| a.0), free };
-            ready(leave::leave(h, sid, Going { by: by.into(), to, project: project.into(), profile, whole }).await?)
+            ready(leave::leave_telling(h, sid, Going { by: by.into(), to, project: project.into(), profile, whole }, begun).await?)
         }
         Command::PackMove { id } => ready(pack_again(h, &id).await?),
         Command::ReadMove { id, offset } => MovePiece { data: SecretText(STANDARD.encode(read(h, &id, by, offset).await?)) }.into(),

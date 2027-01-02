@@ -19,7 +19,8 @@
           "state": "packed",
           "to": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
         }
-      ]
+      ],
+      "on": true
     },
     "id": "c-1",
     "kind": "moves"

@@ -177,6 +177,8 @@ fn is_zero(n: &u64) -> bool {
 pub struct Moves {
     /// The id of this Host in a move.
     pub host: String,
+    /// One may begin here. Off, the ones it has are told all the same.
+    pub on: bool,
     /// A number no other connection of this run of the Host has: a window makes the name it leads by from it.
     pub client: u64,
     pub moves: Vec<MoveSide>,
