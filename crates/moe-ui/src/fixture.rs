@@ -1152,6 +1152,7 @@ fn is_write(cmd: &Command) -> bool {
                 | Command::CommentCard { .. }
                 | Command::RetryComment { .. }
                 | Command::MarkCardMember { .. }
+                | Command::RefuseCard { .. }
                 | Command::AcknowledgeConsequences { .. }
                 | Command::AnswerDraft { .. }
                 | Command::EditParts { .. }

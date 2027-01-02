@@ -1147,6 +1147,11 @@ pub(super) fn write(
                 c.draft &= !go;
             }
         }
+        Command::RefuseCard { card, .. } => {
+            if let Some(c) = cards.get_mut(card) {
+                (c.lane, c.draft, c.worker) = (Lane::Inbox, true, None);
+            }
+        }
         Command::IntegrateCard { card } => {
             if let Some(c) = cards.get_mut(card) {
                 c.lane = Lane::Validating;

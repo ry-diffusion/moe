@@ -183,6 +183,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::CommentCard { .. } => "write-card-comment",
         Command::RetryComment { .. } => "write-card-talk-retry",
         Command::MarkCardMember { .. } => "write-card-mark",
+        Command::RefuseCard { .. } => "write-card-refuse",
         Command::AcknowledgeConsequences { .. } => "write-card-accept",
         Command::IntegrateCard { .. } => "write-card-integrate",
         Command::SetCardPublic { .. } => "write-card-public",
@@ -427,6 +428,7 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::CommentCard { .. }
             | Command::RetryComment { .. }
             | Command::MarkCardMember { .. }
+            | Command::RefuseCard { .. }
             | Command::AcknowledgeConsequences { .. }
             // Its lane tells how it ends, some minutes later.
             | Command::IntegrateCard { .. }
@@ -588,6 +590,7 @@ pub fn card_of(cmd: &Command) -> Option<i64> {
         | Command::CommentCard { card, .. }
         | Command::RetryComment { card, .. }
         | Command::MarkCardMember { card, .. }
+        | Command::RefuseCard { card, .. }
         | Command::AcknowledgeConsequences { card, .. }
         | Command::AnswerDraft { card, .. }
         | Command::EditParts { card, .. }

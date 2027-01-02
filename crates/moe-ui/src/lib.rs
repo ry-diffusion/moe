@@ -48,6 +48,7 @@ pub mod panel;
 pub mod panes;
 pub mod parts;
 pub mod plugins;
+pub mod pr;
 mod project;
 pub mod reading;
 mod session;

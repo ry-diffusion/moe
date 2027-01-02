@@ -138,6 +138,8 @@ pub struct OpenCard {
     pub log: Fetch<Vec<CardLogEntry>>,
     /// What is said on it (MOE-1590).
     pub talk: Fetch<CardTalk>,
+    /// Its review and its code, for the page in parts.
+    pub pr: crate::pr::Data,
 }
 
 impl OpenCard {
@@ -147,6 +149,7 @@ impl OpenCard {
             full: Fetch::default(),
             log: Fetch::default(),
             talk: Fetch::default(),
+            pr: crate::pr::Data::default(),
         }
     }
 }

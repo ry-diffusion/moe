@@ -10,15 +10,15 @@ use moe_core::notice::Progress;
 use moe_core::say::TranscriptView;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
-    BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardTalk,
+    BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardChanges, CardLog, CardReviews, CardStart, CardTalk,
     CardView, Command, Composer, DesignFrames, DesignOpened, Draft, Envelope, ErrorCode,
     Event as Wire, FoundItems, GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp,
     Markdown, Mentions, Notice as HostNotice, NoticesReply, Peer, Peers, Places, PluginEffect,
     Preferences, ProcessEnded, ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply,
-    ProtoError, PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response,
+    FileDiff, ProtoError, PullRequestPage, QueuedAction, QueuedMessage, Reason, Reply, RequestId, Response,
     SavedStep, SavedSteps, SavedView, SavedViews, SearchHit, SearchHits, SessionDigest,
     SessionInfo, SessionStarted, SessionStatus, SessionsReply, StartState, SymbolKind, TaskOutput,
-    TasksReply, TermOpened, TranscriptPage, ViewInfo, Watch,
+    TasksReply, TermOpened, TestLog, TranscriptPage, ViewInfo, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -160,6 +160,14 @@ pub enum Read {
     CardLog(i64),
     /// What is said on it.
     CardTalk(i64),
+    /// The rounds of its review and what it lacks to go in (MOE-1592).
+    CardReviews(i64),
+    /// The files its branch changes, and how it came into the base.
+    CardChanges(i64),
+    /// One of them, as git writes it.
+    CardDiff(i64, String),
+    /// What a test of a round wrote.
+    TestLog(i64, i64, String),
     /// The limits and the switches of the board of this project.
     Board(String),
     /// The pull requests this project's board watches.
@@ -225,6 +233,10 @@ impl Read {
                 | Read::Card(_)
                 | Read::CardLog(_)
                 | Read::CardTalk(_)
+                | Read::CardReviews(_)
+                | Read::CardChanges(_)
+                | Read::CardDiff(..)
+                | Read::TestLog(..)
                 | Read::Frames(_)
                 | Read::SavedViews(_)
                 | Read::SavedView(..)
@@ -357,6 +369,17 @@ impl Read {
             },
             Read::CardLog(card) => Command::GetCardLog { card: *card },
             Read::CardTalk(card) => Command::GetCardTalk { card: *card },
+            Read::CardReviews(card) => Command::GetCardReviews { card: *card },
+            Read::CardChanges(card) => Command::GetCardChanges { card: *card },
+            Read::CardDiff(card, path) => Command::GetCardDiff {
+                card: *card,
+                path: path.clone(),
+            },
+            Read::TestLog(card, round, test) => Command::GetTestLog {
+                card: *card,
+                round: *round,
+                test: test.clone(),
+            },
             Read::Board(project) => Command::GetBoardSettings {
                 project: project.clone(),
             },
@@ -688,6 +711,9 @@ pub struct Model {
     pub(crate) saved: Saved,
     /// The card that is open, over the board or over a conversation.
     pub card: Option<OpenCard>,
+    /// The page of an issue has its conversation, its code and its review in parts. Off until the person turns it on, and kept by the
+    /// window.
+    pub issue_parts: bool,
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
     pub cards_rev: u64,
     /// Of the project asked for last ([`Event::Github`]).
@@ -829,6 +855,7 @@ impl Default for Model {
             live_views: Vec::new(),
             saved: Saved::default(),
             card: None,
+            issue_parts: false,
             cards_rev: 0,
             github: Fetch::default(),
             dry_run: Fetch::default(),
@@ -952,6 +979,12 @@ pub enum Event {
     Board(String),
     /// This card is about to be read in full; `None` when it closes.
     Card(Option<i64>),
+    /// The page of an issue has its parts, or not.
+    IssueParts(bool),
+    /// The file of the open issue whose lines are read; `None` closes it.
+    CardFile(Option<String>),
+    /// The test of a round whose log is shown.
+    TestLog(Option<(i64, String)>),
     /// Sends what is in the box of the open conversation, to wait for the end of the turn when `true`.
     Submit(bool),
     /// Says this in the open conversation, with nothing of what is in its box.
@@ -1537,7 +1570,7 @@ impl Model {
         let mut changed = self.settings.tick(now) | self.sheets.tick(now);
         changed |= self.frames.as_mut().is_some_and(|f| f.1.tick(now));
         if let Some(c) = &mut self.card {
-            changed |= c.full.tick(now) | c.log.tick(now) | c.talk.tick(now);
+            changed |= c.full.tick(now) | c.log.tick(now) | c.talk.tick(now) | c.pr.tick(now);
         }
         changed
     }
@@ -1725,6 +1758,22 @@ impl Model {
             },
             Read::CardTalk(id) => match self.card.as_mut().filter(|c| c.id == *id) {
                 Some(c) => c.talk.begin(attempt, now, Patience::Quiet),
+                None => return Effects::none(),
+            },
+            Read::CardReviews(id) => match self.card.as_mut().filter(|c| c.id == *id) {
+                Some(c) => c.pr.reviews.begin(attempt, now, Patience::Quiet),
+                None => return Effects::none(),
+            },
+            Read::CardChanges(id) => match self.card.as_mut().filter(|c| c.id == *id) {
+                Some(c) => c.pr.changes.begin(attempt, now, Patience::Quiet),
+                None => return Effects::none(),
+            },
+            Read::CardDiff(id, path) => match self.card.as_mut().filter(|c| c.id == *id) {
+                Some(c) => c.pr.diff_of(path).begin(attempt, now, Patience::Quiet),
+                None => return Effects::none(),
+            },
+            Read::TestLog(id, round, test) => match self.card.as_mut().filter(|c| c.id == *id) {
+                Some(c) => c.pr.log_of(*round, test).begin(attempt, now, Patience::Quiet),
                 None => return Effects::none(),
             },
             Read::Board(_) => self.settings.begin(attempt, now, Patience::Quiet),
@@ -2264,8 +2313,12 @@ impl Model {
         }
         if let Some(c) = &self.card {
             let (id, full, log) = (c.id, c.full.load.is_offline(), c.log.load.is_offline());
+            let lost = c.pr.reviews.load.is_offline() || c.pr.changes.load.is_offline();
             if c.talk.load.is_offline() {
                 effects.extend(self.ask(now, Read::CardTalk(id)));
+            }
+            if lost {
+                effects.extend(self.ask_review(now, id));
             }
             if full {
                 effects.extend(self.ask(now, Read::Card(id)));
@@ -2611,6 +2664,29 @@ impl Model {
                 let talk = answer.and_then(decode::<CardTalk>);
                 let open = self.card.as_mut().filter(|c| c.id == *id);
                 open.is_some_and(|c| c.talk.load.finish(attempt, talk))
+            }
+            Read::CardReviews(id) => {
+                let reviews = answer.and_then(decode::<CardReviews>);
+                let open = self.card.as_mut().filter(|c| c.id == *id);
+                open.is_some_and(|c| c.pr.reviews.load.finish(attempt, reviews))
+            }
+            Read::CardChanges(id) => {
+                let changes = answer.and_then(decode::<CardChanges>);
+                let open = self.card.as_mut().filter(|c| c.id == *id);
+                open.is_some_and(|c| c.pr.changes.load.finish(attempt, changes))
+            }
+            Read::CardDiff(id, path) => {
+                // Parsed once, here: a large one is not parsed again at each frame.
+                let lines = answer.and_then(decode::<FileDiff>).map(crate::pr::Diff::new);
+                let open = self.card.as_mut().filter(|c| c.id == *id);
+                let asked = open.and_then(|c| c.pr.diff_asked(path));
+                asked.is_some_and(|of| of.load.finish(attempt, lines))
+            }
+            Read::TestLog(id, round, test) => {
+                let log = answer.and_then(decode::<TestLog>);
+                let open = self.card.as_mut().filter(|c| c.id == *id);
+                let asked = open.and_then(|c| c.pr.log_asked(*round, test));
+                asked.is_some_and(|of| of.load.finish(attempt, log))
             }
             Read::Board(_) => {
                 let settings = answer.and_then(decode::<BoardSettings>);
@@ -3316,6 +3392,21 @@ impl Model {
         let mut effects = self.ask(now, Read::Card(id));
         effects.extend(self.ask(now, Read::CardLog(id)));
         effects.extend(self.ask(now, Read::CardTalk(id)));
+        effects.extend(self.ask_review(now, id));
+        effects
+    }
+
+    /// What the page of an issue in parts is made of. With the parts off, none of it is asked for.
+    fn ask_review(&mut self, now: f64, id: i64) -> Effects<Effect> {
+        if !self.issue_parts {
+            return Effects::none();
+        }
+        let mut effects = self.ask(now, Read::CardReviews(id));
+        effects.extend(self.ask(now, Read::CardChanges(id)));
+        let open = self.card.as_ref().filter(|c| c.id == id);
+        if let Some(path) = open.and_then(|c| c.pr.open_file()) {
+            effects.extend(self.ask(now, Read::CardDiff(id, path)));
+        }
         effects
     }
 
@@ -3603,6 +3694,11 @@ impl Model {
                 } else if has(&self.card) {
                     // A comment changes nothing of the card itself, and the Host says the card to say there is one.
                     effects.extend(self.ask(now, Read::CardTalk(id)));
+                    // The same of a verdict, and of the start of an integration.
+                    if self.issue_parts {
+                        effects.extend(self.ask(now, Read::CardLog(id)));
+                        effects.extend(self.ask_review(now, id));
+                    }
                 }
                 for key in beside.iter().filter(|_| changed) {
                     let asked = self.as_open(key, |m| m.ask_card(now, id));
@@ -3955,6 +4051,38 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.card = Some(OpenCard::new(id));
             m.ask_card(now, id)
         }
+        Event::IssueParts(on) => {
+            m.issue_parts = on;
+            let mut effects = Effects::one(Effect::Redraw);
+            if let Some(id) = m.card.as_ref().map(|c| c.id) {
+                effects.extend(m.ask_review(now, id));
+            }
+            effects
+        }
+        Event::CardFile(path) => match (m.card.as_mut(), path) {
+            (Some(c), Some(path)) => {
+                let id = c.id;
+                c.pr.diff_of(&path);
+                m.ask(now, Read::CardDiff(id, path))
+            }
+            (Some(c), None) => {
+                c.pr.diff = None;
+                Effects::one(Effect::Redraw)
+            }
+            (None, _) => Effects::none(),
+        },
+        Event::TestLog(of) => match (m.card.as_mut(), of) {
+            (Some(c), Some((round, test))) => {
+                let id = c.id;
+                c.pr.log_of(round, &test);
+                m.ask(now, Read::TestLog(id, round, test))
+            }
+            (Some(c), None) => {
+                c.pr.log = None;
+                Effects::one(Effect::Redraw)
+            }
+            (None, _) => Effects::none(),
+        },
         Event::Submit(later) => m.submit(now, later),
         Event::Say(message) => m.say(now, message),
         Event::Create => m.show_create(),

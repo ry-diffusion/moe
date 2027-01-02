@@ -736,6 +736,10 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Card(_) => "card-retry",
         Read::CardLog(_) => "card-log-retry",
         Read::CardTalk(_) => "card-talk-retry",
+        Read::CardReviews(_) => "issue-reviews-retry",
+        Read::CardChanges(_) => "issue-changes-retry",
+        Read::CardDiff(..) => "issue-diff-retry",
+        Read::TestLog(..) => "issue-log-retry",
         Read::Details(..)
         | Read::Digest(_)
         | Read::Search(_)

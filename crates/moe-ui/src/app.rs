@@ -273,6 +273,8 @@ pub struct State {
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
     pub board: board::Form,
+    /// What is remembered of the pages of issues in parts.
+    pub pr: crate::pr::Form,
     /// The panes beside each conversation.
     pub panels: panel::Panels,
     pub term: term::Term,
@@ -543,6 +545,7 @@ impl State {
             closed: Vec::new(),
             asked: Asked::default(),
             board: board::Form::default(),
+            pr: crate::pr::Form::default(),
             panels: panel::Panels::default(),
             term: term::Term::default(),
             changes: changes::Form::default(),
@@ -960,6 +963,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= tabs::settle(s, now, tx);
     s.model.columns.keep_in_sight(s.columns_fit.get());
     changed |= board::follow(s, now);
+    changed |= crate::pr::follow(s, now, tx);
     changed |= crate::overview::follow(s, now, tx);
     changed |= panel::follow(s, now, tx);
     changed |= crate::account::follow(s, now);

@@ -15,6 +15,7 @@ use crate::columns::{Column, Columns};
 use crate::files::{Files, Shelf};
 use crate::model::Event;
 use crate::panel;
+use crate::pr::Part;
 use crate::tabs;
 
 /// What was on the screen in a project.
@@ -251,6 +252,8 @@ pub(crate) fn write(s: &State) -> String {
     }
     let only = Only::ALL.iter().position(|o| *o == s.board.only);
     let turned: Vec<&str> = s.board.turned.iter().map(|l| l.code()).collect();
+    let issue_part: BTreeMap<String, &str> =
+        s.pr.part.iter().map(|(id, p)| (id.to_string(), p.slug())).collect();
     json!({
         "pages": pages, "folds": folds, "machines": machines, "only": only, "turned": turned,
         "columns": s.board.columns,
@@ -258,6 +261,7 @@ pub(crate) fn write(s: &State) -> String {
         "relayed": s.views.relayed, "view_size": s.views.size,
         "overview": {"off": s.overview.off, "opened": s.overview.opened},
         "scripts": s.model.view == TranscriptView::Scripts,
+        "issue_parts": s.model.issue_parts, "issue_part": issue_part,
         "twins": crate::twins::write(s),
         "split": split(s),
     })
@@ -300,6 +304,10 @@ pub fn read(s: &mut State, kept: &str) {
     if s.split_left.is_some() {
         s.pages_left = left;
     }
+    s.model.issue_parts = v["issue_parts"] == true;
+    let parts = v["issue_part"].as_object().into_iter().flatten();
+    let parts = parts.filter_map(|(id, p)| Some((id.parse().ok()?, Part::of(p.as_str()?)?)));
+    s.pr.part = parts.collect();
     if v["scripts"] == true {
         s.model.view = TranscriptView::Scripts;
     }
