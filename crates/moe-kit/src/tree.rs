@@ -48,6 +48,8 @@ pub enum Of {
     Session(String),
     /// The same, for the agent of a card: it has a second line.
     Agent(String),
+    /// A conversation that waits to start, in line with the sessions.
+    Waits,
     /// What shows the agents that are left out.
     More,
     /// A place of the open project, with the icon of this file name.
@@ -354,6 +356,10 @@ pub fn tree_row(
                 _ => (ROW_LIST, PAD_SESSION),
             };
             (height, start, Some(slot(drawn)))
+        }
+        Of::Waits => {
+            let drawn = icon(&icons::CLOCK, GLYPH).color(k.c.icon_muted);
+            (ROW_LIST, PAD_SESSION, Some(slot(drawn.a11y_hidden())))
         }
         Of::More => (ROW_LIST, PAD_MORE, None),
         Of::Place(file) => {

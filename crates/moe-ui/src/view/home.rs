@@ -357,8 +357,8 @@ fn cards_in(s: &State, k: &Kit, key: &str, n: usize, m: &Model) -> Vec<El> {
             .count()
     };
     let one = |path: &String| {
-        let now = m.glance(path);
-        let (calls, works) = (now.waits.len(), !now.works.is_empty());
+        let (calls, works) = crate::twins::counts(s, n, path);
+        let works = works > 0;
         let open = open(path);
         let look = look::Project {
             name: crate::tree::project_name(path, Some(of)),
@@ -385,5 +385,7 @@ fn cards_in(s: &State, k: &Kit, key: &str, n: usize, m: &Model) -> Vec<El> {
             },
         )
     };
-    paths.iter().map(one).collect()
+    // One that is on more machines is with the one where its conversations start.
+    let paths = paths.iter().filter(|p| !m.is_away(p));
+    paths.map(one).collect()
 }

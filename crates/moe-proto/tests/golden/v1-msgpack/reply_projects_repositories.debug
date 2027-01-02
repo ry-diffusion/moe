@@ -22,6 +22,7 @@ Envelope {
                 repositories: {
                     "/work/demo": "github.com/ana/demo",
                 },
+                chosen: {},
             },
         ),
     },

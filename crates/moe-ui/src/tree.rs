@@ -173,6 +173,8 @@ pub enum Row {
         times: Times,
         mark: Mark,
         archived: bool,
+        /// It is under a project whose row is of another machine.
+        on: Option<Elsewhere>,
     },
     /// The board's workers of a project that are left out until this row is opened. `count` is how many.
     Workers {
@@ -283,6 +285,34 @@ impl Row {
     }
 }
 
+/// A conversation under the row that its project has in the list of another machine.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Elsewhere {
+    /// What the machine it runs on is called.
+    pub machine: String,
+    /// It is the orchestrator of the project there, which has no row of its own.
+    pub leads: bool,
+}
+
+/// The projects of this machine that another one of the window has too (MOE-1609).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Twinned {
+    /// What this machine is called.
+    pub name: String,
+    pub of: BTreeMap<String, Twin>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Twin {
+    /// Its row is in the list of another machine.
+    pub away: bool,
+    /// What its conversations on the others tell the row they are under. `None`: it has none there, or none that the filter keeps.
+    pub up: Option<Mark>,
+}
+
+/// What the conversations of a project tell the row they are under, and their rows.
+pub type Talks = (Mark, Vec<Row>);
+
 /// Everything the rows are made of.
 pub struct Look<'a> {
     /// `None` while the Host has not said its projects: the sessions are then under their folders.
@@ -303,6 +333,7 @@ pub struct Look<'a> {
     /// The pages that are open, of every project, and the Views saved in the one the list is narrowed to.
     pub live: &'a [ViewInfo],
     pub saved: &'a [SavedView],
+    pub twins: &'a Twinned,
 }
 
 impl<'a> Look<'a> {
@@ -460,7 +491,8 @@ fn results(look: &Look, path: &str) -> Vec<Row> {
     all
 }
 
-pub fn build(look: &Look) -> Vec<Row> {
+/// What goes under each project, by the session it is of.
+fn sorted(look: &Look) -> BTreeMap<String, Under> {
     // An agent another one started is of the card of that one.
     let of_card = |s: &SessionInfo| {
         let who = s.parent.as_ref().filter(|_| helper(s));
@@ -499,6 +531,7 @@ pub fn build(look: &Look) -> Vec<Row> {
         times: times_of(s),
         mark,
         archived: archived(s),
+        on: None,
     };
     // The Host's order holds inside each project; folders of no project go by name, so they do not move around.
     let mut of: BTreeMap<String, Under> = BTreeMap::new();
@@ -519,6 +552,9 @@ pub fn build(look: &Look) -> Vec<Row> {
         under.mark = under.mark.max(up);
         if orchestrates(s) && s.cwd == project && listed(&project) {
             under.orchestrator = Some((s.session_id.clone(), mark, times_of(s)));
+            if look.twins.of.contains_key(&project) {
+                under.leads = Some(row(s, Some(project), mark));
+            }
         } else if worker(s) {
             under
                 .workers
@@ -527,8 +563,49 @@ pub fn build(look: &Look) -> Vec<Row> {
             under.sessions.push(row(s, Some(project), mark));
         }
     }
+    of
+}
+
+/// The conversations of the projects that are on another machine too, for the one row both have. Of the agents of the board, the ones at work
+/// or waiting: the rest is on the board of their machine.
+pub fn talks(look: &Look) -> BTreeMap<String, Talks> {
+    if look.twins.of.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut of = sorted(look);
+    let one = |path: &String| {
+        let mut under = of.remove(path)?;
+        under.workers.retain(|w| w.0 || w.1 == Mark::Waiting);
+        let mut rows: Vec<Row> = under.leads.take().into_iter().collect();
+        let leads = rows.len();
+        push_workers(look, &mut rows, path.clone(), under.workers);
+        rows.extend(under.sessions);
+        for (i, row) in rows.iter_mut().enumerate() {
+            if let Row::Session { on, .. } = row {
+                let machine = look.twins.name.clone();
+                *on = Some(Elsewhere {
+                    machine,
+                    leads: i < leads,
+                });
+            }
+        }
+        Some((path.clone(), (under.mark, rows)))
+    };
+    look.twins.of.keys().filter_map(one).collect()
+}
+
+pub fn build(look: &Look) -> Vec<Row> {
+    let mut of = sorted(look);
     if let Some(path) = look.focus {
         return one_project(look, path, of.remove(path).unwrap_or_default());
+    }
+    let away = |path: &String| look.twins.of.get(path).is_some_and(|t| t.away);
+    of.retain(|path, _| !away(path));
+    for (path, twin) in look.twins.of.iter().filter(|(_, t)| !t.away) {
+        if let Some(up) = twin.up {
+            let under = of.entry(path.clone()).or_default();
+            under.mark = under.mark.max(up);
+        }
     }
     let mut out = Vec::new();
     let everything = look.filter == Filter::All;
@@ -546,6 +623,12 @@ pub fn build(look: &Look) -> Vec<Row> {
         sections.push((None, None, false, named, elsewhere));
     }
     for (slot, name, folded, header, mut projects) in sections {
+        let had = projects.len();
+        projects.retain(|p| !away(p));
+        // All that was in it is in the list of another machine.
+        if had > 0 && projects.is_empty() {
+            continue;
+        }
         // A filter shows what it found, and only that.
         if !everything {
             projects.retain(|p| of.contains_key(p));
@@ -587,6 +670,8 @@ struct Under {
     /// Whether it is at work, what it tells the rows above it, and its row.
     workers: Vec<(bool, Mark, Row)>,
     orchestrator: Option<(String, Mark, Times)>,
+    /// The row of the orchestrator, of a project that is on another machine too.
+    leads: Option<Row>,
     mark: Mark,
     recent: bool,
 }

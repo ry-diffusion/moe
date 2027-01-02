@@ -667,6 +667,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<String>,
     },
+    /// New conversations of this project start on this computer from now on, when other computers of the person have the same repository. `at`, in
+    /// Unix seconds, is when they chose it, and the newest choice among the computers holds. Additive in v1 (MOE-1609).
+    RunProjectHere { project: String, at: i64 },
     /// Sends the next step the orchestrator suggested in item `index`.
     SendSuggestion { session_id: String, index: usize },
     /// The person answers the plan in item `index` (MOE-1575): `go` accepts the consequences of its cards, and `message` is what its agent reads.
@@ -980,7 +983,7 @@ impl Command {
         "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "get_diary", "list_project_files", "get_project_file", "get_source_file", "save_source_file", "find_symbols", "get_code_map", "get_symbol", "set_code_map", "list_worktrees", "list_saved_views", "get_saved_view", "remove_saved_view", "set_base_branch", "migrate_sessions",
         "list_machine_workers", "set_machine_worker_limit", "list_engines",
         "get_composer", "find_in_session", "find_mentions", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
-        "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "set_contract", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "answer_plan", "answer_draft", "edit_parts", "wake_session", "migrate_session",
+        "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "set_contract", "clear_session", "remember_rule", "set_task_place", "run_project_here", "send_suggestion", "answer_plan", "answer_draft", "edit_parts", "wake_session", "migrate_session",
         "get_github_board",
         "set_github_board",
         "preview_github_board",
@@ -1134,6 +1137,7 @@ impl Command {
             Command::ClearSession { .. } => "clear_session",
             Command::RememberRule { .. } => "remember_rule",
             Command::SetTaskPlace { .. } => "set_task_place",
+            Command::RunProjectHere { .. } => "run_project_here",
             Command::SendSuggestion { .. } => "send_suggestion",
             Command::AnswerPlan { .. } => "answer_plan",
             Command::AnswerDraft { .. } => "answer_draft",

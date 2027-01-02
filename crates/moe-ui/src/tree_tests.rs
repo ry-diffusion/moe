@@ -10,6 +10,7 @@ struct Seen {
     focus: Option<String>,
     live: Vec<ViewInfo>,
     saved: Vec<SavedView>,
+    twins: Twinned,
 }
 
 fn seen() -> Seen {
@@ -22,12 +23,17 @@ fn seen() -> Seen {
         focus: None,
         live: Vec::new(),
         saved: Vec::new(),
+        twins: Twinned::default(),
     }
 }
 
 impl Seen {
     fn rows(&self, filter: Filter) -> Vec<Row> {
-        build(&Look {
+        build(&self.look(filter))
+    }
+
+    fn look(&self, filter: Filter) -> Look<'_> {
+        Look {
             projects: Some(&self.projects),
             sessions: &self.sessions,
             cards: Some(&self.cards),
@@ -39,7 +45,8 @@ impl Seen {
             overview: true,
             live: &self.live,
             saved: &self.saved,
-        })
+            twins: &self.twins,
+        }
     }
 
     fn all(&self) -> Vec<Row> {
@@ -242,9 +249,45 @@ fn without_the_projects_the_sessions_are_under_their_folders() {
         overview: true,
         live: &[],
         saved: &[],
+        twins: &Twinned::default(),
     });
     let folders = ["project-proj-a", "project-proj-b", "project-proj-c"];
     assert_eq!(order(&rows), folders);
+}
+
+#[test]
+fn a_project_whose_row_is_of_another_machine_leaves_only_its_conversations() {
+    let mut s = seen();
+    let path = s.projects.projects[0].clone();
+    let here = |s: &Seen| order(&s.all()).contains(&"project-proj-a".to_string());
+    assert!(here(&s));
+    assert!(talks(&s.look(Filter::All)).is_empty(), "no other has it");
+    s.twins.name = "Dois".into();
+    let away = Twin {
+        away: true,
+        up: None,
+    };
+    s.twins.of.insert(path.clone(), away);
+    assert!(!here(&s));
+    // It was the only one in its part of the list, which goes with it.
+    assert!(!order(&s.all()).contains(&"section-pinned".to_string()));
+    let all = talks(&s.look(Filter::All));
+    let (_, rows) = &all[&path];
+    assert!(!rows.is_empty());
+    for row in rows {
+        if let Row::Session { on, .. } = row {
+            assert_eq!(on.as_ref().map(|e| e.machine.as_str()), Some("Dois"));
+        }
+    }
+    // And where its row is, what waits on the other machine shows in it.
+    let up = Some(Mark::Waiting);
+    s.twins.of.insert(path, Twin { away: false, up });
+    assert!(here(&s));
+    let rows = s.all();
+    let Row::Project { mark, .. } = find(&rows, "project-/exemplo/proj-a") else {
+        panic!()
+    };
+    assert_eq!(*mark, Mark::Waiting);
 }
 
 #[test]

@@ -551,6 +551,32 @@ fn the_projects_tasks_go_to_a_listed_machine_or_here() {
     assert_eq!(places(&mut r).task_machine, None);
 }
 
+/// Card MOE-1609: the newest choice holds, so one that comes late changes nothing, and where the tasks run is another choice.
+#[test]
+fn where_new_conversations_start_is_kept_with_when_it_was_chosen() {
+    let mut r = rig("1609-chs", false);
+    let project = r.path("proj-a");
+    let chosen = |r: &mut Rig| match r.ask(Command::ListProjects) {
+        Ok(Reply::Projects(p)) => p.chosen.get(&r.path("proj-a")).copied(),
+        other => panic!("{other:?}"),
+    };
+    let set = |p: &str, at| Command::RunProjectHere { project: s(p), at };
+    assert_eq!(chosen(&mut r), None);
+    r.ok(set(&project, 50));
+    r.ok(set(&project, 40));
+    assert_eq!(chosen(&mut r), Some(50));
+    r.ok(set(&project, 60));
+    assert_eq!(chosen(&mut r), Some(60));
+    r.refused(set("/nonexistent/1609", 70), ErrorCode::NotFound, Reason::ProjectNotFound);
+    // One from far ahead would be the newest for good.
+    assert_eq!(r.ask(set(&project, i64::MAX)).unwrap_err().code, ErrorCode::BadRequest);
+    assert_eq!(chosen(&mut r), Some(60));
+    match r.ask(Command::ListPlaces { project }) {
+        Ok(Reply::Places(p)) => assert_eq!(p.task_machine, None),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn a_suggestion_goes_once_and_a_sleeping_agent_wakes() {
     let mut r = rig("1150-sug", false);

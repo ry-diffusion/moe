@@ -36,5 +36,6 @@ mod tabs;
 mod talk;
 mod ui;
 mod values;
+mod twins;
 mod walk;
 mod welcome;

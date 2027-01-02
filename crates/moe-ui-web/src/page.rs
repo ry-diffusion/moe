@@ -37,6 +37,28 @@ fn paint_around(dark: bool, framed: bool) {
     }
 }
 
+/// What the person asked of a machine that is off, and where each project runs, are kept in this browser: nothing else is, and a page that
+/// closes would lose what was written (card MOE-1609).
+fn keeps(state: &mut State, url: &str) {
+    let Some(store) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+        return;
+    };
+    let key = format!("moe-waits {url}");
+    let was = store.get_item(&key).ok().flatten();
+    if let Some(was) = &was {
+        moe_ui::twins::back(state, was);
+    }
+    let was = std::cell::RefCell::new(was);
+    state.watch = Some(Box::new(move |seen| {
+        if seen.twins.is_some() && *was.borrow() != seen.twins {
+            was.replace(seen.twins.clone());
+            if let Err(e) = store.set_item(&key, seen.twins.as_deref().unwrap_or_default()) {
+                tracing::warn!(error = ?e, "the browser did not keep what waits");
+            }
+        }
+    }));
+}
+
 /// What the page asks the server of the account for, with the session of the person (`central/page/door.js`): it answers later, or refuses with a
 /// word.
 fn door(asks: js_sys::Function) -> moe_ui::account::Door {
@@ -99,6 +121,7 @@ pub fn start(
         _ => Lang::PtBr,
     };
     let mut state = State::new(lang, vec![here]);
+    keeps(&mut state, &url);
     state.goes_through(Box::new(move |id| to(format!("{url}/to/{id}"))));
     if let Some(asks) = asks {
         state.account.by(door(asks));

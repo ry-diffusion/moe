@@ -354,6 +354,7 @@ pub fn projects() -> ProjectsReply {
         .into(),
         account: None,
         repositories: Default::default(),
+        chosen: Default::default(),
     }
 }
 
@@ -901,6 +902,50 @@ pub(crate) fn computer_fell(s: &mut State) {
     s.goes_through(through_others(Scenario::FallsListed));
 }
 
+/// Two computers with the first project in both. `there`: its new conversations start on the other one.
+pub(crate) fn twins(s: &mut State, there: bool) {
+    const SHOP: &str = "exemplo.test/ana/loja";
+    let host = TestHost::new(Scenario::Ready).with_first(5);
+    let host = host.of_repository(PROJECTS[0], SHOP);
+    host.on_the_line(&[("d-1", "Notebook")]);
+    scene_on(s, &host, false);
+    s.goes_through(Box::new(move |id| {
+        let far = TestHost::new(Scenario::Ready).with_first(5).of(id);
+        let far = far.of_repository(PROJECTS[0], SHOP);
+        if there {
+            let chosen = (PROJECTS[0].to_string(), 1);
+            far.with(|h| h.projects.chosen.extend([chosen]));
+        }
+        far.named("").connect
+    }));
+}
+
+/// What was asked of the other one while it was off, in the list, and its form with `asks`. It is off since before the window opened.
+pub(crate) fn twin_off(s: &mut State, asks: bool) {
+    const SHOP: &str = "exemplo.test/ana/loja";
+    let host = TestHost::new(Scenario::Ready).with_first(5);
+    let host = host.of_repository(PROJECTS[0], SHOP);
+    host.on_the_line(&[("d-1", "Notebook")]);
+    host.away("d-1", true);
+    scene_on(s, &host, false);
+    s.goes_through(through_others(Scenario::Ready));
+    let words = "Arruma o cálculo do frete para o Norte e roda os testes da loja";
+    let kept = serde_json::json!({
+        "waits": [{"machine": "d-1", "project": PROJECTS[0], "words": words}],
+        "chosen": {SHOP: {"machine": "d-1", "project": PROJECTS[0], "at": 1}},
+    });
+    crate::twins::read(s, &kept);
+    if asks {
+        s.twins.form = Some(crate::twins::Form {
+            n: 1,
+            project: PROJECTS[0].into(),
+            words: rune::TextEdit::new(words),
+            of: None,
+        });
+        s.surface = Some(crate::app::Surface::Waits);
+    }
+}
+
 /// The menu of the computers with two of them, both on, and the tasks on the other one.
 pub(crate) fn two_computers(s: &mut State) {
     let host = TestHost::new(Scenario::Ready);
@@ -1090,6 +1135,7 @@ fn is_write(cmd: &Command) -> bool {
                 | Command::SetContract { .. }
                 | Command::MigrateSession { .. }
                 | Command::SetTaskPlace { .. }
+                | Command::RunProjectHere { .. }
                 | Command::WakeSession { .. }
                 | Command::ClearSession { .. }
                 | Command::RememberRule { .. }
@@ -1202,6 +1248,15 @@ impl TestHost {
     pub fn in_account(self) -> Self {
         self.with(|h| {
             h.projects.account = Some(ana(&h.projects));
+        });
+        self
+    }
+
+    /// This project is of this repository, as another Host may say of one of its own.
+    pub fn of_repository(self, project: &str, repository: &str) -> Self {
+        self.with(|h| {
+            let all = &mut h.projects.repositories;
+            all.insert(project.into(), repository.into());
         });
         self
     }
@@ -1866,7 +1921,9 @@ impl Inner {
                 self.composer.asleep_until = None;
                 Ok(Reply::Ack)
             }
-            Command::ClearSession { .. } | Command::RememberRule { .. } => Ok(Reply::Ack),
+            Command::ClearSession { .. }
+            | Command::RememberRule { .. }
+            | Command::RunProjectHere { .. } => Ok(Reply::Ack),
             Command::Cancel { .. } => {
                 if let Some(at) = of {
                     self.sessions[at].status = SessionStatus::Idle;

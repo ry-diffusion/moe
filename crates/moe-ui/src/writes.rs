@@ -161,6 +161,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::SaveSourceFile { .. } => "write-source",
         Command::MigrateSession { .. } => "write-migrate",
         Command::SetTaskPlace { .. } => "write-places",
+        Command::RunProjectHere { .. } => "write-run-here",
         Command::WakeSession { .. } => "write-wake",
         Command::ClearSession { .. } => "write-clear",
         Command::RememberRule { .. } => "write-remember",
@@ -513,6 +514,9 @@ pub fn apply(
                 projects.projects.push(path.clone());
             }
             new
+        }
+        Command::RunProjectHere { project, at } => {
+            projects.chosen.insert(project.clone(), *at) != Some(*at)
         }
         Command::EditProject {
             project,
@@ -943,6 +947,7 @@ pub fn is_about(cmd: &Command, row: &str) -> bool {
         | Command::SetPermMode { .. }
         | Command::SetContract { .. }
         | Command::SetTaskPlace { .. }
+        | Command::RunProjectHere { .. }
         | Command::WakeSession { .. } => false,
         _ => {
             let id = row.strip_prefix(crate::tree::SESSION);

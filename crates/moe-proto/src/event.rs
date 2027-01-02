@@ -65,7 +65,8 @@ pub enum Event {
     },
     /// The views the Host has, whenever one opens, closes, moves or changes hands.
     ViewsChanged { views: Vec<crate::ViewInfo> },
-    /// Whose account the Host's computer is in changed, or their name or photo: `ListProjects` has it (card MOE-1381).
+    /// Whose account the Host's computer is in changed, or their name or photo (card MOE-1381), or where the new conversations of a project start
+    /// (card MOE-1609): `ListProjects` has it, and is asked for again.
     AccountChanged,
     StreamData {
         stream: u32,

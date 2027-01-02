@@ -125,6 +125,9 @@ pub enum Surface {
     /// Where a project can be put, and the branches of its folder.
     Move,
     Branch,
+    /// On which machine the new conversations of a project start, and what waits for the one that is off.
+    RunsOn,
+    Waits,
     EditProject,
     /// The question before a project leaves the list.
     RemoveProject,
@@ -232,6 +235,8 @@ pub struct State {
     pub model: Model,
     /// The other machines this window is on.
     pub held: Held,
+    /// The projects that more than one of them has.
+    pub(crate) twins: crate::twins::Twins,
     pub i18n: I18n,
     pub surface: Option<Surface>,
     /// What is typed in the search of commands.
@@ -515,6 +520,7 @@ impl State {
         Self {
             model: Model::default(),
             held: Held::default(),
+            twins: crate::twins::Twins::default(),
             i18n: speaks(lang),
             surface: None,
             query: TextEdit::default(),
@@ -924,6 +930,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= s.send(now, Event::Link(link));
     }
     changed |= held::follow(s, now);
+    changed |= crate::twins::follow(s, now);
     changed |= s.come_back(now);
     changed |= reading::follow(s, now, tx);
     crate::views::settle(s, tx);
@@ -1024,6 +1031,14 @@ pub fn app(state: State) -> App<State> {
                 fixture::computers(s);
                 s.once_listed = Some(|s, now| settings::form::open(s, now, Some(Page::General)));
             }),
+            ("twins", |s| fixture::twins(s, false)),
+            ("twins-there", |s| fixture::twins(s, true)),
+            ("twins-where", |s| {
+                fixture::twins(s, false);
+                s.once_listed = Some(|s, _| crate::twins::ask(s, "/exemplo/proj-a".into()));
+            }),
+            ("twins-off", |s| fixture::twin_off(s, true)),
+            ("twins-waits", |s| fixture::twin_off(s, false)),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
             ("view", |s| fixture::scene(s, Scenario::Views, true)),
             ("card", |s| {

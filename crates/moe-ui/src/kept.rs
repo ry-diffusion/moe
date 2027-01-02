@@ -258,6 +258,7 @@ pub(crate) fn write(s: &State) -> String {
         "relayed": s.views.relayed, "view_size": s.views.size,
         "overview": {"off": s.overview.off, "opened": s.overview.opened},
         "scripts": s.model.view == TranscriptView::Scripts,
+        "twins": crate::twins::write(s),
         "split": split(s),
     })
     .to_string()
@@ -293,6 +294,7 @@ pub fn read(s: &mut State, kept: &str) {
     let opened = v["overview"]["opened"].as_array().into_iter().flatten();
     let opened = opened.filter_map(|p| Some(p.as_str()?.to_string()));
     s.overview.opened = opened.collect();
+    crate::twins::read(s, &v["twins"]);
     let mut left = HashMap::new();
     s.split_left = read_split(&v["split"], &mut left);
     if s.split_left.is_some() {

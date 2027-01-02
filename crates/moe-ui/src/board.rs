@@ -76,6 +76,20 @@ fn drafts(inbox: &mut LaneOf, cards: &HashMap<i64, Card>) -> Option<LaneOf> {
     })
 }
 
+/// The parts of a board, in their order. What is ready to be integrated is no part: it is still being seen to until it is done, and says so with
+/// a mark (MOE-1623).
+pub(crate) fn parts_of_board() -> impl Iterator<Item = Lane> {
+    Lane::ALL.into_iter().filter(|l| *l != Lane::Ready)
+}
+
+/// The part of the board this state is in.
+pub(crate) fn part_of(lane: Lane) -> Lane {
+    match lane {
+        Lane::Ready => Lane::Validating,
+        other => other,
+    }
+}
+
 /// The board of this project, in the order of the current interface: what is urgent and then what is older; the first lane as the queue goes;
 /// of the last lane only the newest.
 pub fn lanes(project: &str, cards: &HashMap<i64, Card>) -> Lanes {
@@ -88,6 +102,10 @@ pub fn lanes(project: &str, cards: &HashMap<i64, Card>) -> Lanes {
     let packs = drawn_bundles(&all);
     let of = |lane: Lane| {
         let mut here = lane_cards(&all, lane.code(), &packs);
+        // The ones that are ready are the next to end, and have a mark that says it.
+        if lane == Lane::Validating {
+            here.splice(0..0, lane_cards(&all, Lane::Ready.code(), &packs));
+        }
         let count = here.len();
         match lane {
             Lane::Inbox => here = queue_sorted(here),
@@ -105,7 +123,7 @@ pub fn lanes(project: &str, cards: &HashMap<i64, Card>) -> Lanes {
             count,
         }
     };
-    let mut all: Lanes = Lane::ALL.map(of).into();
+    let mut all: Lanes = parts_of_board().map(of).collect();
     if let Some(drafts) = drafts(&mut all[0], cards) {
         all.insert(0, drafts);
     }
@@ -1106,7 +1124,7 @@ pub(crate) fn over_lane(s: &State, id: i64, lane: Lane) -> Option<Over> {
     let c = s.model.card_of(id)?;
     let member = is_inside(s, c) && lane == Lane::Inbox;
     let last = c.lane == lane && queue_drop(&line(s), id, None).is_some();
-    (c.lane != lane || member || last).then_some(Over::Lane(lane))
+    (part_of(c.lane) != lane || member || last).then_some(Over::Lane(lane))
 }
 
 /// Lets go of the card there. What cannot be is asked too, and the Host says why.
