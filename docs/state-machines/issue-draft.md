@@ -21,6 +21,7 @@ MOE-1588. `moe-db/src/draft.rs` holds the states (`cards.draft`, `cards.answer`,
 | Draft | it is put aside or dropped | Paused, or Done | | as with any card |
 | Approved | the agent writes it again | Draft | nobody works on it | the answer goes, and it waits for a new yes |
 | Approved | the agent writes it again | Approved | somebody works on it, or it is done | refused: the change is a draft of its own |
+| Approved, or none | its [review](review.md) refuses the way it was made | Draft | it is no bundle, nor in one: that one goes to needs_you as it is | the answer goes, and so does who had it; the reason is its note, and it waits for a new yes (MOE-1591) |
 | Approved | it starts | the lanes of any card | it has no open part | the gate of the consequences is the same as for any card |
 | Approved | it starts | Approved | it has an open part | refused: the parts are what starts |
 | Approved | its last part is done | Done | nobody works on it | |
