@@ -405,8 +405,10 @@ fn the_adversary_comes_when_it_weighs_or_is_asked_and_holds_only_with_proof() {
     let head = r.head();
     assert!(r.read_by(it).contains("make this change fail"));
     assert!(r.says(it, json!({"commit": head, "verdict": "refused", "say": "Não."})).is_err());
-    let said = r.says(it, json!({"commit": head, "verdict": "changes", "say": "Cai com o arquivo vazio.", "proof": "teste vazio: panic"})).unwrap();
-    assert!(!said.contains("no proof"), "{said}");
+    let unproved = json!({"commit": head, "verdict": "changes", "say": "Cai.", "comments": [{"text": "Prova: teste vazio: panic"}]});
+    assert!(r.says(it, unproved).unwrap_err().contains("in proof"));
+    assert!(r.open_comments().is_empty() && r.seat(ADVERSARY) == it, "it still has its say");
+    r.says(it, json!({"commit": head, "verdict": "changes", "say": "Cai com o arquivo vazio.", "proof": "teste vazio: panic"})).unwrap();
     r.verdict(REVIEWER, APPROVED, json!([]));
     assert_eq!(r.lane(), "building");
     assert!(r.card().note.unwrap().contains("Cai com o arquivo vazio."));

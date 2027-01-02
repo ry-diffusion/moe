@@ -154,7 +154,7 @@ The card:
 {spec}
 
 Read `git diff {base}...HEAD` and what calls it. Look for the input, the order of events, the state from before, the two at once and the failure in the middle that it does not stand. Try each: write a test or a small script inside this worktree and run it. Another reviewer reads the same folder: commit nothing, change no file that is there, and delete what you made before your verdict.
-Only what you made happen counts. \"changes\" needs proof: the test or the steps, and what came out. Without proof it is only a comment and holds nothing. When you could not break it, the verdict is \"approved\", and you say what you tried.{earlier}
+Only what you made happen counts. \"changes\" needs proof: the test or the steps, and what came out. It goes in proof, and not only in the comments: without it the verdict is not taken. When you could not break it, the verdict is \"approved\", and you say what you tried.{earlier}
 
 {how}",
         code = card.code(),
@@ -424,6 +424,10 @@ impl Host {
         if seat.who == ADVERSARY && g.verdict == REFUSED {
             return Err("the adversary does not refuse: ask for changes, with the proof".into());
         }
+        // The first one that ran wrote its proof in the comments, and all it broke became remarks that held nothing (MOE-1592).
+        if seat.who == ADVERSARY && g.verdict == CHANGES && g.proof.is_empty() {
+            return Err("nothing was kept: \"changes\" needs proof, which is what you ran and what came out of it. Call board_review again with it in proof, and not only in the comments. If you made nothing fail, the verdict is \"approved\", and your comments go with it as remarks".into());
+        }
         let all = comments_of(id);
         let mine = |c: &Comment| c.who == seat.who && (seat.who != MEMBER_WHO || c.name == seat.name) && waits(c);
         if let Some(other) = g.closes.iter().find(|of| !all.iter().any(|c| c.id == **of && mine(c))) {
@@ -456,13 +460,12 @@ impl Host {
         }
         tracing::info!(card = id, round = round.n, who = review.who, verdict, "a verdict is given");
         self.talk_changed(id);
-        let unproved = if verdict == CHANGES && !held { " You gave no proof, so it is only a comment and holds nothing." } else { "" };
         Ok(if let Some(end) = self.round_settle(id) {
             let lane = self.cached_card(id).map_or_default(|c| c.lane);
-            format!("your verdict is kept.{unproved} Round {} ended: {end}. card {} is now in {lane}", round.n, card.code())
+            format!("your verdict is kept. Round {} ended: {end}. card {} is now in {lane}", round.n, card.code())
         } else {
             let left = open_of(id).map_or(0, |(_, all)| all.iter().filter(|r| r.verdict.is_empty()).count());
-            format!("your verdict is kept.{unproved} The round waits for {left} more: nothing of it is told before. End your turn")
+            format!("your verdict is kept. The round waits for {left} more: nothing of it is told before. End your turn")
         })
     }
 
