@@ -33,6 +33,7 @@ const OTHERS: &[Part] = &[
     Part::new("tabs-tab-new"),
     Part::new("tabs-column-close"),
     Part::new("card-state"),
+    Part::new("card-acts"),
     Part::new("card-effort"),
     Part::new("board-pages"),
     Part::new("nav-home"),

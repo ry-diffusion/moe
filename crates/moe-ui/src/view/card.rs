@@ -7,20 +7,21 @@ use moe_kit::beside::box_of;
 use moe_kit::board as look;
 use moe_kit::button::{button, danger, quiet, quiet_icon, small};
 use moe_kit::containers::{ListRow, list_row};
+use moe_kit::controls::switch;
 use moe_kit::controls::{Tone, field};
 use moe_kit::dialog::dialog;
 use moe_kit::feedback::loading;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::motion;
-use moe_kit::settings::picker;
+use moe_kit::settings::quiet_picker;
 use moe_kit::talk::said;
 use moe_kit::{
     DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LEAD_MD, PROP_W, ROW_LIST, SET_MENU_W,
-    SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, bar_h, icons, width,
+    SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, TOUCH_H, Width, bar_h, icons, width,
 };
 use moe_proto::{CardLogEntry, Command, DesignRef, Lane};
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, Markdown, Switch, TextArea, TextInput};
 
 use super::board::{about, chips, lane_name, members, worker_of};
 use super::comments;
@@ -92,8 +93,14 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .collect();
     let bar = bar_of(s, k, layer, said, ends);
     super::board::menu(s, k, layer);
-    let title = look::title(k, c.title.clone()).wrap().w_full();
+    let title = look::title(k, c.title.clone()).wrap();
     let title = look::same(k, &crate::board::key(c.id), title);
+    // Where it is read is where who wants to change it looks for the way.
+    let title = row()
+        .w_full()
+        .gap(SP_3)
+        .child(title.grow(1.0).shrink().min_w(0.0))
+        .children(act(s, k, "card-edit"));
     if crate::pr::has_parts(s, c.id) {
         let inside = super::pr::page(s, k, layer, c, title, window);
         return Some(on_page(s, k, c, bar, inside));
@@ -537,11 +544,12 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
     let inside = crate::board::is_inside(s, c);
     let is_open = s.surface == Some(Surface::Choose)
         && s.settings.picking.as_deref() == Some(crate::board::STATE);
-    let trigger = picker(
+    let mark = look::lane_mark(k, super::board::hue(c.lane), c.lane == Lane::Done);
+    let trigger = quiet_picker(
         k,
         crate::board::STATE,
-        format!("{title}: {words}"),
-        words,
+        (format!("{title}: {words}"), words),
+        Some(mark),
         |b| {
             b.disabled(inside).on_press(|s: &mut State| {
                 s.settings.picking = Some(crate::board::STATE.into());
@@ -614,7 +622,8 @@ fn effort(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> Option<El> {
     }
     let is_open =
         s.surface == Some(Surface::Choose) && s.settings.picking.as_deref() == Some(EFFORT);
-    let trigger = picker(k, EFFORT, format!("{title}: {words}"), words, |b| {
+    let named = (format!("{title}: {words}"), words);
+    let trigger = quiet_picker(k, EFFORT, named, None, |b| {
         b.on_press(|s: &mut State| {
             s.settings.picking = Some(EFFORT.into());
             s.surface = Some(Surface::Choose);
@@ -675,27 +684,32 @@ fn who(s: &State, k: &Kit, c: &Card) -> El {
         }
         None => text(i.t("card-who-none"))
             .font(k.ty.ui)
-            .color(k.c.text_faint),
+            .color(k.c.text_faint)
+            .pl(SP_3),
     };
     prop(k, title, by)
 }
 
-/// A property: its name, quiet, and beside it what it is.
+/// A property: its name, quiet, and beside it what it is. What takes some lines has its name by the first.
 fn prop(k: &Kit, name: String, is: El) -> El {
+    let high = match width(k) {
+        Width::Compact => TOUCH_H,
+        _ => ROW_LIST,
+    };
     let name = text(name).font(k.ty.small).color(k.c.text_faint);
-    row()
-        .w_full()
-        .min_h(ROW_LIST)
-        .gap(SP_2)
+    let name = row()
+        .h(high)
+        .w(PROP_W)
         .items_center()
-        .child(name.truncate().w(PROP_W))
-        .child(
-            row()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .child(is.shrink().min_w(0.0)),
-        )
+        .child(name.truncate());
+    let is = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .min_h(high)
+        .items_center()
+        .child(is.shrink().min_w(0.0));
+    row().w_full().gap(SP_2).child(name).child(is)
 }
 
 /// The box of a decision.
@@ -721,27 +735,104 @@ pub(super) fn decision(s: &State, k: &Kit) -> El {
     col().w_full().gap(SP_2).children(calls).child(boxed)
 }
 
-/// What the open card can do that has no part of its own.
-const ACTS: [&str; 12] = [
-    "card-session",
-    "card-start",
-    "card-integrate",
-    "card-next",
-    "card-last",
-    "card-urgent",
-    "card-edit",
-    "card-public",
-    "card-bundle",
-    "card-join",
-    "card-take-out",
-    "card-stop",
-];
+/// What is done to an issue now: the first of them that it takes is the button over its properties.
+const LEADS: [&str; 3] = ["card-integrate", "card-start", "card-session"];
+
+/// The one thing to do now, and under it the way to stop who works on it. What is done once in a while is in the menu at the foot.
+fn lead(s: &State, k: &Kit, c: &Card) -> Option<El> {
+    // With its parts the page has a button of its own for the integration.
+    let parts = crate::pr::has_parts(s, c.id);
+    let all = LEADS.iter().filter(|id| !parts || **id != "card-integrate");
+    let all = || all.clone().filter_map(|id| actions::find(id));
+    let fit = all().find(|a| a.is_listed(s) && a.blocked(s).is_none());
+    let main = fit.or_else(|| all().find(|a| a.is_listed(s)));
+    let main = main.and_then(|a| {
+        // To look at who works on it is no step of the work.
+        let look = match a.id {
+            "card-session" => ButtonVariant::default(),
+            _ => ButtonVariant::Submit,
+        };
+        act_as(s, k, a.id, Some(look))
+    });
+    let stop = act_as(s, k, "card-stop", Some(ButtonVariant::GhostMuted));
+    let held = super::board::held(s, c).map(|said| {
+        let said = text(said).font(k.ty.small).color(k.c.text_faint);
+        said.wrap().w_full().key("card-held")
+    });
+    let all: Vec<El> = main.into_iter().chain(stop).map(El::w_full).collect();
+    let none = all.is_empty() && held.is_none();
+    (!none).then(|| col().w_full().gap(SP_1).children(all).children(held))
+}
+
+/// One of the things an issue is or is not, with its switch at the end of the line.
+fn turned(s: &State, k: &Kit, id: &'static str) -> Option<El> {
+    let a = actions::find(id).filter(|a| a.is_listed(s))?;
+    let name = a.name(&s.i18n);
+    let look = Switch::new(a.on.is_some_and(|on| on(s)))
+        .label(name.clone())
+        .hide_label()
+        .disabled(a.blocked(s).is_some())
+        .on_toggle_tx(move |s: &mut State, tx: &mut Tx| {
+            s.from_keys = false;
+            a.press_over(s, tx);
+        });
+    let name = text(name).font(k.ty.small).color(k.c.text_faint);
+    let line = row()
+        .w_full()
+        .min_h(ROW_LIST)
+        .gap(SP_2)
+        .items_center()
+        .child(name.truncate().grow(1.0).shrink().min_w(0.0))
+        .child(switch(k, &format!("open-{id}"), look));
+    Some(line.help(a.help(&s.i18n)))
+}
+
+/// The screens it follows: a press compares one with what was made. With none, the way to link the first.
+fn design(s: &State, k: &Kit, c: &Card) -> Option<El> {
+    let names = c.frames.iter().enumerate().map(|(n, f)| {
+        let look = Button::new(format!("{} · {}", f.page, f.name));
+        let look = look.on_press(move |s: &mut State| crate::board::compare(s, n));
+        quiet(k, &format!("design-of-{n}"), look).max_w_full()
+    });
+    let link = actions::find("card-design").filter(|a| a.is_listed(s));
+    let link = link.map(|a| {
+        let look = Button::new(a.name(&s.i18n)).disabled(a.blocked(s).is_some());
+        let look = look.on_press(move |s: &mut State, tx: &mut Tx| {
+            s.from_keys = false;
+            a.press_over(s, tx);
+        });
+        quiet(k, "open-card-design", look).help(a.help(&s.i18n))
+    });
+    let all: Vec<El> = names.chain(link).map(|e| row().child(e)).collect();
+    (!all.is_empty()).then(|| {
+        let all = col().w_full().children(all);
+        prop(k, s.i18n.t("panel-design"), all).key("card-frames")
+    })
+}
+
+/// The way to all that is done to an issue once in a while.
+fn more(s: &State, k: &Kit, c: &Card) -> Option<El> {
+    let id = c.id;
+    (!actions::menu("card-more").is_empty()).then(|| {
+        let look = Button::new(s.i18n.t("act-more")).on_press(move |s: &mut State| {
+            // The menu is over this page, and closes back to it.
+            crate::board::go_to(s, id);
+            crate::board::ask(s, id, None);
+        });
+        quiet(k, crate::board::ACTS, look).w_full()
+    })
+}
 
 /// The engines a card can ask for; the first is what its project uses.
 const ENGINES: [&str; 4] = ["", "claude", "codex", "agy"];
 
 /// The same button as in a menu, inside the open card, which stays open.
 pub(super) fn act(s: &State, k: &Kit, id: &'static str) -> Option<El> {
+    act_as(s, k, id, None)
+}
+
+/// [`act`], as large as a button may be and looking as it is told to.
+fn act_as(s: &State, k: &Kit, id: &'static str, look_as: Option<ButtonVariant>) -> Option<El> {
     let a = actions::find(id)?;
     if !a.is_listed(s) {
         return None;
@@ -766,7 +857,9 @@ pub(super) fn act(s: &State, k: &Kit, id: &'static str) -> Option<El> {
     let key = format!("open-{id}");
     // Words alone do not look like buttons without a pointer over them.
     let touch = width(k) == Width::Compact;
-    let drawn = if on || touch || main.contains(&id) {
+    let drawn = if let Some(v) = look_as {
+        button(k, &key, look.variant(v).on_press(press))
+    } else if on || touch || main.contains(&id) {
         button(k, &key, look.on_press(press))
     } else {
         small(k, &key, a.name(&s.i18n), |b| {
@@ -813,9 +906,16 @@ pub(super) fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec
             .wrap()
             .w_full()
     };
-    let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean), who(s, k, lean)]);
-    props.extend(effort(s, k, layer, lean));
-    props.extend(comments::marks(s, k, lean));
+    // What to do now, then what it is, then who looks at it, and at the foot what is rarely done.
+    let (mut out, mut props) = (Vec::new(), Vec::new());
+    props.extend(lead(s, k, lean));
+    // Only after a check that did not pass is there one to run again.
+    let log_of = open.and_then(|o| o.log.shown());
+    let last = log_of.and_then(|all| all.iter().rev().find(|e| is_check(e)));
+    if last.is_some_and(failed) {
+        props.extend(act(s, k, "card-retry").map(El::w_full));
+    }
+    let mut facts = vec![lanes(s, k, layer, lean), who(s, k, lean)];
     if let Some(info) = worker_of(s, lean) {
         let now = text(super::state_of(s, info)).font(k.ty.ui);
         let now = now
@@ -823,8 +923,13 @@ pub(super) fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec
             .truncate()
             .pl(SP_3)
             .key("card-worker");
-        props.push(prop(k, i.t("card-now"), now));
+        facts.push(prop(k, i.t("card-now"), now));
     }
+    facts.extend(effort(s, k, layer, lean));
+    let turns = ["card-urgent", "card-public"];
+    facts.extend(turns.iter().filter_map(|id| turned(s, k, id)));
+    facts.extend(design(s, k, lean));
+    props.push(col().key("card-facts").w_full().children(facts));
     let signs: Vec<El> = chips(s, k, lean)
         .into_iter()
         .chain(about(s, k, lean))
@@ -832,13 +937,7 @@ pub(super) fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec
     if !signs.is_empty() {
         props.push(row().w_full().flex_wrap().gap(SP_1).children(signs));
     }
-    let acts: Vec<El> = ACTS.iter().filter_map(|id| act(s, k, id)).collect();
-    if !acts.is_empty() {
-        props.push(row().w_full().flex_wrap().gap(SP_2).children(acts));
-    }
-    if let Some(held) = super::board::held(s, lean) {
-        props.push(quiet(held).key("card-held"));
-    }
+    props.extend(comments::marks(s, k, lean));
 
     // The list has only the start of the words. They are shown while the rest comes.
     let spec = full.map_or(&lean.spec, |c| &c.spec);
@@ -876,29 +975,10 @@ pub(super) fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec
         let all = members(s, k, lean);
         out.push(look::part(k, "card-members", i.t("bundle-label"), all));
     }
-    let design = ["card-compare", "card-design", "card-design-seen"];
-    let design: Vec<El> = design.iter().filter_map(|id| act(s, k, id)).collect();
-    if !design.is_empty() {
-        let names = lean.frames.iter().enumerate();
-        let names = names.map(|(n, f)| {
-            let name = format!("{} · {}", f.page, f.name);
-            let open = small(k, &format!("design-of-{n}"), name, |b| {
-                b.on_press(move |s: &mut State| crate::board::compare(s, n))
-            });
-            row().child(open)
-        });
-        let body = names.chain([row().w_full().flex_wrap().gap(SP_2).children(design)]);
-        props.push(look::part(k, "card-frames", i.t("panel-design"), body));
-    }
     if let Some(r) = &lean.consequences {
         out.push(consequences(s, k, r, lean.accepted));
     }
-    // Only after a check that did not pass is there one to run again.
-    let log_of = open.and_then(|o| o.log.shown());
-    let last = log_of.and_then(|all| all.iter().rev().find(|e| is_check(e)));
-    if last.is_some_and(failed) {
-        props.extend(act(s, k, "card-retry").map(|b| row().child(b)));
-    }
+    props.extend(more(s, k, lean));
     if let Some(open) = open {
         out.extend(log(s, k, lean, &open.log));
     }

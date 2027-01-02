@@ -2997,7 +2997,7 @@ comment-older = { $n ->
     [one] Ver 1 conversa anterior
    *[other] Ver { $n } conversas anteriores
 }
-comment-marks = Conselho nesta issue
+comment-marks-about = Quem estiver marcado comenta no rascunho e na verificação.
 comment-mark-help = Com { $role } marcado, comenta quando a issue vira rascunho e quando vai para verificação.
 impact-thinking = Pensando no impacto
 impact-failed = Não deu para pensar no impacto desta issue.

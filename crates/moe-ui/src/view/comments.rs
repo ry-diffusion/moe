@@ -3,7 +3,7 @@
 
 use moe_core::member::{MEMBERS, handle};
 use moe_kit::board as look;
-use moe_kit::button::small;
+use moe_kit::button::{small, toggle};
 use moe_kit::controls::Tone;
 use moe_kit::feedback::loading_line;
 use moe_kit::talk::said;
@@ -11,7 +11,7 @@ use moe_kit::tree::letter;
 use moe_kit::{FACE, SP_1, SP_2, SP_5, icons};
 use moe_proto::{CardComment, CardTalk};
 use rune::{El, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, Markdown};
+use rune_kit::{Kit, Markdown};
 
 use super::project::ago;
 use super::sheets::role_icon;
@@ -250,38 +250,27 @@ pub(super) fn marks(s: &State, k: &Kit, c: &Card) -> Option<El> {
         let on = talk.members.iter().any(|m| m == code);
         let name = i.t(&format!("council-role-{code}"));
         let help = i.ta("comment-mark-help", &[("role", name.clone().into())]);
-        let look = Button::new(name)
-            .variant(if on {
-                ButtonVariant::Submit
-            } else {
-                ButtonVariant::default()
+        let (key, code) = (format!("card-mark-{code}"), *code);
+        let mark = toggle(k, &key, name, on, |b| {
+            b.disabled(off).on_press(move |s: &mut State, tx: &mut Tx| {
+                crate::board::mark_member(s, tx.clock(), card, code, !on);
             })
-            .disabled(off);
-        let code = *code;
-        let mark = small(
-            k,
-            &format!("card-mark-{code}"),
-            i.t(&format!("council-role-{code}")),
-            |_| {
-                look.on_press(move |s: &mut State, tx: &mut Tx| {
-                    crate::board::mark_member(s, tx.clock(), card, code, !on);
-                })
-            },
-        );
+        });
         mark.help(help)
     });
     let all: Vec<El> = all.collect();
-    let name = text(i.t("comment-marks"))
-        .font(k.ty.small)
-        .color(k.c.text_faint);
+    let small = |said: String| text(said).font(k.ty.small).color(k.c.text_faint);
+    let name = small(i.t("card-log-council"));
     let picks = row().w_full().flex_wrap().gap(SP_1).children(all);
+    let about = small(i.t("comment-marks-about")).wrap().w_full();
     Some(
         col()
             .key("card-marks")
             .w_full()
-            .gap(SP_1)
+            .gap(SP_2)
             .child(name)
-            .child(picks),
+            .child(picks)
+            .child(about),
     )
 }
 

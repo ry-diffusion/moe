@@ -93,6 +93,33 @@ fn an_issue_nobody_said_anything_on_says_so() {
     assert!(says(&rt, "Orquestrador") && says(&rt, "Autor não guardado"));
 }
 
+/// What is rarely done has one way in, by its name, and the page is there when it closes.
+#[test]
+fn the_rare_actions_are_in_a_menu_over_the_page() {
+    let host = TestHost::new(Scenario::Board);
+    let mut rt = on_page(&host, 41);
+    assert!(there(&rt, "open-card-start") && there(&rt, "open-card-edit"));
+    assert!(!there(&rt, "open-card-bundle") && !there(&rt, "open-card-last"));
+    press(&mut rt, "card-acts");
+    assert!(there(&rt, "card-bundle") && there(&rt, "card-facts"));
+    rt.key(KeyEvent::from(Key::Escape));
+    run(&mut rt, 1.0);
+    assert!(!there(&rt, "card-bundle") && there(&rt, "card-facts"));
+    press(&mut rt, "open-card-urgent");
+    let sent = host.wrote();
+    let urgent = |c: &Command| {
+        matches!(
+            c,
+            Command::EditCard {
+                card: 41,
+                urgent: Some(_),
+                ..
+            }
+        )
+    };
+    assert!(sent.iter().any(urgent), "{sent:?}");
+}
+
 /// The button that asks for it stayed there after the person had pressed it (2027-01-02).
 #[test]
 fn what_was_accepted_says_so_and_is_not_asked_for_again() {

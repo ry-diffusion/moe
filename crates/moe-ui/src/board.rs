@@ -477,6 +477,8 @@ pub(crate) fn state_menu(s: &mut State, id: i64) {
 
 /// The key of the menu of the state of a card.
 pub(crate) const STATE: &str = "card-state";
+/// The button at the foot of the properties that opens the menu of the issue.
+pub(crate) const ACTS: &str = "card-acts";
 
 /// The cards of the project on the screen.
 pub(crate) fn cards(s: &State) -> Vec<Card> {

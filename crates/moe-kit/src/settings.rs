@@ -241,6 +241,30 @@ pub fn picker(
     button(k, key, b(look)).min_w(0.0).max_w_full()
 }
 
+/// The same with no ground of its own, for a column of them: what each says is read first, and it is a button under the pointer.
+pub fn quiet_picker(
+    k: &Kit,
+    key: &str,
+    (name, now): (String, String),
+    lead: Option<El>,
+    b: impl FnOnce(Button) -> Button,
+) -> El {
+    let (ink, words) = (k.c.icon_muted, k.c.text_base);
+    let lead = std::cell::RefCell::new(lead);
+    let look = Button::new(name).label_with(move |font, _| {
+        row()
+            .min_w(0.0)
+            .gap(SP_2)
+            .items_center()
+            .children(lead.borrow_mut().take())
+            .child(text(now.clone()).font(font).color(words).truncate())
+            .child(icon(&icons::CARET_DOWN, IC_CARET).color(ink))
+    });
+    crate::button::quiet(k, key, b(look))
+        .min_w(0.0)
+        .max_w_full()
+}
+
 /// `text` as a QR, dark on white in both themes: a camera reads no other. `None` when it does not fit one.
 pub fn qr(label: String, words: &str) -> Option<El> {
     let code = qrcode::QrCode::new(words.as_bytes()).ok()?;

@@ -2988,7 +2988,7 @@ comment-older = { $n ->
     [one] Show 1 earlier exchange
    *[other] Show { $n } earlier exchanges
 }
-comment-marks = Council on this issue
+comment-marks-about = Who is marked comments on the draft and on the check.
 comment-mark-help = With { $role } marked, it comments when the issue becomes a draft and when it goes to checking.
 impact-thinking = Thinking about the impact
 impact-failed = The impact of this issue could not be thought about.

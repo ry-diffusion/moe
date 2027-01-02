@@ -4,12 +4,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rune::{Beat, El, LoopSpec, Sequence, Transition, el, runtime_slot, text};
+use rune::{Beat, El, LoopSpec, Sequence, Transition, el, icon, row, runtime_slot, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
+use crate::icons;
 use crate::motion::moves;
 use crate::nav::{Width, width};
-use crate::values::{RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_3, TOUCH_H, roles};
+use crate::values::{
+    IC_XS, LINE, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_1, SP_3, TOUCH_H, roles,
+};
 
 const SHRINK: f32 = 0.96;
 /// How much of the ink the ripple is at its start.
@@ -157,6 +160,41 @@ pub fn small_tonal(k: &Kit, key: &str, name: String, dress: impl FnOnce(Button) 
         _ => SMALL_H,
     };
     let look = b.h(high).px(SP_3).fill(c.primary_container);
+    springy(k, key, look, high / 2.0, RAD_SM)
+}
+
+/// One of a few that are turned on together: an outline while it is off, and with a ground and a check when it is on, so neither is told by
+/// its colour alone.
+pub fn toggle(
+    k: &Kit,
+    key: &str,
+    name: String,
+    on: bool,
+    dress: impl FnOnce(Button) -> Button,
+) -> El {
+    let (c, font, words) = (roles(k), k.ty.small_medium, name.clone());
+    let ink = if on {
+        c.on_secondary_container
+    } else {
+        k.c.text_muted
+    };
+    let b = Button::new(name).label_with(move |_, _| {
+        let check = on.then(|| icon(&icons::CHECK, IC_XS).color(ink));
+        let said = text(words.clone()).font(font).color(ink);
+        row().gap(SP_1).items_center().children(check).child(said)
+    });
+    let b = b.variant(ButtonVariant::GhostMuted);
+    let high = match width(k) {
+        Width::Compact => TOUCH_H,
+        _ => SMALL_H,
+    };
+    let look = dress(b).control_size(ControlSize::Regular).build(k);
+    let look = look.h(high).px(SP_3).a11y_selected(on);
+    let look = if on {
+        look.fill(c.secondary_container)
+    } else {
+        look.border(LINE, k.c.border_strong)
+    };
     springy(k, key, look, high / 2.0, RAD_SM)
 }
 

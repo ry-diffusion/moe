@@ -740,9 +740,6 @@ pub(super) fn chips(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     if let Some(n) = c.issue {
         out.push(say(format!("GitHub #{n}"), Tone::Neutral));
     }
-    if c.urgent {
-        out.push(urgent(s, k));
-    }
     if c.orchestrator {
         out.push(say(i.t("card-orchestrator"), Tone::Accent));
     }
@@ -768,13 +765,10 @@ pub(super) fn code_of(s: &State, id: i64) -> String {
     known.unwrap_or_else(|| moe_core::code::write(None, id))
 }
 
-/// Its design and its branch.
+/// That its design was compared with it, and its branch.
 pub(super) fn about(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     let quiet = |i, said: &str| look::chip(k, Some(i), said.into(), Tone::Neutral);
-    let frames = c.frames.iter();
-    let mut out: Vec<El> = frames
-        .map(|f| quiet(&icons::BOOKMARK_SIMPLE, &f.name))
-        .collect();
+    let mut out = Vec::new();
     if c.design_checked {
         let said = s.i18n.t("card-design-checked");
         out.push(look::chip(k, Some(&icons::CHECK), said, Tone::Success));
@@ -1015,6 +1009,7 @@ pub(super) fn menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
     // Under a bundle it is a line, not a card.
     let pack = s.model.card_of(id).and_then(|c| c.pack_id);
     let part = match pack.and_then(|p| s.model.card_of(p)) {
+        _ if board::page(s) == Some(id) => board::ACTS.to_string(),
         // On the page of an issue it is one of its parts.
         _ if board::page(s).is_some() => format!("issue-part-{id}"),
         Some(_) => format!("member-{id}"),
