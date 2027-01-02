@@ -196,7 +196,10 @@ impl Host {
             | Command::ClearSession { session_id }
             // Whether the agent ran already is in the conversation.
             | Command::SetSessionModel { session_id, .. }
-            | Command::MigrateSession { session_id, .. } => session_id,
+            | Command::MigrateSession { session_id, .. }
+            // Card MOE-1610.
+            | Command::AskMove { session_id }
+            | Command::LeaveMove { session_id, .. } => session_id,
             _ => return None,
         };
         let id = self.resolve_session(key, None).ok()?;

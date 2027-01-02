@@ -814,7 +814,7 @@ mod server {
         };
 
         // Attach to the hub: follow, and replay or resync, under one lock; then the welcome goes first.
-        let mut client = hub.connect_in_process();
+        let mut client = hub.connect_in_process().named(if session.is_local() { moe_host::hub::LOCAL } else { &session.device_id });
         let (head_seq, resumed) = client.attach(hello.resume_from, now_ms());
         tracing::info!(device = %session.device_id, client = ?hello.client, version = version.0, head_seq, ?resumed, "client connected");
         let welcome = WelcomeFrame { welcome: Welcome { protocol_min: *served.start(), protocol_max: *served.end(), head_seq, scope: session.scope_now().ok().map(|s| s.as_str().to_string()) } };
