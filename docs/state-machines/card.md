@@ -11,13 +11,16 @@ A card is in one lane at a time. A person and the orchestrator may move it to an
 | building | the worker says it is done | validating | a note, with the decisions written down; no file of its branch out of the contract of the card, when it has one | the project's gates run |
 | building | the worker needs an answer | needs_you | one clear question in the note | |
 | building | the worker goes silent | inbox | its lease ran out | the worker loses the card |
-| validating | the gates pass | validating | | a reviewer with a clean context reads the diff |
+| validating | the gates pass | validating | | the reviewers of the [round](review.md) read the diff, with a clean context |
 | validating | the gates fail | building | rounds and token budget left | the worker gets the end of the log |
 | validating | the gates fail | needs_you | no round or no budget left | |
 | validating | the machine or the disk fails | validating | the first time, or the gate queue waits for disk | the gates run again; no round is counted |
 | validating | the machine fails twice in a row | needs_you | | the code was not judged, and the note says so |
 | validating | the code changed while the gates ran | validating | | the result is dropped and they run again |
-| validating | the reviewer agrees | ready | | the consequences are looked at again, from the diff |
+| validating | the [round](review.md) ends approved | ready | | the consequences are looked at again, from the diff |
+| validating | the round ends in changes | building | fewer than 3 in a row | the worker gets every comment at once |
+| validating | the round ends in changes | needs_you | the third in a row | each side is in the note, in a sentence |
+| validating | the round ends refused | inbox | | it is a [draft](issue-draft.md) again, with the reason; the worker stops |
 | validating, ready | it is sent back | building | | the worker that has the branch gets the note, and its lease starts again |
 | ready | it is integrated | done | the gates of the whole pass | the branch is in the base branch |
 | ready | the integration fails | building | | the merge is undone |
